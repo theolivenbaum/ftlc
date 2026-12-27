@@ -44,7 +44,6 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     private readonly Stack<int> _marks = new();
     private readonly Dictionary<string, Var> _externVars = [];
     private readonly Dictionary<string, Func> _externFuncs = [];
-    private Token[] _runtimeTokens = [];
     private readonly Queue<Func> _lazy = new();
     private int _pack;
     private readonly Stack<int> _packStack = new();
@@ -165,7 +164,6 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     public void ParseRuntime(Token[] tokens)
     {
         _runtime = true;
-        _runtimeTokens = tokens;
         foreach (var (n, t) in new[]
         {
             ("_Float16", CType.Float16), ("__bf16", CType.BFloat16), ("_Float32", CType.Float32), ("_Float64", CType.Float64), ("_Float32x", CType.Float32x),
@@ -176,6 +174,14 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         Bind(_names.Intern("__uint128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.UInt128 });
         ParseUnit(tokens);
         UseWideFunctions();
+        _runtime = false;
+    }
+
+    /// <summary>More of the runtime, which only programs that include its header have.</summary>
+    public void ParseRuntimePart(Token[] tokens)
+    {
+        _runtime = true;
+        ParseUnit(tokens);
         _runtime = false;
     }
 
@@ -201,7 +207,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         while (_lazy.TryDequeue(out Func? f))
         {
             if (f.LazyStart < 0) continue;
-            _t = _runtimeTokens;
+            _t = f.LazyTokens!;
             _i = f.LazyStart;
             f.LazyStart = -1;
             FunctionBody(f);

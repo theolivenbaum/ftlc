@@ -183,6 +183,8 @@ public sealed partial class Compiler
             _units.Add(s.Path);
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
+            foreach (HeaderPart h in HeaderPart.Of(pp.Included))
+                if (_parts.Add(h)) _parser.ParseRuntimePart(h.Tokens(_names, _map));
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
@@ -192,6 +194,7 @@ public sealed partial class Compiler
     }
 
     private string _input = "";
+    private readonly HashSet<HeaderPart> _parts = [];
     private readonly List<string> _units = [];
 
     private byte[] Link()

@@ -372,10 +372,14 @@ public sealed partial class Preprocessor
             : TargetMacros.Headers.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 
-    private static readonly Lazy<HashSet<string>> KnownHeaders = new(() => [.. Resource.Lines("hdr/names")]);
+    private static readonly Lazy<HashSet<string>> KnownHeaders = new(() => Target.Current.Os != Os.MacOS ? [.. Resource.Lines("hdr/names")]
+        : [.. Resource.Lines("hdr/names").Except(LinuxHeaders.Split(' ')), .. AppleHeaders.Split(' ')]);
+    private const string LinuxHeaders = "sys/epoll.h sys/eventfd.h sys/inotify.h sys/prctl.h sys/signalfd.h sys/timerfd.h sys/sysinfo.h sys/vfs.h sys/syscall.h syscall.h mqueue.h sys/auxv.h sys/ipc.h sys/shm.h sys/sem.h sys/msg.h",
+        AppleHeaders = "TargetConditionals.h Availability.h AvailabilityMacros.h AvailabilityVersions.h mach-o/dyld.h xlocale.h mach/mach_time.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/vm_statistics.h  "
+            + "mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h machine/endian.h sys/event.h sys/sysctl.h libkern/OSByteOrder.h libkern/OSCacheControl.h crt_externs.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h";
 
     private static bool IsBuiltinHeader(string n) => KnownHeaders.Value.Contains(n)
-        || n.StartsWith("bits/", StringComparison.Ordinal) || n.StartsWith("linux/", StringComparison.Ordinal);
+        || n.StartsWith("bits/", StringComparison.Ordinal) || n.StartsWith("linux/", StringComparison.Ordinal) && Target.Current.Os != Os.MacOS;
 
 
     // ---- expansion ----

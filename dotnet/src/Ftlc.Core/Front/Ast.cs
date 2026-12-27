@@ -264,6 +264,7 @@ public sealed class Func
     public List<Var> Params = [];
     public List<Var> Locals = [];
     public Stmt? Body;
+    public Token[]? LazyTokens;
     public int LazyStart = -1;      // the token of the body's '{', until it is parsed
     public int[] ParamNames = [];
     public Var? VaPtr;              // the hidden parameter of a variadic function: its arguments' slots

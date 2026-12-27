@@ -24,7 +24,8 @@ public sealed class CrossTests
         return d;
     }
 
-    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3)];
+    /// <summary>The loader has no uname.</summary>
+    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3 && p.Data.Item1 != "posix_headers")];
 
     private static async Task RunAsync(string target, string name, int level, string expected, params string[] runner)
     {

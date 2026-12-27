@@ -13,7 +13,9 @@ public sealed partial class Preprocessor
         {
             if (l[0] != '[') { foreach (List<string> t in to) t.Add(l); continue; }
             to.Clear();
-            foreach (string h in l[1..^1].Split(' '))
+            string[] headers = l[1..^1].Split(' ');
+            if (headers[0] == "@macos" && Target.Current.Os != Os.MacOS) continue;
+            foreach (string h in headers)
             {
                 if (!all.TryGetValue(h, out List<string>? list)) all.Add(h, list = []);
                 to.Add(list);
@@ -50,7 +52,7 @@ public sealed partial class Preprocessor
     }
 
     /// <summary>What must stay an ordinary name unless this very header is included.</summary>
-    private void OwnMacros(string header)
+    internal void OwnMacros(string header)
     {
         if (header is "complex.h" or "tgmath.h") DefineAll(Resource.Lines("hdr/complex"), keep: true);
         if (header == "tgmath.h") DefineAll(Resource.Lines("hdr/tgmath"));

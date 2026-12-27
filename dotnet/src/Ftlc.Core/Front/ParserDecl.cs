@@ -661,7 +661,7 @@ public sealed partial class Parser
                     f.Pos = d.Pos;
                     if (_runtime)
                     {
-                        f.LazyStart = _i;
+                        (f.LazyTokens, f.LazyStart) = (_t, _i);
                         SkipBalanced();
                     }
                     else
