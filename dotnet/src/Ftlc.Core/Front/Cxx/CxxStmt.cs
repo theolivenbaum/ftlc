@@ -170,6 +170,7 @@ public sealed partial class Parser
         List<Stmt> to = f.Body!.Items!;
         var body = new Stmt(StmtKind.Block, P) { Items = [] };
         bool coro = IsCoroutine(_i);
+        BeginContracts(f, f.Body);
         if (x.Ctor) CtorParts(f, x, body.Items!);
         else if (x.Dtor) DtorParts(x, body.Items!);
         if (K != Tok.LBrace) throw Err($"expected a function body before {Shown()}");
@@ -189,6 +190,7 @@ public sealed partial class Parser
     {
         FnState st = _state!;
         if (x.AutoRet && !st.Deduced) SetResult(f, AutoIn(f.Ty.Base!) is { } a && f.Ty.Base!.Kind == TypeKind.Auto ? CheckAuto(a, CType.Void, f.Pos) : throw Err(f.Pos, "no return statement in a function whose result is deduced"));
+        EndContracts(f);
         // The one variable that every 'return' names lives in the result's place.
         CType r = f.Ty.Base!;
         if (!IsClass(r) || st.Returns.Count == 0) return;
@@ -440,6 +442,7 @@ public sealed partial class Parser
             }
             case Kw.CoReturn: return CoReturn();
         }
+        if (ContractMode != 0 && !_lib && K == Tok.Ident && _t[_i].Sym == _nAssert) return ContractAssert();
         Expr x = Statementwise(XExpression);
         Expect(Tok.Semi);
         return new Stmt(StmtKind.Expr, pos) { E = x };

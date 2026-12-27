@@ -99,6 +99,7 @@ public sealed partial class Parser
         var vars = new Dictionary<string, Var>();
         foreach (Var v in _prog.Globals) if (!v.Runtime && !v.Static && v.Defined) vars.TryAdd(LinkOf(v), v);
         foreach (Var v in _prog.Globals) if (!v.Runtime && !v.Defined && vars.TryGetValue(LinkOf(v), out Var? d) && d != v) v.Fallback = d;
+        LinkContracts();
         Drain();
     }
 

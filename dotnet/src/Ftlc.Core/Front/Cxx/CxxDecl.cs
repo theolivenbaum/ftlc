@@ -28,7 +28,7 @@ public sealed partial class Parser
         public NameRef? Id;                 // when the name is qualified or special
         public List<XParam>? Params;        // of the function whose name this is
         public Scope? ParamScope;
-        public Src NoexceptAt, ReqAt;
+        public Src NoexceptAt, ReqAt, Contracts;
         public Quals ThisQ;
         public byte ThisRef;
         public bool Pack, Abstract, NoThrow;
@@ -607,6 +607,7 @@ public sealed partial class Parser
                 d.ParamScope = ps_scope;
                 (d.ThisQ, d.ThisRef, d.NoexceptAt) = (fq, rq, nx);
                 if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
+                ContractSpecs(d);
             }
             else _autoAt = autos;
             CType[] pt = [.. ps.Select(p => p.Pack && _pat ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
@@ -1253,25 +1254,11 @@ public sealed partial class Parser
                 return;
             }
         }
-        if (IsName && (IsWord("import") || IsWord("module") || IsWord("export")) && ModuleLine()) return;
+        if (!_lib && IsName && ModuleLine()) return;
         SimpleDecl(null);
     }
 
     private bool _cLinkage, _externBlock;
-
-    private bool ModuleLine()
-    {
-        string w = _names.Name(_t[_i].Sym);
-        if (w == "import" && Peek() is Tok.Ident or Tok.Lt or Tok.Str && Find(_t[_i].Sym) == null)
-        {
-            Advance();
-            while (K != Tok.Semi && K != Tok.Eof) Advance();
-            Accept(Tok.Semi);
-            return true;
-        }
-        if (w is "module" or "export" && Find(_t[_i].Sym) == null) throw Unsupported(P, "modules of its own yet (C# port)");
-        return false;
-    }
 
     private void NamespaceDecl(bool inline)
     {
@@ -1466,6 +1453,7 @@ public sealed partial class Parser
             if (d.Name == 0 && d.Id == null) throw Err($"expected a name in the declaration before {Shown()}");
             Attributes(ref d.A);
             if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); Attributes(ref d.A); }
+            if (ContractMode != 0) ContractRules(d, t, s.Typedef);
             if (s.Typedef) { _scope = at; Typedef(d.Name, t, d.Pos); }
             else if (t.Kind == TypeKind.Func)
             {
@@ -1522,6 +1510,7 @@ public sealed partial class Parser
         x.Scope = d.ParamScope!.Parent!;
         d.ParamScope.Fn = f;
         f.Params = MakeParams(f, d);
+        TakeContracts(f, d, false);
     }
 
     private void SkipBody()
@@ -1678,6 +1667,7 @@ public sealed partial class Parser
         o.AlwaysInline |= d.A.AlwaysInline;
         o.NoReturn |= d.A.NoReturn;
         MoreDefaults(o, d);
+        TakeContracts(o, d, false);
         if (o.X!.AutoRet || HasAuto(d.ParamScope == null ? o.Ty.Base! : o.Ty.Base!)) { }
     }
 
@@ -1713,6 +1703,7 @@ public sealed partial class Parser
             x.This = new Var { Name = "this", Ty = c.Ptr, Pos = d.Pos, X = new VarInfo { Owner = f } };
         }
         f.Params = MakeParams(f, d);
+        TakeContracts(f, d, true);
         if (d.NoThrow) { x.NoexceptAt = default; x.NoThrowKnown = true; f.Ty.X ??= new CxxType(); f.Ty.X.NoThrow = true; }
         else if (!d.NoexceptAt.Has) x.NoThrowKnown = true;
     }

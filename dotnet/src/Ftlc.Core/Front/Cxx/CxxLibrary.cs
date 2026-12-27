@@ -58,6 +58,7 @@ public sealed class Library
         Own("traits.hpp");
         Own("builtins.hpp");
         Own("coroutine.hpp");
+        Own("contract.hpp");
         foreach (string f in Resource.Lines("prelude/order.txt"))
         {
             string[] w = f.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -539,7 +540,7 @@ public sealed partial class Parser
             {
                 if (_gated[d.Section]) continue;
                 // hash<path> matters to who has path.
-                if (!_shown[d.Section] && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
+                if (!_shown[d.Section] && d.Section != decls[0].Section && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
                 shown |= _shown[d.Section];
                 named |= _shown[d.Section] && !Ftlc.Front.Library.Instance.Sections[d.Section].Contains("*");
                 any = true;

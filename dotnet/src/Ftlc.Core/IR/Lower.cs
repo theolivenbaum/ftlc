@@ -188,6 +188,7 @@ public sealed partial class Lower
         foreach (Var v in src.Locals) v.Slot = null;
         if (src.UsesVla || src.UsesAlloca) _allocaMark = CallRuntime("__ftl_alloca_mark");
         Statement(src.Body!);
+        if (src.X is { Post: { } post }) Postconditions(post);
         if (!_b.Closed)
         {
             _f.Pos = src.End;
@@ -384,6 +385,7 @@ public sealed partial class Lower
                 Leave(_base);
                 if (_src.HasCleanup) LeaveTo(null, 0);
                 Release();
+                if (_src.X?.Post != null) { ToPost(v); return; }
                 Emit(Op.Ret, Ty.None, v);
                 Dead();
                 return;

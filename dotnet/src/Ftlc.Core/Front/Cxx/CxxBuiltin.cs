@@ -315,8 +315,9 @@ public sealed partial class Parser
             }
             case "unwind": Advance(); Advance(); Expect(Tok.RParen); return new Expr(ExprKind.Unwind, CType.Void, pos) { X = new ExprInfo { IsThrow = true } };
             case "co_size" or "co_actor" or "co_initial" or "co_final" or "co_body": return CoBuiltin(n, pos);
+            case "contract" or "broken": return ContractBuiltin(n, pos);
             case "exceptions": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);
-            case "cxx26" or "optimizing" or "gfni" or "avx2" or "isa": Advance(); Advance(); Expect(Tok.RParen); return n == "cxx26" ? BoolLit(false, pos) : IntLit(0, pos, CType.Long);
+            case "cxx26" or "optimizing" or "gfni" or "avx2" or "isa": Advance(); Advance(); Expect(Tok.RParen); return n == "cxx26" ? BoolLit(Cxx26, pos) : IntLit(0, pos, CType.Long);
             case "x87_ld": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);
             case "vector_bytes": Advance(); Advance(); Expect(Tok.RParen); return IntLit(16, pos);
             case "exc_ref" or "exc_unref" or "exc_park": { Advance(); List<Expr> a = ArgsOf(); return LibCall("__ftl_" + n, pos, [.. a.Take(1)]); }

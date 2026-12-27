@@ -73,6 +73,8 @@ public sealed record UnitOptions
     /// <summary>Whether it is C++; null: by the file's name. And the year of the standard.</summary>
     public bool? Cxx { get; init; }
     public int StdCxx { get; init; } = 2023;
+    /// <summary>C++26 contracts: 0 off, 1 ignore, 2 observe, 3 enforce, 4 quick_enforce.</summary>
+    public int Contracts { get; init; }
     /// <summary>__STDC_VERSION__ of the C standard to follow; 0 for C90.</summary>
     public int StdC { get; init; } = 202311;
     /// <summary>-fgnu89-inline; -fcommon.</summary>
@@ -169,7 +171,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
@@ -217,6 +219,7 @@ public sealed partial class Compiler
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
+            (_parser.Cxx26, _parser.ContractMode) = (s.Unit is { StdCxx: >= 2026 }, s.Unit?.Contracts ?? 0);
             (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
             UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
             _parser.Loads = new LoadContext(u.Files, u.IncludeDirs, f => { if (!_headers.Contains((f, false))) _headers.Add((f, false)); });

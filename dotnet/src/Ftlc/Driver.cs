@@ -107,7 +107,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private UnitOptions UnitFor(SourceFiles files, Input f) => new()
     {
-        Cxx = LangOf(f) == Lang.Cxx, StdCxx = o.StdCxx,
+        Cxx = LangOf(f) == Lang.Cxx, StdCxx = o.StdCxx, Contracts = o.Contracts,
         IncludeDirs = o.IncludeDirs, QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, OldC = o.OldC,
         StdC = o.StdC, Gnu89Inline = o.Gnu89Inline, Common = o.Common, PrefixMap = o.PrefixMap, Files = files,
     };
@@ -225,7 +225,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private Unit NewUnit(string name, byte[] text, SourceFiles files, CompileResult r, bool cxx) => new()
     {
-        Cxx = cxx, StdCxx = o.StdCxx,
+        Cxx = cxx, StdCxx = o.StdCxx, Contracts = o.Contracts,
         Path = name, Text = text, Files = files.Asked.Where(a => a.Text != null).ToDictionary(a => a.Path, a => a.Text!), IncludeDirs = o.IncludeDirs,
         QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, Level = o.Level, OldC = o.OldC, StdC = o.StdC,
         Defined = r.Defined, Undefined = r.Undefined, Flags = o.CodeFlags,

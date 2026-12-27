@@ -118,6 +118,9 @@ public sealed class FuncInfo
     public Stmt? BodyMaker;
     public Action<Func>? Make;          // builds the body of a synthesized function
     public Scope? DefaultScope;
+    public Contracts? Contracts;
+    public Stmt? Post;                  // postconditions: run at each return, with the result here
+    public Var? Result;
 }
 
 public sealed class VarInfo
@@ -145,6 +148,7 @@ public sealed class Spec2 { public CType Ty = null!; }
 
 public sealed class FieldInfo
 {
+    public bool Checked;                // a capture that only contract assertions of the lambda name
     public byte Access;
     public bool Mutable, NoUnique, IsBase;
     public Src Init;

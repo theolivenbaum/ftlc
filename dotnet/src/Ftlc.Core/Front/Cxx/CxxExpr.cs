@@ -1042,7 +1042,7 @@ public sealed partial class Parser
         }
         switch (s.Kind)
         {
-            case SK.Var: return s.V!.X?.Cls == null || r.Qualified || true ? NameVar(s.V, pos) : throw Err(pos, "");
+            case SK.Var: return s.V!.X?.Cls == null || r.Qualified || true ? _contract != null ? ContractVar(s.V, pos) : NameVar(s.V, pos) : throw Err(pos, "");
             case SK.Value: return s.Val != null ? CopyLvalue(s.Val, pos) : throw Err(pos, $"'{_names.Name(r.Name)}' depends on a template parameter");
             case SK.Field: return ImplicitField(s, r, pos);
             case SK.Func:

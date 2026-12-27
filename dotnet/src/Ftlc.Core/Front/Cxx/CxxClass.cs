@@ -302,6 +302,7 @@ public sealed partial class Parser
                 CType t = XDeclarator(s.Ty, d);
                 Attributes(ref d.A);
                 if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
+                if (ContractMode != 0) ContractRules(d, t, s.Typedef);
                 if (s.Typedef) { _scope = at; Typedef(d.Name, t, d.Pos); }
                 else if (t.Kind == TypeKind.Func)
                 {
