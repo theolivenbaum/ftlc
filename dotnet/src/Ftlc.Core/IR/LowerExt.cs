@@ -154,6 +154,7 @@ public sealed partial class Lower
         CType x = e.A!.Ty.Unq, el = x.Base!, r = e.Ty.Unq, be = e.B!.Ty.Base!, calc = Wider(el);
         bool cmp = e.Kind is >= ExprKind.Eq and <= ExprKind.Ge, shift = e.Kind is ExprKind.Shl or ExprKind.Shr;
         Inst to = Temp(r);
+        if (BinaryInRegisters(e, a, b, to)) return to;
         if (e.Kind is ExprKind.BitAnd or ExprKind.BitOr or ExprKind.BitXor)
         {
             Op op = e.Kind == ExprKind.BitAnd ? Op.And : e.Kind == ExprKind.BitOr ? Op.Or : Op.Xor;
@@ -197,6 +198,7 @@ public sealed partial class Lower
     {
         CType t = e.Ty.Unq, el = t.Base!, calc = Wider(el);
         Inst a = Value(e.A!), to = Temp(t);
+        if (UnaryInRegisters(e.Kind, t, a, to)) return to;
         if (e.Kind == ExprKind.BitNot)
         {
             Pieces(t.Size, (off, m, ty) => Emit(Op.Store, Ty.None, to, Emit(Op.Not, ty, Emit(Op.Load, ty, a, imm: off).With(m)), imm: off).With(m));
@@ -222,6 +224,7 @@ public sealed partial class Lower
             case "splat":
             {
                 Inst to = Temp(t);
+                if (SplatInRegisters(t, a, to)) return to;
                 for (long k = 0; k < t.Count; k++) Store(to, a, el, k * el.Size);
                 return to;
             }
@@ -229,6 +232,7 @@ public sealed partial class Lower
             {
                 Inst to = Temp(t);
                 CType from = x[0].Ty.Base!;
+                if (ConvertInRegisters(x[0].Ty.Unq, t, a, to)) return to;
                 for (long k = 0; k < t.Count; k++) Store(to, ConvertScalar(Load(a, from, k * from.Size), from, el), el, k * el.Size);
                 return to;
             }
@@ -237,6 +241,7 @@ public sealed partial class Lower
                 Inst b = Value(x[1]), c = Value(x[2]);
                 CType mask = x[0].Ty.Base!, bits = el.Size switch { 1 => CType.UChar, 2 => CType.UShort, 4 => CType.UInt, _ => CType.ULong };
                 Inst to = Temp(t);
+                if (SelectInRegisters(e, a, b, c, to)) return to;
                 for (long k = 0; k < t.Count; k++)
                 {
                     Inst m = Load(a, mask, k * mask.Size);

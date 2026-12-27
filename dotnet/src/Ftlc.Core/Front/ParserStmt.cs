@@ -155,6 +155,7 @@ public sealed partial class Parser
             FlushVla(b);
             if (d.Name == 0) throw Err("expected a name in the declaration");
             AsmLabel(ref d);
+            if (s.Register && d.Label != null && Target.Current.Arch == Arch.X64 && !AsmRegister(d.Label, out _, out _)) throw Err(d.Pos, $"invalid register name for '{_names.Name(d.Name)}'");
             Attributes(ref d.A);
             t = TypeAttributes(t, ref d.A, d.Pos);
             FlushVla(b);

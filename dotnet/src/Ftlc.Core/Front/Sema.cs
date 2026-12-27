@@ -462,6 +462,14 @@ public sealed partial class Parser
 
     private Expr MakeMember(Expr s, int name, int pos)
     {
+        // The array that the header of the intrinsics names a vector's elements by.
+        if (s.Ty.IsVector && _names.Name(name) is "__ftl_v" or "__ftl_vy" or "__ftl_vz")
+        {
+            CType to = CType.ArrayOf(s.Ty.Base!.With(s.Ty.Q), s.Ty.Count).Ptr;
+            if (s.IsLvalue) return MakeDeref(Cast(MakeAddr(s, pos), to, true), pos);
+            var (set, v) = Once(s);
+            return Then(set, Cast(MakeAddr(VarRef(v, pos), pos), to.Base!.Base!.Ptr, true));
+        }
         if (s.Ty.Kind != TypeKind.Struct) throw Err(pos, $"request for member '{_names.Name(name)}' in an expression of non-struct/union type '{s.Ty}'");
         if (!s.Ty.Struct!.Complete) throw Err(pos, $"member access into incomplete type '{s.Ty}'");
         Field f = FindField(s.Ty, name) ?? throw NoMember(s.Ty, name, pos);

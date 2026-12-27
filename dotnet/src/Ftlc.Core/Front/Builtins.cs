@@ -146,6 +146,7 @@ public sealed partial class Parser
                     Advance();
                     Expr i = Expression();
                     Expect(Tok.RBracket);
+                    if (e.Ty.Kind != TypeKind.Array && !e.Ty.IsVector) throw Err(pos, "offsetof: subscript of a non-array");
                     e = MakeDeref(Binary(ExprKind.Add, Rvalue(e), Rvalue(i), pos), pos);
                 }
                 Expect(Tok.RParen);
@@ -233,6 +234,7 @@ public sealed partial class Parser
                 CType t = TypeName(out var sizes);
                 Expect(Tok.RParen);
                 if (t.Kind == TypeKind.Func) throw Err(pos, "second argument to 'va_arg' is a function type");
+                if (!t.IsComplete) throw Err(pos, $"second argument to 'va_arg' is of incomplete type '{t}'");
                 if (t.Kind == TypeKind.Array) t = t.Base!.Ptr;
                 return After(sizes, new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap });
             }

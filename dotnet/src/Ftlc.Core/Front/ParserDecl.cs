@@ -8,7 +8,7 @@ public sealed partial class Parser
     private struct Spec
     {
         public CType Ty;
-        public bool Typedef, Extern, Static, Inline, Tls, Constexpr, AutoType;
+        public bool Typedef, Extern, Static, Inline, Tls, Constexpr, AutoType, Register;
         public Attrs A;
     }
 
@@ -75,6 +75,8 @@ public sealed partial class Parser
                 Advance();
                 continue;
             }
+            if (!_runtime && (k == Kw.Int && isInt || k == Kw.Char && chr || k == Kw.Short && shrt || k == Kw.Float && flt || k == Kw.Double && dbl || k is Kw.Void or Kw.Bool && ty != null))
+                throw Err(P, "invalid combination of type specifiers");
             switch (k)
             {
                 case Kw.Typedef: s.Typedef = true; break;
@@ -84,7 +86,7 @@ public sealed partial class Parser
                 case Kw.ThreadLocal: s.Tls = true; break;
                 case Kw.Constexpr: s.Constexpr = true; q |= Quals.Const; break;
                 case Kw.Noreturn: s.A.NoReturn = true; break;
-                case Kw.Register: break;
+                case Kw.Register: s.Register = true; break;
                 case Kw.Auto: autoStorage = true; break;
                 case Kw.AutoType: s.AutoType = true; break;
                 case Kw.Const: q |= Quals.Const; break;
@@ -258,6 +260,7 @@ public sealed partial class Parser
                     long w = BitWidth(Rvalue(Conditional()));
                     if (!ft.IsInteger) throw Err("a bit-field must have an integer type");
                     if (w < 0 || w > (ft.Kind == TypeKind.Bool ? 1 : Width(ft))) throw Err("bit-field width out of range");
+                    if (w == 0 && n.Name != 0) throw Err("zero width for a named bit-field");
                     f.BitWidth = w == 0 ? -1 : (int)w;
                 }
                 else if (ft.Kind == TypeKind.Func) throw Err("a field cannot be a function");
@@ -387,6 +390,8 @@ public sealed partial class Parser
             BindTag(name, fwd);
             return fwd;
         }
+        if (name != 0 && !_runtime && LookupTag(name) is { } dup && dup.Depth == Depth && (dup.Ty.Enum is not { Complete: false } || fixedTy != null && !CType.Same(dup.Ty, fixedTy)))
+            throw Err(PosOf(_i - 1), $"redefinition of '{_names.Name(name)}'");
         Advance();
         long v = -1, min = 0;
         ulong max = 0;
@@ -561,6 +566,7 @@ public sealed partial class Parser
                     else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
                     var v = new Var { Name = n.Name == 0 ? "" : _names.Name(n.Name), Ty = pt, Pos = n.Pos == 0 ? P : n.Pos, Runtime = _runtime, MaybeUnused = n.A.Unused };
                     ps.Add(v);
+                    if (n.Name != 0 && !_runtime && ps.Exists(o => o != v && o.Name == v.Name)) throw Err(v.Pos, $"redefinition of parameter '{v.Name}'");
                     if (n.Name != 0) Bind(n.Name, new Symbol { Kind = SymKind.Var, V = v });
                 } while (Accept(Tok.Comma));
             Leave();
@@ -795,6 +801,7 @@ public sealed partial class Parser
         }
         else
         {
+            if (s.Static && !v.Static && !_runtime && !v.Runtime) throw Err(d.Pos, $"static declaration of '{name}' follows non-static declaration").Second(v.Pos, 0, "declared before here");
             if (!CType.Same(v.Ty, t))
             {
                 // Each file has its own idea of a struct.
@@ -874,6 +881,14 @@ public sealed partial class Parser
                 return inner;
             }
             throw Err("an array's initializer must be in braces");
+        }
+        if (!_runtime && K != Tok.LBrace && ty.Kind is TypeKind.Struct or TypeKind.Vector)
+        {
+            Expr e = Assignment();
+            if (ty.IsVector && e.Ty.IsVector) e = ConvertAssign(e, ty, e.Pos);
+            if (!CType.Same(e.Ty, ty)) throw Err(e.Pos, $"cannot initialize a '{ty}' with a '{e.Ty}'");
+            items.Add(new InitItem(0, ty, null, e));
+            return 0;
         }
         Element(ty, 0, items, null);
         return 0;
@@ -1015,7 +1030,7 @@ public sealed partial class Parser
                     if (K is Tok.Dot or Tok.LBracket && et.IsAggregate) Aggregate(et, eo, items, false, true, places);
                     else
                     {
-                        Accept(Tok.Assign);
+                        if (!Accept(Tok.Assign) && fields != null && !old) throw Err($"expected '=' but found {Shown()}");
                         // Braces give all of the element a new value, also what an earlier initializer said about it.
                         if (K == Tok.LBrace && (low < top || !braced)) Forget(items, eo, et.Size, places);
                         int from = items.Count;
