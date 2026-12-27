@@ -3,7 +3,7 @@ using Ftlc.Front;
 namespace Ftlc.IR;
 
 /// <summary>Whole-program inlining, callees before callers.</summary>
-public sealed class Inliner(IReadOnlyList<Function> functions, int level)
+public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerable<Var> vars, int level)
 {
     private readonly Dictionary<Func, Function> _by = functions.ToDictionary(f => f.Source);
     private readonly Dictionary<Func, int> _refs = [];
@@ -11,6 +11,7 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
 
     public void Run()
     {
+        Constants();
         foreach (Function f in functions)
             foreach (Block b in f.Blocks)
                 foreach (Inst i in b.Insts)
@@ -56,14 +57,22 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
         return n;
     }
 
-    private bool Wanted(Function caller, Func callee, Dictionary<Func, int> state)
+    private bool Wanted(Function caller, Inst call, Dictionary<Func, int> state)
     {
+        Func callee = call.Fn!;
         if (callee == caller.Source || callee.NoInline || state.GetValueOrDefault(callee) != 2 || !_by.TryGetValue(callee, out Function? g)) return false;
         if (g.NoPromote || g.HasLabels || g.Blocks.Count > 200) return false;
         if (callee.AlwaysInline) return true;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
-        return n <= (level >= 3 ? 60 : callee.Inline ? 45 : 25);
+        int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
+        // The runtime was written with its calls in mind.
+        if (!caller.Source.Runtime || !callee.Runtime)
+        {
+            if (call.Block.LoopDepth > 0) limit += limit / 2;
+            foreach (Inst a in call.Args!) if (a.Op is Op.Const or Op.FuncAddr) limit += 6;
+        }
+        return n <= limit;
     }
 
     /// <summary>A call through a cast function pointer can have another signature than the function: it stays a call.</summary>
@@ -78,10 +87,11 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
     {
         bool any = false;
         int size = Size(f);
+        f.Dominators();
         for (int round = 0; round < 3; round++)
         {
             var sites = new List<Inst>();
-            foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i.Fn, state) && Matches(i, _by[i.Fn])) sites.Add(i);
+            foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i, state) && Matches(i, _by[i.Fn])) sites.Add(i);
             bool some = false;
             foreach (Inst c in sites)
             {
@@ -94,8 +104,14 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
             any = true;
             f.ResolveAll();
             f.Rebuild();
+            f.Dominators();
         }
         if (any) Optimizer.Clean(f);
+        Itself(f);
+        Guards(f);
+        f.Rebuild();
+        f.Dominators();
+        Summaries.Of(f);
         _size[f.Source] = Size(f);
     }
 
@@ -166,68 +182,5 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
             call.Fwd = v;
         }
         if (at.Insts.Count == 0) throw new InvalidOperationException("empty block");
-    }
-}
-
-public static class Optimizer
-{
-    private static void Verify(Function f, string after) { if (Verifier.Enabled) Verifier.Check(f, after); }
-
-    /// <summary>The clean-up that runs before and after inlining.</summary>
-    public static void Clean(Function f)
-    {
-        Passes.Cfg(f); Verify(f, "cfg");
-        Simplify.Run(f); Verify(f, "simplify");
-        for (int round = 0; round < 3; round++)
-        {
-            bool any = Promote.Run(f); Verify(f, "promote");
-            any |= Simplify.Run(f); Verify(f, "simplify");
-            any |= Passes.Gvn(f); Verify(f, "gvn");
-            any |= Passes.Dce(f); Verify(f, "dce");
-            any |= Passes.Cfg(f); Verify(f, "cfg");
-            if (!any) break;
-        }
-    }
-
-    public static void Early(Function f)
-    {
-        Clean(f);
-        if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
-    }
-
-    public static void Late(Function f) => Late(f, 1);
-
-    public static void Late(Function f, int level)
-    {
-        if (Passes.Licm(f)) { Verify(f, "licm"); Passes.Gvn(f); Verify(f, "gvn"); }
-        if (level >= 2) { f.Dominators(); if (SinkStores.Run(f)) Verify(f, "sink stores"); }
-        if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
-        Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Passes.Gvn(f); Verify(f, "gvn");
-        Passes.Licm(f); Verify(f, "licm");
-        Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Passes.Dce(f); Verify(f, "dce");
-        Passes.Cfg(f); Verify(f, "cfg");
-        if (level < 2) return;
-        bool loops = LoopVectorizer.Run(f);
-        if (loops) Verify(f, "vectorize");
-        if (VectorSearch.Run(f)) { loops = true; Verify(f, "vector search"); }
-        bool lines = Slp.Run(f);
-        if (lines) Verify(f, "slp");
-        if (!loops && !lines) return;
-        Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Passes.Gvn(f); Verify(f, "gvn");
-        Passes.Licm(f); Verify(f, "licm");
-        Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Passes.Dce(f); Verify(f, "dce");
-        Passes.Cfg(f); Verify(f, "cfg");
-    }
-
-    /// <summary>What the back end needs, at every level.</summary>
-    public static void Prepare(Function f)
-    {
-        Passes.Switches(f); Verify(f, "switches");
-        Passes.DemoteLabelPhis(f); Verify(f, "label phis");
-        Passes.SplitCriticalEdges(f); Verify(f, "critical edges");
     }
 }

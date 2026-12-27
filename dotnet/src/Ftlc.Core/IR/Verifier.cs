@@ -3,10 +3,14 @@ namespace Ftlc.IR;
 /// <summary>Checks what every pass must keep true. On with <c>FTLC_VERIFY=1</c>, and in the tests.</summary>
 public static class Verifier
 {
+    /// <summary>With FTLC_VERIFY=1, FTLC_DUMP=NAME prints that function after every pass.</summary>
+    private static readonly string? Dump = Environment.GetEnvironmentVariable("FTLC_DUMP");
+
     public static bool Enabled { get; set; } = Environment.GetEnvironmentVariable("FTLC_VERIFY") == "1";
 
     public static void Check(Function f, string after)
     {
+        if (Dump == f.Name) Console.Error.WriteLine($"---- after {after}\n{f}");
         void Fail(string m, Inst? i = null) => throw new InvalidOperationException($"IR of {f.Name} is wrong after {after}: {m}{(i != null ? $" in b{i.Block?.Id}: {i}" : "")}\n{f}");
         f.Renumber();
         f.Dominators();

@@ -22,7 +22,7 @@ public static class SinkStores
                     j.Insts.Insert(at++, v);
                 }
                 Inst p = Clone(a.A!);
-                j.Insts.Insert(at, new Inst(Op.Store, Ty.None) { A = p, B = v, Imm = a.Imm, Mem = a.Mem, Block = j });
+                j.Insts.Insert(at, new Inst(Op.Store, Ty.None) { A = p, B = v, Imm = a.Imm, Mem = a.Mem, Tag = a.Tag == b.Tag ? a.Tag : (byte)0, Block = j });
                 a.Block.Insts.Remove(a);
                 b.Block.Insts.Remove(b);
                 any = true;
@@ -35,6 +35,7 @@ public static class SinkStores
                     c.A = x.A == null ? null : Clone(x.A);
                     c.B = x.B == null ? null : Clone(x.B);
                     c.Block = j;
+                    c.Nsw = false;
                     j.Insts.Insert(at++, c);
                     return c;
                 }

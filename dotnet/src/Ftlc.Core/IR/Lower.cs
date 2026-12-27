@@ -14,6 +14,10 @@ public sealed partial class Lower
     private Function _f = null!;
     private Func _src = null!;
     private Block _b = null!;
+    /// <summary>-fwrapv; -fno-strict-aliasing.</summary>
+    public bool Wrapv, AnyAlias;
+    public required Func<string, Var> RuntimeVar { get; init; }
+    private bool _wraps;            // now: atomic arithmetic wraps too
     private Inst? _sret;
     private Inst? _allocaMark;
     private int _allocas;
@@ -91,20 +95,21 @@ public sealed partial class Lower
 
     private Inst Offset(Inst a, long off) => off == 0 ? a : Emit(Op.Add, Ty.I64, a, I64(off));
 
-    private Inst Load(Inst addr, CType t, long off = 0)
+    private Inst Load(Inst addr, CType t, long off = 0, byte tag = 0)
     {
         if (Atomic(t)) return AtomicLoad(Offset(addr, off), t);
         if (t.IsMemory) return Offset(addr, off);
         if (t.IsHalf) return LoadHalf(addr, t, off);
-        if (t.IsPtr) return LoadPtr(addr, off, t.Volatile);
+        if (t.IsPtr) return LoadPtr(addr, off, t.Volatile, tag);
         Inst i = Emit(Op.Load, TyOf(t), addr, imm: off);
         i.Mem = MemOf(t);
         i.Signed = t.IsInteger && !t.IsUnsigned;
         i.Volatile = t.Volatile;
+        i.Tag = tag;
         return i;
     }
 
-    private void Store(Inst addr, Inst v, CType t, long off = 0)
+    private void Store(Inst addr, Inst v, CType t, long off = 0, byte tag = 0)
     {
         if (t.IsMemory)
         {
@@ -116,13 +121,15 @@ public sealed partial class Lower
         Inst i = Emit(Op.Store, Ty.None, addr, v, imm: off);
         i.Mem = MemOf(t);
         i.Volatile = t.Volatile;
+        i.Tag = tag;
     }
 
-    private Inst LoadPtr(Inst addr, long off = 0, bool isVolatile = false)
+    private Inst LoadPtr(Inst addr, long off = 0, bool isVolatile = false, byte tag = 0)
     {
         bool narrow = Ftlc.Target.Current.PtrSize == 4;
         Inst i = Emit(Op.Load, narrow ? Ty.I32 : Ty.I64, addr, imm: off).With(narrow ? Mem.I32 : Mem.I64);
         i.Volatile = isVolatile;
+        i.Tag = tag;
         return narrow ? Emit(Op.ZExt, Ty.I64, i) : i;
     }
 
@@ -132,6 +139,53 @@ public sealed partial class Lower
         if (size > 256) CallRuntime("memcpy", to, from, I64(size));
         else Emit(Op.MemCopy, Ty.None, to, from, imm: size);
     }
+
+    /// <summary>The class of types that an access goes through, for alias analysis; 0: may be anything. Two different ones never
+    /// touch the same object. A union on the way, or a cast in the expression itself, is respected.</summary>
+    private byte TagOf(Expr e)
+    {
+        CType t = e.Ty;
+        if (AnyAlias || _src.Runtime || t.Q is not (Quals.None or Quals.Const or Quals.Restrict or Quals.Const | Quals.Restrict)) return 0;
+        byte tag = TagOf(t);
+        for (Expr x = e; tag != 0;)
+        {
+            if (x.Kind == ExprKind.Member)
+            {
+                if (x.A!.Ty.Struct is not { IsUnion: false } s || Anonymous(s, x.Fld!)) return 0;
+                x = x.A;
+                continue;
+            }
+            if (x.Kind != ExprKind.Deref) break;
+            Expr p = x.A!;
+            for (;;)
+            {
+                if (p.Kind is ExprKind.Add or ExprKind.Sub) p = p.A!.Ty.IsPtr ? p.A : p.B!;
+                else if (p.Kind == ExprKind.Cast && p.Ty.IsPtr)
+                {
+                    if (!p.A!.Ty.IsPtr || TagOf(p.A.Ty.Base!) != TagOf(p.Ty.Base!)) return 0;
+                    p = p.A;
+                }
+                else break;
+            }
+            if (p.Kind is not (ExprKind.Decay or ExprKind.AddrOf)) break;
+            x = p.A!;
+        }
+        return tag;
+    }
+
+    // A member of an anonymous union is found in the struct around it.
+    private static bool Anonymous(StructDef s, Field f)
+    {
+        foreach (Field g in s.Fields) if (ReferenceEquals(f, g)) return false;
+        return true;
+    }
+
+    private static byte TagOf(CType t) => t.Kind switch
+    {
+        TypeKind.Short or TypeKind.UShort => 1, TypeKind.Int or TypeKind.UInt => 2,
+        TypeKind.Long or TypeKind.ULong or TypeKind.LLong or TypeKind.ULLong => 3,
+        TypeKind.Float => 4, TypeKind.Double => 5, TypeKind.Ptr => 6, _ => 0,
+    };
 
     private Inst Temp(CType t) => Alloca(t.Size, t.Align);
 
@@ -143,6 +197,7 @@ public sealed partial class Lower
     public Function Run(Func src)
     {
         _src = src;
+        _wraps = Wrapv;
         CType ret = src.Ty.Base!;
         _ub = Checks.On != 0 && !src.Runtime && !src.NoSanitize;
         _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count], Debug = Debug && !src.Runtime, Rounding = Rounding, Pos = src.Pos };
@@ -742,16 +797,16 @@ public sealed partial class Lower
             case ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit:
             {
                 Inst a = Addr(e);
-                if (!_ub) return Load(a, t);
+                if (!_ub) return Load(a, t, 0, TagOf(e));
                 UbAccess(e, a, Ub.NullLoad, e.Pos);
-                Inst v = Load(a, t);
+                Inst v = Load(a, t, 0, TagOf(e));
                 if (e.Kind == ExprKind.Deref || e.V is { Global: true } or { AddrTaken: true }) UbBool(e, v);
                 return v;
             }
             case ExprKind.Member:
             {
                 if (e.Fld!.BitWidth > 0) return LoadBits(BaseOf(e), e.Fld, t);
-                Inst v = Load(BaseOf(e), t, e.Fld.Offset);
+                Inst v = Load(BaseOf(e), t, e.Fld.Offset, TagOf(e));
                 if (_ub) UbBool(e, v);
                 return v;
             }
@@ -877,10 +932,10 @@ public sealed partial class Lower
             ExprKind.Lt => u ? Op.Ult : Op.Slt, ExprKind.Le => u ? Op.Ule : Op.Sle, ExprKind.Gt => u ? Op.Ugt : Op.Sgt,
             ExprKind.Ge => u ? Op.Uge : Op.Sge, _ => throw new InvalidOperationException(k.ToString()),
         };
-        if (!_ub) return Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
-        if (k is ExprKind.Div or ExprKind.Rem) UbDivide(a, b, t, pos);
+        if (_ub && k is (ExprKind.Div or ExprKind.Rem)) UbDivide(a, b, t, pos);
         Inst r = Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
-        if (k is ExprKind.Add or ExprKind.Sub or ExprKind.Mul && IsPlainSigned(t) && Checked(Support.Checks.SignedOverflow)) UbOverflow(k, a, b, r, t, pos);
+        if (!_ub) r.Nsw = op is Op.Add or Op.Sub or Op.Mul && !u && !_wraps;
+        else if (k is ExprKind.Add or ExprKind.Sub or ExprKind.Mul && IsPlainSigned(t) && Checked(Support.Checks.SignedOverflow)) UbOverflow(k, a, b, r, t, pos);
         return r;
     }
 
@@ -1177,7 +1232,7 @@ public sealed partial class Lower
             if (l.V is { Name: "vla.n" } && Checked(Support.Checks.VlaBound)) v = UbLength(v, e.B!, l.V.Pos);
         }
         if (IsAtomic(t)) Xchg(a, v, t);
-        else Store(a, v, t);
+        else Store(a, v, t, 0, TagOf(l));
         return v;
     }
 
@@ -1221,8 +1276,9 @@ public sealed partial class Lower
         if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
         if (Atomic(t) && t.IsMemory) return AtomicMemoryStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
         UbAccess(l, a, Ub.NullLoad, e.Pos);
-        Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
-        Store(a, v, t);
+        byte tag = TagOf(l);
+        Inst v = Step(Load(a, t, 0, tag), t, calc, e.Op, r, e);
+        Store(a, v, t, 0, tag);
         return v;
     }
 
@@ -1237,7 +1293,9 @@ public sealed partial class Lower
         Go(loop);
         Start(loop);
         Inst old = Load(slot, plain);
+        _wraps = true;
         Inst n = step(old);
+        _wraps = Wrapv;
         Inst want = AsLong(old);
         Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | AccessSize(t) << 8);
         // Of the value found only the low bytes count.
@@ -1298,9 +1356,10 @@ public sealed partial class Lower
             Copy(a, n, t.Size);
             return post ? before : a;
         }
-        Inst v = Load(a, t);
+        byte tag = TagOf(l);
+        Inst v = Load(a, t, 0, tag);
         Inst w = Next(v);
-        Store(a, w, t);
+        Store(a, w, t, 0, tag);
         return post ? v : w;
     }
 
@@ -1364,6 +1423,7 @@ public sealed partial class Lower
         if (e.A.Fn is { Runtime: true, HasBody: false, Fallback: null, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
         if (direct is { Weak: true, HasBody: false }) direct = null;
+        if (direct != null && Printf(direct, e.Args) is { } pieces) return pieces;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();
         Inst? result = null;

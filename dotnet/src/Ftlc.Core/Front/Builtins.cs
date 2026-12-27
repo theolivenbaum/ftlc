@@ -371,12 +371,13 @@ public sealed partial class Parser
         var (sd, vd) = Once(d);
         Expr D() => VarRef(vd, pos);
         int kind = nand ? AsmKind.Nand : op switch { ExprKind.Add or ExprKind.Sub => AsmKind.Xadd, ExprKind.BitAnd => AsmKind.And, ExprKind.BitOr => AsmKind.Or, _ => AsmKind.Xor };
-        Expr arg = op == ExprKind.Sub ? Binary(ExprKind.Sub, IntLit(0, pos, CType.Long), D(), pos) : D();
+        Expr arg = op == ExprKind.Sub ? Binary(ExprKind.Sub, IntLit(0, pos, CType.ULong), Cast(D(), CType.ULong), pos) : D();
         Expr old = Asm(kind, t.Size, pos, null, p, arg);
         if (newValue)
         {
-            old = Binary(op, old, D(), pos);
-            if (nand) old = new Expr(ExprKind.BitNot, CType.Long, pos) { A = old };
+            // Atomic arithmetic wraps.
+            old = Binary(op, Cast(old, CType.ULong), Cast(D(), CType.ULong), pos);
+            if (nand) old = new Expr(ExprKind.BitNot, CType.ULong, pos) { A = old };
         }
         return Then(sd, Cast(old, t));
     }
@@ -576,13 +577,24 @@ public sealed partial class Parser
                 return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "round", I = ConstIntOf(a[1]), Args = [Cast(a[0], CType.Double)] };
             }
             case "isa": Args(0, pos, true); return IntLit(Target.Current.Arch switch { Arch.X64 => Isa.Bits, Arch.A64 => 0x200, _ => 0 }, pos, CType.Long);
-            case "written" or "threads_used": Args(0, pos, true); return IntLit(1, pos);
-            case "x87_ld_used" or "avx2": Args(0, pos, true); return IntLit(Target.Current.X87 ? 1 : 0, pos);
+            case "written":
+            {
+                Expr v = Args(1, pos)[0];
+                while (v.Kind is ExprKind.Cast or ExprKind.Decay or ExprKind.AddrOf) v = v.A!;
+                if (v is not { Kind: ExprKind.Var, V: { Global: true } g }) throw Err(pos, "__builtin_ftl_written needs a global variable");
+                return GateExpr(g);
+            }
+            case "threads_used": Args(0, pos); return GateExpr("threads");
+            case "x87_ld_used" when Target.Current.X87: Args(0, pos); return GateExpr("long double");
+            case "x87_ld_used": Args(0, pos); return IntLit(0, pos);
+            case "avx2": Args(0, pos, true); return IntLit(Target.Current.X87 ? 1 : 0, pos);
             case "gfni": Args(0, pos, true); return IntLit(Target.Current.Arch == Arch.X64 && Isa.Has(33) ? 1 : 0, pos);
             case "hardened": Args(0, pos, true); return IntLit(Hardened ? 1 : 0, pos);
             case "stack_protector": Args(0, pos, true); return IntLit(StackProtector, pos);
             case "vprefetch": Args(0, pos, true); return Cast(IntLit(0, pos), CType.Void);
         }
         throw Unsupported(pos, $"__builtin_ftl_{n} (C# port)");
+
+        Expr GateExpr(object of) => new(ExprKind.Var, CType.Int, pos) { V = _prog.Gate(of) };
     }
 }
