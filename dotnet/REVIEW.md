@@ -1,12 +1,12 @@
 # Review of the generated code
 
-State: C, x86-64 Linux, against GCC 13, Clang and the original FTLC 0.4.25.
+State: C and C++ on all targets, against GCC 13 and 14, Clang 18 and the original FTLC 0.4.25.
 
 ## What was compared
 
 | Source of programs | Size | Judge |
 | --- | --- | --- |
-| `tests/corpus` | 25 programs at `-O0` to `-O3`, run by `dotnet test` | expected output on which GCC and Clang agree at `-O0` and `-O2` |
+| `tests/corpus` | 115 C and 132 C++ files, on every target that can run them, run by `dotnet test` | expected output on which GCC and Clang agree at `-O0` and `-O2` |
 | `tools/Ftlc.Fuzz` | random programs without undefined behaviour; `--loops`: loops to vectorize; `--types`: unions, linked structs, `goto`, `long double`, GNU vectors, `_BitInt` | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
 | Csmith | several thousand programs | GCC |
 | GCC `gcc.c-torture/execute` | about 1,700 programs | the test's own `abort` |
@@ -183,6 +183,8 @@ and so does FTLC for ARM64. Operators, constructors' braces and `this` keep the 
 left to right at first, which was no error but made the FTLC it compiles differ from the original's output by 173 bytes.
 `cxx/argument-order` and `cxx/eval-order` hold what must stay in the prescribed order.
 
+GCC 14 also computed a chain of `_BitInt(33)` products wrongly at `-O0` in one large program of `--types` (seed 5000595; exact
+arithmetic, Clang and the port agree; alone, the loop is right), and GCC 13 stops on some `(_Bool)` of `unsigned __int128` remainders.
 GCC 13 folds `0.0 - (double)u` to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and
 Clang needs minutes for a `long double` constant with 11,000 digits.
