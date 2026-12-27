@@ -549,7 +549,7 @@ public sealed partial class A64Codegen
             case AsmKind.Pause: _a.Put(Yield); break;
             case AsmKind.Trap: _a.Put(Udf | 1000 << 5); break;
             case AsmKind.Mfence or AsmKind.Lfence or AsmKind.Sfence: _a.Put(DmbIsh); break;
-            case AsmKind.FrameAddr: _a.Put(MovSp(0, Fp)); break;
+            case AsmKind.FrameAddr: _a.Put(MovSp(0, i.Imm >> 8 != 0 ? 31 : Fp)); break;     // of the stack pointer itself, or the frame
             case AsmKind.ReturnAddr: _a.Put(Mem(3, 1, false, 0, Fp, 8)); break;
             case AsmKind.ThreadPtr: ThreadPointer(0); break;
             case AsmKind.AtomicLoad: _a.Put(Ldar(size, 0, 1)); break;

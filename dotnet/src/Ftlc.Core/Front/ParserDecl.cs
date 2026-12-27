@@ -667,7 +667,11 @@ public sealed partial class Parser
                         return;
                     }
                     if (!_runtime && f.Fallback != null && ReferenceEquals(f.Ty, f.Fallback.Ty) && !ReferenceEquals(f.Ty, t) && t.Params.Any(p => p.IsComplex) && !CType.Same(f.Ty, t))
-                        throw Unsupported(d.Pos, $"a definition of '{f.Name}' of one's own (C# port)");
+                    {
+                        // Calls before this one are of the runtime's function, which takes two doubles.
+                        if (f.Referenced) throw Unsupported(d.Pos, $"a definition of '{f.Name}' of one's own after a call of it (C# port)");
+                        f.Ty = t;
+                    }
                     if (t.NoProto && StdC >= 202311 && !OldC) t = CType.Function(t.Base!, [], false, false);
                     // The definition's own parameters, whatever declarations came before.
                     if (!t.OldStyle || f.Ty.NoProto) f.Ty = t;
@@ -784,6 +788,9 @@ public sealed partial class Parser
         if (ReferenceEquals(r.Ty.Base, CType.ComplexRt) || r.Ty.Params.Any(p => ReferenceEquals(p, CType.ComplexRt))) f.Ty = r.Ty;
     }
 
+    private static bool IsStackPointer(in Spec s, in Declared d) => s.Register && d.Label?.TrimStart('%') is { } n
+        && (Target.Current.Arch == Arch.X64 ? n is "rsp" or "esp" : Target.Current.Arch == Arch.A64 && n is "sp" or "wsp");
+
     private void DeclareGlobal(in Declared d, in Spec s, CType t)
     {
         string name = _names.Name(d.Name);
@@ -795,7 +802,7 @@ public sealed partial class Parser
         if (v == null && !s.Static && !_runtime) _externVars.TryGetValue(link, out v);
         if (v == null)
         {
-            v = AddGlobal(new Var { Name = name, Ty = t, Pos = d.Pos, Global = true, Static = s.Static, Tls = s.Tls, Runtime = _runtime, Label = d.Label, Unit = _unit });
+            v = AddGlobal(new Var { Name = name, Ty = t, Pos = d.Pos, Global = true, Static = s.Static, Tls = s.Tls, Runtime = _runtime, Label = d.Label, Unit = _unit, StackPointer = IsStackPointer(s, d) });
             if (!s.Static && !_runtime) _externVars[link] = v;
             if (!_runtime && s.Extern && old is { Kind: SymKind.Var, V.Runtime: true }) v.Fallback = old.V;
         }

@@ -216,7 +216,7 @@ public sealed partial class Parser
                 b.Items!.Add(ds);
                 continue;
             }
-            v = new Var { Name = name, Ty = t, Pos = d.Pos, Align = d.A.Align, Label = d.Label };
+            v = new Var { Name = name, Ty = t, Pos = d.Pos, Align = d.A.Align, Label = d.Label, StackPointer = IsStackPointer(s, d) };
             _fn!.Locals.Add(v);
             Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
             var st = new Stmt(StmtKind.Decl, d.Pos) { V = v };

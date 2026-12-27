@@ -243,6 +243,7 @@ public sealed class Var
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
     public bool AddrTaken;
     public int Align;               // 0: the type's
+    public bool StackPointer;       // register long sp asm("rsp")
     public Expr? Init;              // of a const local scalar: what static initializers may take for it
     public bool IsConstexpr;
     public Expr? Value;             // of a constexpr scalar
