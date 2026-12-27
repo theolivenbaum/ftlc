@@ -126,7 +126,7 @@ public sealed partial class Parser
             if (IsClass(f.X.Class!) && IsClass(t.X.Class!) && DerivedFrom(t.X.Class!, f.X.Class!) && QualConv(f.Base!, t.Base!)) { r.Rank = 2; return r; }
             return null;
         }
-        if (t.Kind == TypeKind.NullPtr) return IsNullLit(e) ? r : null;
+        if (t.Kind == TypeKind.NullPtr) { if (!IsNullLit(e)) return null; r.Rank = 2; return r; }
         if (t.Kind == TypeKind.Complex) { if (f.IsArith) { r.Rank = 3; return r; } if (f.Kind == TypeKind.Complex) { r.Rank = f.Base!.Kind < t.Base!.Kind ? 1 : 2; return r; } }
         return null;
     }

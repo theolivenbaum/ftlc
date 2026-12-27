@@ -644,9 +644,23 @@ public sealed partial class Parser
     }
 
     /// <summary>A member defined outside its class: void C::f() ...</summary>
+    /// <summary>The namespace that has the declaration which 'N::name' declares again: N, or one of its inline namespaces.</summary>
+    private Scope? HomeOf(Scope ns, int name, Func<Sym, bool> has)
+    {
+        if (ns.InlineKids == null) return ns;
+        ns.Lazy?.Load(this, ns, name);
+        if (ns.Find(name) is { } y && has(y)) return ns;
+        foreach (Scope k in ns.InlineKids) if (HomeOf(k, name, has) is { } h && (h != k || h.Find(name) is { } z && has(z))) return h;
+        return null;
+    }
+
     private Func OutOfClass(in XSpec s, XDecl d, CType t, Scope home)
     {
-        if (home.Kind != ScopeKind.Class) return DeclareIn(home, s, d, t, null);
+        if (home.Kind != ScopeKind.Class)
+        {
+            if (d.Id!.Args != null || _specializing) return SpecializeFunction(s, d, t, home);
+            return DeclareIn(HomeOf(home, d.Name, y => y.Fns?.Exists(f => SameSig(f.Ty, t, false) && SameReq(f, d)) == true) ?? home, s, d, t, null);
+        }
         CType cls = home.Cls!;
         ClassInfo x = Info(cls);
         NameRef id = d.Id!;

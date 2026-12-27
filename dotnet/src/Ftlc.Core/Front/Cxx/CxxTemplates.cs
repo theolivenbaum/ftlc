@@ -93,8 +93,8 @@ public sealed partial class Parser
             if (s is { Kind: SK.Namespace } && _t[i].Kind == Tok.ColonColon) { at = s.Ns; i++; continue; }
             if (s is not { Kind: SK.Template, T.Kind: TK.Concept }) return false;
             if (_t[i].Kind == Tok.Lt) i = SkipAngles(i);
-            if (KwAt(i) is Kw.Auto or Kw.Decltype) return false;
             end = i;
+            if (KwAt(i) is Kw.Auto or Kw.Decltype) return false;
             return true;
         }
     }
@@ -526,6 +526,7 @@ public sealed partial class Parser
             return;
         }
         Scope to = s.Friend ? d.Id?.In is { Kind: ScopeKind.Namespace } named ? named : outer.Space : d.Id?.In is { } home && !s.Friend ? home : outer;
+        if (d.Id?.In == to && to.Kind == ScopeKind.Namespace) t.Scope = to = HomeOf(to, t.Name, q => q.Tmpls?.Exists(o => { t.Scope = o.Scope; return SameTemplate(o, t); }) == true) ?? to;
         to.Lazy?.Load(this, to, t.Name);
         Sym? y = to.Find(t.Name);
         if (y != null && (y.Kind is SK.Tag or SK.Type) && y.T == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, Tag = y.Ty, User = !_lib });
