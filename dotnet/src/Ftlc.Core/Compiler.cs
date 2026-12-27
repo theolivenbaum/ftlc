@@ -97,7 +97,7 @@ public sealed class Compiler
             Each(functions, Optimizer.Early);
             if (_o.Level > 1) new Inliner(functions, _o.Level).Run();
             functions = Live(functions, main, exit);
-            Each(functions, Optimizer.Late);
+            Each(functions, f => Optimizer.Late(f, _o.Level));
         }
         Each(functions, Optimizer.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);

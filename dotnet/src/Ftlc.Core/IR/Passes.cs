@@ -435,7 +435,7 @@ public static class Passes
     }
 
     /// <summary>Gives every loop one entering edge, from a block of its own.</summary>
-    private static void Preheaders(Function f)
+    public static void Preheaders(Function f)
     {
         f.Rebuild();
         f.Dominators();

@@ -194,10 +194,20 @@ public static class Optimizer
         if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
     }
 
-    public static void Late(Function f)
+    public static void Late(Function f) => Late(f, 1);
+
+    public static void Late(Function f, int level)
     {
         if (Passes.Licm(f)) { Verify(f, "licm"); Passes.Gvn(f); Verify(f, "gvn"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
+        Simplify.Run(f, late: true); Verify(f, "late simplify");
+        Passes.Gvn(f); Verify(f, "gvn");
+        Passes.Licm(f); Verify(f, "licm");
+        Simplify.Run(f, late: true); Verify(f, "late simplify");
+        Passes.Dce(f); Verify(f, "dce");
+        Passes.Cfg(f); Verify(f, "cfg");
+        if (level < 2 || !LoopVectorizer.Run(f)) return;
+        Verify(f, "vectorize");
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Passes.Gvn(f); Verify(f, "gvn");
         Passes.Licm(f); Verify(f, "licm");

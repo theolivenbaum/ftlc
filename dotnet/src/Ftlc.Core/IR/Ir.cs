@@ -141,6 +141,7 @@ public sealed class Block
     public int LoopDepth;
     public Block? LoopHead;
     public bool Mark;
+    public bool Vector;             // of a loop that LoopVectorizer made
 
     public Inst Term => Insts[^1];
     public bool Closed => Insts.Count > 0 && Insts[^1].IsTerm;
