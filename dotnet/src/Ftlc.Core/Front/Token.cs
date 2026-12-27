@@ -7,11 +7,11 @@ public enum Tok : byte
     Plus, Minus, Star, Slash, Percent, Amp, Pipe, Caret, Tilde, Bang, Assign, Lt, Gt, Le, Ge, EqEq, Ne, AndAnd, OrOr,
     Shl, Shr, PlusPlus, MinusMinus,
     PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq,
-    Ellipsis, Hash, HashHash, Other, PragmaPack, Placemarker, Spaceship,
+    Ellipsis, Hash, HashHash, Other, PragmaPack, Placemarker, EmbedData, Spaceship,
 }
 
 [Flags]
-public enum TokFlags : byte { None = 0, Space = 1, LineStart = 2, NoExpand = 4, Glued = 8 }
+public enum TokFlags : byte { None = 0, Space = 1, LineStart = 2, NoExpand = 4, Digraph = 8, Glued = 16 }
 
 /// <summary>A token: 12 bytes. The text of a name or literal is in the interner; punctuators are their kind.</summary>
 public struct Token

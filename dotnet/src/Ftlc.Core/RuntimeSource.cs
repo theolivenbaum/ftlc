@@ -14,10 +14,13 @@ public sealed class RuntimeSource
     public SourceMap Map { get; }
     public Token[] Tokens { get; }
 
-    private sealed class Embedded : IFileProvider
+    internal sealed class Embedded : IFileProvider
     {
         public byte[]? Read(string path) => null;
     }
+
+    /// <summary>The runtime's mark, in a member's declaration, for a packed struct.</summary>
+    internal const string Packed = "__ftl_packed=__attribute__((__ftl_pack_struct__))";
 
     private RuntimeSource()
     {
@@ -33,8 +36,7 @@ public sealed class RuntimeSource
         Keywords.Register(Names);
         var pp = new Preprocessor(Names, Map, new Embedded(), []);
         pp.DefineHeaderMacros(generic: false);
-        // The runtime's mark, in a member's declaration, for a packed struct.
-        pp.Define("__ftl_packed=__attribute__((__ftl_pack_struct__))");
+        pp.Define(Packed);
         var files = new List<SourceFile> { File(Target.Current.SysHeader) };
         foreach (string f in Resource.Lines("rt/order.txt"))
             if (f.Trim() is { Length: > 0 } n && !n.StartsWith('#')) files.Add(File("rt/" + n));

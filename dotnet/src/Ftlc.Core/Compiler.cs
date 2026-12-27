@@ -177,7 +177,6 @@ public sealed partial class Compiler
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
         var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
-        if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
         foreach (string d in (IEnumerable<string>)[.. _o.Defines, .. u.Defines])
             if (d.StartsWith('-')) pp.Undefine(d[1..]);
@@ -221,6 +220,8 @@ public sealed partial class Compiler
             if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
+            foreach (HeaderPart h in HeaderPart.Of(pp.Included))
+                if (_parts.Add(h)) _parser.ParseRuntimePart(h.Tokens(_names, _map));
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
@@ -239,6 +240,7 @@ public sealed partial class Compiler
 
     private bool _cxx;              // one of the files is C++
     private string _input = "";
+    private readonly HashSet<HeaderPart> _parts = [];
     private readonly List<string> _units = [];
 
     private byte[] Link()
@@ -260,6 +262,13 @@ public sealed partial class Compiler
         for (int k = 0; k < _order.Count; k++)
         {
             Func f = _order[k];
+            if (f.Asm is { } asm)
+            {
+                if (asm.Error != null) throw asm.Error;
+                foreach (CodeReloc r in asm.Relocs) Reach(r);
+                continue;
+            }
+            if (f.Host != null) { Reach(f.Host); continue; }
             if (back.Provides(f))
             {
                 foreach (string c in back.Callees(f)) Reach(RuntimeFunction(c));
@@ -304,7 +313,8 @@ public sealed partial class Compiler
         _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
-            if (back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
+            if (f.Asm is { } asm) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = asm.Bytes, Relocs = asm.Relocs, Align = asm.Align });
+            else if (f.Host == null && back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
         if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
         if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
@@ -394,6 +404,12 @@ public sealed partial class Compiler
         return v;
     }
 
+    private void Reach(in CodeReloc r)
+    {
+        if (r.Fn != null) Reach(r.Fn);
+        if (r.Sym != null) { _gates.Written(r.Sym.Resolved); r.Sym.Resolved.InAsm = true; ReachVar(r.Sym); }
+    }
+
     private void ReachVar(string name)
     {
         foreach (Var v in _prog.Globals) if (v.Runtime && v.Defined && v.Name == name) ReachVar(v);
@@ -404,6 +420,7 @@ public sealed partial class Compiler
         v = v.Resolved;
         if (v is { Weak: true, Defined: false }) return;
         if (!_vars.Add(v)) return;
+        if (v.Host != null) ReachVar(v.Host);
         if (v.Runtime && (v.Relocs.Count > 0 || v.Data != null && v.Data.AsSpan().ContainsAnyExcept((byte)0))) _gates.Written(v);
         foreach (Reloc r in v.Relocs)
         {
@@ -440,6 +457,8 @@ public sealed partial class Compiler
         for (int k = 0; k < _order.Count; k++)
         {
             if (by.TryGetValue(_order[k], out Function? f)) Refs(f);
+            else if (_order[k].Asm is { } asm) foreach (CodeReloc r in asm.Relocs) Reach(r);
+            else if (_order[k].Host is { } host) Reach(host);
             else foreach (string c in BackEnd.Current.Callees(_order[k])) Reach(_prog.Runtime[c]);
         }
         return [.. all.Where(f => _seen.Contains(f.Source))];

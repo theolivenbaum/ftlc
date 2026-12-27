@@ -49,20 +49,6 @@ public static partial class Lexer
         ReadOnlySpan<byte> w = s[i..e];
         return w[0] == '_' || w.SequenceEqual("s"u8) || w.SequenceEqual("sv"u8) ? e : i;
     }
-
-    /// <summary>Past the raw string whose R is at <paramref name="k"/>; 0 when there is none. Lines are not joined in it.</summary>
-    private static int RawEnd(ReadOnlySpan<byte> s, int k)
-    {
-        if (k + 1 >= s.Length || s[k + 1] != '"' || (k > 0 && (Class[s[k - 1]] & ClsIdent) != 0 && s[k - 1] is not ((byte)'u' or (byte)'U' or (byte)'L' or (byte)'8'))) return 0;
-        int open = s[(k + 2)..].IndexOf((byte)'(');
-        if (open is < 0 or > 16) return 0;
-        Span<byte> close = stackalloc byte[open + 2];
-        close[0] = (byte)')';
-        s.Slice(k + 2, open).CopyTo(close[1..]);
-        close[^1] = (byte)'"';
-        int len = s[(k + 2)..].IndexOf(close);
-        return len < 0 ? 0 : k + 2 + len + close.Length;
-    }
 }
 
 public sealed partial class Preprocessor

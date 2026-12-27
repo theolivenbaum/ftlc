@@ -42,7 +42,7 @@ public sealed class Inst(Op op, Ty ty)
     public Op Op = op;
     public Ty Ty = ty;
     public Mem Mem;
-    public bool Signed, Volatile;
+    public bool Signed, Volatile;   // Signed, of a float comparison: a quiet one
     /// <summary>Add, Sub, Mul, Shl by a constant: signed overflow is undefined. A pass that changes the operands drops it.</summary>
     public bool Nsw;
     /// <summary>Load, Store: accesses with different nonzero tags do not touch the same object (strict aliasing).</summary>
@@ -109,6 +109,8 @@ public sealed class Inst(Op op, Ty ty)
     public bool IsPureCall => Op == Op.Call && Ty != Ty.None && A == null && Fn?.Sum is { Writes: false, Reads: false, WritesParams: 0 };
 
     public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore;
+
+    public bool TouchesMemory => Op is Op.Load or Op.VMaskLoad or Op.VGather || WritesMemory;
 
     public Inst Clone() => new(Op, Ty)
     {

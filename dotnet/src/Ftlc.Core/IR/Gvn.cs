@@ -187,7 +187,8 @@ public sealed class Gvn
     {
         _budget = 24;
         _root = Alias.Strip(i.A!).Base;
-        _place = Alias.Place.Of(i);
+        // A store of another type in between ends the object that was there: this one makes it anew.
+        _place = Alias.Place.Of(i) with { Tag = 0 };
         _want = i.Mem;
         while (true)
         {

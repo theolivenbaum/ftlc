@@ -74,7 +74,7 @@ public static class Verifier
                     break;
                 case Op.SExt or Op.ZExt: if (i.Ty != Ty.I64 || i.A!.Ty != Ty.I32) Fail("types", i); break;
                 case Op.Trunc: if (i.Ty != Ty.I32 || i.A!.Ty != Ty.I64) Fail("types", i); break;
-                case Op.Select: if (i.A!.Ty != Ty.I32 || !Same(i.B) || !Same(i.C)) Fail("types", i); break;
+                case Op.Select: if (i.Ty is Ty.V128 or Ty.V256 || i.A!.Ty != Ty.I32 || !Same(i.B) || !Same(i.C)) Fail("types", i); break;
                 case Op.Load: if (i.A!.Ty != Ty.I64 || i.Mem >= Mem.V128 && i.Ty != (i.Mem == Mem.V256 ? Ty.V256 : Ty.V128)) Fail("types", i); break;
                 case Op.Store: if (i.A!.Ty != Ty.I64 || i.B!.Ty != (i.Mem switch { Mem.I64 => Ty.I64, Mem.F64 => Ty.F64, Mem.F32 => Ty.F32, Mem.V128 => Ty.V128, Mem.V256 => Ty.V256, _ => Ty.I32 }) && !(i.B.Ty == Ty.V128 && i.Mem is Mem.I32 or Mem.I64)) Fail("types", i); break;
                 case Op.CondBr: if (i.Targets!.Length != 2 || i.A!.Ty != Ty.I32) Fail("types", i); break;

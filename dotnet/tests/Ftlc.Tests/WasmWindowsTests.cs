@@ -13,8 +13,8 @@ public sealed class WasmWindowsTests
     private static readonly string WinePrefix = Path.Combine(Path.GetTempPath(), "ftlc-test-wine");
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
-    /// address, which is an index there.</summary>
-    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_long_constants", "float_formats", "float_ops", "long_double_math", "bug_torture"];
+    /// address, which is an index there; rounding modes.</summary>
+    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "rint_rounding_mode", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler.
 
@@ -39,7 +39,7 @@ public sealed class WasmWindowsTests
     {
         string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N") + ".exe");
         Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-            [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, .. options, source, "-o", exe], 60, TestContext.Current.CancellationToken);
+            [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, .. options, .. CompilerTests.Rounds(await File.ReadAllTextAsync(source, TestContext.Current.CancellationToken)) ? (string[])["-frounding-math"] : [], source, "-o", exe], 60, TestContext.Current.CancellationToken);
         if (!c.Ok) File.Delete(exe);
         Assert.True(c.Ok, c.Text);
         return exe;

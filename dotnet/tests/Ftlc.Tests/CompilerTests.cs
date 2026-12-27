@@ -23,7 +23,10 @@ public sealed class CompilerTests
     }
 
     private static byte[] Compile(string path, string text, int level, int threads = 2, bool whole = false) =>
-        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)) { Unit = Unit(text) }], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole });
+        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)) { Unit = Unit(text) }], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole, Rounding = Rounds(text) });
+
+    /// <summary>A first line '// flags: -frounding-math'. (The other flags there are for GCC and Clang.)</summary>
+    internal static bool Rounds(string text) => text.StartsWith("// flags: -frounding-math", StringComparison.Ordinal);
 
     /// <summary>A first line '// ftlc: c++26 observe': C++26, with contracts that go on after a violation.</summary>
     private static UnitOptions? Unit(string text) => text.StartsWith("// ftlc: c++26", StringComparison.Ordinal)
