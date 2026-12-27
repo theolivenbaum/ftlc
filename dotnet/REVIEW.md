@@ -39,6 +39,8 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | A value that a loop reads again and again was read as a byte at a wrong address by the vector loop | fuzzer | `vec_uniform_load` |
 | `abs` of -32768 from an `i16` array was negative when a vector loop used it as an int | fuzzer, WebAssembly | `vec_abs_widens` |
 | `_mm_insert_ps` took the first element when its operand was read from memory | GCC tests | `x86_insertps_memory` |
+| A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
+| The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
 
 ## Bugs found in the original (`src/`, not fixed)
 
@@ -101,7 +103,7 @@ without vectorizing 1.47, Clang 0.97. Before the port had a vectorizer it was 1.
 are written anew: the original recognizes patterns, these work on any loop whose operations have vector forms. Sums of
 floating-point numbers keep their order, as in the original. ARM64 (NEON) and WebAssembly (`simd128`) use the same passes with 16
 bytes; `Target` says which operations a back end has not. Checked by `tests/corpus/vec_*` and `x86_*` (every length,
-start and overlap; 1,375 calls of intrinsics), `ftlc-fuzz --loops`, GCC's `gcc.dg/vect` (807 tests pass, none gives a wrong result,
+start and overlap; 1,375 calls of intrinsics; also with a single vector register for everything, so that all else is spilled), `ftlc-fuzz --loops`, GCC's `gcc.dg/vect` (807 tests pass, none gives a wrong result,
 the rest is rejected for GNU vector types or complex numbers) and GCC's run tests of the intrinsics.
 
 Still scalar where GCC has vectors: groups of 3 or 4 (`rgba`, points), minimum and maximum of floating-point numbers as a
