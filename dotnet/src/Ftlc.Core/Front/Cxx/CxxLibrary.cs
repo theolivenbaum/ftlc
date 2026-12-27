@@ -4,19 +4,50 @@ using Ftlc.Support;
 namespace Ftlc.Front;
 
 /// <summary>One declaration of the library at namespace scope: its tokens and the headers that show it.</summary>
-public sealed class LibDecl
-{
-    public int Start, End, Section, Order;
-}
+public readonly record struct LibDecl(int Start, int End, int Section);
 
 /// <summary>A namespace of the library: what it declares, by name. Shared by all compilations.</summary>
 public sealed class LibSpace
 {
     public string Name = "";
     public bool Inline;
-    public Dictionary<int, List<LibDecl>> Names = [];
     public Dictionary<int, LibSpace> Kids = [];
     public List<LibDecl> Always = [];       // using-directives, namespace aliases
+    // The names in order; the declarations of the k-th are _decls[_from[k].._from[k + 1]].
+    private int[] _names = [], _from = [];
+    private LibDecl[] _decls = [];
+
+    public LibSpace() { }
+
+    public ReadOnlyMemory<LibDecl> Of(int name) => Array.BinarySearch(_names, name) is var k and >= 0 ? _decls.AsMemory(_from[k].._from[k + 1]) : default;
+
+    internal void Index(Dictionary<int, List<LibDecl>> all)
+    {
+        _names = [.. all.Keys.Where(n => all[n].Count > 0).Order()];
+        _from = new int[_names.Length + 1];
+        var d = new List<LibDecl>();
+        for (int k = 0; k < _names.Length; k++) { d.AddRange(all[_names[k]]); _from[k + 1] = d.Count; }
+        _decls = [.. d];
+    }
+
+    internal LibSpace(ImageReader r)
+    {
+        (Name, Inline) = (r.Text(), r.Int() != 0);
+        (_names, _from, _decls, Always) = (r.Raw<int>(), r.Raw<int>(), r.Raw<LibDecl>(), [.. r.Raw<LibDecl>()]);
+        for (int n = r.Int(); n > 0; n--) { int k = r.Int(); Kids[k] = new LibSpace(r); }
+    }
+
+    internal void Save(ImageWriter w)
+    {
+        w.Text(Name);
+        w.Int(Inline ? 1 : 0);
+        w.Raw<int>(_names);
+        w.Raw<int>(_from);
+        w.Raw<LibDecl>(_decls);
+        w.Raw<LibDecl>([.. Always]);
+        w.Int(Kids.Count);
+        foreach (var (k, s) in Kids) { w.Int(k); s.Save(w); }
+    }
 }
 
 /// <summary>The C++ standard library: source, lexed once per process and indexed by the names it declares. A name's
@@ -29,19 +60,31 @@ public sealed class Library
     public Interner Names { get; }
     public SourceMap Map { get; }
     public Token[] Tokens { get; }
-    public LibSpace Std { get; } = new() { Name = "std" };
+    public LibSpace Std { get; }
     /// <summary>The C runtime's part that only some headers of C declare.</summary>
-    public LibSpace Global { get; } = new();
+    public LibSpace Global { get; }
     public List<string[]> Sections { get; } = [];
 
     private readonly List<(int Pos, int Section, bool C)> _starts = [];
-    private int _order;
+    private readonly Dictionary<LibSpace, Dictionary<int, List<LibDecl>>> _found = [];
     private readonly HashSet<int> _dropped = [];        // where declarations stand that the port replaces
 
     private sealed class Embedded : IFileProvider { public byte[]? Read(string path) => null; }
 
     private Library()
     {
+        if (Prepared.Open("library") is { } image)
+        {
+            Names = new Interner(image);
+            Map = new SourceMap(image, RuntimeSource.Text);
+            for (int k = image.Int(); k > 0; k--) Sections.Add(image.Text().Split(' '));
+            Std = new LibSpace(image);
+            Global = new LibSpace(image);
+            Tokens = image.Tokens();
+            return;
+        }
+        Std = new LibSpace { Name = "std" };
+        Global = new LibSpace();
         RuntimeSource rt = RuntimeSource.Instance;
         Names = new Interner(rt.Names);
         Map = new SourceMap(rt.Map);
@@ -116,8 +159,21 @@ public sealed class Library
         foreach (string d in dropped)
         {
             int id = Names.Intern(d);
-            if (Std.Names.TryGetValue(id, out var l)) l.RemoveAll(x => !Map.Find(Tokens[x.Start].Pos)!.Path.StartsWith("<library>/port/", StringComparison.Ordinal));
+            if (_found[Std].TryGetValue(id, out var l)) l.RemoveAll(x => !Map.Find(Tokens[x.Start].Pos)!.Path.StartsWith("<library>/port/", StringComparison.Ordinal));
         }
+        foreach (var (space, all) in _found) space.Index(all);
+        _found.Clear();
+    }
+
+    internal void Save(ImageWriter w)
+    {
+        Names.Save(w);
+        Map.Save(w);
+        w.Int(Sections.Count);
+        foreach (string[] s in Sections) w.Text(string.Join(' ', s));
+        Std.Save(w);
+        Global.Save(w);
+        w.Tokens(Tokens);
     }
 
     private (int Section, bool C) SectionAt(int pos)
@@ -197,7 +253,7 @@ public sealed class Library
             }
             names.Clear();
             i = Declares(i, names, ns);
-            if (names.Count == 0) { ns.Always.Add(new LibDecl { Start = start, End = i, Section = section, Order = _order++ }); continue; }
+            if (names.Count == 0) { ns.Always.Add(new LibDecl(start, i, section)); continue; }
             Add(ns, names, start, i, section);
         }
     }
@@ -211,10 +267,11 @@ public sealed class Library
     private void Add(LibSpace ns, List<int> names, int start, int end, int section)
     {
         if (_dropped.Contains(Tokens[start].Pos)) return;
-        var d = new LibDecl { Start = start, End = end, Section = section, Order = _order++ };
+        var d = new LibDecl(start, end, section);
+        if (!_found.TryGetValue(ns, out var all)) _found[ns] = all = [];
         foreach (int n in names)
         {
-            if (!ns.Names.TryGetValue(n, out var l)) ns.Names[n] = l = [];
+            if (!all.TryGetValue(n, out var l)) all[n] = l = [];
             if (!l.Contains(d)) l.Add(d);
         }
     }
@@ -429,13 +486,13 @@ public sealed class LibraryNames(LibSpace index)
 
     public void Load(Parser p, Scope ns, int name)
     {
-        if (Index.Names.TryGetValue(name, out var l) && _done.Add(name)) Run(p, ns, name, l, false);
+        if (Index.Of(name) is { Length: > 0 } l && _done.Add(name)) Run(p, ns, name, l, false);
     }
 
     /// <summary>The same, also when the name is being loaded already: those of its declarations that are not begun.</summary>
     public bool LoadAll(Parser p, Scope ns, int name, bool types = false)
     {
-        if (!Index.Names.TryGetValue(name, out var l)) return false;
+        if (Index.Of(name) is not { Length: > 0 } l) return false;
         if (_done.Add(name)) Run(p, ns, name, l, false);
         else if (_busy.Contains(name)) Run(p, ns, name, l, types);
         else return false;
@@ -444,7 +501,7 @@ public sealed class LibraryNames(LibSpace index)
 
     private readonly HashSet<int> _busy = [];
 
-    private void Run(Parser p, Scope ns, int name, List<LibDecl> l, bool again)
+    private void Run(Parser p, Scope ns, int name, ReadOnlyMemory<LibDecl> l, bool again)
     {
         bool first = _busy.Add(name);
         try { p.LoadLibrary(ns, name, l, again); }
@@ -536,7 +593,7 @@ public sealed partial class Parser
     }
 
     /// <summary>Parses the declarations of a name of the library, in their order.</summary>
-    internal void LoadLibrary(Scope ns, int name, List<LibDecl> decls, bool again)
+    internal void LoadLibrary(Scope ns, int name, ReadOnlyMemory<LibDecl> decls, bool again)
     {
         bool shown = false, any = false, named = false;
         Spot p = Save();
@@ -549,7 +606,7 @@ public sealed partial class Parser
             _runtime = false;
             _fn = null;
             _state = null;
-            foreach (LibDecl d in decls)
+            foreach (LibDecl d in decls.Span)
             {
                 if (_gated[d.Section]) continue;
                 // hash<path> matters to who has path.
