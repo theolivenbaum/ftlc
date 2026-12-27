@@ -70,6 +70,10 @@ $ ftlc --target=a64-linux -S -O2 s.c -o s.s
 1 	.globl	f
 1 	.globl	h
 1 	.quad	0x400d99999999999a
+1 	adrp	x15, g+0x4
+1 	adrp	x15, g+0xc
+1 	ldr	w0, [x15, :lo12:g+0x4]
+1 	ldr	w0, [x15, :lo12:g+0xc]
 1 .L1:
 1 .L2:
 1 .L3:

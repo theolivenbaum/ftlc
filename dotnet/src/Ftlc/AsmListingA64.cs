@@ -48,7 +48,8 @@ public sealed partial class AsmListing
                 if (at >= 0)
                 {
                     while (stop < t.Length && char.IsAsciiHexDigit(t[stop]) || stop < t.Length && t[stop] == 'x') stop++;
-                    if (!Hex(t.AsSpan(end, stop - end), out low)) at = -1;
+                    ReadOnlySpan<char> n = t.AsSpan(end, stop - end);
+                    if (!(n.StartsWith("0x") ? Hex(n, out low) : long.TryParse(n, out low))) at = -1;
                 }
                 else if (!add && t.IndexOf(bare, StringComparison.Ordinal) is > 0 and var b) (at, end, stop) = (b, b + bare.Length - 1, b + bare.Length - 1);
                 if (at < 0)
