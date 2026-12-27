@@ -2681,6 +2681,13 @@ struct Preprocessor {
                 lx.weak_vars.insert(u64(unit_at) << 32 | in[i + 1].sym);
             } else {
                 if (!at_line_end() && in[i].kind == Tok::Ident && in[i].sym == sym_gcc) ++i;
+                StringView word = !at_line_end() && in[i].kind == Tok::Ident ? interner().name(in[i].sym) : "";
+                auto off = [&](StringView v) {
+                    return in[i + 1].kind == Tok::Ident && !in[i + 1].line_start && interner().name(in[i + 1].sym) == v;
+                };
+                if (word == "scalar_storage_order" && in[i + 1].kind != Tok::KwDefault && !off("little"))
+                    fatal_unsupported(loc, Unsupported::scalar_storage_order);
+                if (word == "ms_struct" && !off("off") && !off("reset")) fatal_unsupported(loc, Unsupported::ms_struct);
                 if (!at_line_end() && in[i].kind == Tok::Ident && in[i].sym == sym_unroll
                     && in[i + 1].kind == Tok::IntLit && !in[i + 1].line_start)
                     pragma_operator(in[i], "unroll " + std::to_string(in[i + 1].ival));

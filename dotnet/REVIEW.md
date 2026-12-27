@@ -96,7 +96,9 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
    int i = 1; int (*p)[2] = (int (*)[++i])0;                  // i is 2; FTLC: 1
    ```
 
-4. `__attribute__((aligned(256)))` on a function and `ms_struct` are ignored without a word.
+4. (Fixed: "Alignment of wide _BitInt, errors for ms_struct and scalar_storage_order") `ms_struct` is ignored without a word; it is an
+   error now. `__attribute__((aligned(256)))` on a function works: the code is aligned, but a function pointer is a small number and
+   not its address (`docs/differences.md`), so a program cannot see it.
 5. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
 6. On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
    ABI, as Clang has it for `arm64-apple-macos`, does not do that: `struct { char a; int : 5; }` has size 2 there, not 4.
@@ -114,8 +116,10 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
     instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
     in the frame; GCC 14 does that as well, the port does not.
 
-12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
-    `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
+12. `_Complex int` is computed as `_Complex double` (its size is 16), with a warning; (Fixed: "Alignment of wide _BitInt, errors for ms_struct
+    and scalar_storage_order") `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8 (the layout of their bit-fields still
+    differs from GCC's); `_Generic(1.0f64x, long double: 1, default: 0)` is 1, as `_Float64x` is the same type as `long double`;
+    (fixed by the same commit: an error) `#pragma scalar_storage_order` is ignored without a word.
 13. (Fixed: "Atomic objects of several words are read and written in one piece") `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. (Fixed: "Inline assembly: the x87 constraints t and u and a register variable on rsp") x87 constraints `t` and `u` are rejected.
 14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
     `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.

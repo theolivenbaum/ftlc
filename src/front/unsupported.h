@@ -46,6 +46,7 @@ inline constexpr UnsupportedFeature decimal{"C23 decimal floating point (_Decima
              true},
     hardbool{"the `hardbool` attribute", false},
     scalar_storage_order{"the `scalar_storage_order` attribute", false},
+    ms_struct{"the Microsoft layout of bit-fields (the `ms_struct` attribute and #pragma)", false},
     strub{"stack scrubbing (the `strub` attribute, -fstrub)", false},
     ms_abi{"the Microsoft x64 calling convention (the `ms_abi` attribute, `__builtin_ms_va_list`)", false},
     nested_functions{"GNU nested functions (a function defined inside another's body)", true},

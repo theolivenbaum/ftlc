@@ -953,6 +953,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "hardbool") fatal_unsupported(t[i].loc(), Unsupported::hardbool);
                     if (a == "ms_abi") fatal_unsupported(t[i].loc(), Unsupported::ms_abi);
                     if (a == "scalar_storage_order") fatal_unsupported(t[i].loc(), Unsupported::scalar_storage_order);
+                    if (a == "ms_struct") fatal_unsupported(t[i].loc(), Unsupported::ms_struct);
                     if (a == "strub") fatal_unsupported(t[i].loc(), Unsupported::strub);
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
@@ -1224,6 +1225,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     lx.may_alias |= is_may_alias(sym);
                     if (sym == sym_ai || sym == sym_ai2) fattrs |= FnAttr::AlwaysInline;
                     if (a == "ms_abi") fatal_unsupported(t[k].loc(), Unsupported::ms_abi);
+                    if (a == "ms_struct") fatal_unsupported(t[k].loc(), Unsupported::ms_struct);
                     nua |= sym == sym_nua;
                     if (a == "deprecated") fattrs |= FnAttr::Deprecated;
                     if (k + 2 < j && t[k + 2].kind == Tok::StrLit) {

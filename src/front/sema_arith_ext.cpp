@@ -391,6 +391,7 @@ Type* Parser::bitint_type(u32 n, bool uns) {
         t->ptr_cache = nullptr;
         t->unq = t->quals = nullptr;
         t->bitw = u16(n);
+        if (n > 64) t->align = target_wide_bitint_align;
     }
     return t;
 }
