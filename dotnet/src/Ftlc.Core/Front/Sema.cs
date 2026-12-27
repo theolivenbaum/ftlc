@@ -78,7 +78,10 @@ public sealed partial class Parser
     private static CType Promoted(Expr e)
     {
         CType t = e.Ty.Unq;
-        if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 and var w })
+        // The value of an assignment to a bit-field, or of a comma, is still as narrow as the field.
+        Expr v = e;
+        while (v.Kind is ExprKind.Comma or ExprKind.Assign or ExprKind.AssignOp or ExprKind.IncDec) v = v.Kind == ExprKind.Comma ? v.B! : v.A!;
+        if (v is { Kind: ExprKind.Member, Fld.BitWidth: > 0 and var w })
         {
             if (w < 32) return CType.Int;
             if (w == 32) return t.IsUnsigned ? CType.UInt : CType.Int;

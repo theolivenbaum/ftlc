@@ -77,7 +77,7 @@ public static class Passes
                     Block e = term.Targets[k];
                     if (e == b || e.Insts.Count != 1 || e.Term.Op != Op.Br || e == f.Entry || Labelled(f, e)) continue;
                     Block to = e.Term.Targets![0];
-                    if (to == e || to == b) continue;
+                    if (to == e || to == b || !Leaves(to)) continue;
                     // The phis of the target would need two operands for one predecessor.
                     int at = to.Preds.IndexOf(e), old = to.Preds.IndexOf(b);
                     bool phi = to.Insts[0].Op == Op.Phi;
@@ -105,6 +105,17 @@ public static class Passes
             any |= changed;
         }
         return any;
+    }
+
+    /// <summary>False for blocks of an endless loop that does nothing: skipping them would never end either.</summary>
+    private static bool Leaves(Block b)
+    {
+        for (int steps = 0; steps < 64; steps++)
+        {
+            if (b.Insts.Count != 1 || b.Term.Op != Op.Br) return true;
+            b = b.Term.Targets![0];
+        }
+        return false;
     }
 
     private static bool Labelled(Function f, Block b) => f.HasLabels && Array.IndexOf(f.LabelBlocks, b) >= 0;

@@ -16,6 +16,10 @@ public sealed class Interval
     public uint Forbidden;
     public List<(Interval? Other, int Reg, double Weight)> Hints = [];
 
+    /// <summary>The interval that decides for this one: a phi and what flows into it share a place when they never live
+    /// together.</summary>
+    public Interval? Web;
+
     public int Start => Ranges[0].From;
     public int End => Ranges[^1].To;
 
@@ -182,8 +186,10 @@ public sealed class RegAlloc(Function f, Folding fold)
                 if (v.Covers(clobbers[c].At) && v.Covers(clobbers[c].At + 1)) v.Forbidden |= v.Float ? clobbers[c].Float : clobbers[c].Int;
         }
         AddHints();
-        Assign(values);
-        AssignSlots(values);
+        List<Interval> webs = f.NoPromote ? values : Coalesce(values);
+        Assign(webs);
+        AssignSlots(webs);
+        foreach (Interval v in values) if (v.Web is { } w) (v.Reg, v.Slot) = (w.Reg, w.Slot);
 
         bool LiveInto(Block b, Inst u)
         {
@@ -260,6 +266,64 @@ public sealed class RegAlloc(Function f, Folding fold)
                 }
             }
         }
+    }
+
+    /// <summary>Joins phis with their operands, those of inner loops first, so that a loop needs no copy (and no block for it)
+    /// where it goes back.</summary>
+    private List<Interval> Coalesce(List<Interval> values)
+    {
+        var pairs = new List<(double Freq, int Order, Interval A, Interval B)>();
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+            {
+                if (i.Op != Op.Phi) break;
+                if (i.Uses == 0 || fold.IsFolded(i)) continue;
+                for (int k = 0; k < i.Args!.Length; k++)
+                    if (!fold.IsFolded(i.Args[k]) && i.Args[k] != i) pairs.Add((-b.Preds[k].LoopDepth, pairs.Count, Of[i.Num]!, Of[i.Args[k].Num]!));
+            }
+        if (pairs.Count == 0) return values;
+        pairs.Sort((x, y) => x.Freq != y.Freq ? x.Freq.CompareTo(y.Freq) : x.Order.CompareTo(y.Order));
+        static Interval Root(Interval v) { while (v.Web != null) v = v.Web; return v; }
+        var merged = new List<Interval>();
+        foreach (var (_, _, a, b) in pairs)
+        {
+            // The members keep their own ranges: others ask them where they live.
+            Interval x = Root(a), y = Root(b);
+            if (x == y || x.Float != y.Float || Overlap(x.Ranges, y.Ranges)) continue;
+            // What a call would push out of its register does not take others along.
+            uint all = x.Float ? AllocatableFloat : Allocatable;
+            if ((all & ~(x.Forbidden | y.Forbidden)) == 0 && ((all & ~x.Forbidden) != 0 || (all & ~y.Forbidden) != 0)) continue;
+            var w = new Interval { V = x.V, Float = x.Float, Weight = x.Weight + y.Weight, Forbidden = x.Forbidden | y.Forbidden, Ranges = Union(x.Ranges, y.Ranges), Hints = [.. x.Hints, .. y.Hints] };
+            x.Web = y.Web = w;
+            merged.Add(w);
+        }
+        if (merged.Count == 0) return values;
+        foreach (Interval v in values) if (v.Web != null) v.Web = Root(v);
+        foreach (Interval v in (IEnumerable<Interval>)[.. values, .. merged])
+            for (int k = 0; k < v.Hints.Count; k++)
+                if (v.Hints[k].Other is { Web: not null } o) v.Hints[k] = (Root(o), -1, v.Hints[k].Weight);
+        foreach (Interval w in merged) w.Hints.RemoveAll(h => h.Other == w);
+        return [.. values.Where(v => v.Web == null), .. merged.Where(w => w.Web == null)];
+    }
+
+    private static bool Overlap(List<(int From, int To)> x, List<(int From, int To)> y)
+    {
+        for (int a = 0, b = 0; a < x.Count && b < y.Count;)
+            if (x[a].To <= y[b].From) a++;
+            else if (y[b].To <= x[a].From) b++;
+            else return true;
+        return false;
+    }
+
+    private static List<(int From, int To)> Union(List<(int From, int To)> x, List<(int From, int To)> y)
+    {
+        var l = new List<(int From, int To)>(x.Count + y.Count);
+        for (int a = 0, b = 0; a < x.Count || b < y.Count;)
+        {
+            var r = b == y.Count || (a < x.Count && x[a].From < y[b].From) ? x[a++] : y[b++];
+            if (l.Count > 0 && l[^1].To == r.From) l[^1] = (l[^1].From, r.To); else l.Add(r);
+        }
+        return l;
     }
 
     /// <summary>The register that argument <paramref name="k"/> travels in; -1: the stack.</summary>

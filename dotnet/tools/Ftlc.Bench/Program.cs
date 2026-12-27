@@ -65,7 +65,7 @@ async Task CompileTimeAsync(string kernels)
                 for (int k = 0; k < 15; k++)
                 {
                     long s = Stopwatch.GetTimestamp();
-                    await RunAsync(path, [.. extra, l, f, "-o", Path.Combine(dir, "x")]);
+                    await RunAsync(path, [.. extra, l, f, "-o", Path.Combine(dir, "x"), .. MathLibrary(path)]);
                     t.Add(Stopwatch.GetElapsedTime(s).TotalMilliseconds);
                 }
                 double first = t[0];
@@ -89,7 +89,7 @@ async Task CodeSpeedAsync(string kernels)
     {
         if (cc == null) continue;
         string exe = Path.Combine(dir, name);
-        await RunAsync(cc, [.. flags, kernels, "-o", exe]);
+        await RunAsync(cc, [.. flags, kernels, "-o", exe, .. MathLibrary(cc)]);
         programs.Add((name, exe));
     }
     // One at a time: they must not compete for the processor.
@@ -103,6 +103,8 @@ async Task CodeSpeedAsync(string kernels)
     int g = programs.FindIndex(p => p.Name == "gcc-O2");
     Console.WriteLine($"{"vs gcc-O2",-10}{string.Concat(programs.Select((_, k) => $"{Math.Exp(rows.Values.Average(l => Math.Log(l[k].Ns / l[g].Ns))),12:F2}x"))}   (geometric mean)");
 }
+
+static string[] MathLibrary(string cc) => cc is "gcc" or "clang" ? ["-lm"] : [];
 
 static List<(double, string)> CollectionsAdd(Dictionary<string, List<(double, string)>> d, string k) =>
     System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(d, k, out _) ??= [];

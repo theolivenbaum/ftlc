@@ -48,12 +48,15 @@ public sealed class Codegen
         Prologue();
         _blockAt = new int[f.Blocks.Count];
         _blockJump = new int[f.Blocks.Count];
+        Thread();
         for (int k = 0; k < f.Blocks.Count; k++)
         {
             Block b = f.Blocks[k];
             _blockAt[k] = _a.Pos;
             _blockJump[k] = _jumps.Count;
-            Block? next = k + 1 < f.Blocks.Count ? f.Blocks[k + 1] : null;
+            if (k > 0 && _final[k] != b) continue;
+            Block? next = null;
+            for (int m = k + 1; m < f.Blocks.Count && next == null; m++) if (_final[m] == f.Blocks[m]) next = f.Blocks[m];
             foreach (Inst i in b.Insts)
             {
                 if (i.IsTerm) Terminator(b, i, next);
@@ -418,6 +421,38 @@ public sealed class Codegen
 
     // ---- control flow ----
 
+    private Block[] _final = [];
+
+    /// <summary>Finds the blocks that do nothing but jump (most edges need no copies after all): who jumps to one goes on to
+    /// where it leads.</summary>
+    private void Thread()
+    {
+        _final = [.. _f.Blocks];
+        foreach (Block b in _f.Blocks)
+        {
+            Block to = b;
+            int steps = 0;
+            while (steps++ < 16 && Empty(to) is { } n && n != b) to = n;
+            // Endless empty loops stay as they are.
+            if (steps <= 16 && Empty(to) == null) _final[b.Order] = to;
+        }
+    }
+
+    private Block? Empty(Block b)
+    {
+        if (b.Term.Op != Op.Br) return null;
+        foreach (Inst i in b.Insts)
+            if (!i.IsTerm && (i.Op == Op.Phi || (!_fold.IsFolded(i) && (i.Uses > 0 || i.HasEffect)))) return null;
+        Block to = b.Term.Targets![0];
+        int at = to.Preds.IndexOf(b);
+        foreach (Inst p in to.Insts)
+        {
+            if (p.Op != Op.Phi) break;
+            if (p.Uses > 0 && p.Args![at] != p && (_fold.IsFolded(p.Args[at]) || LocOf(p) != LocOf(p.Args[at]))) return null;
+        }
+        return to;
+    }
+
     private void Jump(Block to, Block? next, int cc = -1)
     {
         if (cc < 0 && to == next) return;
@@ -442,12 +477,12 @@ public sealed class Codegen
                     }
                     Parallel(moves);
                 }
-                Jump(to, next);
+                Jump(_final[to.Order], next);
                 break;
             }
             case Op.CondBr:
             {
-                Block t = i.Targets![0], e = i.Targets[1];
+                Block t = _final[i.Targets![0].Order], e = _final[i.Targets[1].Order];
                 if (_fold.IsFolded(i.A!) && i.A!.Op == Op.FEq)
                 {
                     Compare(i.A);
@@ -1267,7 +1302,7 @@ public sealed class Codegen
             while (j < n && _jumps[j].At <= relocs[k].At) j++;
             relocs[k].At += shift[j];
         }
-        int Place(Block b) => b.Order < 0 || b.Order >= _f.Blocks.Count || _f.Blocks[b.Order] != b ? 0 : _blockAt[b.Order] + shift[_blockJump[b.Order]];
+        int Place(Block b) => b.Order < 0 || b.Order >= _f.Blocks.Count || _f.Blocks[b.Order] != b ? 0 : _blockAt[_final[b.Order].Order] + shift[_blockJump[_final[b.Order].Order]];
         var result = new FuncCode
         {
             Name = _f.Name, Fn = _f.Source, Code = code, Relocs = relocs,
