@@ -8,7 +8,7 @@ public static class R
         R13 = 13, R14 = 14, R15 = 15, None = -1;
 }
 
-public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs, TypeIndex, TypeTable, HeapBase }
+public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs, Import, TypeIndex, TypeTable, HeapBase }
 
 /// <summary>A place in the code that the linker fills with 32 bits.</summary>
 public struct CodeReloc
@@ -95,7 +95,7 @@ public sealed class Assembler
 
     public void RM(int op, int reg, in MemRef m, bool w, bool byteReg = false, int prefix = 0, int immBytes = 0)
     {
-        if (m.Tls) Byte(0x64);
+        if (m.Tls) Byte(Target.Current.Os == Os.Windows ? 0x65 : 0x64);
         if (prefix != 0) Byte(prefix);
         Rex(w, reg, m.Index, m.Base, byteReg && reg is >= 4 and < 8);
         Opcode(op);

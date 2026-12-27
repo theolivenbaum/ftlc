@@ -33,6 +33,8 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
 
     /// <summary>The runtime's own files for this target: before and after the common ones.</summary>
     public string SysHeader => $"os/{OsName}_sys.h";
-    public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c", $"os/{OsName}.c"];
+    public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c",
+        // macOS and Windows replace the system calls and keep the rest of Linux's part.
+        .. Os is Os.MacOS or Os.Windows ? ["os/linux.c"] : (ReadOnlySpan<string>)[], $"os/{OsName}.c"];
     private string OsName => Os.ToString().ToLowerInvariant();
 }
