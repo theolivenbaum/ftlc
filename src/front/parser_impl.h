@@ -5120,6 +5120,9 @@ class Parser {
     void bind_range_values(Expr* r);
     Vec<Pair<Var*, Expr*>> range_values_;
     u32 init_depth_ = 0;
+    bool stack_register(const Var* v) const;
+    Expr* stack_register_value(Type* t, SrcLoc loc);
+    bool asm_operand_name_ = false;
     Expr* finish_slots(Type* ty, Expr* r);
     Expr* elem_init(Type* st, Expr* e, bool paren = false);
     i64 init_count(Type* ty, Expr* list);

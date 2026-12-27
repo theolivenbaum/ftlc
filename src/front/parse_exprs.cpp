@@ -3905,6 +3905,8 @@ Expr* Parser::var_value(Var* v, SrcLoc loc, i64 entry_value) {
             fatal(loc, "'{}' is not captured", String(interner().name(v->name)));
     }
     if (in_contract()) [[unlikely]] return contract_var(v, loc);
+    if (!lx_.asm_regs.empty() && !asm_operand_name_ && stack_register(v)) [[unlikely]]
+        return stack_register_value(v->ty, loc);
     Expr* r = use_var(v, loc);
     if (entry_value == ref_nttp_const && r->kind == ExprKind::Var) r->ty = Types::qual(r->ty, r->ty->cv | Type::cv_const);
     return r;
