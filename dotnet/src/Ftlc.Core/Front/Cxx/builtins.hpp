@@ -386,3 +386,28 @@ inline long double fabs(long double x) { return fabsl(x); }
 template <class T> requires is_integral_v<T> double fabs(T x) { return __builtin_fabs((double)x); }
 template <class T> requires is_integral_v<T> double sqrt(T x) { return sqrt((double)x); }
 inline long double sqrt(long double x) { return sqrtl(x); }
+//@section algorithm
+// Pairs of integers are sorted as numbers.
+inline int __ftl_radix11_u64(unsigned long* a, long n) {
+  if (n > 0xffffffffL) return 0;
+  unsigned* cnt = (unsigned*)calloc(6ul << 11, sizeof(unsigned));
+  unsigned long* tmp = cnt ? (unsigned long*)malloc((unsigned long)n * 8) : nullptr;
+  if (!tmp) { free(cnt); return 0; }
+  for (long i = 0; i < n; i++)
+    for (int d = 0; d < 6; d++) cnt[((unsigned long)d << 11) + (a[i] >> (11 * d) & 2047)]++;
+  unsigned long *src = a, *dst = tmp;
+  for (int d = 0; d < 6; d++) {
+    unsigned* c = cnt + ((unsigned long)d << 11);
+    int shift = 11 * d;
+    if (c[src[0] >> shift & 2047] == (unsigned)n) continue;
+    unsigned sum = 0;
+    for (int i = 0; i < 2048; i++) { unsigned k = c[i]; c[i] = sum; sum += k; }
+    for (long i = 0; i < n; i++) dst[c[src[i] >> shift & 2047]++] = src[i];
+    unsigned long* t = src; src = dst; dst = t;
+  }
+  if (src != a) memcpy(a, src, (unsigned long)n * 8);
+  free(tmp);
+  free(cnt);
+  return 1;
+}
+inline void __ftl_qsort_u64(unsigned long* a, long n) { less<unsigned long> lt; __ftl_intro_sort(a, a + n, 128, lt); }

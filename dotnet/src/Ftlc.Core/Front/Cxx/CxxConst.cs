@@ -192,7 +192,7 @@ public sealed partial class Parser
         var key = new System.Text.StringBuilder().Append(TypeHash(t)).Append(':').Append(Convert.ToHexString(v.Data ?? []));
         foreach (Reloc r in v.Relocs) key.Append('+').Append(r.Offset).Append(r.Target?.Name ?? r.Fn?.Name).Append(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode((object?)r.Target ?? r.Fn!));
         string k = key.ToString();
-        if (_constObjects.TryGetValue(k, out List<Var>? l)) { foreach (Var o in l) if (SameType(o.Ty.Unq, t)) return o; } else _constObjects[k] = l = [];
+        if (_constObjects.TryGetValue(k, out List<Var>? l)) { foreach (Var o in l) if (SameType(o.Ty.Unq, t) && o.Relocs.Zip(v.Relocs).All(r => r.First.Target == r.Second.Target && r.First.Fn == r.Second.Fn && r.First.Addend == r.Second.Addend)) return o; } else _constObjects[k] = l = [];
         l.Add(v);
         AddGlobal(v);
         return v;
@@ -235,11 +235,17 @@ public sealed partial class Parser
 
     private bool Escalates() => _fn?.X is { } x && (x.Constexpr || x.Tmpl != null || (x.Cls != null && Info(x.Cls).Lambda));
 
-    /// <summary>A consteval constructor: what it throws is an error of the program.</summary>
-    private void CheckImmediate(Expr call, Expr to, int pos)
+    /// <summary>What a consteval constructor makes, as a copy of a static object. Null when that is not known now.</summary>
+    private Expr? ImmediateObject(Expr call, Expr to, int pos)
     {
-        _ = to;
-        if (!RunConst(() => Run(Again(call))) && _threw) throw NotConst(pos);
+        CType t = to.Ty.Unq;
+        var v = new Var { Name = ".imm", Ty = t, Pos = pos, Global = true, Static = true, Defined = true, X = new VarInfo { Constexpr = true } };
+        Expr c = Again(call);
+        c.Args = [new Expr(ExprKind.Cast, call.Args[0].Ty, pos) { A = AddrOfVar(v, pos) }, .. c.Args.AsSpan(1)];
+        if (!ConstBuild(v, c)) return _threw ? throw NotConst(pos) : null;
+        AddGlobal(v);
+        UseVar(v);
+        return ToVoid(CopyObj(to, new Expr(ExprKind.Var, t, pos) { V = v }, pos), pos);
     }
 
     // ---- objects ----

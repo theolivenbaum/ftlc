@@ -425,9 +425,9 @@ public sealed partial class Parser
         var a = new List<Expr> { new(ExprKind.Cast, x.This!.Ty.Unq, pos) { A = MakeAddr(to, pos) } };
         if (NeedsComplete(f)) a.Add(new Expr(ExprKind.Int, CType.Void.Ptr, pos) { I = complete ? 1 : 0 });
         PassArgs(f, args, a, pos);
-        if (_unevaluated == 0) Refer(f);
         var c = new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f }, Args = [.. a], Throws = !IsNoThrow(f) };
-        if (x.Consteval && _unevaluated == 0 && !InConsteval()) CheckImmediate(c, to, pos);
+        if (x.Consteval && _unevaluated == 0 && !InConsteval() && ImmediateObject(c, to, pos) is { } made) return made;
+        if (_unevaluated == 0) Refer(f);
         return c;
     }
 
