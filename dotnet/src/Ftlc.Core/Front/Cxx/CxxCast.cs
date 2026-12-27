@@ -288,7 +288,7 @@ public sealed partial class Parser
             }
             Func g = one ?? two ?? throw Err(pos, $"no suitable '{name}' for '{TypeText(e)}'");
             if (g.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(g)}'");
-            CheckAccess(e, g.X.Access, pos, Pretty(g));
+            CheckAccess(e, g.X.Access, pos, g);
             return BuildCall(g, null, g == one ? [p] : [p, size], pos);
         }
         List<Expr> a = [p];
@@ -382,7 +382,7 @@ public sealed partial class Parser
         }
         c ??= Resolve(fns.Fns, fns.Tmpls, args, null, null, pos, default, out amb) ?? throw Err(pos, $"no matching function for call to '{name}({ArgTexts(args)})'");
         Func alloc = c.F;
-        if (alloc.X!.Access != 0) CheckAccess(el, alloc.X.Access, pos, Pretty(alloc));
+        if (alloc.X!.Access != 0) CheckAccess(el, alloc.X.Access, pos, alloc);
         isStd = place is [{ } pl] && alloc.X.Cls == null && alloc.Ty.Params is [_, { Kind: TypeKind.Ptr, Base.Kind: TypeKind.Void }];
         Expr got;
         if (isStd) got = CastTo(XRvalue(Coerce(place![0], CType.Void.Ptr, pos)), CType.Void.Ptr, pos);
@@ -480,7 +480,7 @@ public sealed partial class Parser
             if (!IsClass(el)) return null;
             Func d = DefaultCtor(el.Unq) ?? throw Err(pos, $"no matching function for call to '{TypeText(el.Unq)}::{_names.Name(Info(el).Name)}()'");
             if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-            CheckAccess(el, d.X.Access, pos, Pretty(d));
+            CheckAccess(el, d.X.Access, pos, d);
             if (d.X.Synth == Synth.DefaultCtor && Info(el).TrivialDefault) return null;
             return ConstructMany(Base(0), All(), 0, pos, o => CtorCall(d, o, [], pos, true));
         }
@@ -531,7 +531,7 @@ public sealed partial class Parser
         if (IsClass(el) && Info(el) is { Laid: true, Dtor: { } d } x)
         {
             if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-            CheckAccess(el, d.X.Access, pos, Pretty(d));
+            CheckAccess(el, d.X.Access, pos, d);
             if (!array) DeleteWarnings(el, from);
             if (array)
             {

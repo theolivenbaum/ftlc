@@ -1104,7 +1104,7 @@ public sealed partial class Parser
             {
                 Func d = DefaultCtor(b.Ty.Unq) ?? throw Err(pos, $"no matching function for call to '{TypeText(b.Ty.Unq)}::{_names.Name(Info(b.Ty).Name)}()'");
                 if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-                if (d.X.Access != 0) CheckAccess(b.Ty, d.X.Access, pos, Pretty(d), cls);
+                if (d.X.Access != 0) CheckAccess(b.Ty, d.X.Access, pos, d, cls);
                 code = d.X.Synth == Synth.DefaultCtor && Info(b.Ty).TrivialDefault ? null : CtorCall(d, bo, [], pos, false);
             }
             _noAbstract--;

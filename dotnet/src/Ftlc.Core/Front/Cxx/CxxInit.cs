@@ -619,7 +619,7 @@ public sealed partial class Parser
         if (x.Abstract && _noAbstract == 0) throw Err(pos, $"cannot declare variable to be of abstract type '{TypeText(e)}'");
         Func d = DefaultCtor(e.Unq) ?? throw Err(pos, $"no matching function for call to '{TypeText(e.Unq)}::{_names.Name(x.Name)}()'");
         if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-        CheckAccess(e, d.X.Access, pos, Pretty(d));
+        CheckAccess(e, d.X.Access, pos, d);
         if (d.X.Synth == Synth.DefaultCtor && x.TrivialDefault) return null;
         if (t.Kind != TypeKind.Array) return CtorCall(d, to, [], pos, true);
         Expr p = new(ExprKind.Cast, e.Unq.Ptr, pos) { A = AddrOf(to, pos) };

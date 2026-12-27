@@ -186,6 +186,7 @@ public sealed class ClassInfo
     public TArg[] Args = [];
     public Scope? ArgScope;
     public Src Body;                    // at '{' or ':', until it is needed
+    public string? Text;                // see ClassText
     public bool Union, Polymorphic, Abstract, Final, Lambda, Aggregate = true, Laid, Empty = true, Completing, User, Local;
     public bool TrivialCopy = true, TrivialMove = true, TrivialAssign = true, TrivialMoveAssign = true, TrivialDtor = true, TrivialDefault = true;
     public bool UserCtor, UserCopy, UserMove, UserCopyAssign, UserMoveAssign, UserDtor, StdLayout = true;
@@ -517,8 +518,12 @@ public sealed partial class Parser
     private static string ClassText(CType t)
     {
         if (t.Struct!.X is not { } x) return t.Struct.Name;
+        if (x.Text != null) return x.Text;
         string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name;
-        return x.Tmpl != null ? s + ArgsText(x.Args) : s;
+        if (x.Tmpl == null) return s;
+        s += ArgsText(x.Args);
+        if (x.Laid) x.Text = s;
+        return s;
     }
 
     private static string ArgsText(TArg[] a)

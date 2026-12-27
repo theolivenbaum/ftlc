@@ -428,7 +428,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         if (x.Deleted) throw Err(pos, $"use of deleted function '{Pretty(f)}'");
-        CheckAccess(x.Cls!, x.Access, pos, Pretty(f));
+        CheckAccess(x.Cls!, x.Access, pos, f);
         if (x.Synth is Synth.CopyCtor or Synth.MoveCtor && args.Count == 1 && Trivially(x.Cls!, x.Synth) && to.Ty.Struct == x.Cls!.Struct)
         {
             Expr s = args[0];
@@ -661,7 +661,7 @@ public sealed partial class Parser
         Func f = c.F;
         if (f.X!.Cls != null)
         {
-            CheckAccess(f.X.Cls, f.X.Access, callee.Pos, Pretty(f), x.Obj?.Ty ?? x.Named);
+            CheckAccess(f.X.Cls, f.X.Access, callee.Pos, f, x.Obj?.Ty ?? x.Named);
             if (!f.X.Static && obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
         }
         return FromRight(BuildCall(f, obj, args, pos, x.Qualified));

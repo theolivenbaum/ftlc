@@ -398,6 +398,11 @@ public sealed partial class Parser
         _scope = at;
     }
 
+    private void CheckAccess(CType owner, byte access, int pos, Func f, CType? via = null)
+    {
+        if (access != 0 && !_lib && !MayAccess(owner, access, via)) CheckAccess(owner, access, pos, Pretty(f), via);
+    }
+
     private void CheckAccess(CType owner, byte access, int pos, string name, CType? via = null)
     {
         if (access == 0 || _lib || MayAccess(owner, access, via)) return;

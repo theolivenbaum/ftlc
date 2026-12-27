@@ -949,7 +949,7 @@ public sealed partial class Parser
         if (args.Count > 0) throw Err(pos, "a destructor takes no arguments");
         Func d = e.X.Fns![0];
         if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-        CheckAccess(d.X.Cls!, d.X.Access, pos, Pretty(d));
+        CheckAccess(d.X.Cls!, d.X.Access, pos, d);
         if (d.X.Virtual && !e.X.Qualified && !(o is { Kind: ExprKind.Var })) return VirtualDestroy(AddrOf(o, pos), o.Ty.Unq, 0, pos);
         if (Info(o.Ty).TrivialDtor) return Discarded(o);
         return DtorCall(AddrOf(o, pos), o.Ty, pos, true);

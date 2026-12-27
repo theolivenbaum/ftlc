@@ -334,7 +334,7 @@ public sealed partial class Parser
         ClassInfo x = Info(t);
         if (x.Dtor == null) return null;
         if (x.Dtor.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(x.Dtor)}'");
-        if (x.Dtor.X.Access != 0) CheckAccess(t, x.Dtor.X.Access, pos, Pretty(x.Dtor));
+        if (x.Dtor.X.Access != 0) CheckAccess(t, x.Dtor.X.Access, pos, x.Dtor);
         if (x.TrivialDtor) return null;
         return DtorCall(MakeAddr(CopyLvalue(o, pos), pos), t, pos, complete);
     }
