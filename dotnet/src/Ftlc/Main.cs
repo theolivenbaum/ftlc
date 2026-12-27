@@ -64,7 +64,7 @@ public static class Main
         if (o.CharGiven) Ftlc.Target.SelectChar(!o.UnsignedChar);
         if (o.Answer != null) { Console.Out.Write(o.Answer(color && !Console.IsOutputRedirected)); return 0; }
         if (o.CacheCommand != null) return BuildCache.Command(o);
-        if (o.VsCode != null) throw new UsageError("FTLC does not support --emit-vscode yet (C# port)", 1);
+        if (o.VsCode != null) { await VsCode.EmitAsync(o.VsCode, ct); return 0; }
         if (o.Verbose) await Console.Error.WriteAsync(Help.Version());
         return await Driver.DeliverAsync(await BuildAsync(o, args, color, ct), o.Diagnostics.Json, color, ct);
     }

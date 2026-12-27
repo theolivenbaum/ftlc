@@ -695,7 +695,7 @@ public sealed partial class Parser
     private List<(string Name, long Value)> VisibleConstants()
     {
         var l = new List<(string, long)>();
-        for (int k = 0; k < _syms.Length; k++) if (_syms[k] is { Kind: SymKind.EnumConst } s) l.Add((_names.Name(k), s.Value));
+        for (int k = 0; k < _syms.Length; k++) if (_syms[k] is { Kind: SymKind.EnumConst, Runtime: false } s) l.Add((_names.Name(k), s.Value));
         return l;
     }
 }

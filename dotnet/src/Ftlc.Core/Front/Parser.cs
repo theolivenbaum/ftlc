@@ -27,6 +27,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         public CType? Ty;
         public long Value;
         public int Depth;
+        public bool Runtime;
         public Symbol? Outer;
     }
 
@@ -155,6 +156,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     {
         if (s >= _syms.Length) Array.Resize(ref _syms, Math.Max(s + 1, _syms.Length * 2));
         x.Depth = Depth;
+        x.Runtime = _runtime;
         x.Outer = _syms[s];
         _syms[s] = x;
         _undo.Push((s, false));
