@@ -180,7 +180,7 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   [[nodiscard]] constexpr bool empty() const noexcept { return size() == 0; }
   constexpr size_type capacity() const noexcept { return __cap < 0 ? ((unsigned long)__cap & 0x7fffffffffffffffUL) - 1 : 22; }
   constexpr char* data() noexcept {
-    if consteval { return __cap < 0 ? __p : const_cast<char*>(""); }
+    if consteval { return __cap < 0 ? __p : __cap ? (char*)(void*)this : const_cast<char*>(""); }
     else { return __cap < 0 ? __p : (char*)(void*)this; }
   }
   constexpr const char* data() const noexcept { return const_cast<basic_string*>(this)->data(); }

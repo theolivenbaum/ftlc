@@ -112,8 +112,13 @@ public sealed partial class Parser
     private bool ConstTrue(Expr e)
     {
         int pos = e.Pos;
-        if (e.Kind == ExprKind.Full) e = e.A!;
-        if (e.Ty.Kind != TypeKind.Bool || e.Kind != ExprKind.Int) e = Truthy(e, pos);
+        if (e is { Kind: ExprKind.Full, A: { } full })
+        {
+            // Its temporaries are destroyed as well.
+            if (full.Kind != ExprKind.Obj) e = new Expr(ExprKind.Full, CType.Bool, pos) { A = Truthy(full, pos), Args = e.Args, X = e.X };
+            else e = Truthy(full, pos);
+        }
+        else if (e.Ty.Kind != TypeKind.Bool || e.Kind != ExprKind.Int) e = Truthy(e, pos);
         return ConstEval(e, out Const c) ? c.IsAddress || c.I != 0 : throw NotConst(pos);
     }
 
@@ -136,6 +141,7 @@ public sealed partial class Parser
             _frame!.Vars[v] = new Const { O = o };
             Run(code);
             RunDue(0);
+            if (_heapC != 0) ShortStrings(o, t, 0);
             if (_heapC != 0) throw new NotConstant("allocated storage is not deallocated");
             Settle(o);
         });
@@ -144,6 +150,28 @@ public sealed partial class Parser
         o.Loaded = false;                                   // its data is the truth from now on: it may be variable
         Serialize(o, v);
         return true;
+    }
+
+    /// <summary>A constant's strings give up the storage that evaluation gave them: up to 22 characters lie in the object.</summary>
+    private void ShortStrings(CObj o, CType t, long at)
+    {
+        if (t.Kind == TypeKind.Array) { for (long k = 0; k < t.Count; k++) ShortStrings(o, t.Base!, at + k * t.Base!.Size); return; }
+        if (!IsClass(t)) return;
+        ClassInfo x = Info(t);
+        if (x.Tmpl is { } m && m.Name == N("basic_string") && x.Args is [{ Ty.Kind: TypeKind.Char }, ..] && t.Size == 24 && m.Scope == _std)
+        {
+            Span<byte> b = o.B.AsSpan((int)at, 24);
+            long n = BinaryPrimitives.ReadInt64LittleEndian(b[8..]);
+            if ((sbyte)b[23] >= 0 || n > 22 || o.P?.GetValueOrDefault(at).O is not { Heap: true, Dead: false } h) return;
+            o.P.Remove(at);
+            b.Clear();
+            h.B.AsSpan(0, (int)n).CopyTo(b);
+            b[23] = (byte)n;
+            h.Dead = true;
+            _heapC--;
+            return;
+        }
+        foreach (Field f in t.Struct!.Fields) if (f.BitWidth == 0) ShortStrings(o, f.Ty, at + f.Offset);
     }
 
     /// <summary>Checks that all pointers in it are to static objects; temporaries that it refers to become static.</summary>
@@ -274,7 +302,7 @@ public sealed partial class Parser
         if (v.X is { Tmpl: not null, Initing: false }) NeedInit(v);
         bool fixedNow = v.IsString || v.X is { Constexpr: true } || (CvOf(v.Ty) & (Quals.Const | Quals.Volatile)) == Quals.Const || v.Name is "vtable" or "typeinfo" or ".tmp" or ".il" || (IsRef(v.X?.Declared ?? v.Ty) && v.Relocs.Count > 0);
         if (!fixedNow) throw new NotConstant($"the value of '{v.Name}' is not usable in a constant expression");
-        if (v.X is { DynInit: true } or { Initing: true } || !v.Defined) throw new NotConstant($"'{v.Name}' was not initialized with a constant expression");
+        if (v.X is { DynInit: true, Constexpr: false } or { Initing: true } || !v.Defined) throw new NotConstant($"'{v.Name}' was not initialized with a constant expression");
         long size = IsRef(v.Ty) ? 8 : v.Ty.Size;
         o.B = new byte[size];
         v.Data?.AsSpan(0, (int)Math.Min(size, v.Data.Length)).CopyTo(o.B);
@@ -692,7 +720,7 @@ public sealed partial class Parser
         f = callee.Fn ?? throw new NotConstant("a call through a pointer that is not known");
         Expr[] a = e.Args;
         if (!Runs(f)) throw new NotConstant($"call to non-'constexpr' function '{(f.X != null ? Pretty(f) : f.Name)}'");
-        if ((f.Runtime || f.X is { Constexpr: false }) && (Known(f.Name) || IsAlloc(f)) && Library(f, a, out Const r)) return r;
+        if ((IsAlloc(f) || (f.Runtime || f.X is { Constexpr: false }) && Known(f.Name)) && Library(f, a, out Const r)) return r;
         if (f.Runtime) throw new NotConstant($"call to '{f.Name}'");
         if (f.Name is "__ftl_contract_violation" or "__ftl_contract_stop")
         {

@@ -112,6 +112,7 @@ public sealed partial class Parser
             if (!f.IsPtr) return null;
             CType a = f.Base!, b = t.Base!;
             if (QualConv(a, b)) return r;
+            if (WritableText(e, b)) { r.Rank = 1; return r; }
             if (!CvAtLeast(CvOf(b), CvOf(a))) return null;
             if (b.Kind == TypeKind.Void && a.Kind != TypeKind.Func) { r.Rank = 2; return r; }
             if (IsClass(a) && IsClass(b) && DerivedFrom(a, b)) { r.Rank = 2; return r; }
@@ -484,8 +485,13 @@ public sealed partial class Parser
             if (direct && t.Kind == TypeKind.Bool && e.Ty.Kind == TypeKind.NullPtr) return Then2(e, IntLit(0, pos, CType.Bool));
             throw NoConv(e, to, pos);
         }
+        if (t.IsPtr && WritableText(e, t.Base!) && Warns(Warn.WriteStrings))
+            Report(Warn.WriteStrings, new Diagnostic(e.Pos, $"ISO C++ forbids converting a string constant to '{TypeText(t)}'").Spanned(e.Pos, Engine!.SpanLength(e.Pos, e.Pos)));
         return StdCast(XRvalue(e), t, pos);
     }
+
+    /// <summary>char* p = "abc": allowed with a warning, as before C++11.</summary>
+    private static bool WritableText(Expr e, CType to) => e.X is { StrLit: true } && e.Ty.Kind == TypeKind.Array && to.Q == 0 && SameType(e.Ty.Base!.Unq, to);
 
     private static Expr Then2(Expr first, Expr second) => first.Kind == ExprKind.Int ? second : new(ExprKind.Comma, second.Ty.Unq, second.Pos) { A = first, B = second };
 

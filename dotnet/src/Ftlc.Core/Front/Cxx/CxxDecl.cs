@@ -1421,7 +1421,8 @@ public sealed partial class Parser
         Advance();
         Expect(Tok.LParen);
         if (_pat) { _i = CloseOf(Tok.RParen); Advance(); Expect(Tok.Semi); return; }
-        Expr e = XConditional();
+        int lives = _lives;
+        Expr e = Whole(XConditional(), lives);
         bool ok = ConstTrue(e);
         string m = "";
         if (Accept(Tok.Comma))
