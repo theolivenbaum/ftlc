@@ -1066,7 +1066,10 @@ public sealed partial class Parser
         CType home = s.Owner.Cls ?? s.InClass!;
         if (_this != null && IsClass(_this.Ty.Base!) && (_this.Ty.Base!.Struct == home.Struct || DerivedFrom(_this.Ty.Base, home)))
         {
-            Expr e = FieldAccess(DerefOf(ThisExpr(pos), pos), s, pos);
+            Expr o = DerefOf(ThisExpr(pos), pos);
+            // The class that is named decides which of several bases is meant.
+            if (r.In is { Kind: ScopeKind.Class, Cls: { } via } && via.Struct != o.Ty.Struct && via.Struct != home.Struct && BasePath(_this.Ty.Base, via, out _) == 1) o = AsBase(o, via, pos, false);
+            Expr e = FieldAccess(o, s, pos);
             (e.X ??= new ExprInfo()).IdExpr = true;
             if (r.Qualified) e.X.MemberOf = OffsetIn(home, s.Fld!) >= 0 ? home : s.InClass;
             return e;

@@ -80,7 +80,8 @@ public sealed partial class Parser
         if (s == null && ns.Lazy != null && ns.Lazy.LoadAll(this, ns, name, true)) s = ns.Find(name);
         if (s != null && !Seen(s)) s = null;
         if (s is { Kind: not SK.Func }) return s;
-        if (s != null && ns == _std) s = WithC(s, name);
+        if (s != null && ns == _std) s = WithC(s, name, FromC(name));
+        else if (s != null && ns == _global && IsAllocator(name)) s = WithC(s, name, InSpace(_root, name));
         if (ns.InlineKids != null)
             foreach (Scope k in ns.InlineKids)
                 if (InSpace(k, name, depth + 1) is { } x) { if (s == null) s = x; else s = Merge(s, x); if (s.Kind != SK.Func) return s; }
@@ -95,6 +96,7 @@ public sealed partial class Parser
                 else if (s.Kind == SK.Func && x.Kind == SK.Func) s = Merge(s, x);
             }
         }
+        if (s == null && ns == _std && FromC(name) is { Kind: not SK.Tag } c) s = c;
         if (s == null && ns.Root) s = ns.Parent == null ? FromC(name) : InSpace(ns.Parent, name);
         return s;
     }
@@ -110,14 +112,20 @@ public sealed partial class Parser
         return InSpace(_std, n.Name);
     }
 
+    private int[]? _allocators;
+
+    private bool IsAllocator(int name) => (_allocators ??= [N("operator new"), N("operator delete"), N("operator new[]"), N("operator delete[]")]).AsSpan().Contains(name);
+
     private readonly Dictionary<int, (Sym From, int Count, Sym With)> _withC = [];
 
     /// <summary>std::pow is C's too, except for the signatures the library has itself.</summary>
-    private Sym WithC(Sym s, int name)
+    private Sym WithC(Sym s, int name, Sym? more)
     {
         int count = (s.Fns?.Count ?? 0) + (s.Tmpls?.Count ?? 0);
         if (_withC.TryGetValue(name, out var c) && c.From == s && c.Count == count) return c.With;
-        Sym r = FromC(name) is { Kind: SK.Func, Fns: [{ } f] } y && !(s.Fns?.Exists(g => SameSig(g.Ty, f.Ty, false)) ?? false) ? Merge(s, y) : s;
+        Sym r = s;
+        if (more is { Kind: SK.Func, Fns: { } l } && l.FindAll(f => !(s.Fns?.Exists(g => SameSig(g.Ty, f.Ty, false)) ?? false)) is { Count: > 0 } left)
+            r = Merge(s, new Sym { Kind = SK.Func, Name = name, Owner = more.Owner, Fns = left });
         _withC[name] = (s, count, r);
         return r;
     }
@@ -285,7 +293,13 @@ public sealed partial class Parser
             int k = BasePath(b.Ty, to, out var p);
             if (k == 0) continue;
             bool v = b.Virtual || p!.Exists(x => x.Virtual);
-            if (n > 0 && v && viaVirtual) continue;     // the same virtual base again
+            if (n > 0 && v && viaVirtual)
+            {
+                // The same virtual base again: one way that is open is enough.
+                p!.Insert(0, b);
+                if (path!.Exists(q => q.Access != 0) && !p.Exists(q => q.Access != 0)) path = p;
+                continue;
+            }
             n += k;
             viaVirtual = v;
             if (path == null) { p!.Insert(0, b); path = p; }

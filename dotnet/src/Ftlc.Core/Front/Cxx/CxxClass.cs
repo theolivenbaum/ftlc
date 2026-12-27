@@ -195,6 +195,7 @@ public sealed partial class Parser
             }
             MemberDecl(cls, x, aligns);
         }
+        Advance();
         Attributes(ref attrs);
         LayoutClass(cls, x, aligns, attrs);
         x.Laid = true;
@@ -206,8 +207,6 @@ public sealed partial class Parser
         _noGt = nogt;
         _cLinkage = linkage;
         _autoAt = autos;
-        Advance();
-        Attributes(ref attrs);
         if (!_lib && x.Tmpl == null && x.Args.Length == 0) { bool inTemplate = false; for (Scope? s = outer; s != null; s = s.Parent) inTemplate |= s.Kind == ScopeKind.Template || (s.Kind == ScopeKind.Class && Info(s.Cls!).Tmpl != null); if (!inTemplate) _checkLater.AddRange(x.Bodies); }
     }
 

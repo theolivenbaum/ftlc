@@ -348,7 +348,7 @@ public sealed partial class Parser
         if (t != 0) return t;
         // Fewer added qualifiers.
         CType x = a.To, y = b.To;
-        if (a.Ref != b.Ref) return 0;
+        if (a.Ref != b.Ref && !(x.IsPtr && y.IsPtr && !a.IsFunc && !b.IsFunc)) return 0;
         if (!SameType(x, y))
         {
             if (a.Ref && !a.IsFunc && SameUnq(x, y))

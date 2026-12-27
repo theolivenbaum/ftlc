@@ -223,6 +223,7 @@ public sealed partial class Parser
         var b = new Stmt(StmtKind.Block, P) { Items = [] };
         Expect(Tok.LBrace);
         Scope outer = _scope;
+        Dictionary<int, int>? labels = _localLabels;
         Push(ScopeKind.Block);
         if (top) { _state!.Top = _scope; _state.TopBlock = b; }
         while (K != Tok.RBrace)
@@ -231,9 +232,12 @@ public sealed partial class Parser
             XItem(b);
         }
         _scope = outer;
+        _localLabels = labels;
         Advance();
         return b;
     }
+
+    private Dictionary<int, int>? _localLabels;         // __label__
 
     private void XItem(Stmt b)
     {
@@ -252,7 +256,8 @@ public sealed partial class Parser
             case Kw.Namespace: NamespaceDecl(false); return;
             case Kw.Label:
                 Advance();
-                do Ident(); while (Accept(Tok.Comma));
+                _localLabels = _localLabels == null ? [] : new(_localLabels);
+                do { int n = Ident(); _localLabels[n] = N(_names.Name(n) + "#" + P); } while (Accept(Tok.Comma));
                 Expect(Tok.Semi);
                 return;
             case Kw.Extension when IsDeclaration(): Advance(); XItem(b); return;
@@ -296,12 +301,13 @@ public sealed partial class Parser
             if (K != Tok.LParen) return true;
             // T(x) declares x when that is all there is in the parentheses, or a pointer or reference to it.
             int i = _i + 1, e = Matching(_i);
+            Tok after = _t[e + 1].Kind;
+            while (_t[i].Kind == Tok.LParen && Matching(i) == e - 1) { i++; e--; }
             if (IsMemberPointerAt(i)) return true;
             bool star = false;
             while (_t[i].Kind is Tok.Star or Tok.Amp or Tok.AndAnd || KwAt(i) is Kw.Const) { star = true; i++; }
             if (i >= e) return false;
             if (_t[i].Kind != Tok.Ident || _t[i].Sym < (int)Kw.CxxCount) return false;
-            Tok after = _t[e + 1].Kind;
             if (star) return after is Tok.LParen or Tok.LBracket or Tok.Semi or Tok.Assign or Tok.Comma && (i + 1 == e || _t[i + 1].Kind is Tok.LBracket or Tok.LParen) && !(after is Tok.Semi && Find(_t[i].Sym) is { Kind: SK.Var });
             if (i + 1 != e) return false;
             if (after is Tok.Semi or Tok.Assign or Tok.LBracket or Tok.LBrace) return true;
@@ -314,6 +320,7 @@ public sealed partial class Parser
 
     private LabelDef XLabel(int name, int pos)
     {
+        if (_localLabels != null && _localLabels.TryGetValue(name, out int own)) name = own;
         if (!_state!.Labels.TryGetValue(name, out LabelDef? l)) _state.Labels[name] = l = new LabelDef { Name = _names.Name(name), Pos = pos };
         return l;
     }
@@ -885,6 +892,7 @@ public sealed partial class Parser
         Push(ScopeKind.Block);
         Expr? value = null;
         int lives = _lives;
+        Dictionary<int, int>? labels = _localLabels;
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(pos, "this '{' has no '}'");
@@ -896,6 +904,7 @@ public sealed partial class Parser
             if (K == Tok.RBrace) value = e; else b.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(Discarded(e), lives) });
         }
         _scope = old;
+        _localLabels = labels;
         Advance();
         _pendingVla = outer;
         if (value == null || value.Ty.Kind == TypeKind.Void)
@@ -1037,7 +1046,7 @@ public sealed partial class Parser
             {
                 Expr src = AsBase(CopyLvalue(from, pos), b.Ty, pos, false);
                 src.XVal = move;
-                code = CtorCall(SpecialFn(b.Ty, move ? Synth.MoveCtor : Synth.CopyCtor) ?? throw Err(pos, $"no way to copy the base '{TypeText(b.Ty)}'"), bo, [src], pos, false);
+                code = CtorCall(SpecialFn(b.Ty, move ? Synth.MoveCtor : Synth.CopyCtor) ?? SpecialFn(b.Ty, Synth.CopyCtor, false) ?? throw Err(pos, $"no way to copy the base '{TypeText(b.Ty)}'"), bo, [src], pos, false);
             }
             else if (x.Synth == Synth.InheritCtor && x.Of!.X!.Cls!.Struct == b.Ty.Struct) code = PassOn(x.Of, bo, f, pos);
             else if (m != null) code = BaseInit(b.Ty.Unq, bo, GivenAt(m), pos);

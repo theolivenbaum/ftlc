@@ -30,7 +30,7 @@ public sealed partial class Parser
     {
         switch (n)
         {
-            case "__func__" or "__FUNCTION__" when _fn != null: Advance(); return CString(_fn.X?.Cls is { } lc && Info(lc).Lambda ? "operator()" : _fn.X != null ? _names.Name(_fn.X.Name) : _fn.Name, pos);
+            case "__func__" or "__FUNCTION__" when _fn != null: Advance(); return CString(_fn.X?.Cls is { } lc && Info(lc).Lambda ? "operator()" : OwnName(_fn), pos);
             case "__PRETTY_FUNCTION__": Advance(); return CString(_fn == null || _fn == _initFn ? "top level" : Signature(_fn), pos);
             case "__null": Advance(); return new Expr(ExprKind.Int, CType.Long, pos) { X = new ExprInfo { NullLit = true } };
             case "__integer_pack": return null;
@@ -131,6 +131,8 @@ public sealed partial class Parser
     }
 
     /// <summary>As __PRETTY_FUNCTION__ gives it.</summary>
+    private string OwnName(Func f) => f.X is not { } x ? f.Name : x.Dtor ? "~" + _names.Name(Info(x.Cls!).Name) : x.Conv ? "operator " + TypeText(f.Ty.Base!) : _names.Name(x.Name);
+
     private string Signature(Func f)
     {
         if (f.X == null || f.Name == "main" && f.X.Cls == null) return f.X == null ? f.Name : TypeText(f.Ty.Base!) + " " + f.Name + ParamText(f);
@@ -139,7 +141,7 @@ public sealed partial class Parser
         if (x.Constexpr && !(x.Cls != null && Info(x.Cls).Lambda)) s.Append(x.Consteval ? "consteval " : "constexpr ");
         if (x.Static && x.Cls != null) s.Append("static ");
         if (!x.Ctor && !x.Dtor && !x.Conv) s.Append(x.Tmpl != null && x.Tmpl.RetPat is { } rp && IsDependent(rp) ? PatternText(x.Tmpl, rp) : TypeText(x.RetWant != null && x.Tmpl != null ? x.RetWant : f.Ty.Base!)).Append(' ');
-        s.Append(ScopeText(x.Scope is { Kind: ScopeKind.Class } or { Kind: ScopeKind.Namespace } ? x.Scope : x.Cls != null ? Info(x.Cls).Scope : x.Scope)).Append(_names.Name(x.Name)).Append(ParamText(f));
+        s.Append(ScopeText(x.Scope is { Kind: ScopeKind.Class } or { Kind: ScopeKind.Namespace } ? x.Scope : x.Cls != null ? Info(x.Cls).Scope : x.Scope)).Append(OwnName(f)).Append(ParamText(f));
         if (x.Tmpl != null && x.Args != null)
         {
             s.Append(" [with ");

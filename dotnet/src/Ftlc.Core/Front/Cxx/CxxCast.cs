@@ -244,6 +244,9 @@ public sealed partial class Parser
         return IsClass(e) && (!Info(e).TrivialDtor || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
     }
 
+    /// <summary>A class's operator delete[] that wants the size, when there is none that does not.</summary>
+    private Func? SizedDelete(CType el) => MemberOf(el, N("operator delete[]")) is { Fns: { } l } && !l.Exists(q => q.Ty.Params.Length == 1) ? l.Find(q => q.Ty.Params.Length == 2 && q.Ty.Params[1].IsInteger) : null;
+
     private static int Cookie(CType el) => Math.Max(8, el.Align > 8 ? el.Align : 8);
 
     /// <summary>The functions called operator new or delete that a class has, or those everybody has.</summary>
@@ -344,8 +347,9 @@ public sealed partial class Parser
         if (array)
         {
             count = XCast(XRvalue(IsClass(count!.Ty) ? ScalarOperand(count, "new[]", pos, CType.Long) : count), CType.Long, pos);
-            Func? del = IsClass(el) && MemberOf(el, this.N("operator delete[]")) is { Fns: { } df } ? df.Find(q => q.Ty.Params.Length == 2 && q.Ty.Params[1].IsInteger) : null;
+            Func? del = IsClass(el) ? SizedDelete(el) : null;
             if (HasCookie(t, del)) cookie = Cookie(el);
+            if (cookie > 0 && place is [{ } at0] && Allocation(t, "operator new[]", global, pos) is var af && Resolve(af.Fns, af.Tmpls, [bytes, at0], null, null, pos, default, out _) is { F: { X.Cls: null } pf } && pf.Ty.Params is [_, { Kind: TypeKind.Ptr, Base.Kind: TypeKind.Void }]) cookie = 0;
             bool known = TryConstInt(count, out long nk) && nk >= 0;
             if (!known) { var (s, v) = Once(count); Do(s); count = VarRef(v, pos); }
             else count = IntLit(nk, pos, CType.Long);
@@ -417,8 +421,8 @@ public sealed partial class Parser
     /// <summary>What gives the memory back when the constructor throws: null when nothing fits a placement form.</summary>
     private Func<Expr, Expr>? Freeing(CType t, bool array, bool global, Func alloc, List<Expr>? place, bool over, int pos)
     {
-        if (place == null) return p => DeleteCall(t, p, array, IntLit(t.Size, pos, CType.ULong), pos, global || alloc.X!.Cls == null);
-        Sym s = Allocation(t, array ? "operator delete[]" : "operator delete", global || alloc.X!.Cls == null, pos);
+        if (place == null) return p => DeleteCall(t, p, array, IntLit(t.Size, pos, CType.ULong), pos, global);
+        Sym s = Allocation(t, array ? "operator delete[]" : "operator delete", global, pos);
         foreach (Func f in s.Fns ?? [])
         {
             if (f.Ty.Params.Length != alloc.Ty.Params.Length) continue;
@@ -528,7 +532,7 @@ public sealed partial class Parser
             CheckAccess(el, d.X.Access, pos, Pretty(d));
             if (array)
             {
-                Func? del = MemberOf(el, N("operator delete[]")) is { Fns: { } df } ? df.Find(q => q.Ty.Params.Length == 2 && q.Ty.Params[1].IsInteger) : null;
+                Func? del = SizedDelete(el);
                 if (HasCookie(t, del))
                 {
                     int ck = Cookie(el);

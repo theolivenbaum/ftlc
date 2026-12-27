@@ -265,7 +265,7 @@ public sealed partial class Parser
             {
                 case Tok.Semi: Advance(); return;
                 case Tok.Eof: throw Err("unexpected end of file");
-                case Tok.Assign: init = true; Advance(); continue;
+                case Tok.Assign: init |= KwAt(_i - 1) != Kw.Operator; Advance(); continue;
                 case Tok.LParen or Tok.LBracket: SkipBalanced(); continue;
                 case Tok.Lt when OpensAngle(_i): _i = SkipAngles(_i) - 1; Advance(); continue;
                 case Tok.Colon when !cls: { int s = _i; SkipBody(); if (_i == s) Advance(); return; }
@@ -1216,7 +1216,13 @@ public sealed partial class Parser
                 r.Ty.Struct!.IsUnion = x.Union = union;
                 if (IsWord("final")) { x.Final = true; Advance(); }
                 x.Scope.Parent = _scope;
-                DefineClass(r.Ty, isClass, a);
+                if (_lib && _scope.Kind == ScopeKind.Namespace)
+                {
+                    (x.Body, x.ArgScope, x.PrivateFirst, x.LazyAttrs) = (Here, _scope, isClass, a);
+                    while (K != Tok.LBrace) _i = K == Tok.Lt ? SkipAngles(_i) : K == Tok.LParen ? Matching(_i) + 1 : _i + 1;
+                    _i = Matching(_i) + 1;
+                }
+                else DefineClass(r.Ty, isClass, a);
                 Attributes(ref a);
                 Expect(Tok.Semi);
                 return;

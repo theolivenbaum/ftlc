@@ -634,8 +634,10 @@ public sealed partial class Parser
         if (t.Kind != Tok.LParen) return true;
         // T(*x)(..), T(&x)[..]: a declarator; T(a) or T(1): a value, unless T(name) and a function's body follows.
         Token u = _t[end + 1];
+        if (KwAt(end + 1) == Kw.Attribute) return true;
+        if (u.Kind == Tok.Ident && u.Sym >= (int)Kw.CxxCount && _t[end + 2].Kind == Tok.RParen && _t[end + 3].Kind is Tok.RParen or Tok.Comma) return true;
         if (u.Kind is Tok.Star or Tok.Amp or Tok.AndAnd) { int m = Matching(end); return _t[m + 1].Kind is Tok.LParen or Tok.LBracket; }
-        if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma && _t[Matching(_i) + 1].Kind is Tok.LBrace;
+        if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma;
         int save2 = _i;
         _i = end + 1;
         bool r = XStartsType();
@@ -1418,6 +1420,17 @@ public sealed partial class Parser
         Scope at = _scope;
         XSpec s = XSpecifiers();
         FlushVlaTo(into);
+        if (K == Tok.Semi && s.Defines && IsClass(s.Ty) && s.Ty.Struct!.IsUnion && Info(s.Ty).Name == 0)
+        {
+            // An anonymous union's members are names of the scope.
+            var u = new XDecl { A = s.A, Name = N("union#" + P), Pos = P };
+            DeclareVar(s, u, s.Ty, at, into);
+            Var v = at.Find(u.Name)!.V!;
+            foreach (var (name, y) in Info(s.Ty).Scope.Map ?? [])
+                if (y.Kind == SK.Field) at.Put(name, new Sym { Kind = SK.Value, Val = Descend(NameVar(v, P), y.Fld!, P), Ty = y.Fld!.Ty, User = true });
+            Advance();
+            return;
+        }
         if (Accept(Tok.Semi)) return;
         if (s.Auto && K is Tok.LBracket or Tok.Amp or Tok.AndAnd && IsBinding()) { StructuredBinding(s, into); return; }
         while (true)
