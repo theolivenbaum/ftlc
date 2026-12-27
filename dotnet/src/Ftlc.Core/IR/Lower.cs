@@ -1093,7 +1093,7 @@ public sealed class Lower
     private Func Target(Func f, int pos)
     {
         if (!f.HasBody && f.Fallback != null) f = f.Fallback;
-        if (!f.HasBody && !Backend.MachineCode.Is(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
         return f;
     }
 
