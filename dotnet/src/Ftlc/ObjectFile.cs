@@ -20,6 +20,8 @@ public sealed record Unit
     public int Level { get; init; }
     public bool OldC { get; init; }
     public int StdC { get; init; } = 202311;
+    public bool Cxx { get; init; }
+    public int StdCxx { get; init; } = 2023;
     /// <summary>The options that the link must know: see <see cref="Driver"/>.</summary>
     public IReadOnlyList<string> Flags { get; init; } = [];
     public IReadOnlyList<string> Defined { get; init; } = [];
@@ -32,7 +34,7 @@ public sealed record Unit
         Unit = new UnitOptions
         {
             IncludeDirs = IncludeDirs, QuoteCount = QuoteCount, SystemFrom = SystemFrom, Defines = Defines, Forced = Forced, OldC = OldC,
-            StdC = StdC, Gnu89Inline = Options.Gnu89Inline, Common = Options.Common, PrefixMap = Options.PrefixMap, Files = new StoredFiles(Files),
+            Cxx = Cxx, StdCxx = StdCxx, StdC = StdC, Gnu89Inline = Options.Gnu89Inline, Common = Options.Common, PrefixMap = Options.PrefixMap, Files = new StoredFiles(Files),
         },
     };
 }
@@ -54,7 +56,7 @@ public static class ObjectFile
         void List(string key, IEnumerable<string> l) { foreach (string s in l) Text(key, s); }
         Text("path", u.Path);
         Text("target", u.Target);
-        Text("mode", $"{u.QuoteCount} {u.SystemFrom} {u.Level} {(u.OldC ? 1 : 0)} {u.StdC}");
+        Text("mode", $"{u.QuoteCount} {u.SystemFrom} {u.Level} {(u.OldC ? 1 : 0)} {u.StdC} {(u.Cxx ? 1 : 0)} {u.StdCxx}");
         List("incdir", u.IncludeDirs);
         List("define", u.Defines);
         List("forced", u.Forced);
@@ -74,7 +76,7 @@ public static class ObjectFile
         var files = new Dictionary<string, byte[]>();
         string path = "", target = "", file = "";
         byte[] source = [];
-        int[] mode = [0, 0, 0, 0, 0];
+        int[] mode = [0, 0, 0, 0, 0, 0, 0];
         while (b.Length > 0)
         {
             int sp = b.IndexOf((byte)' '), nl = b.IndexOf((byte)'\n');
@@ -105,7 +107,7 @@ public static class ObjectFile
         return new Unit
         {
             Path = path, Text = source, Files = files, IncludeDirs = dirs, QuoteCount = mode[0], SystemFrom = mode[1], Level = mode[2], OldC = mode[3] != 0,
-            StdC = mode[4], Defines = defines, Forced = forced, Flags = flags, Defined = defs, Undefined = undefs, Target = target,
+            StdC = mode[4], Cxx = mode[5] != 0, StdCxx = mode[6], Defines = defines, Forced = forced, Flags = flags, Defined = defs, Undefined = undefs, Target = target,
         };
     }
 

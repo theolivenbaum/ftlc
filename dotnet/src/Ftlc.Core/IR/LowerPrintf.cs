@@ -58,6 +58,7 @@ public sealed partial class Lower
         else
         {
             CallRuntime("__ftl_out_begin");
+            if (_f.Source.X != null) CallRuntime("__ftl_osb_take");       // C++: what cout holds comes first
             start = Written();
         }
         foreach (Piece p in pieces)

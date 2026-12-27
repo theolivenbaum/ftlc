@@ -5,7 +5,7 @@ namespace Ftlc.Front;
 // Attributes, GNU's and the standard's, and what they do to types and declarations.
 public sealed partial class Parser
 {
-    private struct Attrs
+    internal struct Attrs
     {
         public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn, Weak, Transparent, GnuInline;
         public int Align;
@@ -18,6 +18,8 @@ public sealed partial class Parser
         public int Format;
         public bool NoSanitize, ReturnsNonnull;
         public ulong Nonnull;
+        public bool NoUnique, Final;    // C++
+        public int Priority;            // of a variable's initialization
     }
 
     private const int DefaultPriority = 65536;
@@ -39,6 +41,7 @@ public sealed partial class Parser
                     if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }
                     if (gnu) { Attribute(ref a); continue; }
                     if (!scoped && _names.Name(_t[_i].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
+                    else if (_cxx && !scoped && _names.Name(_t[_i].Sym) == "no_unique_address") a.NoUnique = true;
                     if (_warn && !scoped) WarningAttribute(ref a, _names.Name(_t[_i].Sym).Trim('_'), _i + 1);
                     Advance();
                     if (K == Tok.LParen) SkipBalanced();
@@ -92,6 +95,7 @@ public sealed partial class Parser
                 a.VectorSize = ParenInt();
                 if (a.VectorSize <= 0) throw Err(pos, "the size of a vector must be positive");
                 return;
+            case "init_priority" when has: a.Priority = (int)ParenInt(); return;
             case "ext_vector_type" when has: a.VectorSize = -ParenInt(); return;
             case "mode" when has: Advance(); a.Mode = _names.Name(_t[_i].Sym).Trim('_'); Advance(); Expect(Tok.RParen); return;
             case "alias" when has: a.Alias = ParenString(); return;
@@ -207,7 +211,7 @@ public sealed partial class Parser
         };
         if (r != null)
         {
-            _prog.LongDoubles |= !_runtime && r.Kind == TypeKind.LDouble;
+            _prog.LongDoubles |= !_runtime && !_lib && r.Kind == TypeKind.LDouble;
             if (!t.IsFloat && !t.IsComplex) throw Err(pos, $"mode '{m}' on a '{t}'");
             return (cplx || t.IsComplex ? r.Complex : r).With(t.Q);
         }

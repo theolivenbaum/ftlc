@@ -25,6 +25,7 @@ public sealed partial class Lower
     private sealed class Scope
     {
         public Block? Break, Continue;
+        public Clean? Due;
         public Stmt? Vla;           // a block with variable-length arrays or cleanups
         /// <summary>Those declared so far: the stack before an array, what runs on the way out.</summary>
         public List<(Inst? Mark, Expr? Cleanup)> Live = [];
@@ -37,7 +38,7 @@ public sealed partial class Lower
     /// <summary>-g without optimization: also where variables are.</summary>
     public bool DebugVars { get; init; }
 
-    public Lower(SourceMap map, Func<string, Func> runtime) => (_map, _runtime) = (map, runtime);
+    public Lower(SourceMap map, Func<string, Func> runtime, Func<string, Var>? libVar = null, Func<string, Func>? libFunc = null) => (_map, _runtime, _libVar, _libFunc) = (map, runtime, libVar, libFunc);
 
     private CompileError Unsupported(int pos, string what) => _map.Error(pos, $"FTLC does not support {what} yet (C# port)");
 
@@ -204,6 +205,7 @@ public sealed partial class Lower
         _labelScopes = null;
         _allocas = 0;
         _sret = _allocaMark = null;
+        ResetCxx();
         _b = _f.NewBlock();
         foreach (LabelDef l in src.AddrLabels) _f.LabelBlocks[l.AddrId] = LabelBlock(l);
         var ps = new List<Ty>();
@@ -248,6 +250,7 @@ public sealed partial class Lower
             Release();
             Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
         }
+        EmitPads();
         foreach (Block b in _f.Blocks) if (!b.Closed) b.Add(new Inst(Op.Unreachable, Ty.None));
         _f.Params = [.. ps];
         if (DebugVars && _f.Debug) DescribeVars();
@@ -284,6 +287,7 @@ public sealed partial class Lower
 
     private Inst VarAddr(Var v)
     {
+        if (v.Place != null) return Addr(v.Place);
         if (!v.Global) return v.Ty.IsVla ? Emit(Op.Load, Ty.I64, SlotOf(v)).With(Mem.I64) : SlotOf(v);
         v = v.Resolved;
         if (v is { Defined: false, Data: null, Weak: true }) return I64(0);
@@ -304,7 +308,12 @@ public sealed partial class Lower
             {
                 Scope? scope = null;
                 if (s.HasVla) _scopes.Push(scope = new Scope { Vla = s });
+                Clean? due = _due;
+                Stmt? around = _block;
+                _block = s;
                 foreach (Stmt x in CollectionsMarshal.AsSpan(s.Items)) Statement(x);
+                RunDown(due);
+                _block = around;
                 if (scope != null) Leave(scope);
                 return;
             }
@@ -319,6 +328,8 @@ public sealed partial class Lower
                 Emit(Op.AsmOp, Ty.I64, I64(0), I64(0), I64(0), AsmKind.Barrier);
                 return;
             }
+            case StmtKind.Try or StmtKind.Cleanup: CxxStatement(s); return;
+            case StmtKind.If when s.E is { Kind: ExprKind.Builtin, Name: "is_consteval" }: if (s.Else != null) Statement(s.Else); return;
             case StmtKind.If:
             {
                 if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
@@ -369,7 +380,7 @@ public sealed partial class Lower
                 Start(test);
                 if (s.E != null) Branch(s.E, body, end);
                 if (twice) test = body;
-                _scopes.Push(new Scope { Break = end, Continue = step });
+                _scopes.Push(new Scope { Break = end, Continue = step, Due = _due });
                 Start(body);
                 Statement(s.Body!);
                 Go(step);
@@ -386,7 +397,7 @@ public sealed partial class Lower
             {
                 Block body = NewBlock(), test = NewBlock(), end = NewBlock();
                 Go(body);
-                _scopes.Push(new Scope { Break = end, Continue = test });
+                _scopes.Push(new Scope { Break = end, Continue = test, Due = _due });
                 Start(body);
                 Statement(s.Body!);
                 Go(test);
@@ -402,9 +413,10 @@ public sealed partial class Lower
                 foreach (Scope c in _scopes)
                 {
                     if ((s.Kind == StmtKind.Break ? c.Break : c.Continue) is not { } to) continue;
+                    Leave(c.Due);
                     LeaveTo(c, 0);
                     Go(to);
-                    Start(NewBlock());
+                    Dead();
                     return;
                 }
                 throw new InvalidOperationException("break without a loop");
@@ -414,7 +426,8 @@ public sealed partial class Lower
                 Inst? v = null;
                 if (s.E != null)
                 {
-                    if (_sret != null) ValueInto(s.E, _sret);
+                    if (s.E.Ty.Kind == TypeKind.Void) Discard(s.E);
+                    else if (_sret != null) ValueInto(s.E, _sret);
                     else
                     {
                         v = Value(s.E);
@@ -423,22 +436,25 @@ public sealed partial class Lower
                     }
                 }
                 else if (_f.Ret != Ty.None) v = _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0);
+                Leave(_base);
                 if (_src.HasCleanup) LeaveTo(null, 0);
                 Release();
                 Emit(Op.Ret, Ty.None, v);
-                Start(NewBlock());
+                Dead();
                 return;
             }
             case StmtKind.Goto:
                 if (_src.UsesVla && !_b.Closed) ReleaseForGoto(s.Label!);
+                if (_due != _base) GotoCxx(s.Label!);
                 Go(LabelBlock(s.Label!));
-                Start(NewBlock());
+                Dead();
                 return;
             case StmtKind.Label:
             {
                 Block b = LabelBlock(s.Label!);
                 Go(b);
                 Start(b);
+                if (_src.X != null) _labelDue[s.Label!] = _due;
                 Statement(s.Body!);
                 return;
             }
@@ -462,7 +478,7 @@ public sealed partial class Lower
 
     private static bool Repeatable(Expr e, ref int budget)
     {
-        if (--budget < 0 || e.Kind is ExprKind.StmtExpr or ExprKind.CompoundLit or ExprKind.LabelAddr) return false;
+        if (--budget < 0 || e.Kind is ExprKind.StmtExpr or ExprKind.CompoundLit or ExprKind.LabelAddr or >= ExprKind.Obj or ExprKind.Init) return false;
         if (e.A != null && !Repeatable(e.A, ref budget)) return false;
         if (e.B != null && !Repeatable(e.B, ref budget)) return false;
         if (e.C != null && !Repeatable(e.C, ref budget)) return false;
@@ -488,7 +504,7 @@ public sealed partial class Lower
         }
         if (!_b.Closed) _b.Add(new Inst(Op.Switch, Ty.None) { A = v, Targets = [.. targets], Cases = [.. cases], Signed = !s.E!.Ty.IsUnsigned });
         Start(NewBlock());
-        _scopes.Push(new Scope { Break = end });
+        _scopes.Push(new Scope { Break = end, Due = _due });
         Statement(s.Body!);
         _scopes.Pop();
         Go(end);
@@ -595,11 +611,11 @@ public sealed partial class Lower
             return;
         }
         Inst slot = SlotOf(v);
-        if (s.E != null)
-        {
-            if (s.E.Kind == ExprKind.Init) InitInto(slot, v.Ty, s.E.Items!);
-            else ValueInto(s.E, slot, v.Ty);
-        }
+        if (s.E is { Ty.Kind: TypeKind.Void } and not { Kind: ExprKind.Init, A: null }) Discard(s.E);
+        else if (s.E == null) { }
+        else if (s.E.Kind == ExprKind.Init) InitInto(slot, v.Ty, s.E.Items!);
+        else ValueInto(s.E, slot, v.Ty);
+        if (s.Drop != null) Push(s.Drop, s.Hi != 0);
         if (s.Cleanup != null) Register(s, null);
     }
 
@@ -629,6 +645,7 @@ public sealed partial class Lower
         else if (zeroed && t.Size > 0) Emit(Op.MemZero, Ty.None, to, imm: t.Size);
         foreach (InitItem i in items)
         {
+            if (i.Value.Ty.Kind == TypeKind.Void) { Discard(i.Value); continue; }
             if (i.Bits != null) { StoreBits(to, i.Offset, i.Bits, Value(i.Value)); continue; }
             // A later item for the same place (a designator again) must still overwrite, even with zero.
             if (zeroed && IsZero(i.Value) && !Overwrites(items, i)) continue;
@@ -673,14 +690,17 @@ public sealed partial class Lower
             {
                 Block t = NewBlock(), f = NewBlock(), end = NewBlock();
                 Branch(e.A!, t, f);
+                _cond++;
                 Start(t); Discard(e.B!); Go(end);
                 Start(f); Discard(e.C!); Go(end);
+                _cond--;
                 Start(end);
                 return;
             }
             case ExprKind.IncDec when e.Post && !e.A!.Ty.IsMemory:
                 IncDec(e, false);
                 return;
+            case ExprKind.Full: FullDiscard(e); return;
         }
         Value(e);
     }
@@ -699,7 +719,9 @@ public sealed partial class Lower
                 Block m = NewBlock();
                 Branch(c.A!, m, f);
                 Start(m);
+                _cond++;
                 Branch(c.B!, t, f);
+                _cond--;
                 return;
             }
             case ExprKind.LogOr:
@@ -707,7 +729,9 @@ public sealed partial class Lower
                 Block m = NewBlock();
                 Branch(c.A!, t, m);
                 Start(m);
+                _cond++;
                 Branch(c.B!, t, f);
+                _cond--;
                 return;
             }
         }
@@ -727,6 +751,8 @@ public sealed partial class Lower
                 InitInto(SlotOf(e.V), e.Ty, e.Items!);
                 return SlotOf(e.V);
             case ExprKind.Cast when e.Ty.IsPtr && e.A!.IsLvalue: return Addr(e.A!);
+            case ExprKind.Full: return FullValue(e, true);
+            case ExprKind.Comma: Discard(e.A!); return Addr(e.B!);
             default:
                 if (e.Ty.IsMemory) return Value(e);
                 throw new InvalidOperationException("not an lvalue: " + e.Kind);
@@ -748,7 +774,7 @@ public sealed partial class Lower
         switch (e.Kind)
         {
             case ExprKind.Int:
-                return t.Is128 ? Wide(e, I64(e.I), I64(t.IsUnsigned ? 0 : e.I >> 63)) : Int(TyOf(t), e.I);
+                return t.Is128 ? Wide(e, I64(e.I), I64(e.Post ? e.Hi : t.IsUnsigned ? 0 : e.I >> 63)) : Int(TyOf(t), e.I);
             case ExprKind.Float: return Float(TyOf(t), e.F);
             case ExprKind.LdConst:
             {
@@ -804,8 +830,10 @@ public sealed partial class Lower
                 Branch(e.A!, a, b);
                 if (t.Kind == TypeKind.Void)
                 {
+                    _cond++;
                     Start(a); Discard(e.B!); Go(end);
                     Start(b); Discard(e.C!); Go(end);
+                    _cond--;
                     Start(end);
                     return I32(0);
                 }
@@ -813,8 +841,10 @@ public sealed partial class Lower
                 Ty ty = TyOf(t);
                 Inst slot = Alloca(ty is Ty.I32 or Ty.F32 ? 4 : 8, 8);
                 Mem m = ty switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, _ => Mem.F64 };
+                _cond++;
                 Start(a); Inst va = Value(e.B!); Emit(Op.Store, Ty.None, slot, va).Mem = m; Go(end);
                 Start(b); Inst vb = Value(e.C!); Emit(Op.Store, Ty.None, slot, vb).Mem = m; Go(end);
+                _cond--;
                 Start(end);
                 return Emit(Op.Load, ty, slot).With(m);
             }
@@ -853,6 +883,7 @@ public sealed partial class Lower
                 }
                 if (t.IsVector) return VectorUnary(e);
                 return Emit(Op.Not, TyOf(t), Value(e.A!));
+            case >= ExprKind.Obj or ExprKind.Init: return CxxValue(e);
             case ExprKind.Add or ExprKind.Sub when _ub && t.IsPtr: return UbPointerAdd(e);
             case ExprKind.Shl or ExprKind.Shr when _ub && !e.A!.Ty.IsVector && !e.A.Ty.IsMemory:
             {
@@ -1343,6 +1374,7 @@ public sealed partial class Lower
         if (!f.HasBody && !f.Weak && !Backend.BackEnd.Current.Provides(f))
         {
             if (MissingAborts) return _runtime("abort");
+            if (f.X != null) throw _map.Error(pos, $"undefined function '{Parser.PrettyName(f)}'");
             UndefinedFuncs.TryAdd(f, (_src, pos));
         }
         return f;
@@ -1388,22 +1420,23 @@ public sealed partial class Lower
     {
         CType ft = e.A!.Ty.Base!, ret = ft.Base!;
         // Run the constructors and destructors of C++ thread-locals; C has none.
-        if (e.A.Fn is { Runtime: true, HasBody: false, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
+        if (e.A.Fn is { Runtime: true, HasBody: false, Fallback: null, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
         if (direct is { Weak: true, HasBody: false }) direct = null;
         if (direct != null && Printf(direct, e.Args) is { } pieces) return pieces;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();
         Inst? result = null;
-        if (ret.IsMemory) a.Add(result = Temp(ret));
+        if (ret.IsMemory) a.Add(result = e.C != null ? Addr(e.C) : Temp(ret));
         int fixedCount = ft.NoProto ? e.Args.Length : ft.Params.Length;
         int vaAt = a.Count;
         var named = new Inst[Math.Min(fixedCount, e.Args.Length)];
+        Inst[]? early = e.Post ? FromRight(e.Args, (int)e.I) : null;
         for (int k = 0; k < named.Length; k++)
         {
             CType t = e.Args[k].Ty.Unq;
-            Inst v = Value(e.Args[k]);
-            if (t.IsMemory)
+            Inst v = early?[k] ?? Value(e.Args[k]);
+            if (t.IsMemory && e.Args[k].Kind != ExprKind.Obj)
             {
                 // The callee's own copy.
                 Inst c = Temp(t);
@@ -1422,7 +1455,7 @@ public sealed partial class Lower
             for (int k = fixedCount; k < e.Args.Length; k++)
             {
                 CType t = e.Args[k].Ty.Unq;
-                Inst v = Value(e.Args[k]);
+                Inst v = early?[k] ?? Value(e.Args[k]);
                 if (t.IsMemory) Copy(Offset(slots, at), v, t.Size);
                 else if (t.IsHalf) StoreHalf(slots, v, t, at);
                 else
@@ -1439,15 +1472,45 @@ public sealed partial class Lower
         Inst call = Emit(Op.Call, ret.IsMemory ? Ty.None : TyOf(ret), callee);
         call.Fn = direct;
         call.Args = [.. a];
+        if (e.Throws) CheckExc(call, direct is { NoReturn: true });
         if (direct is { NoReturn: true })
         {
-            _b.Add(new Inst(Op.Unreachable, Ty.None));
-            Start(NewBlock());
+            if (!_b.Closed) _b.Add(new Inst(Op.Unreachable, Ty.None));
+            Dead();
             // What follows is unreachable, but what it computes must have a value.
             if (ret.IsMemory) return Temp(ret);
             return TyOf(ret) switch { Ty.None or Ty.I32 => I32(0), Ty.I64 => I64(0), var t => Float(t, 0) };
         }
         return result ?? call;
+    }
+
+    /// <summary>The arguments' values, computed from the last one to the first when that can be seen: as GCC does on this
+    /// machine, and FTLC where they make no objects. Null: from the left.</summary>
+    private Inst[]? FromRight(Expr[] args, int first)
+    {
+        if (Ftlc.Target.Current.Arch == Arch.A64 || args.Length < first + 2) return null;
+        int effects = 0;
+        bool loads = false, scalar = true;
+        for (int k = first; k < args.Length; k++)
+        {
+            if (Any(args[k], static x => x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.AssignOp or ExprKind.IncDec or ExprKind.StmtExpr)) effects++;
+            else loads |= Any(args[k], static x => x.Kind == ExprKind.Deref || x is { Kind: ExprKind.Var, V: { Global: true } or { AddrTaken: true } });
+            scalar &= !Any(args[k], static x => x.Kind is ExprKind.StmtExpr or ExprKind.Init or ExprKind.Obj or ExprKind.Live
+                || (x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.Cond && x.Ty.IsMemory));
+        }
+        if (!scalar || effects < 1 || (effects < 2 && !loads)) return null;
+        var v = new Inst[args.Length];
+        for (int k = 0; k < first; k++) v[k] = Value(args[k]);
+        for (int k = args.Length - 1; k >= first; k--) v[k] = Value(args[k]);
+        return v;
+    }
+
+    private static bool Any(Expr? e, Predicate<Expr> f)
+    {
+        if (e == null) return false;
+        if (f(e) || Any(e.A, f) || Any(e.B, f) || Any(e.C, f)) return true;
+        foreach (Expr x in e.Args) if (Any(x, f)) return true;
+        return false;
     }
 
     /// <summary>What a variable argument takes of the caller's slots; a long double that is computed as double is passed as one.</summary>
@@ -1517,6 +1580,7 @@ public sealed partial class Lower
             }
             case "fma": { Inst a = Value(x[0]), b = Value(x[1]); return Emit(Op.Fma, ty, a, b, Value(x[2])); }
             case "bits": return Emit(Op.FBits, ty, Value(x[0]));
+            case "is_consteval": return Emit(Op.Const, Ty.I32, imm: 0);
             case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));
             case "alloca": return CallRuntime("__ftl_alloca", Value(x[0]), I64(Math.Max(16, e.I)))!;
             case "frame_address": return Alloca(16, 16);

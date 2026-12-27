@@ -66,6 +66,8 @@ public sealed class CommandLine
     public List<string> Forced { get; } = [];
     /// <summary>__STDC_VERSION__; 0 for C90.</summary>
     public int StdC { get; private set; } = 202311;
+    /// <summary>The year of the C++ standard.</summary>
+    public int StdCxx { get; private set; } = 2023;
     public bool StrictC { get; private set; }
     public bool OldC { get; private set; }
     public bool Gnu89Inline { get; private set; }
@@ -460,7 +462,7 @@ public sealed class CommandLine
     {
         int v = StdVersion(a[5..]);
         if (v < 0) throw new UsageError($"'{a}': unknown language standard (for example c17, c23, c++20, c++23)");
-        if (a.Contains("++", StringComparison.Ordinal)) return;     // C++ inputs are not compiled yet
+        if (a.Contains("++", StringComparison.Ordinal)) { StdCxx = v; return; }
         (StdC, StrictC) = (v, !Starts(a, "-std=gnu"));
     }
 

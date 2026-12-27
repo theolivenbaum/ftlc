@@ -61,7 +61,6 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     private void CheckLanguage(Input f)
     {
         Lang l = LangOf(f);
-        if (l == Lang.Cxx) throw new Fatal($"'{f.Path}': FTLC does not support C++ yet (C# port)");
         if (l >= Lang.Asm) throw new Fatal($"'{f.Path}': FTLC does not support assembly source files yet (C# port)");
     }
 
@@ -106,8 +105,9 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         return done.Task;
     }
 
-    private UnitOptions UnitFor(SourceFiles files) => new()
+    private UnitOptions UnitFor(SourceFiles files, Input f) => new()
     {
+        Cxx = LangOf(f) == Lang.Cxx, StdCxx = o.StdCxx,
         IncludeDirs = o.IncludeDirs, QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, OldC = o.OldC,
         StdC = o.StdC, Gnu89Inline = o.Gnu89Inline, Common = o.Common, PrefixMap = o.PrefixMap, Files = files,
     };
@@ -159,7 +159,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             if (CommandLine.IsObject(f.Path)) throw new UsageError($"-E: not a source file: {f.Path}");
             CheckLanguage(f);
             var files = new SourceFiles();
-            var s = new Source(f.Path == "-" ? "<stdin>" : f.Path, await ReadAsync(f.Path)) { Unit = UnitFor(files) };
+            var s = new Source(f.Path == "-" ? "<stdin>" : f.Path, await ReadAsync(f.Path)) { Unit = UnitFor(files, f) };
             CompileResult r = await BuildAsync([s], Core(o.Level), o.DumpMacros ? Stage.Macros : Stage.Preprocess);
             _r.Asked.AddRange(files.Asked);
             if (r.Errors > 0) continue;
@@ -213,18 +213,19 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             var files = new SourceFiles();
             byte[] text = await ReadAsync(f.Path);
             string name = f.Path == "-" ? "<stdin>" : f.Path, output = o.Output ?? Stem(f.Path) + ".o";
-            CompileResult r = await BuildAsync([new Source(name, text) { Unit = UnitFor(files) }], Core(o.Level), Stage.Check);
+            CompileResult r = await BuildAsync([new Source(name, text) { Unit = UnitFor(files, f) }], Core(o.Level), Stage.Check);
             _r.Asked.AddRange(files.Asked);
             await FixAsync(r);
             if (r.Errors > 0) continue;
             if (o.Deps) WriteDeps(f, r.Headers, output);
             if (o.SyntaxOnly || o.Diagnostics.Fix != FixMode.Off) continue;
-            _r.Files.Add((output, ObjectFile.Write(NewUnit(name, text, files, r)), false));
+            _r.Files.Add((output, ObjectFile.Write(NewUnit(name, text, files, r, LangOf(f) == Lang.Cxx)), false));
         }
     }
 
-    private Unit NewUnit(string name, byte[] text, SourceFiles files, CompileResult r) => new()
+    private Unit NewUnit(string name, byte[] text, SourceFiles files, CompileResult r, bool cxx) => new()
     {
+        Cxx = cxx, StdCxx = o.StdCxx,
         Path = name, Text = text, Files = files.Asked.Where(a => a.Text != null).ToDictionary(a => a.Path, a => a.Text!), IncludeDirs = o.IncludeDirs,
         QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, Level = o.Level, OldC = o.OldC, StdC = o.StdC,
         Defined = r.Defined, Undefined = r.Undefined, Flags = o.CodeFlags,
@@ -272,7 +273,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             CheckLanguage(f);
             var files = new SourceFiles();
             recorded.Add(files);
-            sources.Add((f, new Source(f.Path == "-" ? "<stdin>" : f.Path, await ReadAsync(f.Path)) { Unit = UnitFor(files) }, null, false));
+            sources.Add((f, new Source(f.Path == "-" ? "<stdin>" : f.Path, await ReadAsync(f.Path)) { Unit = UnitFor(files, f) }, null, false));
         }
         SelectMembers(sources);
         int level = o.Level;

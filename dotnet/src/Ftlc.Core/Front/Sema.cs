@@ -12,7 +12,8 @@ public struct Const
     public Var? Base;
     public Func? Fn;
     public LabelDef? Label;
-    public readonly bool IsAddress => Base != null || Fn != null || Label != null;
+    public CObj? O;                 // C++: an object of the constant evaluator
+    public readonly bool IsAddress => Base != null || Fn != null || Label != null || O != null;
 }
 
 // Typed trees from operands: conversions, folding of integers and floats, checks.
@@ -90,12 +91,12 @@ public sealed partial class Parser
             if (w < 32) return CType.Int;
             if (w == 32) return t.IsUnsigned ? CType.UInt : CType.Int;
         }
-        return t.IsInteger && t.Size < 4 ? CType.Int : t.Enum != null ? Plain(t) : t;
+        return t.IsInteger && t.Size < 4 ? CType.Int : t.Enum != null || t.Kind is TypeKind.WChar or TypeKind.Char32 ? Plain(t) : t;
     }
 
     private static CType Plain(CType t) => t.Kind switch
     {
-        TypeKind.UInt => CType.UInt, TypeKind.Int => CType.Int, TypeKind.Long => CType.Long, TypeKind.ULong => CType.ULong, _ => t,
+        TypeKind.UInt or TypeKind.Char32 => CType.UInt, TypeKind.Int or TypeKind.WChar => CType.Int, TypeKind.Long => CType.Long, TypeKind.ULong => CType.ULong, _ => t,
     };
 
     private Expr Promote(Expr e) => e.Ty.IsInteger ? Cast(e, Promoted(e)) : e;
@@ -581,25 +582,29 @@ public sealed partial class Parser
             case ExprKind.StmtExpr: return false;
         }
         if (e.Kind is < ExprKind.Add or > ExprKind.Ge) return false;
-        if (!Eval(e.A!, out Const x) || !Eval(e.B!, out Const y)) return false;
-        CType ot = e.A!.Ty.Unq;
+        return Eval(e.A!, out Const x) && Eval(e.B!, out Const y) && EvalBinary(e.Kind, x, y, e.A!.Ty.Unq, out c);
+    }
+
+    private static bool EvalBinary(ExprKind kind, in Const x, in Const y, CType ot, out Const c)
+    {
+        c = default;
         if (x.IsAddress || y.IsAddress)
         {
-            if (e.Kind == ExprKind.Add && !(x.IsAddress && y.IsAddress)) { c = x.IsAddress ? x : y; c.I = x.I + y.I; return true; }
-            if (e.Kind == ExprKind.Sub && !y.IsAddress) { c = x; c.I = x.I - y.I; return true; }
-            if (x.Base == y.Base && x.Fn == y.Fn && x.Label == y.Label)
+            if (kind == ExprKind.Add && !(x.IsAddress && y.IsAddress)) { c = x.IsAddress ? x : y; c.I = x.I + y.I; return true; }
+            if (kind == ExprKind.Sub && !y.IsAddress) { c = x; c.I = x.I - y.I; return true; }
+            if (x.Base == y.Base && x.Fn == y.Fn && x.Label == y.Label && x.O == y.O)
             {
-                if (e.Kind == ExprKind.Sub) { c.I = x.I - y.I; return true; }
-                if (e.Kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(e.Kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
+                if (kind == ExprKind.Sub) { c.I = x.I - y.I; return true; }
+                if (kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
             }
-            if (e.Kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = e.Kind == ExprKind.Ne ? 1 : 0; return true; }
+            if (kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = kind == ExprKind.Ne ? 1 : 0; return true; }
             return false;
         }
         if (ot.IsMemory && ot.IsFloat)
         {
-            if (e.Kind is < ExprKind.Eq) return FloatFormat.Arith(e.Kind, x, y, ot, out c);
+            if (kind is < ExprKind.Eq) return FloatFormat.Arith(kind, x, y, ot, out c);
             int o2 = FloatFormat.Compare(x, y, ot);
-            c.I = e.Kind switch
+            c.I = kind switch
             {
                 ExprKind.Eq => o2 == 0, ExprKind.Ne => o2 != 0, ExprKind.Lt => o2 == -1, ExprKind.Le => o2 is -1 or 0, ExprKind.Gt => o2 == 1, _ => o2 is 0 or 1,
             } ? 1 : 0;
@@ -608,7 +613,7 @@ public sealed partial class Parser
         if (ot.IsFloat)
         {
             double r = 0;
-            switch (e.Kind)
+            switch (kind)
             {
                 case ExprKind.Add: r = x.F + y.F; break;
                 case ExprKind.Sub: r = x.F - y.F; break;
@@ -627,13 +632,13 @@ public sealed partial class Parser
         }
         if (!ot.Is128)
         {
-            if (!FoldInt(e.Kind, x.I, y.I, ot.IsPtr ? CType.ULong : ot, out long v)) return false;
+            if (!FoldInt(kind, x.I, y.I, ot.IsPtr ? CType.ULong : ot, out long v)) return false;
             c.I = v;
             return true;
         }
         Int128 p = Get(x), s = Get(y);
         bool u = ot.IsUnsigned;
-        switch (e.Kind)
+        switch (kind)
         {
             case ExprKind.Add: Set(ref c, p + s, ot); return true;
             case ExprKind.Sub: Set(ref c, p - s, ot); return true;
@@ -647,7 +652,7 @@ public sealed partial class Parser
             case ExprKind.BitXor: Set(ref c, p ^ s, ot); return true;
         }
         int o = u ? ((UInt128)p).CompareTo((UInt128)s) : p.CompareTo(s);
-        c.I = e.Kind switch
+        c.I = kind switch
         {
             ExprKind.Eq => o == 0, ExprKind.Ne => o != 0, ExprKind.Lt => o < 0, ExprKind.Le => o <= 0, ExprKind.Gt => o > 0, _ => o >= 0,
         } ? 1 : 0;
@@ -683,8 +688,12 @@ public sealed partial class Parser
     private bool EvalCast(Expr e, CType t, out Const c)
     {
         c = default;
-        if (!Eval(e.A!, out Const a)) return false;
-        CType f = e.A!.Ty.Unq;
+        return Eval(e.A!, out Const a) && ConvertConst(a, e.A!.Ty.Unq, t, out c);
+    }
+
+    private static bool ConvertConst(Const a, CType f, CType t, out Const c)
+    {
+        c = default;
         if (a.IsAddress)
         {
             c = a;

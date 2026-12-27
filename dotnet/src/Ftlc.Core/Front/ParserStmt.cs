@@ -608,6 +608,16 @@ public sealed partial class Parser
                 Set(Out("=a"), VarRef(x, pos)); Set(Out("=d"), Hi(x));
                 break;
             }
+            // Without the arguments that need variables in named registers.
+            case "syscall" when Target.Current.Os == Os.Linux && ins.Count is >= 1 and <= 4:
+            {
+                string[] regs = ["a", "D", "S", "d"];
+                if (outs.Count == 1 && cons[0] == "=a" && cons.IndexOf("0") is var tie and > 0) cons[tie] = "a";
+                if (outs.Count > 0 && Out("=a") == null) throw Unsupported(pos, "this inline asm (C# port)");
+                Expr call = Special("syscall", CType.Long, pos, [.. regs.Take(ins.Count).Select(r => In(r, CType.Long))]);
+                Do(outs.Count == 0 ? call : MakeAssign(outs[0], Cast(call, outs[0].Ty.Unq), pos));
+                break;
+            }
             case "fninit": Do(FloatState(8, IntLit(0, pos, CType.Long))); break;
             case "stmxcsr %0" or "ldmxcsr %0" or "fnstcw %0" or "fldcw %0" when outs.Count + ins.Count == 1 && cons[0].EndsWith('m'):
                 Do(FloatState(text[0] == 's' ? 0 : text[0] == 'l' ? 1 : text[1] == 'n' ? 2 : 3, Cast(MakeAddr(outs.Count > 0 ? outs[0] : ins[0], pos), CType.Long)));

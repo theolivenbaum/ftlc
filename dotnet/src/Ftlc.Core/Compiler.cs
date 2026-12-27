@@ -70,6 +70,9 @@ public sealed record UnitOptions
     /// <summary>-include: read before the source.</summary>
     public IReadOnlyList<string> Forced { get; init; } = [];
     public bool OldC { get; init; }
+    /// <summary>Whether it is C++; null: by the file's name. And the year of the standard.</summary>
+    public bool? Cxx { get; init; }
+    public int StdCxx { get; init; } = 2023;
     /// <summary>__STDC_VERSION__ of the C standard to follow; 0 for C90.</summary>
     public int StdC { get; init; } = 202311;
     /// <summary>-fgnu89-inline; -fcommon.</summary>
@@ -109,12 +112,13 @@ public sealed partial class Compiler
     private readonly HashSet<Var> _vars = [];
     private readonly Gates _gates;
 
-    private Compiler(CompileOptions o)
+    private Compiler(CompileOptions o, bool cxx)
     {
         _o = o;
         RuntimeSource rt = RuntimeSource.Instance;
-        _names = new Interner(rt.Names);
-        _map = new SourceMap(rt.Map);
+        Library? lib = cxx ? Library.Instance : null;
+        _names = new Interner(lib?.Names ?? rt.Names);
+        _map = new SourceMap(lib?.Map ?? rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
         _gates = new Gates(_prog, o.WholeRuntime, Refs);
@@ -122,7 +126,7 @@ public sealed partial class Compiler
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
     {
-        var c = new Compiler(options with { Diagnostics = null });
+        var c = new Compiler(options with { Diagnostics = null }, sources.Any(IsCxx));
         c.Read(sources);
         return c.Link();
     }
@@ -130,7 +134,7 @@ public sealed partial class Compiler
     /// <summary>As <see cref="Compile"/>, up to a stage; errors of the program do not throw, they are in the result.</summary>
     public static CompileResult Build(IReadOnlyList<Source> sources, CompileOptions options, Stage stage = Stage.Link)
     {
-        var c = new Compiler(options.Diagnostics != null ? options : options with { Diagnostics = new DiagnosticOptions() });
+        var c = new Compiler(options.Diagnostics != null ? options : options with { Diagnostics = new DiagnosticOptions() }, sources.Any(IsCxx));
         DiagnosticEngine d = c._engine!;
         d.MainPath = sources.Count > 0 ? sources[0].Path : "";
         byte[]? image = null;
@@ -152,6 +156,11 @@ public sealed partial class Compiler
         };
     }
 
+    /// <summary>C++ by the file's name.</summary>
+    public static bool IsCxx(string path) => Path.GetExtension(path) is ".cpp" or ".cc" or ".cxx" or ".c++" or ".C" or ".cp" or ".CPP" or ".ii" or ".hpp" or ".hh" or ".hxx" or ".cppm";
+
+    private static bool IsCxx(Source s) => s.Unit?.Cxx ?? IsCxx(s.Path);
+
     private List<string> Names(bool defined)
     {
         IEnumerable<string> f = _prog.Funcs.Where(f => !f.Runtime && !f.Static && f.HasBody == defined && (defined || f.Referenced)).Select(f => f.Name);
@@ -162,7 +171,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
@@ -174,7 +183,7 @@ public sealed partial class Compiler
 
     private Token[] Tokens(Preprocessor pp, in Source s)
     {
-        SourceFile main = _map.Add(s.Path, s.Text);
+        SourceFile main = _map.Add(s.Path, s.Text, cxx: IsCxx(s));
         main.System = _o.QuietSources.Contains(s.Path);
         SourceFile[] files = [.. (s.Unit?.Forced ?? []).Select(pp.Forced), main];
         try { return pp.Run(files); }
@@ -203,6 +212,8 @@ public sealed partial class Compiler
         foreach (Source s in sources)
         {
             _units.Add(s.Path);
+            bool cxx = IsCxx(s);
+            if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
             _parser.Included = pp.Included;
@@ -211,9 +222,11 @@ public sealed partial class Compiler
             (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
             UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
             _parser.Loads = new LoadContext(u.Files, u.IncludeDirs, f => { if (!_headers.Contains((f, false))) _headers.Add((f, false)); });
+            if (cxx) { _parser.ParseUserCxx(t, pp.Headers); continue; }
             _parser.ParseUser(t);
             if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
+        _parser.FinishCxx();
         _parser.WrapMain();
     }
 
@@ -227,13 +240,14 @@ public sealed partial class Compiler
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
         foreach (string f in (IEnumerable<string>)["__ftl_exit", .. back.Roots, .. Guard]) if (_prog.Runtime.TryGetValue(f, out Func? root)) _parser.Refer(root);
         _parser.ResolveFallbacks();
+        _parser.ReadReferenced();
 
         // Lowering finds what is reachable, in one order whatever happens later.
         Func exit = _prog.Runtime["__ftl_exit"], main = _prog.Main ?? exit;
         _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
+        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -253,6 +267,7 @@ public sealed partial class Compiler
         }
         _gates.Decide(functions, _vars);
 
+        Lower.PruneChecks(functions);
         UndefinedVars(lower);
         if (_o.Level > 0)
         {
@@ -313,6 +328,15 @@ public sealed partial class Compiler
     {
         if (!_prog.Runtime.TryGetValue(name, out Func? f)) throw new CompileError($"error: the runtime has no '{name}'");
         return _parser.Refer(f);
+    }
+
+    private Var LibraryVariable(string name) => _parser.LibraryVariable(name);
+
+    private Func LibraryFunction(string name)
+    {
+        Func f = _parser.LibraryFunction(name);
+        _parser.ReadReferenced();
+        return f;
     }
 
     private void WholeRuntime()

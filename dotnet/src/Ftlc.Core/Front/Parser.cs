@@ -227,13 +227,17 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         finally { _runtime = false; }
     }
 
+    /// <summary>Reads the bodies of the C++ functions that are referred to, and of those that they refer to.</summary>
+    public void ReadReferenced() { while (_root != null! && _bodies.Count > 0 && ReadBodies()) { } }
+
     /// <summary>The function a use means: the definition, else the runtime's function of that name.</summary>
     public Func Refer(Func f)
     {
         if (f.Referenced) return f;
         f.Referenced = true;
         if (f.AliasTo is { } to) Refer(to);
-        if (!_runtime) foreach (CType p in (ReadOnlySpan<CType>)[f.Ty.Base!, .. f.Ty.Params]) _prog.LongDoubles |= p.Kind == TypeKind.LDouble;
+        if (f.LazyStart < 0 && f.X != null && f.Body == null) _bodies.Enqueue(f);
+        if (!_runtime && !_lib) foreach (CType p in (ReadOnlySpan<CType>)[f.Ty.Base!, .. f.Ty.Params]) _prog.LongDoubles |= p.Kind == TypeKind.LDouble;
         return f;
     }
 
