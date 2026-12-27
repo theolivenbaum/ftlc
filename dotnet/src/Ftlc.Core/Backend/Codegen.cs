@@ -39,6 +39,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _a.Reset();
         _jumps.Clear();
         _tables.Clear();
+        _flagAt = -1;
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
@@ -57,6 +58,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             if (k > 0 && _final[k] != b) continue;
             Block? next = null;
             for (int m = k + 1; m < f.Blocks.Count && next == null; m++) if (_final[m] == f.Blocks[m]) next = f.Blocks[m];
+            _flagAt = -1;
             foreach (Inst i in b.Insts)
             {
                 if (i.IsTerm) Terminator(b, i, next);
@@ -174,11 +176,11 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     /// <summary>0-15 integer registers, 16-31 vector registers, 100 and up slots; -1: nowhere.</summary>
     private int LocOf(Inst i)
     {
-        Interval v = _ra.Of[i.Num]!;
+        Interval v = _ra.Of[_fold.Value(i).Num]!;
         return v.Reg >= 0 ? v.Float ? 16 + v.Reg : v.Reg : v.Slot >= 0 ? 100 + v.Slot : -1;
     }
 
-    private int RegOf(Inst i) => _fold.IsFolded(i) ? -1 : _ra.Of[i.Num]!.Reg;
+    private int RegOf(Inst i) => _fold.IsFolded(i = _fold.Value(i)) ? -1 : _ra.Of[i.Num]!.Reg;
 
     /// <summary>The integer register that holds a value: its own, or <paramref name="scratch"/>.</summary>
     private int Use(Inst v, int scratch)
@@ -188,12 +190,12 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         return scratch;
     }
 
-    /// <summary>Puts a value in a register. Leaves the flags alone.</summary>
+    /// <summary>Puts a value in a register. Leaves the flags alone when <see cref="_keep"/> says so.</summary>
     private void Into(int r, Inst v)
     {
-        if (!_fold.IsFolded(v))
+        if (_fold.Value(v) is var at && !_fold.IsFolded(at))
         {
-            Interval x = _ra.Of[v.Num]!;
+            Interval x = _ra.Of[at.Num]!;
             if (x.Reg >= 0) _a.MovRR(r, x.Reg, v.Ty == Ty.I64 || x.Reg == r);
             else if (x.Slot >= 0) _a.RM(0x8B, r, SlotMem(x.Slot), v.Ty == Ty.I64);
             else throw new InvalidOperationException($"{_f.Name}: value without a place: {v}");
@@ -201,6 +203,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
         switch (v.Op)
         {
+            case Op.Const when v.Imm == 0 && !_keep: _a.MovRI(r, 0); _flagAt = -1; break;
             case Op.Const: _a.MovRIKeepFlags(r, v.Ty == Ty.I32 ? (uint)v.Imm : v.Imm); break;
             case Op.GlobalAddr: _a.MovRAddr(r, RelocKind.VarAbs, v.Sym, null, v.Imm); break;
             case Op.FuncAddr: _a.MovRAddr(r, RelocKind.FuncAbs, null, v.Fn, 0); break;
@@ -264,13 +267,14 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     /// <summary>The memory a value is in: its slot, its constant, or the load folded into its user.</summary>
     private MemRef MemF(Inst v)
     {
+        v = _fold.Value(v);
         if (!_fold.IsFolded(v)) return SlotMem(_ra.Of[v.Num]!.Slot);
         if (v.Op == Op.VConst) return Pool(v.Bits!, v.Ty);
         if (v.Op == Op.FConst) return new MemRef(R.None) { HasReloc = true, Kind = RelocKind.PoolAbs, Disp = v.Imm };
         return Address(v.A!, v.Imm);
     }
 
-    private bool InMemory(Inst v) => _fold.IsFolded(v) ? v.Op is Op.Load or Op.FConst or Op.VConst : _ra.Of[v.Num]!.Reg < 0;
+    private bool InMemory(Inst v) => _fold.IsFolded(v = _fold.Value(v)) ? v.Op is Op.Load or Op.FConst or Op.VConst : _ra.Of[v.Num]!.Reg < 0;
 
     /// <summary>An address as an operand. Uses S0, and for a moment S1.</summary>
     private MemRef Address(Inst p, long off)
@@ -364,7 +368,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 
     private readonly record struct Move(int To, int From, Inst? Make, Ty Ty);
 
-    private Move Bring(int to, Inst v) => _fold.IsFolded(v) ? new Move(to, -1, v, v.Ty) : new Move(to, LocOf(v), null, v.Ty);
+    private Move Bring(int to, Inst v) => _fold.IsFolded(_fold.Value(v)) ? new Move(to, -1, v, v.Ty) : new Move(to, LocOf(v), null, v.Ty);
 
     private void Parallel(List<Move> all)
     {
@@ -460,7 +464,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         foreach (Inst p in to.Insts)
         {
             if (p.Op != Op.Phi) break;
-            if (p.Uses > 0 && p.Args![at] != p && (_fold.IsFolded(p.Args[at]) || LocOf(p) != LocOf(p.Args[at]))) return null;
+            if (p.Uses > 0 && p.Args![at] != p && (_fold.IsFolded(_fold.Value(p.Args[at])) || LocOf(p) != LocOf(p.Args[at]))) return null;
         }
         return to;
     }
@@ -539,6 +543,25 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
     }
 
+    // The flags show how the value in a register compares with zero: valid when nothing was emitted since.
+    private int _flagAt = -1, _flagReg;
+    private bool _flagWide, _flagLogic, _keep;
+
+    private void Flags(int reg, bool wide, bool logic) => (_flagAt, _flagReg, _flagWide, _flagLogic) = (_a.Pos, reg, wide, logic);
+
+    /// <summary>test r, r; or the flags as they are. Returns the condition code to use for <paramref name="cc"/>.</summary>
+    private int TestZero(int r, bool w, int cc)
+    {
+        if (_flagAt == _a.Pos && _flagReg == r && _flagWide == w)
+        {
+            if (_flagLogic || cc is 4 or 5) return cc;
+            // Without the overflow: the sign alone.
+            if (cc is 0xC or 0xD) return cc - 4;
+        }
+        _a.RR(0x85, r, r, w);
+        return cc;
+    }
+
     private static int Cc(Op o) => o switch
     {
         Op.Eq => 4, Op.Ne => 5, Op.Slt => 0xC, Op.Sge => 0xD, Op.Sle => 0xE, Op.Sgt => 0xF, Op.Ult => 2, Op.Uge => 3, Op.Ule => 6, Op.Ugt => 7,
@@ -550,9 +573,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private int Compare(Inst c)
     {
         if (_fold.IsFolded(c) && (c.IsCmp || c.IsFCmp)) return CompareNow(c);
-        int r = Use(c, S0);
-        _a.RR(0x85, r, r, c.Ty == Ty.I64);
-        return 5;
+        return TestZero(Use(c, S0), c.Ty == Ty.I64, 5);
     }
 
     private int CompareNow(Inst c)
@@ -573,13 +594,41 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
         bool w = x.Ty == Ty.I64;
         int cc = Cc(c.Op);
+        if (x.Op == Op.And && _fold.IsFolded(x))
+        {
+            Inst p = x.A!, q = x.B!;
+            if (q.IsConst && Folding.Fits32(q))
+            {
+                // The low byte is enough when the sign does not matter and the register has one without a prefix.
+                bool low = q.Imm is >= 0 and <= 0xFF && cc is 4 or 5;
+                if (InMemory(p))
+                {
+                    if (low) { _a.RM(0xF6, 0, MemF(p), false); _a.Byte((int)q.Imm); }
+                    else { _a.RM(0xF7, 0, MemF(p), w); _a.Int32((int)q.Imm); }
+                }
+                else
+                {
+                    int r = Use(p, S0);
+                    if (low) { _a.RR(0xF6, 0, r, false, byteReg: r >= 4); _a.Byte((int)q.Imm); }
+                    else { _a.RR(0xF7, 0, r, w); _a.Int32((int)q.Imm); }
+                }
+            }
+            else
+            {
+                if (InMemory(q)) (p, q) = (q, p);
+                int r = Use(q, S1);
+                if (InMemory(p)) _a.RM(0x85, r, MemF(p), w); else _a.RR(0x85, r, Use(p, S0), w);
+            }
+            return cc;
+        }
         if (y.IsConst && Folding.Fits32(y))
         {
             if (InMemory(x)) _a.AluMI(7, MemF(x), (int)y.Imm, w);
             else
             {
                 int r = Use(x, S0);
-                if (y.Imm == 0) _a.RR(0x85, r, r, w); else _a.AluRI(7, r, (int)y.Imm, w);
+                if (y.Imm == 0) return TestZero(r, w, cc);
+                 _a.AluRI(7, r, (int)y.Imm, w);
             }
         }
         else if (InMemory(y))
@@ -638,6 +687,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     {
         Inst v = i.B!;
         MemRef m = Address(i.A!, i.Imm);
+        if (_fold.IsFolded(v) && v.Op is >= Op.Add and <= Op.Not) { Update(v, m, i.Mem); return; }
         if (v.Op is Op.Const or Op.FConst)
         {
             long c = v.Imm;
@@ -662,6 +712,27 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
     }
 
+    /// <summary>[m] = [m] op b.</summary>
+    private void Update(Inst v, in MemRef m, Mem size)
+    {
+        bool w = size == Mem.I64, one = size == Mem.I8;
+        int prefix = size == Mem.I16 ? 0x66 : 0;
+        if (v.Op is Op.Neg or Op.Not) { _a.RM(one ? 0xF6 : 0xF7, v.Op == Op.Neg ? 3 : 2, m, w, prefix: prefix); return; }
+        if (v.Op == Op.Shl) { _a.RM(0xC1, 4, m, w); _a.Byte((int)v.B!.Imm & (w ? 63 : 31)); return; }
+        int n = v.Op switch { Op.Add => 0, Op.Or => 1, Op.And => 4, Op.Sub => 5, _ => 6 };
+        if (v.B!.IsConst)
+        {
+            int c = (int)v.B.Imm;
+            if (one) { _a.RM(0x80, n, m, false); _a.Byte(c); }
+            else if (c is >= -128 and <= 127) { _a.RM(0x83, n, m, w, prefix: prefix); _a.Byte(c); }
+            else if (prefix != 0) { _a.RM(0x81, n, m, false, prefix: prefix); _a.Byte(c); _a.Byte(c >> 8); }
+            else { _a.RM(0x81, n, m, w); _a.Int32(c); }
+            return;
+        }
+        int r = Use(v.B, S1);
+        _a.RM(n << 3 | (one ? 0 : 1), r, m, w, byteReg: one, prefix: prefix);
+    }
+
     private bool Reads(Inst v, int reg)
     {
         if (!_fold.IsFolded(v)) return _ra.Of[v.Num]!.Reg == reg;
@@ -676,10 +747,23 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         Inst a = i.A!, b = i.B!;
         bool w = i.Ty == Ty.I64;
         int d = Dst(i);
-        if (b.IsConst && Folding.Fits32(b))
+        bool constant = b.IsConst && Folding.Fits32(b);
+        if (_ra.Of[i.Num]!.Slot >= 0)
+        {
+            // Changes its slot in place; the upper half of a narrow one has to stay zero.
+            int at = LocOf(i);
+            if (commutes && !_fold.IsFolded(_fold.Value(b)) && LocOf(b) == at) (a, b) = (b, a);
+            if ((w || !_fold.Extends) && !_fold.IsFolded(_fold.Value(a)) && LocOf(a) == at)
+            {
+                if (constant) _a.AluMI(n, MemF(a), (int)b.Imm, w); else _a.RM(n << 3 | 1, Use(b, S1), MemF(a), w);
+                return;
+            }
+        }
+        if (constant)
         {
             Into(d, a);
             _a.AluRI(n, d, (int)b.Imm, w);
+            Flags(d, w, n is 1 or 4 or 6);
             Done(i, d);
             return;
         }
@@ -701,6 +785,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             Into(d, a);
             _a.AluRR(n, d, r, w);
         }
+        Flags(d, w, n is 1 or 4 or 6);
         Done(i, d);
     }
 
@@ -725,6 +810,16 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     }
 
     private void Emit(Inst i)
+    {
+        int at = _a.Pos;
+        bool flags = _flagAt == at;
+        Make(i);
+        // What leaves the flags alone (Into a register with zero does not, and says so).
+        if (flags && _flagAt == at && i.Op is Op.Load or Op.Store or Op.SExt or Op.SExt8 or Op.SExt16 or Op.ZExt8 or Op.ZExt16 or Op.FAdd or Op.FSub or Op.FMul or Op.FDiv
+            && !(i.Op == Op.Store && _fold.IsFolded(i.B!) && !Folding.Remat(i.B!)) && (i.Ty == Ty.None || RegOf(i) != _flagReg)) _flagAt = _a.Pos;
+    }
+
+    private void Make(Inst i)
     {
         bool w = i.Ty == Ty.I64;
         int pp = i.Ty == Ty.F64 ? 3 : 2;
@@ -754,13 +849,13 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 break;
             }
             case Op.Sub: Alu(i, 5, false); break;
-            case Op.And: Alu(i, 4, true); break;
+            case Op.And: if (_fold.IsFolded(i.B!) && i.B!.Op is Op.Not or Op.Neg or Op.Add) Bits(i); else Alu(i, 4, true); break;
             case Op.Or: Alu(i, 1, true); break;
             case Op.Xor: Alu(i, 6, true); break;
             case Op.Mul: Mul(i); break;
             case Op.SDiv or Op.UDiv or Op.SRem or Op.URem or Op.MulHS or Op.MulHU: Divide(i); break;
             case Op.Shl or Op.Shr or Op.Sar or Op.Rotl: Shift(i); break;
-            case Op.Neg or Op.Not: { int d = Dst(i); Into(d, i.A!); _a.RR(0xF7, i.Op == Op.Neg ? 3 : 2, d, w); Done(i, d); break; }
+            case Op.Neg or Op.Not: { int d = Dst(i); Into(d, i.A!); _a.RR(0xF7, i.Op == Op.Neg ? 3 : 2, d, w); if (i.Op == Op.Neg) Flags(d, w, false); Done(i, d); break; }
             case Op.Bswap:
             {
                 int d = Dst(i);
@@ -874,6 +969,26 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
     }
 
+    /// <summary>~x &amp; y, x &amp; -x, x &amp; x - 1.</summary>
+    private void Bits(Inst i)
+    {
+        bool w = i.Ty == Ty.I64;
+        int d = Dst(i);
+        Inst a = i.A!, b = i.B!;
+        if (b.Op == Op.Not)
+        {
+            int x = Use(b.A!, S1);
+            if (InMemory(a)) _a.VexRM(2, 0, 0xF2, d, x, MemF(a), w: w); else _a.VexRR(2, 0, 0xF2, d, x, Use(a, S0), w: w);
+        }
+        else
+        {
+            int n = b.Op == Op.Neg ? 3 : 1;
+            if (InMemory(a)) _a.VexRM(2, 0, 0xF3, n, d, MemF(a), w: w); else _a.VexRR(2, 0, 0xF3, n, d, Use(a, S0), w: w);
+        }
+        Flags(d, w, b.Op == Op.Not);
+        Done(i, d);
+    }
+
     private static MemRef Mask(Ty t, bool sign) => new(R.None)
     {
         HasReloc = true, Kind = RelocKind.PoolAbs, Disp = t == Ty.F64 ? sign ? long.MinValue : long.MaxValue : sign ? 0x80000000L : 0x7FFFFFFF,
@@ -957,6 +1072,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             {
                 Into(d, i.A!);
                 if (n != 0) _a.ShiftI(i.Op switch { Op.Shl => 4, Op.Shr => 5, Op.Sar => 7, _ => 0 }, d, n, w);
+                if (n != 0 && i.Op != Op.Rotl) Flags(d, w, false);
             }
             Done(i, d);
             return;
@@ -972,7 +1088,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         int c = Use(i.B, S0);
         // shlx 66, shrx F2, sarx F3
         int pp = i.Op == Op.Shl ? 1 : i.Op == Op.Shr ? 3 : 2;
-        if (InMemory(i.A!) && !i.A!.IsConst) _a.VexRM(2, pp, 0xF7, d, c, SlotMem(_ra.Of[i.A.Num]!.Slot), w: w);
+        if (InMemory(i.A!) && !i.A!.IsConst) _a.VexRM(2, pp, 0xF7, d, c, MemF(i.A), w: w);
         else _a.VexRR(2, pp, 0xF7, d, c, Use(i.A!, S1), w: w);
         Done(i, d);
     }
@@ -998,10 +1114,17 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 
     private void Select(Inst i)
     {
+        SelectNow(i);
+        _keep = false;
+    }
+
+    private void SelectNow(Inst i)
+    {
         Inst yes = i.B!, no = i.C!;
         if (i.Ty is Ty.F32 or Ty.F64)
         {
             var (fc, fp) = Condition(i.A!);
+        _keep = true;
             // F1 = no; if (cond) F1 = yes. Loads and moves of vector registers leave the flags alone; zero is xorps, which does too.
             IntoF(F1, no);
             if (fp) { _a.Byte(0x7A); _a.Byte(2); }      // jp over the next jump
@@ -1015,6 +1138,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
         bool w = i.Ty == Ty.I64;
         var (cc, parity) = Condition(i.A!);
+        _keep = true;
         int d = Dst(i);
         if (RegOf(yes) == d && d != S1)
         {

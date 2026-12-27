@@ -229,13 +229,14 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
     {
         void Pair(Inst a, Inst b, double w)
         {
-            if (fold.IsFolded(a) || fold.IsFolded(b)) return;
+            (a, b) = (fold.Value(a), fold.Value(b));
+            if (a == b || fold.IsFolded(a) || fold.IsFolded(b)) return;
             Interval x = Of[a.Num]!, y = Of[b.Num]!;
             if (x.Float != y.Float) return;
             x.Hints.Add((y, -1, w));
             y.Hints.Add((x, -1, w));
         }
-        void Fixed(Inst a, int reg, double w) { if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
+        void Fixed(Inst a, int reg, double w) { a = fold.Value(a); if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
         foreach (Block b in f.Blocks)
         {
             double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
@@ -282,7 +283,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                 if (i.Op != Op.Phi) break;
                 if (i.Uses == 0 || fold.IsFolded(i)) continue;
                 for (int k = 0; k < i.Args!.Length; k++)
-                    if (!fold.IsFolded(i.Args[k]) && i.Args[k] != i) pairs.Add((-b.Preds[k].LoopDepth, pairs.Count, Of[i.Num]!, Of[i.Args[k].Num]!));
+                    if (fold.Value(i.Args[k]) is var a && !fold.IsFolded(a) && a != i) pairs.Add((-b.Preds[k].LoopDepth, pairs.Count, Of[i.Num]!, Of[a.Num]!));
             }
         if (pairs.Count == 0) return values;
         pairs.Sort((x, y) => x.Freq != y.Freq ? x.Freq.CompareTo(y.Freq) : x.Order.CompareTo(y.Order));
