@@ -18,7 +18,8 @@ public sealed partial class Parser
 {
     /// <summary>The evaluation semantic, 0 when contracts are off: 1 ignore, 2 observe, 3 enforce, 4 quick_enforce.</summary>
     public int ContractMode { get; set { field = value; (_nPre, _nPost, _nAssert) = (N("pre"), N("post"), N("contract_assert")); } }
-    public bool Cxx26 { get; set; }
+    public bool Cxx26 => StdCxx >= 2026;
+    public int StdCxx { get; set; } = 2023;
 
     private enum Ck { Pre = 1, Post, Assert }
 

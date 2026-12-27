@@ -185,6 +185,7 @@ public sealed partial class Parser
         _scope = x.Scope;
         _access = (byte)(isClass ? 2 : 0);
         Expect(Tok.LBrace);
+        int first = _i;
         var aligns = new List<(int Align, bool Packed)>();
         while (K != Tok.RBrace)
         {
@@ -205,15 +206,16 @@ public sealed partial class Parser
         cls.Struct!.Complete = true;
         DeclareSpecials(cls);
         if (_warn && attrs.NoDiscard != null) _noDiscard.Add(cls.Struct);
-        if (_warn && x.Tmpl == null) ClassWarnings(cls, x);
+        if (_warn && attrs.Deprecated != null) _deprecated[cls.Struct] = attrs.Deprecated;
+        if (_warn && x.Tmpl == null) ClassWarnings(cls, x, first);
         _scope = outer;
         _access = access;
         _noGt = nogt;
         _cLinkage = linkage;
         _autoAt = autos;
-        if (!_lib && x.Tmpl == null && x.Args.Length == 0) { bool inTemplate = false; for (Scope? s = outer; s != null; s = s.Parent) inTemplate |= s.Kind == ScopeKind.Template || (s.Kind == ScopeKind.Class && Info(s.Cls!).Tmpl != null); if (!inTemplate) _checkLater.AddRange(x.Bodies); }
     }
 
+    /// <summary>Functions that are read even when nothing uses them: friends that a class defines, and lambdas; not members, as in the original.</summary>
     private readonly List<Func> _checkLater = [];
 
     private void BaseClause(ClassInfo x, bool isClass)
@@ -322,7 +324,7 @@ public sealed partial class Parser
                     fx.InClass = true;
                     bool body = FunctionTail(f, d, false);
                     if (body && !s.Friend) x.Bodies.Add(f);
-                    if (body && s.Friend && !_lib) _checkLater.Add(f);
+                    if (body && s.Friend && !_lib && !InTemplate(at)) _checkLater.Add(f);
                     _scope = at;
                     if (body) { _declStart = declStart; return; }
                 }
