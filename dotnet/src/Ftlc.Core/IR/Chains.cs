@@ -36,7 +36,7 @@ public static class Chains
         if (hi < lo || unchecked((ulong)(hi - lo)) > 63) return false;
         ulong set = 0;
         for (int k = 0; k < t.Cases.Length; k += 2)
-            if (t.Targets[k / 2 + 1] != other) for (long v = t.Cases[k]; v <= t.Cases[k + 1]; v++) set |= 1ul << (int)(v - lo);
+            if (t.Targets[k / 2 + 1] != other) for (long v = t.Cases[k] - lo; v <= t.Cases[k + 1] - lo; v++) set |= 1ul << (int)v;
         if (System.Numerics.BitOperations.PopCount(set) < 3) return false;
         b.Insts.RemoveAt(b.Insts.Count - 1);
         Inst c = Member(b, t.A!, lo, hi, set);

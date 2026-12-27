@@ -51,6 +51,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
 | A store into a struct was dropped before a copy into that struct, although the copy's source may be the same struct | fuzzer `--types` | `store_before_self_copy` |
 | A compare used the flags of an earlier value: both were spilled from the same scratch register (never merged; found by the self-build) | self-build | `spilled_flags` |
+| The compiler did not end on a `switch` with two ways out and a case for the largest `long` | fuzzer | `switch_longest_case` |
 
 ## Bugs found in the original (`src/`, not fixed)
 

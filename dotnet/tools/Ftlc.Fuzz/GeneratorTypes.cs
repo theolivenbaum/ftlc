@@ -63,6 +63,8 @@ public sealed partial class Generator
             string o = Pick(objects), from = Pick(objects);
             return _r.Next(9) switch
             {
+                // The sign of a NaN is up to the compiler, and the bytes are looked at.
+                0 or 1 or 2 when IsF(m.Ty) => Step($"{{ {N(m.Ty)} f = ", Convert(m.Ty, Expr(s, m.Ty, 1)), $"; {o}.", At(m), " = f != f ? 1 : f; }"),
                 0 or 1 or 2 => Step(o, ".", At(m), " = ", Convert(m.Ty, Expr(s, m.Ty, 1)), ";"),
                 3 => Step(Hash(r.Ty, $"{from}.{Index(r, "k")}")),
                 4 => Step($"{o} = {from};"),

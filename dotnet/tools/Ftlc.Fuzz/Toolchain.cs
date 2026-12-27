@@ -33,7 +33,7 @@ public sealed record Port(int Level) : Tool($"port-O{Level}")
         byte[] image;
         try
         {
-            image = await Task.Run(() => Compiler.Compile([new Source(source, text)], new CompileOptions { Level = Level, Threads = 1, Symbols = true }), ct);
+            image = await Task.Run(() => Compiler.Compile([new Source(source, text)], new CompileOptions { Level = Level, Threads = 1, Symbols = true }), ct).WaitAsync(TimeSpan.FromSeconds(60), ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
