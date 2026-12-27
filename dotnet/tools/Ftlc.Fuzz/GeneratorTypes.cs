@@ -1,6 +1,6 @@
 namespace Ftlc.Fuzz;
 
-// Unions, guarded loads and divisions (GeneratorGuards.cs), structs that point to each other, goto into and out of loops, long double functions, _BitInt, GNU vectors. Each is
+// Unions, guarded loads and divisions (GeneratorGuards.cs), recursion and calls through pointers (GeneratorCalls.cs), structs that point to each other, goto into and out of loops, long double functions, _BitInt, GNU vectors. Each is
 // a block of its own among the other statements, of small steps that the reducer can take away one by one.
 public sealed partial class Generator
 {
@@ -17,9 +17,9 @@ public sealed partial class Generator
 
     private bool _types;
 
-    private Node Extra(Scope s) => _r.Next(_c23 ? 11 : 8) switch
+    private Node Extra(Scope s) => _r.Next(_c23 ? 13 : 10) switch
     {
-        0 => Union(s), 1 => Links(s), 2 => Labels(s), 3 => LongDouble(s), 4 or 5 => Vectors(s), 6 or 7 => Guards(s), _ => BitInts(s),
+        0 => Union(s), 1 => Links(s), 2 => Labels(s), 3 => LongDouble(s), 4 or 5 => Vectors(s), 6 or 7 => Guards(s), 8 or 9 => Recursion(s), _ => BitInts(s),
     };
 
     private Node Block(string head, int steps, Func<Node> step, string tail)
