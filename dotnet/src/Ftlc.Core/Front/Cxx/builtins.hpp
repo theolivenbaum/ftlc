@@ -45,7 +45,8 @@ constexpr auto invoke(M C::* pm, O&& o) noexcept(noexcept(std::__ftl_mp_obj<C>(s
 }
 
 // swap; __ftl_own_swap is one that only argument-dependent lookup finds.
-template <class T> requires(is_move_constructible_v<T> && is_move_assignable_v<T>)
+template <class T> constexpr bool __ftl_swaps_itself = false;
+template <class T> requires(is_move_constructible_v<T> && is_move_assignable_v<T> && !__ftl_swaps_itself<T>)
 constexpr void swap(T& a, T& b) noexcept(is_nothrow_move_constructible_v<T> && is_nothrow_move_assignable_v<T>) {
   T t(static_cast<T&&>(a));
   a = static_cast<T&&>(b);

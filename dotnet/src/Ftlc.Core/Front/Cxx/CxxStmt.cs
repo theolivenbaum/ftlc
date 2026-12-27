@@ -461,7 +461,9 @@ public sealed partial class Parser
         if (K == Tok.LBrace) return XBlock();
         Scope outer = _scope;
         Push(ScopeKind.Block);
-        Stmt s = XStatement();
+        Stmt s;
+        if (IsDeclaration()) SimpleDecl(s = new Stmt(StmtKind.Block, P) { Items = [] });
+        else s = XStatement();
         _scope = outer;
         return s;
     }

@@ -1170,7 +1170,7 @@ public sealed partial class Parser
         if (K == Tok.Num)
         {
             ReadOnlySpan<byte> s = _names.Bytes(t.Sym);
-            if (Literals.ParseNumber(s) is not null && !(s.Length > 1 && s[^1] is (byte)'s' or (byte)'d' && !(s[0] == '0' && s[1] is (byte)'x' or (byte)'X')))
+            if (Literals.ParseNumber(s) is not null && !(s.Length > 1 && s[^1] is (byte)'s' or (byte)'d' && !(s[0] == '0' && s[1] is (byte)'x' or (byte)'X')) && !Imaginary(s))
             {
                 Expr n = Primary();
                 if (n is { Kind: ExprKind.Int, I: 0 } && s is [(byte)'0', ..]) n.X = new ExprInfo { NullLit = true };
@@ -1225,6 +1225,13 @@ public sealed partial class Parser
         if (s[0] != '\\') return s[0] < 0x80 || s.Length > 4;
         if (s.Length == 2) return false;
         return s[1] switch { (byte)'x' or (byte)'u' or (byte)'U' or (byte)'N' or (byte)'o' => s[2..].IndexOf((byte)'\\') >= 0, >= (byte)'0' and <= (byte)'7' => s.Length > 4 || s[1..].IndexOfAnyExceptInRange((byte)'0', (byte)'7') >= 0, _ => true };
+    }
+
+    /// <summary>2.0i and the like when the operators of &lt;complex&gt; are seen; else GNU's complex numbers.</summary>
+    private bool Imaginary(ReadOnlySpan<byte> s)
+    {
+        int k = s.IndexOf((byte)'i');
+        return k > 0 && !s.StartsWith("0x"u8) && s[k..] is [(byte)'i'] or [(byte)'i', (byte)'f' or (byte)'l'] && Find(N("operator\"\"" + Encoding.ASCII.GetString(s[k..]))) != null;
     }
 
     private Expr NumberWithSuffix(string s, int pos)

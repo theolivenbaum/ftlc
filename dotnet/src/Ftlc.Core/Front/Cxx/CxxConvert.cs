@@ -250,8 +250,8 @@ public sealed partial class Parser
         Complete(cls, soft: true);
         ClassInfo x = Info(cls);
         if (x is { Lambda: true, ConvDone: false, Laid: true }) LambdaConversion(cls, x);
-        foreach (Func f in x.Convs) if (!fns.Exists(g => SameType(g.Ty.Base!, f.Ty.Base!) && SameFnX(g.Ty, f.Ty) && g.X!.Cls != f.X!.Cls)) fns.Add(f);
-        tmpls.AddRange(x.ConvTmpls);
+        foreach (Func f in x.Convs) if (!fns.Contains(f) && !fns.Exists(g => SameType(g.Ty.Base!, f.Ty.Base!) && SameFnX(g.Ty, f.Ty) && g.X!.Cls != f.X!.Cls)) fns.Add(f);
+        foreach (Template m in x.ConvTmpls) if (!tmpls.Contains(m)) tmpls.Add(m);
         foreach (BaseInfo b in x.Bases) Conversions(b.Ty, fns, tmpls);
     }
 
@@ -316,6 +316,8 @@ public sealed partial class Parser
             }
             else s = IsClass(t) ? (IsClass(NoRef(rt)) && (NoRef(rt).Struct == t.Struct || DerivedFrom(NoRef(rt), t)) ? new Ics { From = t, To = t, Rank = NoRef(rt).Struct == t.Struct ? 0 : 2 } : null) : StdConv(probe, t);
             if (s == null) continue;
+            // An explicit one gives its own type, not what that converts to.
+            if (direct && !IsRef(to) && !IsClass(t) && !SameUnq(NoRef(rt), t) && IsExplicit(f) && !(t.IsPtr && s.Rank == 0)) continue;
             if (best == null) { (best, second, self) = (f, s, o); continue; }
             int c = CompareIcs(o, self!);
             if (c == 0) c = CompareIcs(s, second!);

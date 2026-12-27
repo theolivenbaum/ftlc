@@ -948,6 +948,7 @@ public sealed partial class Parser
         }
         else if (code == null && !g.None && (CvOf(t) & (Quals.Const | Quals.Volatile)) == Quals.Const && t.IsInteger && !t.Is128 && v.Relocs.Count == 0) x.Const = IntLit(0, pos, t.Unq);
         if (IsRef(t) && code == null && v.Relocs is [{ Offset: 0, Target: { } rt, Addend: 0 }] && SameUnq(rt.Ty, t.Base!)) { x.Const = new Expr(ExprKind.Var, t.Base!, pos) { V = rt }; x.RefConst = true; }
+        if (drop != null) v.Destroyed = true;
         if (code != null || drop != null)
         {
             if (IsRef(t) && code!.B is { } p) foreach (Var tmp in Temps(p)) Immortal(code, tmp);

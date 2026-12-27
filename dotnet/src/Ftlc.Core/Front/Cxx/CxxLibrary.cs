@@ -259,7 +259,7 @@ public sealed class Library
                 case Tok.LParen:
                     if (name == 0 && !assigned)
                     {
-                        if (prev == 0 || (typedef && Tokens[i + 1].Kind == Tok.Star) || (Tokens[i + 1].Kind is Tok.Star or Tok.Amp && Tokens[i + 2].Kind == Tok.Ident && Tokens[i + 3].Kind == Tok.RParen && prev < (int)Kw.CxxCount))
+                        if (prev == 0 || (typedef && Tokens[i + 1].Kind == Tok.Star) || (Tokens[i + 1].Kind is Tok.Star or Tok.Amp && Tokens[i + 2].Kind == Tok.Ident && Tokens[i + 3].Kind == Tok.RParen && (prev < (int)Kw.CxxCount || Tokens[i + 4].Kind == Tok.LParen)))
                         {
                             // (*name)(...)
                             int e = Balanced(i);

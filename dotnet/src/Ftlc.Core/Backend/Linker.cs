@@ -196,7 +196,7 @@ public class Linker
 
     internal static bool ReadOnly(Var v)
     {
-        if (v.Tls) return false;
+        if (v.Tls || v.Destroyed) return false;
         if (v.IsString) return true;
         CType t = v.Ty;
         while (t.Kind == TypeKind.Array) t = t.Base!;

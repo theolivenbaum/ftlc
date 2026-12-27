@@ -93,7 +93,7 @@ public sealed partial class Parser
             bool have = ty != null || any;
             if (K == Tok.ColonColon || k == Kw.CxxCount)
             {
-                if (_lib && member && !have && _t[_i].Sym == (_nua != 0 ? _nua : _nua = N("__ftl_no_unique_address"))) { s.A.NoUnique = true; Advance(); continue; }
+                if (_lib && !have && _t[_i].Sym == (_nua != 0 ? _nua : _nua = N("__ftl_no_unique_address"))) { s.A.NoUnique = true; Advance(); continue; }
                 if (have) break;
                 if (TypeBuiltin(_i) is > 0 and int tb) { ty = BuiltinType(tb, pos); continue; }
                 if (!typeOnly && IsConstructorName(member)) { s.NoType = true; break; }
@@ -619,6 +619,14 @@ public sealed partial class Parser
     private bool LooksLikeParameters()
     {
         Tok n = Peek();
+        if (_fn != null && !_pat && K == Tok.LParen && Matching(_i) is var close && _t[close - 1].Kind == Tok.Ellipsis && n != Tok.Ellipsis && PacksIn(_i + 1, close - 1) is { Count: > 0 } packs && packs.TrueForAll(p => p.Cur < 0))
+        {
+            // T x(f(args)...): what the first element makes of it.
+            if (packs[0].PackSize == 0) return Peek(2) == Tok.Ellipsis;
+            foreach (Sym p in packs) p.Cur = 0;
+            try { return LooksLikeParameters(); }
+            finally { foreach (Sym p in packs) p.Cur = -1; }
+        }
         bool call = _scope.Kind == ScopeKind.Template && n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1);
         if (_fn == null && !call && _scope.Kind != ScopeKind.Namespace && _scope.Kind != ScopeKind.Block) return true;
         if (_pat && !(n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1))) return true;

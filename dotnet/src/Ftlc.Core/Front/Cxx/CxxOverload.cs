@@ -62,7 +62,7 @@ public sealed partial class Parser
             if (o.NoExplicit && t.Proto!.Explicit && !t.Proto.ExplicitAt.Has) continue;
             int n = args.Count + (t.Xobj ? 1 : 0);
             if (n < t.MinArgs || (n > t.ParamPats.Length && !t.Variadic && !Array.Exists(t.ParamPats, p => p.Kind == TypeKind.Expand))) { Why(t, "wrong number of arguments"); continue; }
-            if (obj != null && t.Owner != null && !t.Static && !t.Ctor && !t.Xobj && !CvAtLeast(t.ThisQ, CvOf(obj.Ty))) { Why(t, "const"); continue; }
+            if (obj != null && t.Owner != null && !t.Static && !t.Ctor && !t.Xobj && !CvAtLeast(t.ThisQ, t.Proto!.Lib ? CvOf(obj.Ty) & ~Quals.Volatile : CvOf(obj.Ty))) { Why(t, "const"); continue; }
             Func? f = null;
             _sfinae++;
             if (_sfinae > 200) throw Err(pos, "template argument deduction nested too deeply");
@@ -149,13 +149,15 @@ public sealed partial class Parser
         if (ot.Kind != TypeKind.Struct) return null;
         Quals q = f.Ty.X?.FnQ ?? 0;
         byte r = f.Ty.X?.FnRef ?? 0;
-        if (!CvAtLeast(q, CvOf(ot))) return null;
+        // The library's own members do for volatile objects too: those of atomic.
+        bool vol = f.X.Lib && ((ot.Q & ~q) & Quals.Volatile) != 0;
+        if (!CvAtLeast(q, vol ? CvOf(ot) & ~Quals.Volatile : CvOf(ot))) return null;
         bool lv = IsLv(obj);
         if (r == 1 && !lv && (q & Quals.Const) == 0) return null;
         if (r == 2 && lv) return null;
         bool same = ot.Struct == cls.Struct;
         if (!same && !DerivedFrom(ot, cls)) return null;
-        return new Ics { Rank = same ? 0 : 2, From = ot, To = cls.Unq.With(q), Ref = true, RRef = r == 2, FromRvalue = !lv, ObjNoRef = r == 0, Object = true };
+        return new Ics { Rank = same && !vol ? 0 : 2, From = ot, To = cls.Unq.With(q), Ref = true, RRef = r == 2, FromRvalue = !lv, ObjNoRef = r == 0, Object = true };
     }
 
     private Cand? BestOf(List<Cand> l, out bool ambiguous)
@@ -427,7 +429,7 @@ public sealed partial class Parser
         if (x.Synth is Synth.CopyCtor or Synth.MoveCtor && args.Count == 1 && Trivially(x.Cls!, x.Synth) && to.Ty.Struct == x.Cls!.Struct)
         {
             Expr s = args[0];
-            if (s.Ty.Struct != x.Cls.Struct) s = AsBase(s, x.Cls, pos);
+            if (s.Ty.Struct != x.Cls.Struct) s = IsClass(s.Ty) && DerivedFrom(s.Ty, x.Cls) ? AsBase(s, x.Cls, pos) : ToClass(s, x.Cls, pos, false);
             return CopyObj(to, s, pos);
         }
         if (x.Synth == Synth.DefaultCtor && Info(x.Cls!).TrivialDefault) return new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
@@ -511,12 +513,29 @@ public sealed partial class Parser
         ClassInfo x = Info(t);
         Expr zero = new(ExprKind.Init, CType.Void, pos) { A = to, Items = [] };
         if (!complete && x.NvSize < t.Size && x.NvSize > 0) zero.A = DerefOf(new Expr(ExprKind.Cast, CType.ArrayOf(CType.Char, x.NvSize).Ptr, pos) { A = AddrOf(to, pos) }, pos);     // its tail is someone else's
+        if (!complete && x.VBases.Count > 0) zero = ZeroBase(t, to, pos);
         Func? d = DefaultCtor(t);
         if (d == null) { if (x.Aggregate) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos), pos); throw Err(pos, $"no matching function for call to '{TypeText(t)}::{x.Name}()'"); }
         if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
         if (x.TrivialDefault && d.X.Synth != Synth.None) return x.Empty ? new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) } : zero;
         Expr c = CtorCall(d, to, [], pos, complete);
         return x.Empty || d.X.Synth == Synth.None ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = zero, B = c };
+    }
+
+    /// <summary>Zeroes a base without what the derived class has written: where its virtual bases are.</summary>
+    private Expr ZeroBase(CType t, Expr to, int pos)
+    {
+        var keep = new SortedSet<long>();
+        foreach (var (s, off) in Subobjects(t)) foreach (BaseInfo b in Info(s).Bases) if (b.Virtual && b.Ptr != null) keep.Add(off + b.Ptr.Offset);
+        keep.Add(Info(t).NvSize);
+        Expr all = new(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
+        long at = 0;
+        foreach (long k in keep)
+        {
+            if (k > at) all = new Expr(ExprKind.Comma, CType.Void, pos) { A = all, B = new Expr(ExprKind.Init, CType.Void, pos) { A = DerefOf(PtrAdd(AddrOf(to, pos), at, CType.ArrayOf(CType.Char, k - at).Ptr, pos), pos), Items = [] } };
+            at = k + 8;
+        }
+        return all;
     }
 
     /// <summary>Runs the constructor that the arguments choose on an object. <paramref name="complete"/>: not as a base.</summary>
@@ -527,6 +546,9 @@ public sealed partial class Parser
         Cand? c = Resolve(x.Ctors, x.CtorTmpls, args, null, null, pos, new ResolveOptions { NoExplicit = !direct && !list, Class = t }, out bool amb);
         if (c == null && !amb && !list && direct && x.Aggregate && !x.UserCtor && args.Count > 0 && !(args.Count == 1 && IsClass(args[0].Ty) && args[0].Ty.Struct == t.Struct))
             return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [.. args], X = new ExprInfo { Paren = true } }, pos);
+        // T(x) where x has an explicit conversion to T: the parameter of the copy constructor may use it.
+        if (c == null && !amb && direct && args.Count == 1 && IsClass(args[0].Ty) && ConvertBy(args[0], t, true) is { Ambiguous: false } u && CallMethod(u.F, args[0], [], pos) is { } made && made.Ty.Struct == t.Struct)
+            return ConstructAt(t, to, [made], pos, true, false, complete);
         if (c == null && !amb) Explained(x.Ctors, x.CtorTmpls, args, null, null, pos, new ResolveOptions { NoExplicit = !direct && !list, Class = t });
         if (c == null) throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts(args)})'{(amb ? " is ambiguous" : "")}");
         if (list && !direct && IsExplicit(c.F)) throw Err(pos, $"converting to '{TypeText(t)}' from initializer list would use explicit constructor '{Pretty(c.F)}'");
@@ -624,6 +646,7 @@ public sealed partial class Parser
         if (c == null)
         {
             if (!amb) Explained(fns, tmpls, args, obj, x.Targs, callee.Pos, default);
+            else if (WhyOn && _sfinae == 0) { var l = new List<Cand>(); Gather(l, fns, tmpls, args, obj, x.Targs, callee.Pos, default); foreach (Cand k in l) Console.Error.WriteLine($"candidate {Pretty(k.F)} at {_map.Describe(k.F.Pos)}"); }
             string n = x.Name != 0 ? _names.Name(x.Name) : "function";
             string full = (x.Named != null ? TypeText(x.Named.Unq) + "::" : "") + n;
             if (amb) throw Err(pos, $"call of overloaded '{full}({ArgTexts(args)})' is ambiguous");
@@ -742,7 +765,7 @@ public sealed partial class Parser
         }
         if (l.Count == 0) return null;
         Cand? c = BestOf(l, out bool amb);
-        if (amb) { if (!cls) return null; throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }
+        if (amb) { if (!cls) return null; if (WhyOn && _sfinae == 0) foreach (Cand k in l) Console.Error.WriteLine($"candidate {Pretty(k.F)} at {_map.Describe(k.F.Pos)}"); throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }
         // Among enumerations and numbers the built-in operator competes: it promotes exactly the enumerations.
         if (!cls && Array.Exists(c!.Convs, x => x!.Rank > 0)) return null;
         if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && BuiltinFits(args) && op is not ("=" or "[]" or "->" or ",")) return null;

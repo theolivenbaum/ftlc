@@ -233,7 +233,7 @@ public sealed class Var
     public required CType Ty;
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
-    public bool AddrTaken;
+    public bool AddrTaken, Destroyed;   // Destroyed: a constant that its destructor writes to
     public int Align;               // 0: the type's
     public byte[]? Data;            // a global's initial bytes; null: zeros
     public List<Reloc> Relocs = [];

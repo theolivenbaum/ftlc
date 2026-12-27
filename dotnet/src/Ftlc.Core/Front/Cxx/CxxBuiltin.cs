@@ -157,14 +157,16 @@ public sealed partial class Parser
                 open = true;
                 string a = ArgsText([args[k]]);
                 a = a[1..^1].TrimEnd();
-                s.Append(_names.Name(t.Params[k].Name)).Append(" = ").Append(args[k].Pack != null ? "{" + a + "}" : a);
+                s.Append(ParamName(t, k)).Append(" = ").Append(args[k].Pack != null ? "{" + a + "}" : a);
             }
         }
     }
 
+    private string ParamName(Template t, int k) => t.Params[k].Name > 0 ? _names.Name(t.Params[k].Name) : t.Params[k].Name < 0 ? $"auto:{k + 1}" : $"<template-parameter-1-{k + 1}>";
+
     private string PatternText(Template t, CType p) => p.Kind switch
     {
-        TypeKind.TParam when p.X!.Index < t.Params.Length => QText(p.Q) + _names.Name(t.Params[p.X.Index].Name),
+        TypeKind.TParam when p.X!.Index < t.Params.Length => QText(p.Q) + ParamName(t, p.X.Index),
         TypeKind.Ptr => PatternText(t, p.Base!) + "*", TypeKind.Ref => PatternText(t, p.Base!) + "&", TypeKind.RRef => PatternText(t, p.Base!) + "&&",
         _ => TypeText(p),
     };

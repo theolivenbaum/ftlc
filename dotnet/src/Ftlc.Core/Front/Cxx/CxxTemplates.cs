@@ -693,7 +693,7 @@ public sealed partial class Parser
             t.Xobj = d.Params.Count > 0 && d.Params[0].This;
             if (t.Xobj) t.ParamPats = [.. d.Params.Select(p => p.Pack ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
             t.HasDefault = [.. d.Params.Select(p => p.Default.Has)];
-            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit };
+            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit, Lib = _lib, ParamScope = d.ReqAt.Has ? d.ParamScope : null };
             t.PackLast = d.Params.Count > 0 && d.Params[^1].Pack;
             t.MinArgs = d.Params.Count(p => !p.Default.Has && !p.Pack);
             if (d.Id?.ConvTy is { } cv) t.RetPat = cv;
@@ -761,6 +761,10 @@ public sealed partial class Parser
         finally { _noGt = g; _autoAt = autos; }
     }
 
+    /// <summary>What stands after T::name says that it is a value: T::den / 2.</summary>
+    private bool Computes(int end) => end > 0 && (_t[end].Kind is Tok.Slash or Tok.Plus or Tok.Minus or Tok.Percent or Tok.EqEq or Tok.Ne or Tok.Le or Tok.OrOr or Tok.Question
+        || (_t[end].Kind == Tok.Star && _t[end + 1].Kind is Tok.Num or Tok.LParen or Tok.Ident && KwAt(end + 1) == Kw.CxxCount));
+
     private TArg Argument()
     {
         int start = _i, pos = P;
@@ -793,7 +797,7 @@ public sealed partial class Parser
                 }
                 if (type)
                 {
-                    if (_pat && IsName) { int e = ElementEnd(_i, true); if (_t[e - 1].Kind is Tok.Num) type = false; }
+                    if (_pat && IsName) { int e = ElementEnd(_i, true); type = _t[e - 1].Kind is not Tok.Num && !Computes(PeekName().End); }
                     if (type) return TArg.Of(TypeId());
                 }
             }
