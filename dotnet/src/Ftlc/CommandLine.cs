@@ -47,6 +47,7 @@ public sealed class CommandLine
     public string? VsCode { get; private set; }
     public bool Verbose { get; private set; }
     public string? Target { get; private set; }
+    public string? MaxMemory { get; private set; }
     /// <summary>--help, --version and others that answer a question: the text to print, and nothing else is done.</summary>
     public Func<bool, string>? Answer { get; private set; }
 
@@ -286,6 +287,7 @@ public sealed class CommandLine
             else if (Starts(a, "-isystem")) _system.Add(Value(8));
             else if (Starts(a, "-iquote")) _quote.Add(Value(7));
             else if (Starts(a, "-idirafter")) _after.Add(Value(10));
+            else if (Starts(a, "-Wl,--max-memory=")) MaxMemory = a[17..];
             else if (Starts(a, "-Wl,") || Starts(a, "-Wa,")) LinkerOptions(a);
             else if (Starts(a, "-l")) Libs.Add((Inputs.Count, Value(2)));
             else if (Starts(a, "-L")) LibDirs.Add(Value(2));

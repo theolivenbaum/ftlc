@@ -529,7 +529,7 @@ public sealed class Simplify(Function f)
             ulong d = w ? (ulong)b.Imm : (uint)b.Imm;
             if (d == 1) return rem ? C(t, 0) : a;
             if (BitOperations.IsPow2(d)) return rem ? Become(i, Op.And, a, C(t, (long)(d - 1))) : Become(i, Op.Shr, a, C(Ty.I32, BitOperations.Log2(d)));
-            if (!Late) return i;
+            if (!Late || (w && !Ftlc.Target.Current.MulHigh)) return i;
             if (rem) return Become(i, Op.Sub, a, New(Op.Mul, t, New(Op.UDiv, t, a, b), b));
             return UnsignedMagic(i, a, d, w);
         }
@@ -537,6 +537,7 @@ public sealed class Simplify(Function f)
         if (s == 1) return rem ? C(t, 0) : a;
         if (s == -1) return rem ? C(t, 0) : Become(i, Op.Neg, a);
         if (!Late) return i;
+        bool multiply = !w || Ftlc.Target.Current.MulHigh;
         if (rem)
         {
             ulong m = (ulong)Int128.Abs(s);
@@ -547,6 +548,7 @@ public sealed class Simplify(Function f)
                 Inst bias = New(Op.Shr, t, New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
                 return Become(i, Op.Sub, a, New(Op.And, t, New(Op.Add, t, a, bias), C(t, -(long)m)));
             }
+            if (!multiply) return i;
             return Become(i, Op.Sub, a, New(Op.Mul, t, New(Op.SDiv, t, a, b), b));
         }
         ulong mag = (ulong)Int128.Abs(s);
@@ -557,7 +559,7 @@ public sealed class Simplify(Function f)
             Inst q = New(Op.Sar, t, New(Op.Add, t, a, bias), C(Ty.I32, k));
             return s < 0 ? Become(i, Op.Neg, q) : q;
         }
-        return SignedMagic(i, a, s, w);
+        return multiply ? SignedMagic(i, a, s, w) : i;
     }
 
     private Inst UnsignedMagic(Inst i, Inst a, ulong d, bool w)
@@ -575,6 +577,7 @@ public sealed class Simplify(Function f)
                 if (m < BigInteger.One << 32)
                     return Become(i, Op.Trunc, New(Op.Shr, Ty.I64, New(Op.Mul, Ty.I64, x, C(Ty.I64, (long)m)), C(Ty.I32, 32 + l)));
             }
+            if (!Ftlc.Target.Current.MulHigh) return i;
             // The 33-bit multiplier, shifted to the top of 64 bits: the high half of the product.
             BigInteger m64 = m << (31 - 0);
             return Become(i, Op.Trunc, New(Op.Shr, Ty.I64, New(Op.MulHU, Ty.I64, x, C(Ty.I64, unchecked((long)(ulong)m64))), C(Ty.I32, l - 1)));

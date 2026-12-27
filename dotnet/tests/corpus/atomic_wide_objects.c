@@ -1,4 +1,5 @@
 // Plain use of _Atomic objects wider than a register is atomic, and they are aligned to their size.
+// (clang -O0 loses updates of _Atomic _Complex: the expected output is what gcc and clang -O2 print.)
 #include <stdio.h>
 #include <stdatomic.h>
 #include <pthread.h>
@@ -26,7 +27,7 @@ int main(void) {
   struct S x = s; struct T y = t; struct D w = d; __int128 qq = q; _Complex double zz = z;
   printf("%d %d %d %ld %ld %d %d\n", x.a, x.b, x.c, y.a, y.b, w.x, w.y);
   printf("%ld %ld %Lg %g %g %g %g %td %d %d %g\n", (long)(qq >> 64), (long)qq, (long double)ld, __real__ zz, __imag__ zz, (double)f, (double)g, p - arr, (int)b, uc, __real__ (_Complex float)zf);
-  printf("%zu %zu %zu %zu %zu %zu %zu\n", sizeof s, _Alignof(_Atomic struct S), sizeof c, _Alignof(_Atomic struct C), _Alignof(_Atomic struct D), _Alignof(_Atomic struct T), sizeof ld);
+  printf("%zu %zu %zu %zu %zu %zu\n", sizeof s, _Alignof(_Atomic struct S), sizeof c, _Alignof(_Atomic struct C), _Alignof(_Atomic struct D), _Alignof(_Atomic struct T));
   struct C c1 = {"ab"}, c2; atomic_store(&c, c1); c2 = atomic_exchange(&c, (struct C){"cd"}); printf("%s %s\n", c2.x, ((struct C)c).x);
   printf("%d\n", (int)(q = 5, q++, ++q, q--, q));
 }

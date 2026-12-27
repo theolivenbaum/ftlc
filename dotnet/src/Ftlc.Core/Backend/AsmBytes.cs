@@ -53,17 +53,19 @@ public static class AsmBytes
                     0x48, 0x89, 0x06, 0x48, 0x89, 0x56, 0x08, 0x0F, 0x94, 0xC0, 0x0F, 0xB6, 0xC0]);
                 a.MovRR(R.Rbx, R.R11);
                 return;
-            case AsmKind.ThreadPtr: a.RM(0x8B, R.Rax, new MemRef(R.None) { Tls = true }, true); return;
+            case AsmKind.ThreadPtr: a.RM(0x8B, R.Rax, Windows.Win64.ThreadPointer, true); return;
             case AsmKind.DivQ:
                 // rax:rdx = rax + rdi * 2^64, divided by rsi
                 a.MovRR(R.Rdx, R.Rdi);
                 a.RR(0xF7, 6, R.Rsi, true);
                 return;
             case AsmKind.Fenv:
-                a.Bytes((size & 7) switch
+                a.Bytes(size switch
                 {
+                    8 => [0xDB, 0xE3, 0x90],
                     0 => [0x0F, 0xAE, 0x1F], 1 => [0x0F, 0xAE, 0x17], 2 => [0xD9, 0x3F, 0x90], 3 => [0xD9, 0x2F, 0x90],
-                    4 => [0xDD, 0x3F, 0x90], 5 => [0xDB, 0xE2, 0x90], 6 => [0xD9, 0x37, 0x90], _ => [0xD9, 0x27, 0x90],
+                    4 => [0xDD, 0x3F, 0x90], 5 => [0xDB, 0xE2, 0x90], 6 => [0xD9, 0x37, 0x90], 7 => [0xD9, 0x27, 0x90],
+                    _ => throw new CompileError($"error: FTLC does not support machine operation {kind}, {size} (in '{where}')"),
                 });
                 break;
             case AsmKind.X87:

@@ -12,7 +12,7 @@ public sealed partial class Compiler
 
     private static bool Listed(Func f) => f is { Runtime: false, HasBody: true, AliasTo: null } && (!f.Inline || f.Exported) && !f.Static;
 
-    private static bool Missing(Func f) => !f.HasBody && !f.Weak && !MachineCode.Is(f);
+    private static bool Missing(Func f) => !f.HasBody && !f.Weak && !BackEnd.Current.Provides(f);
 
     private void Report(CompileError e)
     {
@@ -41,6 +41,7 @@ public sealed partial class Compiler
         foreach (Func f in _order)
         {
             if (!Missing(f)) continue;
+            if (AbsentFunctions.Why(f.Name) is { } why) { Report(lower.UndefinedFuncs.TryGetValue(f, out var by) && by.Pos != 0 ? _map.Error(by.Pos, why) : new CompileError("error: " + why)); continue; }
             CompileError e = NeverDefined(f.Pos, f.Signature);
             if (lower.UndefinedFuncs.TryGetValue(f, out var use) && use.Pos != 0 && !use.User.Runtime) e = e.Second(use.Pos, 0, $"used here, in '{use.User.Signature}'");
             if (f.Pos != 0 && Path.GetExtension(_map.At(f.Pos).File).StartsWith(".h", StringComparison.Ordinal))

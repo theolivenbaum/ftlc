@@ -13,7 +13,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
     public static FloatFormat Of(CType t) => t.Kind switch
     {
         TypeKind.Float16 => Half, TypeKind.BFloat16 => Brain, TypeKind.Float => Single, TypeKind.Float128 => Quad,
-        TypeKind.LDouble when t.IsLd80 => X87, _ => Double,
+        TypeKind.LDouble when t.IsX87 => X87, _ => Double,
     };
 
     private enum Class { Finite, Inf, NaN }
@@ -32,7 +32,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
             if (e == 0x7FFF) return new Big(f == 0 ? Class.Inf : Class.NaN, neg, 0, 0);
             return e == 0 ? new Big(Class.Finite, neg, f, -16494) : new Big(Class.Finite, neg, f | UInt128.One << 112, e - 16383 - 112);
         }
-        if (t.IsLd80)
+        if (t.IsX87)
         {
             int e = c.L.Se & 0x7FFF;
             bool neg = (c.L.Se & 0x8000) != 0;
@@ -65,7 +65,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
             c.I = (long)(ulong)q;
             c.Hi = (long)(ulong)(q >> 64);
         }
-        else if (t.IsLd80)
+        else if (t.IsX87)
         {
             c.L = inf ? new Ld80(1UL << 63, 0x7FFF) : m.IsZero ? default : new Ld80((ulong)m, (ushort)((ulong)m >> 63 == 0 ? 0 : e + 16383));
             if (neg) c.L = c.L.Negate();
@@ -80,7 +80,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
 
     public static bool IsNaN(in Const c, CType t) => Decode(c, t).C == Class.NaN;
     public static bool IsQuiet(in Const c, CType t) =>
-        t.Kind == TypeKind.Float128 ? (c.Hi >> 47 & 1) != 0 : t.IsLd80 ? (c.L.M >> 62 & 1) != 0 : (BitConverter.DoubleToInt64Bits(c.F) >> 51 & 1) != 0;
+        t.Kind == TypeKind.Float128 ? (c.Hi >> 47 & 1) != 0 : t.IsX87 ? (c.L.M >> 62 & 1) != 0 : (BitConverter.DoubleToInt64Bits(c.F) >> 51 & 1) != 0;
     public static bool IsNegative(in Const c, CType t) => Compare(c, FromInt(0, false, t), t) == -1;
     public delegate bool Test(in Const c, CType t);
     public static bool IsZero(in Const c, CType t) => Decode(c, t) is { C: Class.Finite, M.IsZero: true };
@@ -100,7 +100,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
             c.I = (long)payload;
             c.Hi = 0x7FFFL << 48 | (quiet ? 1L << 47 : payload == 0 ? 1L << 46 : 0);
         }
-        else if (t.IsLd80)
+        else if (t.IsX87)
             c.L = new Ld80(1UL << 63 | (quiet ? 1UL << 62 : 0) | (payload & (1UL << 62) - 1) | (!quiet && payload == 0 ? 1UL << 61 : 0), 0x7FFF);
         else
         {
@@ -184,7 +184,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
     {
         Const r = c;
         if (t.Kind == TypeKind.Float128) r.Hi ^= long.MinValue;
-        else if (t.IsLd80) r.L = c.L.Negate();
+        else if (t.IsX87) r.L = c.L.Negate();
         else r.F = -c.F;
         return r;
     }

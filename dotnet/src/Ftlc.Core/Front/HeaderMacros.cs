@@ -41,7 +41,7 @@ public sealed partial class Preprocessor
             _ => null,
         };
         if (own == null || _headerMacros) return false;
-        DefineAll([.. HeaderLines.Value.Where(l => own(l[..Math.Max(1, l.AsSpan().IndexOfAny(" ("))]))], keep: true);
+        DefineAll([.. TargetMacros.Headers.Where(l => own(l[..Math.Max(1, l.AsSpan().IndexOfAny(" ("))]))], keep: true);
         return true;
 
         static bool FloatName(string n) => n.StartsWith("FLT") || n.StartsWith("DBL_") || n.StartsWith("LDBL_") || n is "DECIMAL_DIG" or "INFINITY" or "NAN";

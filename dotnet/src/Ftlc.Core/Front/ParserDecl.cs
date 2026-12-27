@@ -275,12 +275,14 @@ public sealed partial class Parser
         return t;
     }
 
-    /// <summary>Offsets, by the System V rules as GCC applies them.</summary>
+    /// <summary>Offsets, by the System V rules as GCC applies them; on ARM64 (AAPCS64) bit-fields without a name align the
+    /// struct too.</summary>
     private static void Layout(StructDef d, List<(int Align, bool Packed)> aligns, Attrs a, int pack)
     {
         long bits = 0, size = 0;
         int align = 1;
         long run = 0, left = 0;     // ms_struct: the size of the current unit of bit-fields, and its free bits
+        bool aapcs = Target.Current is { Arch: Arch.A64, Os: Os.Linux };       // Apple keeps to System V
         for (int k = 0; k < d.Fields.Count; k++)
         {
             Field f = d.Fields[k];
@@ -313,6 +315,8 @@ public sealed partial class Parser
                 if (f.BitWidth < 0)
                 {
                     bits = (bits + unit - 1) / unit * unit;
+                    size = Math.Max(size, bits / 8);
+                    if (aapcs) align = Math.Max(align, f.Ty.Align);
                     continue;
                 }
                 if (!packed && pack == 0)
@@ -322,7 +326,7 @@ public sealed partial class Parser
                 else if (aligns[k].Align > 0) bits = (bits + al * 8 - 1) / (al * 8) * (al * 8);
                 f.Offset = bits;    // in bits, until the size is known
                 bits += f.BitWidth;
-                if (f.Name != 0) align = Math.Max(align, al);
+                if (f.Name != 0 || aapcs) align = Math.Max(align, al);
             }
             else
             {
@@ -639,7 +643,8 @@ public sealed partial class Parser
                 {
                     if (d.A.Naked) { NakedBody(f); return; }
                     if (f.HasBody && f.Unit != _unit && (s.Inline || f.Inline)) f = InlineAgain(d, s, t, f);
-                    if (f.HasBody && !f.Weak) throw Err(d.Pos, $"redefinition of '{f.Name}'");
+                    // In the runtime, macOS's and Windows's definitions replace Linux's.
+                    if (f.HasBody && !f.Weak && !_runtime) throw Err(d.Pos, $"redefinition of '{f.Name}'");
                     if (f.HasBody && d.A.Weak)
                     {
                         // Of two weak definitions the first one counts.
@@ -1098,7 +1103,7 @@ public sealed partial class Parser
             }
             if (c.IsAddress)
             {
-                if (it.Ty.Size != 8 && !(c.Minus != null && it.Ty.Size == 4)) throw Err(it.Value.Pos, "global initializer is not a compile-time constant");
+                if (it.Ty.Size != 8 && !it.Ty.IsPtr && !(c.Minus != null && it.Ty.Size == 4)) throw Err(it.Value.Pos, "global initializer is not a compile-time constant");
                 v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label, c.Minus, (int)it.Ty.Size));
                 continue;
             }
@@ -1131,10 +1136,11 @@ public sealed partial class Parser
         {
             case TypeKind.Float when double.IsNaN(c.F): BinaryPrimitives.WriteInt32LittleEndian(to, (int)FloatFormat.Bits64(c.F, t)); break;
             case TypeKind.Float16 or TypeKind.BFloat16: BinaryPrimitives.WriteInt16LittleEndian(to, (short)FloatFormat.Bits64(c.F, t)); break;
-            case TypeKind.LDouble when !t.IsLd80: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
+            case TypeKind.LDouble when !t.IsX87: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
             case TypeKind.Float: BinaryPrimitives.WriteSingleLittleEndian(to, (float)c.F); break;
             case TypeKind.Double: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
-            case TypeKind.LDouble: c.L.Write(to); break;
+            case TypeKind.LDouble when t.IsX87: c.L.Write(to); break;
+            case TypeKind.LDouble: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
             case TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Float128:
                 BinaryPrimitives.WriteInt64LittleEndian(to, c.I);
                 BinaryPrimitives.WriteInt64LittleEndian(to[8..], c.Hi);

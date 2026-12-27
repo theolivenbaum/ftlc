@@ -5,9 +5,15 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>Lays out code and data at fixed addresses, resolves every relocation, and writes a static ELF file.</summary>
-public sealed class Linker
+public class Linker
 {
-    private const long Base = 0x400000, Page = 4096;
+    protected const long Base = 0x400000;
+
+    private Dwarf? _dwarf;
+    private List<Var> _globals = [];
+
+    protected virtual long Page => 4096;
+    protected virtual int Machine => 62;
 
     private readonly Dictionary<Var, long> _at = [];
     private readonly Dictionary<Func, FuncCode> _code = [];
@@ -17,22 +23,16 @@ public sealed class Linker
     public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols, Dwarf? dwarf = null)
     {
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
-        var globals = new List<Var>();
         var hosted = new List<Var>();
-        var seen = new HashSet<Var>();
-        var work = new Queue<Var>(extra.Where(seen.Add));
-        void Need(Var? v) { if (v != null && seen.Add(v = v.Resolved)) work.Enqueue(v); }
-        foreach (FuncCode c in code) foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) Need(r.Sym);
-        while (work.TryDequeue(out Var? v))
-        {
-            if (v.Host != null) { Need(v.Host); hosted.Add(v); continue; }
-            globals.Add(v);
-            foreach (Reloc r in v.Relocs) Need(r.Target);
-        }
+        List<Var> globals = _globals = Reachable(code, extra, hosted);
+        _dwarf = dwarf;
+
+        foreach (FuncCode c in code)
+            foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) if (r.Kind == RelocKind.Import) Imported.Add(r.Fn!);
 
         // Code.
         FuncCode start = Start(main, exit, globals);
-        long at = Base + 64 + 4 * 56;
+        long at = Base + HeaderSize;
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
         {
@@ -43,8 +43,7 @@ public sealed class Linker
         long textEnd = at;
 
         // Read-only data: tables, constants, then variables.
-        long roStart = Align(at, Page) + textEnd % Page;
-        if (textEnd % Page == 0) roStart = at;
+        long roStart = NextSegment(textEnd);
         at = Align(roStart, 16);
         var tables = new Dictionary<(FuncCode, int), long>();
         foreach (FuncCode c in code)
@@ -58,9 +57,8 @@ public sealed class Linker
         foreach (Var v in globals) if (ReadOnly(v)) Place(v, ref at);
         long roEnd = at;
 
-        long rwStart = Align(at, Page) + roEnd % Page;
-        if (roEnd % Page == 0) rwStart = at;
-        at = rwStart;
+        long rwStart = NextSegment(roEnd);
+        at = Reserve(rwStart);
         foreach (Var v in globals) if (!ReadOnly(v) && !v.Tls && !IsZero(v)) Place(v, ref at);
         int tlsAlign = 64;
         foreach (Var v in globals) if (v.Tls) tlsAlign = Math.Max(tlsAlign, AlignOf(v));
@@ -101,10 +99,12 @@ public sealed class Linker
             {
                 long v = r.Kind switch
                 {
+                    >= RelocKind.Branch26 => Relocate(o, r, r.Fn != null ? AddressOf(r.Fn) : r.Sym == null ? _tcb : _at[r.Sym.Resolved], c.Address + r.At, _tcb),
                     RelocKind.Call => AddressOf(r.Fn!) - (c.Address + r.At + 4),
                     RelocKind.Relative => (r.Fn != null ? AddressOf(r.Fn) : _at[r.Sym!.Resolved]) + r.Addend - (c.Address + r.At),
                     RelocKind.Abs64 => (r.Fn != null ? AddressOf(r.Fn) : _at[r.Sym!.Resolved]) + r.Addend,
                     RelocKind.FuncAbs => AddressOf(r.Fn!) + r.Addend,
+                    RelocKind.Import => ImportAddress(r.Fn!) - (c.Address + r.At + 4),
                     RelocKind.VarAbs => r.Sym == null ? _tcb : _at[r.Sym.Resolved] + r.Addend,
                     RelocKind.TlsOff => _at[r.Sym!.Resolved] + r.Addend - _tcb,
                     RelocKind.PoolAbs => _pool[r.Addend],
@@ -112,6 +112,7 @@ public sealed class Linker
                     _ => c.Address + c.Labels[(int)r.Addend],
                 };
                 if (r.Kind == RelocKind.Abs64) { BinaryPrimitives.WriteInt64LittleEndian(o[r.At..], v); continue; }
+                if (r.Kind >= RelocKind.Branch26) continue;
                 if (v is < int.MinValue or > int.MaxValue) throw new CompileError($"error: an address in '{c.Name}' is out of range");
                 BinaryPrimitives.WriteInt32LittleEndian(o[r.At..], (int)v);
             }
@@ -129,9 +130,8 @@ public sealed class Linker
             v.Data?.CopyTo(o);
             foreach (Reloc r in v.Relocs)
             {
-                long a = r.Label is { } l ? _code[l.Owner!].Address + _code[l.Owner!].Labels[l.AddrId]
-                    : r.Fn != null ? AddressOf(r.Fn) : _at[r.Target!.Resolved];
-                if (r.Minus is { } m) a -= _code[m.Owner!].Address + _code[m.Owner!].Labels[m.AddrId];
+                long a = r.Label is { } l ? LabelAt(l) : r.Fn != null ? AddressOf(r.Fn) : _at[r.Target!.Resolved];
+                if (r.Minus is { } m) a -= LabelAt(m);
                 a += r.Addend;
                 if (r.Size == 8) BinaryPrimitives.WriteInt64LittleEndian(o[(int)r.Offset..], a);
                 else BinaryPrimitives.WriteInt32LittleEndian(o[(int)r.Offset..], (int)a);
@@ -145,26 +145,63 @@ public sealed class Linker
         BinaryPrimitives.WriteInt64LittleEndian(file.AsSpan((int)Off(_tcb)), _tcb);
         if (tlsInit > 0) file.AsSpan((int)Off(_tcb - tlsInit), (int)tlsInit).CopyTo(file.AsSpan((int)Off(_tcb + 64)));
 
-        Headers(file, start.Address,
-        [
-            (1, 5, 0, textStart, textEnd - textStart, textEnd - textStart, Page),
-            (1, 4, roOff, roStart, roEnd - roStart, roEnd - roStart, Page),
-            (1, 6, rwOff, rwStart, rwEnd - rwStart, bssEnd - rwStart, Page),
-            (0x6474E551, 6, 0, 0, 0, 0, 16),
-        ]);
-        if (!symbols && dwarf == null) return file;
-        var layout = new ImageLayout(start.Address, textEnd, start.Address - Base, roStart, roEnd, roOff, rwStart, rwEnd, bssEnd, rwOff);
-        FuncCode[] all = [start, .. code];
-        IEnumerable<(Var, long)> placed = globals.Select(v => (v, _at[v]));
-        return ElfSections.Append(file, layout, all, placed, dwarf?.Sections(all, start.Address, textEnd, placed) ?? []);
+        return Finish(file, start, code, new Layout(textStart, textEnd, roOff, roStart, roEnd, rwOff, rwStart, rwEnd, bssEnd), symbols);
     }
 
-    private static long Align(long v, long a) => (v + a - 1) / a * a;
-    private static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
-    internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
-    private static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
+    protected readonly record struct Layout(long TextStart, long TextEnd, long RoOff, long RoStart, long RoEnd, long RwOff, long RwStart, long RwEnd, long BssEnd);
 
-    private static bool ReadOnly(Var v)
+    protected virtual long HeaderSize => 64 + 4 * 56;
+
+    /// <summary>Where the next segment starts: on a page of its own, at the page offset it has in the file.</summary>
+    protected virtual long NextSegment(long end) => end % Page == 0 ? end : Align(end, Page) + end % Page;
+
+    /// <summary>Takes room at the start of the writable data.</summary>
+    protected virtual long Reserve(long at) => at;
+    /// <summary>The functions of the system that the code calls, in the order of the code.</summary>
+    protected List<Func> Imported { get; } = [];
+
+    protected virtual long ImportAddress(Func f) => throw new InvalidOperationException(f.Name);
+
+    /// <summary>Makes the file from the segments: here, writes the headers into the room left for them.</summary>
+    protected virtual byte[] Finish(byte[] file, FuncCode start, IReadOnlyList<FuncCode> code, Layout s, bool symbols)
+    {
+        Headers(file, start.Address,
+        [
+            (1, 5, 0, s.TextStart, s.TextEnd - s.TextStart, s.TextEnd - s.TextStart, Page),
+            (1, 4, s.RoOff, s.RoStart, s.RoEnd - s.RoStart, s.RoEnd - s.RoStart, Page),
+            (1, 6, s.RwOff, s.RwStart, s.RwEnd - s.RwStart, s.BssEnd - s.RwStart, Page),
+            (0x6474E551, 6, 0, 0, 0, 0, 16),
+        ]);
+        if (!symbols && _dwarf == null) return file;
+        var layout = new ImageLayout(start.Address, s.TextEnd, start.Address - Base, s.RoStart, s.RoEnd, s.RoOff, s.RwStart, s.RwEnd, s.BssEnd, s.RwOff);
+        FuncCode[] all = [start, .. code];
+        IEnumerable<(Var, long)> placed = _globals.Select(v => (v, _at[v]));
+        return ElfSections.Append(file, layout, all, placed, _dwarf?.Sections(all, start.Address, s.TextEnd, placed) ?? []);
+    }
+
+    /// <summary>The variables that the code uses, and those that these point to; those that are parts of asm data apart.</summary>
+    internal static List<Var> Reachable(IReadOnlyList<FuncCode> code, IEnumerable<Var> extra, List<Var>? hosted = null)
+    {
+        var globals = new List<Var>();
+        var seen = new HashSet<Var>();
+        var work = new Queue<Var>(extra.Where(seen.Add));
+        void Need(Var? v) { if (v != null && seen.Add(v = v.Resolved)) work.Enqueue(v); }
+        foreach (FuncCode c in code) foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) Need(r.Sym);
+        while (work.TryDequeue(out Var? v))
+        {
+            if (v.Host != null) { Need(v.Host); hosted?.Add(v); continue; }
+            globals.Add(v);
+            foreach (Reloc r in v.Relocs) Need(r.Target);
+        }
+        return globals;
+    }
+
+    internal static long Align(long v, long a) => (v + a - 1) / a * a;
+    internal static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
+    internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
+    internal static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
+
+    internal static bool ReadOnly(Var v)
     {
         if (v.Tls) return false;
         if (v.IsString) return true;
@@ -180,10 +217,12 @@ public sealed class Linker
         at += Math.Max(SizeOf(v), 1);
     }
 
+    private long LabelAt(LabelDef l) => _code[l.Owner!].Address + _code[l.Owner!].Labels[l.AddrId];
+
     private long AddressOf(Func f) => f.Resolved.Host is { } h ? AddressOf(h) + f.Resolved.HostAt : _code.TryGetValue(f.Resolved, out FuncCode? c) ? c.Address : throw new CompileError($"error: undefined function '{f.Name}'");
 
     /// <summary>The program's entry: sets the thread pointer, finds the arguments, calls main, exits.</summary>
-    private static FuncCode Start(Func main, Func exit, List<Var> globals)
+    protected virtual FuncCode Start(Func main, Func exit, List<Var> globals)
     {
         var a = new Assembler();
         a.MovRI(R.Rdi, 0x1002);
@@ -204,11 +243,14 @@ public sealed class Linker
         return new FuncCode { Name = "_start", Code = a.Code.AsSpan(0, a.Pos).ToArray(), Relocs = [.. a.Relocs] };
     }
 
-    private static void Headers(Span<byte> f, long entry, ReadOnlySpan<(uint Type, uint Flags, long Off, long Addr, long File, long Mem, long Align)> segments)
+    /// <summary>Fills in a relocation of another machine; the result does not matter.</summary>
+    protected virtual long Relocate(Span<byte> code, in CodeReloc r, long target, long place, long tcb) => throw new InvalidOperationException(r.Kind.ToString());
+
+    private void Headers(Span<byte> f, long entry, ReadOnlySpan<(uint Type, uint Flags, long Off, long Addr, long File, long Mem, long Align)> segments)
     {
         ((ReadOnlySpan<byte>)[0x7F, (byte)'E', (byte)'L', (byte)'F', 2, 1, 1]).CopyTo(f);
         BinaryPrimitives.WriteUInt16LittleEndian(f[16..], 2);
-        BinaryPrimitives.WriteUInt16LittleEndian(f[18..], 62);
+        BinaryPrimitives.WriteUInt16LittleEndian(f[18..], (ushort)Machine);
         BinaryPrimitives.WriteUInt32LittleEndian(f[20..], 1);
         BinaryPrimitives.WriteInt64LittleEndian(f[24..], entry);
         BinaryPrimitives.WriteInt64LittleEndian(f[32..], 64);

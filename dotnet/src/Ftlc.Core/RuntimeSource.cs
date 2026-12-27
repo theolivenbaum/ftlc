@@ -30,6 +30,7 @@ public sealed class RuntimeSource
         foreach (string f in Resource.Lines("rt/order.txt"))
             if (f.Trim() is { Length: > 0 } n && !n.StartsWith('#')) files.Add(File("rt/" + n));
         files.Add(File("port/port.c"));
+        files.Add(File("port/signal.c"));
         foreach (string f in Target.Current.RuntimeFiles) files.Add(File(f));
         Tokens = pp.Run([.. files]);
     }

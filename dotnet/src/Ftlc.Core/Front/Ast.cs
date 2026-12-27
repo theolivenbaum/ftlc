@@ -54,16 +54,16 @@ public sealed class CType
     public bool Is128 => Kind is TypeKind.Int128 or TypeKind.UInt128;
     /// <summary>Lives in memory in the IR: a struct, or a number the machine has no register for.</summary>
     public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex
-        or TypeKind.Vector or TypeKind.Float128 || IsLd80;
-    /// <summary>A long double that is wider than double.</summary>
-    public bool IsLd80 => Kind == TypeKind.LDouble && Target.Current.X87;
+        or TypeKind.Vector or TypeKind.Float128 || IsX87;
+    /// <summary>An 80-bit long double. On other targets long double is computed as double.</summary>
+    public bool IsX87 => Kind == TypeKind.LDouble && Target.Current.X87;
     /// <summary>A half: in the IR a float, rounded when stored, passed or converted.</summary>
     public bool IsHalf => Kind is TypeKind.Float16 or TypeKind.BFloat16;
     public bool IsVector => Kind == TypeKind.Vector;
     public bool IsComplex => Kind == TypeKind.Complex;
     /// <summary>Has members or elements, each with a value of its own in a braced initializer.</summary>
     public bool IsAggregate => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Vector;
-    public bool IsUnsigned => Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
+    public bool IsUnsigned => (Kind == TypeKind.Char && !Target.Current.CharSigned) || Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
         or TypeKind.ULLong or TypeKind.UInt128 or TypeKind.Ptr;
     /// <summary>A variable size anywhere in the type, such as behind a pointer.</summary>
     public bool IsVariable => IsVla || (Kind is TypeKind.Ptr or TypeKind.Array or TypeKind.Func && Base!.IsVariable);

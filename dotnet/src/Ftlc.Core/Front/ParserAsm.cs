@@ -88,8 +88,27 @@ public sealed partial class Parser
             }
         if (labels.Count == 0 && text.AsSpan().Trim().Length == 0 && AsmBarrier(ops, outs, pos) is { } barrier) return barrier;
         if (_runtime && text == "divq %4") return DivQ(ops, pos);
+        if (Target.Current.Arch != Arch.X64) return OtherMachine(text, pos);
         return AsmCall(text, ops, clobbers, labels, pos);
     }
+
+    /// <summary>Only x86-64 has an assembler. Of ARM64's instructions, those without operands that programs write.</summary>
+    private Stmt OtherMachine(string text, int pos)
+    {
+        string t = Target.Current.Arch != Arch.A64 ? "" : string.Join(' ', text.ToLowerInvariant().Split([' ', '\t', '\n', ';'], StringSplitOptions.RemoveEmptyEntries));
+        if (t is "nop" or "yield") return AsmBarrier([], 0, pos)!;
+        return new Stmt(StmtKind.Expr, pos)
+        {
+            E = t switch
+            {
+                "brk" or "brk #0" or "brk 0" or ".inst 0xd4200000" => Special("trap", CType.Void, pos),
+                "dmb ish" or "dmb sy" or "dsb ish" or "dsb sy" => Cast(Asm(AsmKind.Mfence, 0, pos), CType.Void),
+                _ => throw NoAsm(pos),
+            },
+        };
+    }
+
+    private CompileError NoAsm(int pos) => Err(pos, $"FTLC does not support inline assembly for the target {Target.Current.Name}");
 
     private AsmOperand AsmOperandOf(bool isOut)
     {
@@ -655,6 +674,7 @@ public sealed partial class Parser
         string text = AsmString();
         Expect(Tok.RParen);
         Expect(Tok.Semi);
+        if (Target.Current.Arch != Arch.X64) throw NoAsm(pos);
         var a = new AttAssembler();
         try { a.Run(text, AsmFile); }
         catch (AsmError e) { throw e.Invalid ? Err(pos, $"invalid file-scope asm: {e.Message}") : Unsupported(pos, $"{e.Message} in file-scope asm"); }
@@ -665,6 +685,7 @@ public sealed partial class Parser
     private void NakedBody(Func f)
     {
         int pos = P;
+        if (Target.Current.Arch != Arch.X64) throw NoAsm(pos);
         var text = new StringBuilder();
         if (!f.Static) text.Append(".globl ").Append(f.LinkName).Append('\n');
         if (f.Weak) text.Append(".weak ").Append(f.LinkName).Append('\n');

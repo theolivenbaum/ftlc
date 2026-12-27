@@ -9,7 +9,7 @@ public sealed partial class Parser
     private static Expr Literal(in Const c, CType t, int pos)
     {
         t = t.Unq;
-        if (t.IsLd80) return new(ExprKind.LdConst, t, pos) { L = c.L };
+        if (t.IsX87) return new(ExprKind.LdConst, t, pos) { L = c.L };
         if (t.Kind == TypeKind.Float128) return new(ExprKind.Quad, t, pos) { Quad = new((ulong)c.Hi, (ulong)c.I) };
         if (t.IsFloat) return new(ExprKind.Float, t, pos) { F = c.F };
         if (t.Is128 && c.Hi != (t.IsUnsigned ? 0 : c.I >> 63)) return new(ExprKind.Quad, t, pos) { Quad = new((ulong)c.Hi, (ulong)c.I) };
@@ -206,9 +206,9 @@ public sealed partial class Parser
 
     private Expr ComplexRuntime(string name, CType t, int pos, params ReadOnlySpan<Expr> args)
     {
-        string suffix = t.Kind switch { TypeKind.Float => "f", TypeKind.Double => "", TypeKind.LDouble when t.IsLd80 => "l", TypeKind.LDouble => "", TypeKind.Float128 => "f128", _ => "f" };
+        string suffix = t.Kind switch { TypeKind.Float => "f", TypeKind.Double => "", TypeKind.LDouble when t.IsX87 => "l", TypeKind.LDouble => "", TypeKind.Float128 => "f128", _ => "f" };
         // Halves compute in float; there is no division of its own for float.
-        CType calc = t.IsHalf ? CType.Float : t;
+        CType calc = t.IsHalf ? CType.Float : suffix.Length == 0 ? CType.Double : t;
         if (name == "cdiv" && suffix == "f") { calc = CType.Double; suffix = ""; }
         var a = new Expr[args.Length];
         for (int k = 0; k < a.Length; k++) a[k] = Cast(args[k], calc.Complex);

@@ -1,0 +1,11 @@
+struct A 4 4
+struct B 8 8
+struct C 16 8
+struct D 8 8
+struct E 4 4
+struct F 8 8
+struct G 8 4
+union H 4 4
+struct I 16 8
+5 x 8
+4 5 6

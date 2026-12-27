@@ -7,7 +7,7 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>The machine code of one function. Addresses in it are relocations.</summary>
-public sealed class FuncCode
+public class FuncCode
 {
     public required string Name;
     public Func? Fn;
@@ -21,7 +21,7 @@ public sealed class FuncCode
 }
 
 /// <summary>x86-64 code for one function, for a CPU with AVX2, BMI2 and FMA.</summary>
-public sealed class Codegen
+public sealed class Codegen : ICodeGen
 {
     private const int S0 = R.R10, S1 = R.R11, F0 = 14, F1 = 15;     // never allocated
 
@@ -52,7 +52,7 @@ public sealed class Codegen
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold);
+        _ra = new RegAlloc(f, _fold, X64Registers.Instance);
         _ra.Run();
         _marker = Debug && !optimize && f.Debug;
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
@@ -170,11 +170,11 @@ public sealed class Codegen
         {
             _a.MovRR(S1, R.Rsp);
             Frame(11, 8 + pushed, 0, pushed / 8);
-            _a.AluRI(5, R.Rsp, _frame, true);
+            Windows.Win64.Grow(_a, _frame);
             _a.AluRI(4, R.Rsp, -_align, true);
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
-        else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
+        else if (_frame > 0) Windows.Win64.Grow(_a, _frame);
         if (_frame > 0) FrameOfBody();
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
@@ -266,7 +266,7 @@ public sealed class Codegen
             case Op.LabelAddr: _a.MovRAddr(r, RelocKind.LabelAbs, null, null, v.Imm); break;
             case Op.Alloca: _a.Lea(r, new MemRef(R.Rsp, _allocaAt[v])); break;
             case Op.TlsAddr:
-                _a.RM(0x8B, r, new MemRef(R.None) { Tls = true }, true);
+                _a.RM(0x8B, r, Windows.Win64.ThreadPointer, true);
                 _a.Lea(r, new MemRef(r) { HasReloc = true, Kind = RelocKind.TlsOff, Sym = v.Sym, Disp = v.Imm });
                 break;
             case Op.Load: Load(v, r); break;
@@ -338,7 +338,7 @@ public sealed class Codegen
                         (m.HasReloc, m.Kind, m.Sym) = (true, RelocKind.VarAbs, x.Sym);
                         m.Disp += x.Imm;
                         return;
-                    case Op.TlsAddr when !m.HasReloc && x == p:
+                    case Op.TlsAddr when !m.HasReloc && x == p && Target.Current.Os != Os.Windows:
                         (m.HasReloc, m.Kind, m.Sym, m.Tls) = (true, RelocKind.TlsOff, x.Sym, true);
                         m.Disp += x.Imm;
                         return;

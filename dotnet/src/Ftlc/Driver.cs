@@ -115,7 +115,18 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     private CompileOptions Core(int level) => new()
     {
         Level = level, Debug = o.Debug, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
+        MaxMemory = MaxMemory(), OutputName = Path.GetFileName(o.Output ?? "a.out"),
     };
+
+    private long MaxMemory()
+    {
+        if (o.MaxMemory is not { } a) return 0;
+        Target t = Ftlc.Target.Current;
+        if (t.Arch != Arch.Wasm) throw new UsageError($"-Wl,--max-memory={a}: only a WebAssembly target has a memory limit");
+        if (!long.TryParse(a, out long n) || n <= 0 || n % 65536 != 0 || (t.PtrSize == 4 && n > 1L << 32))
+            throw new UsageError($"-Wl,--max-memory={a}: expected a number of bytes that is a multiple of 65536");
+        return n;
+    }
 
     private async Task CompileAsync()
     {

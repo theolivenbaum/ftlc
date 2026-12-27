@@ -119,6 +119,8 @@ public sealed partial class Parser
             case "weak": a.Weak = true; break;
             case "transparent_union": a.Transparent = true; break;
             case "naked": a.Naked = true; break;
+            // The runtime's own imports are known by their prefix.
+            case "import_module" or "import_name" or "export_name" or "dllimport" or "dllexport" when !_runtime:
             case "ifunc" or "weakref" or "scalar_storage_order" or "ms_abi" or "hardbool" or "strub" or "target_clones" or "interrupt":
                 throw Unsupported(pos, $"attribute '{n}'");
         }

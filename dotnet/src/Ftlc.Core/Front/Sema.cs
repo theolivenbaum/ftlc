@@ -21,12 +21,14 @@ public sealed partial class Parser
     private static long Wrap(long v, CType t) => t.Bits is > 0 and < 64 ? t.IsUnsigned ? v & ((1L << t.Bits) - 1) : v << (64 - t.Bits) >> (64 - t.Bits) : t.Kind switch
     {
         TypeKind.Bool => v != 0 ? 1 : 0,
+        TypeKind.Char when !Target.Current.CharSigned => (byte)v,
         TypeKind.Char or TypeKind.SChar => (sbyte)v,
         TypeKind.UChar => (byte)v,
         TypeKind.Short => (short)v,
         TypeKind.UShort => (ushort)v,
         TypeKind.Int => (int)v,
         TypeKind.UInt => (uint)v,
+        TypeKind.Ptr when Target.Current.PtrSize == 4 => (uint)v,
         _ => v,
     };
 
@@ -146,7 +148,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Int && !from.Is128)
         {
             if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
-            if (to.Kind == TypeKind.Double) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
+            if (to.IsFloat && !to.IsX87 && to.Kind != TypeKind.Float) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
             if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
         }
         return to.IsPtr ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });
@@ -657,7 +659,7 @@ public sealed partial class Parser
     private static bool Read(ReadOnlySpan<byte> d, CType t, ref Const c)
     {
         if (t.Kind == TypeKind.Float) c.F = BinaryPrimitives.ReadSingleLittleEndian(d);
-        else if (t.Kind == TypeKind.Double || t is { Kind: TypeKind.LDouble, IsLd80: false }) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
+        else if (t.Kind == TypeKind.Double || t is { Kind: TypeKind.LDouble, IsX87: false }) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
         else if (t.Kind == TypeKind.Float16) c.F = (double)BinaryPrimitives.ReadHalfLittleEndian(d);
         else if (t.Kind == TypeKind.BFloat16) c.F = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(d) << 16);
         else

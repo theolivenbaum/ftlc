@@ -31,7 +31,7 @@ int main(void) {
   P(csqrt(-1)); P(cexp(I * M_PI)); P(clog(-1)); P(cpow(a, b));  P(cexpl(1 + 1i)); printf("%g %g %g\n", cabs(3 + 4i), cargf(1i), (double)cabsl(3 + 4iL));
   P(conj(a)); P(cproj(INFINITY + 1i)); P(ccosh(1 + 2i));
   double _Complex inf = INFINITY + 1i * NAN; P(inf * (1 + 1i));  P((float _Complex)INFINITY * (2 + 1.0if));
-  printf("%zu %zu %zu %zu %zu %zu\n", sizeof(float _Complex), sizeof(double _Complex), sizeof(long double _Complex), sizeof(_Complex int), sizeof(struct S), _Alignof(struct S));
+  printf("%zu %zu %zu %zu %zu %zu\n", sizeof(float _Complex), sizeof(double _Complex), sizeof(long double _Complex) / sizeof(long double), sizeof(_Complex int), sizeof(struct S), _Alignof(struct S));
   double _Complex c = CMPLX(1, -0.0); printf("%d\n", signbit(cimag(c))); P(__builtin_complex(1.0, 2.0)); P(_Generic(1.0fi, float _Complex: 5, default: 6));
   double _Complex *p = &garr[0]; p[1] = 9; 
 }

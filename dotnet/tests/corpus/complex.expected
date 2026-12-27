@@ -45,7 +45,7 @@ cproj(INFINITY + 1i): inf 0
 ccosh(1 + 2i): -0.642148124716 1.06860742138
 inf * (1 + 1i): nan nan
 (float _Complex)INFINITY * (2 + 1.0if): inf inf
-8 16 32 8 32 8
+8 16 2 8 32 8
 1
 __builtin_complex(1.0, 2.0): 1 2
 _Generic(1.0fi, float _Complex: 5, default: 6): 5 0

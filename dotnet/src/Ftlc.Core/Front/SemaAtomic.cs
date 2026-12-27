@@ -1,10 +1,10 @@
 namespace Ftlc.Front;
 
-// Plain reads, writes and updates of _Atomic objects that no register holds: structs, 128-bit integers, long double, complex, and
-// halves, which a register holds in another format. The others are the back end's own instructions.
+// Plain reads, writes and updates of _Atomic complex numbers, vectors and halves: their arithmetic is made of several expressions.
+// Those of the others are in IR/LowerAtomic.cs.
 public sealed partial class Parser
 {
-    private bool IsLockedAtomic(Expr e) => (e.Ty.Q & Quals.Atomic) != 0 && (e.Ty.IsMemory || e.Ty.IsHalf) && e.IsLvalue && _unevaluated == 0 && _fn != null;
+    private bool IsLockedAtomic(Expr e) => (e.Ty.Q & Quals.Atomic) != 0 && (e.Ty.IsHalf || e.Ty.IsComplex || e.Ty.IsVector) && e.IsLvalue && _unevaluated == 0 && _fn != null;
 
     private Expr AtomicRead(Expr l) => LoadValue(MakeAddr(l, l.Pos), l.Ty.Unq, l.Pos);
 

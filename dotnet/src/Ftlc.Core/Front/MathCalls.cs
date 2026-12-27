@@ -198,7 +198,7 @@ public sealed partial class Parser
         if (t.IsHalf && n == "fma") return HalfCall("fma", t, a, pos)!;
         if (t.IsMemory)
         {
-            Func f = RuntimeNamed(n + (t.IsLd80 ? "l" : "f128")) ?? throw Err(pos, $"no version of '{n}' for '{t}'");
+            Func f = RuntimeNamed(n + (t.IsX87 ? "l" : "f128")) ?? throw Err(pos, $"no version of '{n}' for '{t}'");
             return Cast(MakeCall(FuncPtr(f, pos), a, pos), t);
         }
         if (n == "sqrt" && a[0].Kind == ExprKind.Float && a[0].F >= 0) return FloatLit(t.Kind == TypeKind.Double ? Math.Sqrt(a[0].F) : MathF.Sqrt((float)a[0].F), t, pos);
@@ -258,7 +258,7 @@ public sealed partial class Parser
                 Expr bits = Binary(ExprKind.BitAnd, MakeDeref(Cast(MakeAddr(last, pos), CType.UShort.With(last.Ty.Q).Ptr, true), pos), IntLit(0x7FFF, pos), pos);
                 return Binary(ExprKind.Lt, Cast(Binary(ExprKind.Sub, bits, IntLit(0x7C01, pos), pos), CType.UInt), IntLit(0x1FF, pos, CType.UInt), pos);
             }
-            string f = t.Kind switch { TypeKind.Float or TypeKind.BFloat16 => "__ftl_issignalingf", TypeKind.LDouble when t.IsLd80 => "__ftl_x87_issignaling", TypeKind.Float128 => "__ftl_f128_issignaling", _ => "issignaling" };
+            string f = t.Kind switch { TypeKind.Float or TypeKind.BFloat16 => "__ftl_issignalingf", TypeKind.LDouble when t.IsX87 => "__ftl_x87_issignaling", TypeKind.Float128 => "__ftl_f128_issignaling", _ => "issignaling" };
             return RuntimeCall(f, pos, Cast(last, t));
         }
         var (set, v) = Once(Cast(last, t));
@@ -338,6 +338,6 @@ public sealed partial class Parser
     private Expr SignBitOf(Var v, int pos)
     {
         Expr p = Cast(MakeAddr(VarRef(v, pos), pos), CType.Short.Ptr);
-        return Binary(ExprKind.Lt, MakeDeref(Binary(ExprKind.Add, p, IntLit(v.Ty.IsLd80 ? 4 : 7, pos), pos), pos), IntLit(0, pos), pos);
+        return Binary(ExprKind.Lt, MakeDeref(Binary(ExprKind.Add, p, IntLit(v.Ty.IsX87 ? 4 : 7, pos), pos), pos), IntLit(0, pos), pos);
     }
 }
