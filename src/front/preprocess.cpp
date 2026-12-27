@@ -2295,7 +2295,10 @@ struct Preprocessor {
         t.line = loc.line;
         t.col = loc.col;
         t.line_start = false;
-        if (!dst->empty() && dst->back().kind == Tok::LBrace && in[i].kind == Tok::RBrace && suffix.empty()) {
+        // One token for all bytes: C++ reads it for arrays only, "a[] = {" or "a[]{".
+        auto before = [&](usize k) { return dst->size() > k ? (*dst)[dst->size() - 1 - k].kind : Tok::Eof; };
+        bool array = !lex_options.cxx || before(before(1) == Tok::Assign ? 2 : 1) == Tok::RBrack;
+        if (before(0) == Tok::LBrace && array && in[i].kind == Tok::RBrace && suffix.empty()) {
             t.kind = Tok::EmbedLit;
             t.str = u32(lx.strings.size());
             lx.strings.push_back(std::move(bytes));

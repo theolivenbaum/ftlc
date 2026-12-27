@@ -120,8 +120,8 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
     `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
 15. (Fixed: "std::pow and its kin for the types of <stdfloat>") C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
-    itself for types without an overload of their own. `using std::ranges::blah;` with an unknown name is accepted.
-    `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
+    itself for types without an overload of their own. (Fixed: "using std::ranges::name for an unknown name, #embed in a list of C++") `using std::ranges::blah;` with an unknown name is accepted.
+    (Fixed: "using std::ranges::name for an unknown name, #embed in a list of C++") `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
 
 16. (Fixed: "Inline assembly: the x87 constraints t and u and a register variable on rsp") `register unsigned long sp __asm__("rsp");` reads as 0 outside of `asm`,
     and as a `+r` operand it set the stack pointer to 0.

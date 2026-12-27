@@ -4538,6 +4538,17 @@ void Parser::using_declaration() {
             if (u32 sym = peek(end).sym; !interner().in_base(sym) && !name_class(sym)
                 && !lookup_q(-2, sym) && !is_concept_sym(sym) && !unsupported_name(interner().name(sym)))
                 error(peek(end).loc(), "no member '{}' in namespace 'std'", interner().name(sym));
+        usize at = end + (is_ident(S_ranges, end) && peek(end + 1).kind == Tok::ColonColon && is_ident(S_views, end + 2) ? 2 : 0);
+        if (q == -2 && cxx() && !in_runtime() && (is_ident(S_ranges, at) || is_ident(S_views, at))
+            && peek(at + 1).kind == Tok::ColonColon && peek(at + 2).kind == Tok::Ident
+            && (peek(at + 3).kind == Tok::Semi || peek(at + 3).kind == Tok::Comma)) {
+            u32 sym = peek(at + 2).sym;
+            String n(interner().name(sym));
+            auto known = [&](const char* pre) { return interner().in_base(interner().intern(pre + n)); };
+            if (!interner().in_base(sym) && !name_class(sym) && !known("__ranges_") && !known("__views_") && !known("__ftl_")
+                && !unsupported_name(n))
+                error(peek(at + 2).loc(), "no member '{}' in namespace 'std::{}'", n, interner().name(peek(at).sym));
+        }
         if (q == -2 && depth() == 0 && !cur_ns_ && peek(end).kind == Tok::Ident) global_lib_usings_.insert(peek(end).sym);
         if (q == -2 && more && peek(end).kind == Tok::Ident) {
             pos_ += end + 2;
