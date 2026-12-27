@@ -13,6 +13,16 @@ public class Folding
 
     public static bool Remat(Inst i) => i.Op is Op.Const or Op.FConst or Op.VConst or Op.GlobalAddr or Op.FuncAddr or Op.TlsAddr or Op.LabelAddr or Op.Alloca;
 
+    /// <summary>Some narrow values are read as wide ones: their upper halves are zero in memory too.</summary>
+    public bool Extends;
+
+    /// <summary>The value that an instruction shares its place with: a truncation, or an extension of what has zeros above already.</summary>
+    public Inst Value(Inst i)
+    {
+        while (i.Op is Op.Trunc or Op.ZExt && IsFolded(i)) i = i.A!;
+        return i;
+    }
+
     /// <summary>Nothing folded yet: for the selection of another machine.</summary>
     protected Folding(Function f)
     {
@@ -80,7 +90,85 @@ public class Folding
         foreach (Block b in _f.Blocks)
         {
             Conditions(b);
+            Tests(b);
+            Updates(b);
             Loads(b);
+        }
+        Aliases();
+    }
+
+    /// <summary>x &amp; y compared with zero, and the operands of the instructions that do two things: ~x &amp; y, x &amp; -x, x &amp; x - 1.</summary>
+    private void Tests(Block b)
+    {
+        foreach (Inst i in b.Insts)
+        {
+            if (i.IsCmp && i.B is { IsConst: true, Imm: 0 } && i.A is { Op: Op.And, Uses: 1 } t && !_folded[t.Id] && t.Block == b && (!_folded[t.B!.Id] || Remat(t.B))) _folded[t.Id] = true;
+            if (i.Op != Op.And || _folded[i.Id]) continue;
+            if (Not(i.A!) && !i.B!.IsConst) (i.A, i.B) = (i.B, i.A);
+            Inst x = i.A!, y = i.B!;
+            if (Low(x, y)) (i.A, i.B) = (y, x);
+            else if (!Low(y, x) && !Not(y)) continue;
+            _folded[i.B!.Id] = true;
+        }
+        static bool Not(Inst y) => y is { Op: Op.Not, Uses: 1 };
+        static bool Low(Inst y, Inst x) => y.Uses == 1 && y.A == x && (y.Op == Op.Neg || y is { Op: Op.Add, B: { IsConst: true, Imm: -1 } });
+    }
+
+    /// <summary>Loads, changes and stores of one place: one instruction with the operand in memory.</summary>
+    private void Updates(Block b)
+    {
+        List<Inst> l = b.Insts;
+        for (int k = 0; k < l.Count; k++)
+        {
+            if (l[k] is not { Op: Op.Store, Volatile: false, Mem: <= Mem.I64, B: { Uses: 1 } v } s || v.Block != b || _folded[v.Id]) continue;
+            bool Same(Inst? x) => x is { Op: Op.Load, Volatile: false, Uses: 1 } && x.Block == b && x.A == s.A && x.Imm == s.Imm && x.Mem == s.Mem && !_folded[x.Id];
+            Inst x;
+            if (v.Op is Op.Add or Op.And or Op.Or or Op.Xor && Same(v.B) && !Same(v.A)) (v.A, v.B) = (v.B, v.A);
+            if (v.Op is Op.Add or Op.Sub or Op.And or Op.Or or Op.Xor && Same(v.A) && (!v.B!.IsConst || Fits32(v.B))) x = v.A!;
+            else if (v.Op is Op.Neg or Op.Not && Same(v.A)) x = v.A!;
+            else if (v.Op == Op.Shl && Same(v.A) && v.B!.IsConst && s.Mem >= Mem.I32) x = v.A!;
+            else continue;
+            if (v.Op == Op.And && _folded[v.B!.Id] && !Remat(v.B)) continue;
+            int j = k - 1;
+            while (j >= 0 && l[j] != x && !l[j].WritesMemory) j--;
+            if (j >= 0 && l[j] == x) _folded[v.Id] = _folded[x.Id] = true;
+        }
+    }
+
+    /// <summary>Truncations, and extensions of values whose instruction clears the upper half, take no code.</summary>
+    private void Aliases()
+    {
+        bool[]? dirty = null;
+        foreach (Block b in _f.Blocks)
+            foreach (Inst i in b.Insts)
+            {
+                if (_folded[i.Id] || i.Uses == 0 || i.Op is not (Op.Trunc or Op.ZExt) || _folded[i.A!.Id] && Value(i.A) == i.A) continue;
+                if (i.Op == Op.ZExt) { if (Dirty(i.A!)) continue; Extends = true; }
+                _folded[i.Id] = true;
+            }
+
+        Inst Under(Inst x) { while (x.Op == Op.Copy) x = Value(x.A!); return x; }
+
+        bool Dirty(Inst x)
+        {
+            while (x.Op == Op.Copy) x = Value(x.A!);
+            if (x.Op != Op.Phi) return x.Op is Op.Arg or Op.Call or Op.Syscall or Op.AsmOp or Op.Trunc;
+            if (dirty == null)
+            {
+                dirty = new bool[_folded.Length];
+                for (bool again = true; again;)
+                {
+                    again = false;
+                    foreach (Block b in _f.Blocks)
+                        foreach (Inst p in b.Insts)
+                        {
+                            if (p.Op != Op.Phi) break;
+                            if (p.Ty != Ty.I32 || dirty[p.Id]) continue;
+                            foreach (Inst a in p.Args!) if (Under(a) is { Op: Op.Phi } q ? dirty[q.Id] : Dirty(a)) { again = dirty[p.Id] = true; break; }
+                        }
+                }
+            }
+            return dirty[x.Id];
         }
     }
 
@@ -124,9 +212,12 @@ public class Folding
         {
             case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.FAdd or Op.FMul:
                 if (Can(u.B, u.Ty)) return u.B;
-                if (Can(u.A, u.Ty) && !Remat(u.B!)) { (u.A, u.B) = (u.B, u.A); return u.B; }
+                if (Can(u.A, u.Ty) && !_folded[u.B!.Id]) { (u.A, u.B) = (u.B, u.A); return u.B; }
                 return null;
             case Op.Sub or Op.FSub or Op.FDiv: return Can(u.B, u.Ty) ? u.B : null;
+            case >= Op.Eq and <= Op.Uge when Can(u.A, u.A!.Ty) && !Can(u.B, u.B!.Ty) && !_folded[u.B!.Id] && Value(u.B) == u.B:
+                (u.A, u.B, u.Op) = (u.B, u.A, Simplify.Mirror(u.Op));
+                return u.B;
             case >= Op.Eq and <= Op.Uge: return Can(u.B, u.B!.Ty) ? u.B : Can(u.A, u.A!.Ty) && u.B!.IsConst && Fits32(u.B) ? u.A : null;
             case Op.FEq or Op.FNe or Op.FSqrt: return u.Op == Op.FSqrt ? Can(u.A, u.Ty) ? u.A : null : Can(u.B, u.B!.Ty) ? u.B : null;
             case Op.SExt or Op.FExt: return Can(u.A, u.A!.Ty) ? u.A : null;

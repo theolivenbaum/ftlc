@@ -307,12 +307,12 @@ public sealed partial class LoopVectorizer
                 _accessOf[i] = a;
             }
         if (!writes) return true;
-        HashSet<Inst> escaped = Passes.Escaped(_f);
+        var alias = new Alias(_f);
         foreach (Access a in _accesses)
             foreach (Access b in _accesses)
             {
                 if (a.Order >= b.Order || !a.Write && !b.Write) continue;
-                if (Apart(a.Addr, b.Addr, escaped)) continue;
+                if (Apart(a, b, alias)) continue;
                 if (a.Step == null || b.Step == null) return false;
                 if (_outer && (!InnerFree(a.Addr) || !InnerFree(b.Addr))) return false;
                 if (!CanStart(a.Addr) || !CanStart(b.Addr)) return false;
@@ -321,17 +321,15 @@ public sealed partial class LoopVectorizer
         return _conflicts.Count <= 400;
     }
 
-    /// <summary>Addresses in different variables.</summary>
-    private static bool Apart(Inst a, Inst b, HashSet<Inst> escaped)
+    /// <summary>Addresses in different variables, or of types that never overlap.</summary>
+    private static bool Apart(Access a, Access b, Alias alias)
     {
-        Inst x = Object(a), y = Object(b);
+        Inst x = Object(a.Addr), y = Object(b.Addr);
         bool xo = x.Op is Op.GlobalAddr or Op.Alloca, yo = y.Op is Op.GlobalAddr or Op.Alloca;
         if (xo && yo) return x.Op != y.Op || (x.Op == Op.Alloca ? x != y : x.Sym != y.Sym);
-        if (x.Op == Op.Alloca && !escaped.Contains(x)) return Foreign(y);
-        if (y.Op == Op.Alloca && !escaped.Contains(y)) return Foreign(x);
-        return false;
-
-        static bool Foreign(Inst p) => p.Op is Op.Load or Op.Call or Op.Arg or Op.TlsAddr;
+        // Anywhere on their ways.
+        const long far = 1L << 40;
+        return !alias.MayOverlap(new(a.Addr, -far, 2 * far, a.I.Tag), new(b.Addr, -far, 2 * far, b.I.Tag));
     }
 
     /// <summary>The pointer that an address starts from: through additions and the phis of loops.</summary>

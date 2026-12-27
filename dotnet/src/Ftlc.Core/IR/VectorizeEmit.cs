@@ -1008,6 +1008,7 @@ public sealed partial class LoopVectorizer
         Name(_mid); Name(_resume); Name(_join);
         _vhead.Vector = true;
         foreach (Block b in _copies.Values) b.Vector = true;
+        foreach (Block b in _l.Body) b.Vector = true;          // the rest: few rounds
         // Enough iterations for one round, and no test failed.
         _at = _count;
         Inst enough = Do(Op.Sge, Ty.I32, _total, K(Ty.I64, _vf));
