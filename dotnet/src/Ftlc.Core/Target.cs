@@ -31,7 +31,4 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
     public string SysHeader => $"os/{OsName}_sys.h";
     public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c", $"os/{OsName}.c"];
     private string OsName => Os.ToString().ToLowerInvariant();
-
-    /// <summary>Whether the port can make programs for it yet.</summary>
-    public bool Supported => this == X64Linux;
 }
