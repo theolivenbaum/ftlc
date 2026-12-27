@@ -129,6 +129,7 @@ static uint64_t uleb(const uint8_t** p) {
 // dlsym finds what the program exports, in its tree of names.
 static const uint8_t* exports;
 static char* image;
+static void m_icache(char* p, unsigned long n) { __builtin___clear_cache(p, p + n); }
 static void* m_dlopen(const char* name, int mode) { return image; }
 static void* m_dlsym(void* handle, const char* name) {
   if (!exports) return 0;
@@ -151,7 +152,7 @@ static void* m_dlsym(void* handle, const char* name) {
 }
 
 static const struct { const char* name; void* f; } library[] = {
-  {"_abs", abs}, {"_dlopen", m_dlopen}, {"_dlsym", m_dlsym}, {"_qsort", qsort}, {"___error", m_error}, {"___ulock_wait", m_ulock_wait}, {"___ulock_wake", m_ulock_wake}, {"__exit", _exit}, {"_clock_gettime", m_clock_gettime},
+  {"_abs", abs}, {"_sys_icache_invalidate", m_icache}, {"_dlopen", m_dlopen}, {"_dlsym", m_dlsym}, {"_qsort", qsort}, {"___error", m_error}, {"___ulock_wait", m_ulock_wait}, {"___ulock_wake", m_ulock_wake}, {"__exit", _exit}, {"_clock_gettime", m_clock_gettime},
   {"_getpid", getpid}, {"_isatty", m_isatty}, {"_lseek", m_lseek}, {"_madvise", m_madvise}, {"_mmap", m_mmap}, {"_munmap", m_munmap},
   {"_pthread_attr_destroy", m_attr_init}, {"_pthread_attr_init", m_attr_init}, {"_pthread_attr_setdetachstate", m_attr_detach},
   {"_pthread_attr_setstacksize", m_attr_size}, {"_pthread_create", m_create}, {"_pthread_exit", pthread_exit},

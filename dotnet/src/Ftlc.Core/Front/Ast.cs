@@ -269,7 +269,7 @@ public sealed class Var
     public object? Gate;           // what a question of the runtime about the program is about, see Gates; not a variable then
     public VarInfo? X;              // C++
     public Expr? Place;             // C++: a temporary that is part of another object: that lvalue
-    public bool Weak;
+    public bool Weak, WeakRef;
     public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
@@ -332,7 +332,7 @@ public sealed class Func
     public ulong Nonnull;           // the parameters that an attribute says are not null; with checks
     public bool GnuOnly;            // its body is an extern inline one, which another may replace
     public bool Exported;           // declared once other than as inline alone: its body is for all files
-    public bool Weak, HasCleanup;
+    public bool Weak, WeakRef, HasCleanup;
     public string? Label, AliasName;    // its name for the linker; what it is an alias of
     public string Signature => $"{Name}({(Ty.NoProto ? "" : string.Join(", ", Ty.Params.Select(p => p.ToString())) + (Ty.Variadic ? ", ..." : ""))})";
     public string LinkName => Label ?? Name;

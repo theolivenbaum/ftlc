@@ -7,7 +7,7 @@ public sealed partial class Parser
 {
     internal struct Attrs
     {
-        public bool Packed, PackStruct, MsStruct, NoInline, AlwaysInline, NoReturn, Weak, Naked, Transparent, GnuInline;
+        public bool Packed, PackStruct, MsStruct, NoInline, AlwaysInline, NoReturn, Weak, Naked, Transparent, GnuInline, WeakRef;
         public int Align;
         public long VectorSize;
         public string? Mode, Alias, Section;
@@ -104,6 +104,7 @@ public sealed partial class Parser
             case "init_priority" when has: a.Priority = (int)ParenInt(); return;
             case "ext_vector_type" when has: a.VectorSize = -ParenInt(); return;
             case "mode" when has: Advance(); a.Mode = _names.Name(_t[_i].Sym).Trim('_'); Advance(); Expect(Tok.RParen); return;
+            case "weakref": a.Weak = a.WeakRef = true; if (has) a.Alias = ParenString(); return;
             case "alias" when has: a.Alias = ParenString(); return;
             case "section" when has: a.Section = ParenString(); return;
             case "import_module" when has && !_runtime: a.Host = (a.Host ?? new()) with { Module = ParenString() }; return;
@@ -144,7 +145,7 @@ public sealed partial class Parser
             case "weak": a.Weak = true; break;
             case "transparent_union": a.Transparent = true; break;
             case "naked": a.Naked = true; break;
-            case "ifunc" or "weakref" or "scalar_storage_order" or "ms_abi" or "hardbool" or "strub" or "interrupt":
+            case "ifunc" or "scalar_storage_order" or "ms_abi" or "hardbool" or "strub" or "interrupt":
                 throw Unsupported(pos, $"attribute '{n}'");
         }
     }
@@ -288,6 +289,7 @@ public sealed partial class Parser
         f.Nonnull |= a.Nonnull;
         f.Weak |= a.Weak;
         if (a.Alias != null) { f.AliasName = a.Alias; f.Unit = _unit; }
+        f.WeakRef |= a.WeakRef;
         if (a.Ctor != 0 && f.Ctor == 0) { f.Ctor = a.Ctor; _prog.Constructors.Add(f); }
         if (a.Dtor != 0 && f.Dtor == 0) { f.Dtor = a.Dtor; _prog.Destructors.Add(f); }
         if (a.Ctor != 0 || a.Dtor != 0) Refer(f);
@@ -310,8 +312,10 @@ public sealed partial class Parser
         foreach (Func f in _prog.Funcs)
         {
             if (f.AliasName is not { } n || f.HasBody || f.AliasTo != null) continue;
-            Func t = _prog.Funcs.Find(x => x != f && x.LinkName == n && !x.Runtime && (x.HasBody || x.AliasName != null) && (!x.Static || x.Unit == f.Unit))
-                ?? throw Err(f.Pos, $"'{f.Name}' aliased to undefined symbol '{n}'");
+            Func? t = _prog.Funcs.Find(x => x != f && x.LinkName == n && !x.Runtime && (x.HasBody || x.AliasName != null) && (!x.Static || x.Unit == f.Unit));
+            // What a weakref names may be missing: then its address is null.
+            if (f.WeakRef && t == null && !_prog.Runtime.TryGetValue(n, out t)) continue;
+            t = t ?? throw Err(f.Pos, $"'{f.Name}' aliased to undefined symbol '{n}'");
             for (Func? x = t; x != null; x = x.AliasTo) if (x == f) throw Err(f.Pos, $"'{f.Name}' is an alias of itself");
             f.AliasTo = t;
             if (f.Referenced) Refer(t);
@@ -319,8 +323,9 @@ public sealed partial class Parser
         foreach (Var v in _prog.Globals)
         {
             if (v.AliasName is not { } n || v.AliasTo != null) continue;
-            v.AliasTo = _prog.Globals.Find(x => x != v && x.LinkName == n && !x.Runtime && (x.Defined || x.AliasName != null) && (!x.Static || x.Unit == v.Unit))
-                ?? throw Err(v.Pos, $"'{v.Name}' aliased to undefined symbol '{n}'");
+            v.AliasTo = _prog.Globals.Find(x => x != v && x.LinkName == n && !x.Runtime && (x.Defined || x.AliasName != null) && (!x.Static || x.Unit == v.Unit));
+            if (v.WeakRef && v.AliasTo == null) continue;
+            v.AliasTo = v.AliasTo ?? throw Err(v.Pos, $"'{v.Name}' aliased to undefined symbol '{n}'");
             if (v.Used) UseVar(v.AliasTo);
         }
     }
