@@ -31,6 +31,8 @@ public sealed partial class Preprocessor : IMacroTrace
     public bool Verbatim { get; init; }
     /// <summary>The header files that were read, in order.</summary>
     public IReadOnlyList<(string Path, bool System)> HeadersRead => _read;
+    /// <summary>For -Winclude: every #include of a file, also of one that is not read again.</summary>
+    public List<(int Pos, string Path)>? Followed { get; init; }
 
     private static readonly (string Word, int Since, string Header)[] LaterWords =
     [

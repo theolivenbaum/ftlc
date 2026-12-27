@@ -61,7 +61,7 @@ public static class Main
     public static async Task<int> CompileAsync(CommandLine o, IReadOnlyList<string> args, bool color, CancellationToken ct)
     {
         if (o.Target != null) Ftlc.Target.Select(o.Target);
-        if (o.UnsignedChar == Ftlc.Target.Current.CharSigned && o.CharGiven) Ftlc.Target.SelectChar(!o.UnsignedChar);
+        if (o.CharGiven) Ftlc.Target.SelectChar(!o.UnsignedChar);
         if (o.Answer != null) { Console.Out.Write(o.Answer(color && !Console.IsOutputRedirected)); return 0; }
         if (o.CacheCommand != null) return BuildCache.Command(o);
         if (o.VsCode != null) throw new UsageError("FTLC does not support --emit-vscode yet (C# port)", 1);

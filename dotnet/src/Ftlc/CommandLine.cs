@@ -79,6 +79,24 @@ public sealed class CommandLine
     public bool Common { get; private set; }
     public bool FramePointer { get; private set; }
     public bool Hardened { get; private set; }
+    /// <summary>What an object must keep for the link, where its code is made: the -f options and -g.</summary>
+    public List<string> CodeFlags { get; } = [];
+
+    /// <summary>Takes over the options of an object that is linked.</summary>
+    public void Adopt(CommandLine unit)
+    {
+        Debug |= unit.Debug;
+        Wrapv |= unit.Wrapv;
+        StrictAliasing &= unit.StrictAliasing;
+        DeleteNullChecks &= unit.DeleteNullChecks;
+        RoundingMath |= unit.RoundingMath;
+        FramePointer |= unit.FramePointer;
+        Hardened |= unit.Hardened;
+        StackProtector = Math.Max(StackProtector, unit.StackProtector);
+        Sanitize |= unit.Sanitize;
+        SanitizeAborts |= unit.SanitizeAborts;
+        SanitizeTraps |= unit.SanitizeTraps;
+    }
     /// <summary>0 none, 1 -fstack-protector, 2 -strong, 3 -all.</summary>
     public int StackProtector { get; private set; }
     public Checks Sanitize { get; private set; }
@@ -178,6 +196,7 @@ public sealed class CommandLine
                 break;
             }
             bool more = i + 1 < args.Count;
+            if (a.StartsWith("-f") && !a.Contains("diagnostics") && a is not "-fsyntax-only" && !Starts(a, "-ferror") && !Starts(a, "-fmax")) CodeFlags.Add(a);
             if (TakesValue(a) && !more) throw new UsageError(a is "-D" or "-U" ? $"'{a}': missing macro name" : $"'{a}': missing argument");
             // The value of an option that may be joined to it.
             string Value(int n) => a.Length > n ? a[n..] : args[++i];
@@ -286,6 +305,7 @@ public sealed class CommandLine
             {
                 if (!Starts(a, "-gz") && !Starts(a, "-gsplit") && !Starts(a, "-gcolumn") && !Starts(a, "-gno-") && !Starts(a, "-grecord") && !Starts(a, "-gstrict") && a != "-gpubnames")
                     Debug = a != "-g0";
+                    CodeFlags.Add(a);
             }
             else if (Starts(a, "-mtls-dialect=") || Starts(a, "-pedantic") || Starts(a, "-static") || Starts(a, "--param=") || Starts(a, "-mprefer-vector-width=")) { }
             else if (Starts(a, "-x"))

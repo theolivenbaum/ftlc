@@ -221,7 +221,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     {
         Path = name, Text = text, Files = files.Asked.Where(a => a.Text != null).ToDictionary(a => a.Path, a => a.Text!), IncludeDirs = o.IncludeDirs,
         QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, Level = o.Level, OldC = o.OldC, StdC = o.StdC,
-        Defined = r.Defined, Undefined = r.Undefined, Flags = o.Debug ? ["-g"] : [],
+        Defined = r.Defined, Undefined = r.Undefined, Flags = o.CodeFlags,
     };
 
     // ---- the program ----
@@ -271,10 +271,14 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         SelectMembers(sources);
         int level = o.Level;
         if (!o.LevelGiven && sources.Exists(s => s.U != null)) level = sources.Where(s => s.U != null).Max(s => s.U!.Level);
-        CompileOptions c = Core(level) with { Debug = o.Debug || sources.Exists(s => s.U?.Flags.Contains("-g") == true) };
+        foreach (var s in sources) if (s.U != null) o.Adopt(s.U.Options);
+        CheckChar(sources);
+        CompileOptions c = Core(level);
         if (!sources.Exists(s => s.From != null)) o.Diagnostics.Warnings.None = true;     // they were reported at -c
         else c = c with { QuietSources = [.. sources.Where(s => s.U != null).Select(s => s.S.Path)] };
         if (o.Assembly) c = c with { Listing = true };
+        string? facts = null;
+        if (o.Facts != null) c = c with { Facts = t => facts = t };
         var ir = new StringBuilder();
         if (o.EmitIr) c = c with { Dump = f => { if (o.EmitIrOf == null || f.Name == o.EmitIrOf) ir.Append(f).Append('\n'); } };
         long start = Stopwatch.GetTimestamp();
@@ -283,6 +287,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         await FixAsync(r);
         if (o.EmitIr) _r.Out.Write(Encoding.UTF8.GetBytes(ir.ToString()));
         if (r.Errors > 0 || o.Diagnostics.Fix != FixMode.Off) return;
+        if (facts != null && r.Image != null) Put(o.Facts, Encoding.UTF8.GetBytes(facts));
         if (o.Assembly) { await ListAsync(r, level); return; }
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (o.Time) _r.Err.Append(FormattableString.Invariant($"ftlc: {ms:F1} ms, {r.Image!.Length} bytes\n"));
@@ -298,6 +303,15 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         string header = $"# {first.Path}: FTLC {Help.PublicVersion} -O{level}, the machine code of the program's functions (decoded by objdump; not meant to be re-assembled)\n";
         Put(o.Output ?? Stem(first.Path) + ".s", Encoding.UTF8.GetBytes(await new AsmListing().MakeAsync(r.Image!, r.Functions, header, ct)));
         if (o.Deps) WriteDeps(first, r.Headers, o.Output is null or "-" ? null : o.Output);
+    }
+
+    private void CheckChar(List<(Input? From, Source S, Unit? U, bool Member)> l)
+    {
+        bool Unsigned(int k) => l[k].U is { Options: { CharGiven: true } u } ? u.UnsignedChar : l[k].U == null && o.CharGiven ? o.UnsignedChar : !Ftlc.Target.Of(Ftlc.Target.Current.Name).CharSigned;
+        for (int k = 1; k < l.Count; k++)
+            if (Unsigned(k) != Unsigned(0))
+                throw new Fatal($"'{l[Unsigned(k) ? k : 0].S.Path}' was compiled with -funsigned-char, '{l[Unsigned(k) ? 0 : k].S.Path}' without: FTLC links all units with one char signedness");
+        if (l.Count > 0) Ftlc.Target.SelectChar(!Unsigned(0));
     }
 
     private static Unit CheckTarget(Unit u, string path) => u.Target == Ftlc.Target.Current.Name ? u

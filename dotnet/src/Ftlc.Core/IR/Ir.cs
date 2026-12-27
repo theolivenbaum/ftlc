@@ -158,6 +158,7 @@ public sealed class Function
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];
     public int NextBlock;
+    public FunctionFacts? Facts;        // --facts
     public bool Rounding;               // -frounding-math
     public bool Debug;                  // -g: instructions get positions
     public int Pos;

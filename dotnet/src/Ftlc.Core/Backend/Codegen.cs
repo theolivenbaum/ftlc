@@ -16,6 +16,7 @@ public sealed class FuncCode
     public int[][] Tables = [];         // jump tables: offsets into the code
     public int[] Labels = [];           // of blocks whose address is taken, by AddrId
     public long Address;
+    public int Frame, Spills;           // bytes; slots
     public FuncDebug? Debug;
 }
 
@@ -1403,6 +1404,7 @@ public sealed class Codegen
         int Place(Block b) => b.Order < 0 || b.Order >= _f.Blocks.Count || _f.Blocks[b.Order] != b ? 0 : _blockAt[_final[b.Order].Order] + shift[_blockJump[_final[b.Order].Order]];
         var result = new FuncCode
         {
+            Frame = _frame, Spills = _ra.Slots,
             Name = _f.Name, Fn = _f.Source, Code = code, Relocs = relocs,
             Tables = [.. _tables.Select(t => t.Select(Place).ToArray())],
             Labels = [.. _f.LabelBlocks.Select(b => b == null ? 0 : Place(b))],

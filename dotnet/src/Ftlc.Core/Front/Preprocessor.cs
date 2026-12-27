@@ -59,7 +59,7 @@ public sealed partial class Preprocessor
 
     /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
     private static readonly Lazy<string[]> HeaderLines = new(() =>
-        [.. Target.Current.CharSigned ? (string[])[] : ["CHAR_MIN 0", "CHAR_MAX 255"], .. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
+        [.. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
 
     public Preprocessor(Interner names, SourceMap map, IFileProvider files, IReadOnlyList<string> includeDirs)
     {
@@ -89,6 +89,7 @@ public sealed partial class Preprocessor
     {
         if (_headerMacros) return;
         _headerMacros = true;
+        if (!Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
         DefineAll(HeaderLines.Value, keep: true);
         DefineAll(Resource.Lines(Target.Current.Arch == Arch.A64 ? "hdr/arch-a64" : "hdr/arch-x64"), keep: true);
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
@@ -338,6 +339,7 @@ public sealed partial class Preprocessor
         else name = _names.Name(rest[0].Sym).Trim('"');
         if (Resolve(name, angled, pos, next, out int dir) is { } path)
         {
+            Followed?.Add((pos, path));
             if (_once.Contains(path)) return;
             byte[] text = _files.Read(path)!;
             SourceFile f = _map.Add(path, text);

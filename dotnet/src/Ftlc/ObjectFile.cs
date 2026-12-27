@@ -25,12 +25,14 @@ public sealed record Unit
     public IReadOnlyList<string> Defined { get; init; } = [];
     public IReadOnlyList<string> Undefined { get; init; } = [];
 
+    public CommandLine Options { get => field ??= CommandLine.Parse([.. Flags, "x.c"]); }
+
     public Source Source => new(Path, Text)
     {
         Unit = new UnitOptions
         {
             IncludeDirs = IncludeDirs, QuoteCount = QuoteCount, SystemFrom = SystemFrom, Defines = Defines, Forced = Forced, OldC = OldC,
-            StdC = StdC, Files = new StoredFiles(Files),
+            StdC = StdC, Gnu89Inline = Options.Gnu89Inline, Common = Options.Common, PrefixMap = Options.PrefixMap, Files = new StoredFiles(Files),
         },
     };
 }

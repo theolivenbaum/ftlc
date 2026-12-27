@@ -31,6 +31,8 @@ public sealed record CompileOptions
     /// <summary>-fhardened: the runtime's checks of the heap.</summary>
     public bool Hardened { get; init; }
     public bool FramePointer { get; init; }
+    /// <summary>--facts: gets the text.</summary>
+    public Action<string>? Facts { get; init; }
     /// <summary>-fwrapv; -fno-strict-aliasing; -frounding-math: what is inexact is not computed by the compiler.</summary>
     public bool Wrapv { get; init; }
     public bool AnyAlias { get; init; }
@@ -152,7 +154,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
@@ -200,6 +202,7 @@ public sealed partial class Compiler
             _parser.StdC = s.Unit?.StdC ?? 202311;
             (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
             _parser.ParseUser(t);
+            if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
         _parser.WrapMain();
     }
@@ -225,7 +228,7 @@ public sealed partial class Compiler
         _listed.ForEach(Reach);
         ReachGuard();
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding };
+        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -238,6 +241,7 @@ public sealed partial class Compiler
             if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
             Verify(ir, "lowering");
+            if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
             Refs(ir);
         }
@@ -258,6 +262,7 @@ public sealed partial class Compiler
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
         ForEach(functions.Count, () => new Codegen { Debug = _o.Debug, FramePointer = _o.FramePointer, StackProtector = _o.StackProtector, StackCheckFailed = _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null }, (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));

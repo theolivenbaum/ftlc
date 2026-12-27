@@ -20,9 +20,12 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
     /// <summary>Reading it fixes it.</summary>
     public static Target Current => _current ??= X64Linux;
 
+    public static Target Of(string name) => Array.Find(All, x => x.Name == name)
+        ?? throw new Support.CompileError($"error: unknown target '{name}' (known: {string.Join(", ", All.Select(x => x.Name))})");
+
     public static void Select(string name)
     {
-        Target t = Array.Find(All, x => x.Name == name) ?? throw new Support.CompileError($"error: unknown target '{name}' (known: {string.Join(", ", All.Select(x => x.Name))})");
+        Target t = Of(name);
         if (_current != null && _current != t) throw new InvalidOperationException($"the target is already {_current.Name}");
         _current = t;
     }
