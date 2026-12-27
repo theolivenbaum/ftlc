@@ -21,7 +21,7 @@ public sealed partial class RegAlloc
 
     /// <summary>An instruction that reads the value so many times, or makes it, or both. What it reads it needs at 2n, what it makes
     /// is there from 2n + 1 on.</summary>
-    private readonly record struct Access(int At, int Reads, bool Def)
+    private readonly record struct Access(int At, int Reads, bool Def, double Freq)
     {
         public int Begin => Reads > 0 ? 2 * At : 2 * At + 1;
         public int End => Def ? 2 * At + 2 : 2 * At + 1;
@@ -53,6 +53,7 @@ public sealed partial class RegAlloc
     }
 
     private int _budget;
+    private const double Least = 1.0 / 16;     // that much is saved for each call of the function, or it is not worth looking
 
     /// <summary>After <see cref="Run"/>, for a code generator that looks at <see cref="Homes"/>.</summary>
     public void FindHomes()
@@ -116,38 +117,48 @@ public sealed partial class RegAlloc
         foreach (Interval m in members)
         {
             Inst i = m.V;
-            if (i.Op is not (Op.Phi or Op.Arg) && (i.Uses > 0 || i.HasEffect) && !(i.Op == Op.Copy && Same(i.A!))) all.Add(new Access(i.Num, 0, true));
+            if (i.Op is not (Op.Phi or Op.Arg) && (i.Uses > 0 || i.HasEffect) && !(i.Op == Op.Copy && Same(i.A!))) all.Add(new Access(i.Num, 0, true, 0));
             for (int k = _s.Start[i.Num]; k < _s.Start[i.Num + 1]; k++)
             {
                 var (pos, block) = _s.Uses[k];
                 Inst u = f.Blocks[block].Insts[(pos >> 1) - _s.First[block]];
                 if (u.Op == Op.Copy && Of[u.Num] is { } c && (c.Web ?? c) == w) continue;
-                all.Add(new Access(pos >> 1, 1, false));
+                all.Add(new Access(pos >> 1, 1, false, f.Blocks[block].Freq));
                 most += f.Blocks[block].Freq;
             }
         }
-        if (most <= 0) return;
+        if (most <= Least) return;
         all.Sort((x, y) => x.At.CompareTo(y.At));
         int n = 0;
         foreach (Access x in CollectionsMarshal.AsSpan(all))
-            if (n > 0 && all[n - 1].At == x.At) all[n - 1] = new Access(x.At, all[n - 1].Reads + x.Reads, all[n - 1].Def | x.Def);
+            if (n > 0 && all[n - 1].At == x.At) all[n - 1] = new Access(x.At, all[n - 1].Reads + x.Reads, all[n - 1].Def | x.Def, all[n - 1].Freq + x.Freq);
             else all[n++] = x;
         all.RemoveRange(n, all.Count - n);
         t.Mine2.Clear();
         t.Blocks.Clear();
         bool Same(Inst a) { a = fold.Value(a); return !fold.IsFolded(a) && Of[a.Num] is { } c && (c.Web ?? c) == w; }
-        for (int round = 0; round < 8 && _budget > 0; round++)
+        // What a register can bring at most: what it did the last time, since there is less to gain and less room with each round.
+        Span<double> bound = stackalloc double[32];
+        bound.Fill(most);
+        for (int round = 0; round < 5 && _budget > 0; round++)
         {
-            double top = 1e-9;
+            double top = Least;
             int reg = -1;
             t.Best.Clear();
             uint can = w.Float ? file.AllocatableFloat : file.Allocatable & ~Reserved, saved = ~(w.Float ? file.CallerSavedFloat : file.CallerSaved);
             uint used = w.Float ? UsedSavedFloat : UsedSaved;
             for (uint m = can; m != 0; m &= m - 1)
+                if (BitOperations.TrailingZeroCount(m) is var q && bound[q] > top) bound[q] = Math.Min(bound[q], Most(t, w, q));
+            for (uint m = can; m != 0; )
             {
+                // The most promising first.
                 int r = BitOperations.TrailingZeroCount(m);
+                for (uint o = m & m - 1; o != 0; o &= o - 1) if (BitOperations.TrailingZeroCount(o) is var q && bound[q] > bound[r]) r = q;
+                m &= ~(1u << r);
+                if (bound[r] <= top) break;
                 bool fresh = (saved >> r & 1) != 0 && (used >> r & 1) == 0;
-                double gain = Try(t, w, r);
+                if (fresh && bound[r] - 2.5 <= top) continue;
+                double gain = bound[r] = Try(t, w, r);
                 if (fresh) gain -= 2.5;
                 if (gain <= top + (reg < 0 ? 0 : 1e-9 * top)) continue;
                 (top, reg) = (gain, r);
@@ -161,6 +172,20 @@ public sealed partial class RegAlloc
         }
     }
 
+    /// <summary>What it could save at most: the reads where the register is free.</summary>
+    private double Most(Tables t, Interval w, int r)
+    {
+        ReadOnlySpan<(int From, int To)> busy = CollectionsMarshal.AsSpan(_s.Taken[(w.Float ? 32 : 0) + r]);
+        double sum = 0;
+        int k = After(_s.Taken[(w.Float ? 32 : 0) + r], w.Start);
+        foreach (Access x in CollectionsMarshal.AsSpan(t.All))
+        {
+            while (k < busy.Length && busy[k].To <= x.Begin) k++;
+            if (x.Reads > 0 && (k >= busy.Length || busy[k].From >= x.End)) sum += x.Freq;
+        }
+        return sum;
+    }
+
     /// <summary>What it saves to have the value in a register wherever that is free and worth it.</summary>
     private double Try(Tables t, Interval w, int r)
     {
@@ -169,14 +194,16 @@ public sealed partial class RegAlloc
         List<(int From, int To)> taken = _s.Taken[(w.Float ? 32 : 0) + r];
         List<(int At, uint Int, uint Float)> clobbers = _s.Clobbers;
         List<Access> all = t.All;
-        int next = 0;
+        // (It is asked from the front to the back.)
+        int next = 0, busyAt = After(taken, w.Start), mineAt = 0, cl = Lower(clobbers, w.Start);
         bool Free(int from, int to)
         {
             _budget--;
-            int k = After(taken, from);
-            if (k < taken.Count && taken[k].From < to) return false;
-            k = After(t.Mine2, from);
-            return k >= t.Mine2.Count || t.Mine2[k].From >= to;
+            Span<(int From, int To)> busy = CollectionsMarshal.AsSpan(taken), mine = CollectionsMarshal.AsSpan(t.Mine2);
+            while (busyAt < busy.Length && busy[busyAt].To <= from) busyAt++;
+            if (busyAt < busy.Length && busy[busyAt].From < to) return false;
+            while (mineAt < mine.Length && mine[mineAt].To <= from) mineAt++;
+            return mineAt >= mine.Length || mine[mineAt].From >= to;
         }
         int block = -1;
         foreach (var (from, to) in w.Ranges)
@@ -188,7 +215,8 @@ public sealed partial class RegAlloc
                 int start = 2 * _s.First[block], end = 2 * _s.Last[block] + 2, stop = Math.Min(to, end);
                 bool above = at == start, below = to >= end;
                 // By the instructions that destroy the register.
-                int c = Lower(clobbers, at);
+                while (cl < clobbers.Count && clobbers[cl].At < at) cl++;
+                int c = cl;
                 int a = at;
                 while (a < stop)
                 {
