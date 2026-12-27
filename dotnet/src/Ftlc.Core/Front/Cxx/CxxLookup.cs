@@ -174,6 +174,7 @@ public sealed partial class Parser
             else if (s.Kind == ScopeKind.Namespace)
             {
                 y = InSpace(s, name);
+                if (y == null && s == _std && !_lib) y = InSpace(_global, name);     // the program's part of std
                 if (used != null && (y == null || (types && !IsTypeSym(y)) || y.Kind == SK.Func))
                     foreach (Scope u in used)
                         if (InSpace(u, name) is { } x) { if (y == null || (types && !IsTypeSym(y))) y = x; else if (x.Kind == SK.Func) y = Merge(y, x); }

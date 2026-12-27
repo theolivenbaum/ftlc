@@ -361,3 +361,7 @@ const char* __ftl_exc_current(const char** what) {
   return h->type->name;
 }
 inline const type_info* __ftl_exc_type_info() noexcept { return __ftl_handled ? (const type_info*)__ftl_handled->head->type : nullptr; }
+//@replace __ftl_rebind0
+template <class A, class U> struct __ftl_rebind1 { using type = A; };
+template <template <class, class...> class C, class T, class... R, class U> struct __ftl_rebind1<C<T, R...>, U> { using type = C<U, R...>; };
+template <class A, class U> using __ftl_rebind0 = typename __ftl_rebind1<A, U>::type;

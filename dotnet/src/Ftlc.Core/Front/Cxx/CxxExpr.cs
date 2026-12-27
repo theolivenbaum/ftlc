@@ -22,11 +22,17 @@ public sealed partial class Parser
     {
         if (IsX(Kw.Throw)) return ThrowExpr();
         if (IsX(Kw.CoYield)) return CoYield();
+        int l0 = _i;
         Expr l = XConditional();
-        int pos = P;
+        int pos = P, at = _i;
         string? op = AssignText();
         if (op == null) return l;
         Expr r = K == Tok.LBrace ? BracedList() : XAssignment();
+        if (_warn && r.Kind is not (ExprKind.List or ExprKind.Ovl) && l.Kind != ExprKind.Ovl)
+        {
+            if (op == "=") { if (Warns(Warn.SelfAssign)) SelfAssign(l, r, l0, at); }
+            else if (op is "<<" or ">>" && l.Ty.IsInteger) ShiftCount(OpKind(op), l, r, at);
+        }
         return op == "=" ? XAssign(l, r, pos) : XCompound(op, l, r, pos);
     }
 
@@ -63,13 +69,16 @@ public sealed partial class Parser
         // What a constant condition rules out needs nothing that it names.
         bool dead = c.Kind == ExprKind.Int;
         if (dead && c.I == 0) _unevaluated++;
+        int a0 = _i;
         Expr a;
         try { a = XExpression(); } finally { if (dead && c.I == 0) _unevaluated--; }
+        int a1 = _i;
         Expect(Tok.Colon);
         _noGt = nogt;
         if (dead && c.I != 0) _unevaluated++;
         Expr b;
         try { b = XAssignment(); } finally { if (dead && c.I != 0) _unevaluated--; }
+        if (_warn && Warns(Warn.DuplicatedBranches)) SameBranches(a0, a1, a1 + 1, _i, true);
         return XCond(c, a, b, pos);
     }
 
@@ -114,6 +123,7 @@ public sealed partial class Parser
 
     private Expr XBinary(int min)
     {
+        int l0 = _i;
         Expr l = XCastExpr();
         while (true)
         {
@@ -121,13 +131,14 @@ public sealed partial class Parser
             if (p < min || p == 0) return l;
             // '...' after the operator: a fold, which whoever reads the parentheses sees to.
             if (_t[_i + n].Kind == Tok.Ellipsis) return l;
-            int pos = P;
+            int pos = P, at = _i;
             for (int k = 0; k < n; k++) Advance();
             bool dead = false;
             if (p <= 2 && !(l.Kind is not (ExprKind.List or ExprKind.Ovl) && IsClass(l.Ty)) && l.Kind == ExprKind.Int) dead = (l.I != 0) == (p == 1);
             if (dead) _unevaluated++;
             Expr r;
             try { r = XBinary(p + 1); } finally { if (dead) _unevaluated--; }
+            if (_warn && l.Kind is not (ExprKind.List or ExprKind.Ovl) && r.Kind is not (ExprKind.List or ExprKind.Ovl) && l.Ty.IsScalar && r.Ty.IsScalar && OpKind(op) is not ExprKind.Int and var kind) BinaryWarnings(kind, l, r, l0, at);
             l = XBinaryOp(op, l, r, pos);
         }
     }
@@ -736,15 +747,23 @@ public sealed partial class Parser
                 {
                     Advance();
                     List<Expr> i = Nested(() => ListOf(Tok.RBracket, InitClause));
+                    if (_warn && i.Count == 1 && e.Kind is not (ExprKind.List or ExprKind.Ovl) && i[0].Kind is not (ExprKind.List or ExprKind.Ovl) && e.Ty.Kind == TypeKind.Array) ArrayBounds(e, i[0]);
                     e = Subscript(e, i, pos);
                     break;
                 }
                 case Tok.LParen:
                 {
+                    int open = _i;
                     Advance();
                     List<Expr> a = Nested(() => ListOf(Tok.RParen, InitClause));
                     if (e.Kind == ExprKind.Ovl && SpecialCall(e, a, pos) is { } s) e = s;
-                    else e = CallExprX(e, a, pos);
+                    else if (!_warn) e = CallExprX(e, a, pos);
+                    else
+                    {
+                        List<Expr> given = [.. a];
+                        e = CallExprX(e, a, pos);
+                        CallMade(e, given, open, pos);
+                    }
                     break;
                 }
                 case Tok.Dot when Peek() != Tok.Star: Advance(); e = XMember(e, pos); break;
@@ -1042,7 +1061,7 @@ public sealed partial class Parser
         }
         switch (s.Kind)
         {
-            case SK.Var: return s.V!.X?.Cls == null || r.Qualified || true ? NameVar(s.V, pos) : throw Err(pos, "");
+            case SK.Var: return s.V!.X?.Cls == null || r.Qualified || true ? _contract != null ? ContractVar(s.V, pos) : NameVar(s.V, pos) : throw Err(pos, "");
             case SK.Value: return s.Val != null ? CopyLvalue(s.Val, pos) : throw Err(pos, $"'{_names.Name(r.Name)}' depends on a template parameter");
             case SK.Field: return ImplicitField(s, r, pos);
             case SK.Func:
@@ -1311,7 +1330,7 @@ public sealed partial class Parser
         List<Expr> Items(int from, int to)
         {
             var l = new List<Expr>();
-            Expand(PacksIn(from, to) ?? throw Err(pos, "operand of fold expression has no unexpanded parameter packs"), () => { _i = from; l.Add(XCastExpr()); if (_i != to) throw Err("expected ')' after a fold expression"); });
+            Expand(PacksIn(from, to) ?? throw Err(pos, "operand of fold expression has no unexpanded parameter packs"), () => { _i = from; l.Add(IsX(Kw.CoYield) ? CoYield() : XCastExpr()); if (_i != to) throw Err("expected ')' after a fold expression"); });
             return l;
         }
         Expr One(int from, int to) { _i = from; Expr e = XCastExpr(); if (_i != to) throw Err("binary expression in operand of fold expression"); return e; }

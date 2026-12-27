@@ -1570,7 +1570,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         {
             for (int k = 0; k < _dbg.Lines.Count; k++) _dbg.Lines[k] = (_dbg.Lines[k].At + shift[_dbgLines[k]], _dbg.Lines[k].Pos);
             for (int k = 0; k < _dbg.Frame.Count; k++) _dbg.Frame[k] = _dbg.Frame[k] with { At = _dbg.Frame[k].At + shift[_dbgFrame[k]] };
-            if (_f.DebugVars != null) foreach (var (v, slot, indirect) in _f.DebugVars) if (_allocaAt.TryGetValue(slot, out long off)) _dbg.Vars.Add((v, off, indirect));
+            if (_f.DebugVars != null) foreach (var (v, slot, through) in _f.DebugVars) if (_allocaAt.TryGetValue(slot, out long off)) _dbg.Vars.Add((v, off, through));
             result.Debug = _dbg;
         }
         ArrayPool<int>.Shared.Return(shift);

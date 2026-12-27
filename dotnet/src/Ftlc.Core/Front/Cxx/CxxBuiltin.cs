@@ -32,7 +32,7 @@ public sealed partial class Parser
         {
             case "__func__" or "__FUNCTION__" when _fn != null: Advance(); return CString(_fn.X?.Cls is { } lc && Info(lc).Lambda ? "operator()" : OwnName(_fn), pos);
             case "__PRETTY_FUNCTION__": Advance(); return CString(_fn == null || _fn == _initFn ? "top level" : Signature(_fn), pos);
-            case "__null": Advance(); return new Expr(ExprKind.Int, CType.Long, pos) { X = new ExprInfo { NullLit = true } };
+            case "__null" when !_lib: Advance(); return new Expr(ExprKind.Int, CType.Long, pos) { X = new ExprInfo { NullLit = true } };
             case "__integer_pack": return null;
         }
         if (Peek() != Tok.LParen && Peek() != Tok.Lt) return null;
@@ -314,8 +314,10 @@ public sealed partial class Parser
                 return Then(set, r);
             }
             case "unwind": Advance(); Advance(); Expect(Tok.RParen); return new Expr(ExprKind.Unwind, CType.Void, pos) { X = new ExprInfo { IsThrow = true } };
+            case "co_size" or "co_actor" or "co_initial" or "co_final" or "co_body": return CoBuiltin(n, pos);
+            case "contract" or "broken": return ContractBuiltin(n, pos);
             case "exceptions": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);
-            case "cxx26" or "optimizing" or "gfni" or "avx2" or "isa": Advance(); Advance(); Expect(Tok.RParen); return n == "cxx26" ? BoolLit(false, pos) : IntLit(0, pos, CType.Long);
+            case "cxx26" or "optimizing" or "gfni" or "avx2" or "isa": Advance(); Advance(); Expect(Tok.RParen); return n == "cxx26" ? BoolLit(Cxx26, pos) : IntLit(0, pos, CType.Long);
             case "x87_ld": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);
             case "vector_bytes": Advance(); Advance(); Expect(Tok.RParen); return IntLit(16, pos);
             case "exc_ref" or "exc_unref" or "exc_park": { Advance(); List<Expr> a = ArgsOf(); return LibCall("__ftl_" + n, pos, [.. a.Take(1)]); }
