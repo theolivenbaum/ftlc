@@ -13,24 +13,28 @@ public sealed class CrossTests
     /// <summary>They print the bits, or the digits, of an 80-bit long double.</summary>
     private static readonly string[] OnlyX87 = ["bug_long_constants", "float_formats", "float_ops", "long_double_math"];
 
+    /// <summary>They call functions of libSystem that the loader does not have.</summary>
+    private static readonly string[] NotInLoader = ["cxx/lib-io", "cxx/lib-misc", "cxx/lib-regressions"];
+
     public static TheoryData<string, int> Programs()
     {
         var d = new TheoryData<string, int>();
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
             if (Path.GetFileNameWithoutExtension(f) is var n && !OnlyX87.Contains(n) && !n.StartsWith("x86_", StringComparison.Ordinal)) for (int o = 0; o <= 3; o++) d.Add(n, o);
+        foreach (string n in CompilerTests.CxxPrograms()) d.Add(n, 2);
         return d;
     }
 
-    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3)];
+    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3 || p.Data.Item1.StartsWith("cxx/", StringComparison.Ordinal) && !NotInLoader.Contains(p.Data.Item1))];
 
     private static async Task RunAsync(string target, string name, int level, string expected, params string[] runner)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        string source = Path.Combine(Corpus, name + ".c"), exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N"));
+        string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N"));
         try
         {
             Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-                [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, $"-O{level}", source, "-o", exe], 60, ct);
+                [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, $"-O{level}", .. CompilerTests.Files(Path.Combine(Corpus, name)), "-o", exe], 60, ct);
             Assert.True(c.Ok, c.Text);
             Outcome o = await Proc.RunAsync(Qemu!, [.. runner, exe], 60, ct);
             Assert.True(o.Ok, o.Text);

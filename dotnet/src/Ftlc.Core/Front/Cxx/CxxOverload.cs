@@ -241,7 +241,7 @@ public sealed partial class Parser
 
     // ---- calls ----
 
-    private static CType CallTyOf(Func f)
+    public static CType CallTyOf(Func f)
     {
         FuncInfo x = f.X!;
         if (x.CallTy != null) return x.CallTy;

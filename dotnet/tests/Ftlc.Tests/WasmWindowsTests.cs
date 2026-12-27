@@ -14,12 +14,13 @@ public sealed class WasmWindowsTests
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there.</summary>
-    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_long_constants", "float_formats", "float_ops", "long_double_math", "bug_torture"];
+    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_long_constants", "float_formats", "float_ops", "long_double_math", "bug_torture",
+        "cxx/lib-io", "cxx/lib-misc", "cxx/thread-local-objects", "cxx/units_inline"];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler.
 
     /// <summary>These print the size of a pointer.</summary>
-    private static readonly string[] Pointer8 = ["initializers", "pointers_alias"];
+    private static readonly string[] Pointer8 = ["initializers", "pointers_alias", "cxx/lookup_in_templates"];
 
     public static TheoryData<string, string, int> WasiPrograms() => Programs(("wasm64-wasi", [0, 3], NotWasi), ("wasm32-wasi", [2], [.. NotWasi, .. Pointer8]));
     public static TheoryData<string, string, int> WindowsPrograms() => Programs(("x64-windows", [0, 3], ["bug_signal_info_handler"]));
@@ -30,6 +31,7 @@ public sealed class WasmWindowsTests
         foreach (var (target, levels, not) in sets)
             foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
                 if (Path.GetFileNameWithoutExtension(f) is var n && !not.Contains(n) && (target.StartsWith("x64", StringComparison.Ordinal) || !n.StartsWith("x86_", StringComparison.Ordinal))) foreach (int o in levels) d.Add(target, n, o);
+        foreach (var (target, _, not) in sets) foreach (string n in CompilerTests.CxxPrograms()) if (!not.Contains(n)) d.Add(target, n, 2);
         return d;
     }
 
@@ -37,9 +39,10 @@ public sealed class WasmWindowsTests
 
     private static async Task<string> CompileAsync(string target, string source, params string[] options)
     {
+        string[] sources = CompilerTests.Files(source);
         string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N") + ".exe");
         Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-            [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, .. options, source, "-o", exe], 60, TestContext.Current.CancellationToken);
+            [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, .. options, .. sources, "-o", exe], 60, TestContext.Current.CancellationToken);
         if (!c.Ok) File.Delete(exe);
         Assert.True(c.Ok, c.Text);
         return exe;
@@ -62,7 +65,7 @@ public sealed class WasmWindowsTests
         Assert.SkipWhen(Node == null, "node (22 or later) is not installed");
         string path = Path.Combine(Corpus, name);
         // convert.wasm.expected: what GCC and Clang say when double replaces long double in the source.
-        await RunAsync(await CompileAsync(target, path + ".c", $"-O{level}"), File.Exists(path + ".wasm.expected") ? path + ".wasm.expected" : path + ".expected",
+        await RunAsync(await CompileAsync(target, path, $"-O{level}"), File.Exists(path + ".wasm.expected") ? path + ".wasm.expected" : path + ".expected",
             Node!, "--stack-size=60000", "--no-warnings", "--experimental-wasm-memory64", "--experimental-wasm-exnref", Path.Combine(AppContext.BaseDirectory, "wasi.mjs"));
     }
 
@@ -72,7 +75,7 @@ public sealed class WasmWindowsTests
         Assert.SkipWhen(Wine == null, "wine64 is not installed");
         Directory.CreateDirectory(WinePrefix);
         string path = Path.Combine(Corpus, name);
-        await RunAsync(await CompileAsync(target, path + ".c", $"-O{level}"), path + ".expected",
+        await RunAsync(await CompileAsync(target, path, $"-O{level}"), path + ".expected",
             "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + WinePrefix, "WINEPREFIX=" + WinePrefix, "WINEDEBUG=-all",
             // Wine's server outlives the program and would hold a pipe open. Its helpers write errors of their own to stderr,
             // which counts only when the program fails; a fault in the program is an exit code.

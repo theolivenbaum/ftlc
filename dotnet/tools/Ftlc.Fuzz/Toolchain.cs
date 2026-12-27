@@ -19,7 +19,7 @@ public sealed record External(string Name, string Path, string[] Flags) : Tool(N
 {
     public override async Task<Outcome> BuildAsync(string source, string exe, CancellationToken ct)
     {
-        Outcome o = await Proc.RunAsync(Path, [.. Flags, source, "-o", exe, .. (string[])(Path.Contains("cc") || Path.Contains("clang") ? ["-lm"] : [])], 60, ct);
+        Outcome o = await Proc.RunAsync(Path, [.. Flags, source, "-o", exe, .. (string[])(Path.Contains("cc") || Path.Contains("clang") || Path.Contains("g++") ? ["-lm"] : [])], 60, ct);
         return o.Ok ? o : Outcome.Fail("compile: " + o.Text);
     }
 }

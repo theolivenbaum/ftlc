@@ -212,7 +212,6 @@ public sealed partial class Compiler
         {
             _units.Add(s.Path);
             bool cxx = IsCxx(s);
-            if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
             _parser.Included = pp.Included;

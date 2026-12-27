@@ -164,6 +164,9 @@ public sealed partial class Parser
         }
     }
 
+    /// <summary>The bytes that an address takes in an object. (A reference has eight in all targets.)</summary>
+    private static int AdrSize => Target.Current.PtrSize;
+
     private void Serialize(CObj o, Var v)
     {
         v.Data = null;
@@ -173,8 +176,8 @@ public sealed partial class Parser
         v.Data = (byte[])o.B.Clone();
         foreach (var (at, p) in o.P.OrderBy(k => k.Key))
         {
-            long add = BinaryPrimitives.ReadInt64LittleEndian(o.B.AsSpan((int)at));
-            v.Data.AsSpan((int)at, 8).Clear();
+            long add = AdrSize == 8 ? BinaryPrimitives.ReadInt64LittleEndian(o.B.AsSpan((int)at)) : BinaryPrimitives.ReadInt32LittleEndian(o.B.AsSpan((int)at));
+            v.Data.AsSpan((int)at, AdrSize).Clear();
             v.Relocs.Add(new Reloc(at, p.O?.V, p.Fn, add));
             if (p.O?.V != null) { if (v.Used) UseVar(p.O.V); }
             else if (p.Fn != null && _unevaluated == 0) Refer(p.Fn);
@@ -347,7 +350,7 @@ public sealed partial class Parser
             case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector: throw new NotConstant("a value of that type");
         }
         Read(b, IsRef(t) ? CType.ULong : t, ref c);
-        if (n == 8 && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; }
+        if ((n == AdrSize || IsRef(t)) && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; }
         return c;
     }
 
@@ -372,7 +375,7 @@ public sealed partial class Parser
         x[..(int)n].CopyTo(b);
         if (w.O != null || w.Fn != null)
         {
-            if (n != 8) throw new NotConstant("part of an address");
+            if (n != AdrSize && !IsRef(t)) throw new NotConstant("part of an address");
             (o.P ??= [])[at.I] = (w.O, w.Fn);
         }
     }
@@ -380,8 +383,8 @@ public sealed partial class Parser
     private static void Unpoint(CObj o, long at, long n)
     {
         if (o.P is not { Count: > 0 } p) return;
-        if (n <= 64) { for (long k = at - 7; k < at + n; k++) p.Remove(k); return; }
-        foreach (long k in p.Keys.ToArray()) if (k > at - 8 && k < at + n) p.Remove(k);
+        if (n <= 64) { for (long k = at - AdrSize + 1; k < at + n; k++) p.Remove(k); return; }
+        foreach (long k in p.Keys.ToArray()) if (k > at - AdrSize && k < at + n) p.Remove(k);
     }
 
     private void CopyBytes(in Const to, in Const from, long n)
@@ -391,8 +394,8 @@ public sealed partial class Parser
         List<(long, (CObj?, Func?))>? p = null;
         if (from.O!.P is { } fp)
         {
-            if (n <= 256) { for (long k = 0; k + 8 <= n; k += 1) if (fp.TryGetValue(from.I + k, out var q)) (p ??= []).Add((k, q)); }
-            else foreach (var (k, q) in fp) if (k >= from.I && k + 8 <= from.I + n) (p ??= []).Add((k - from.I, q));
+            if (n <= 256) { for (long k = 0; k + AdrSize <= n; k += 1) if (fp.TryGetValue(from.I + k, out var q)) (p ??= []).Add((k, q)); }
+            else foreach (var (k, q) in fp) if (k >= from.I && k + AdrSize <= from.I + n) (p ??= []).Add((k - from.I, q));
         }
         b.CopyTo(Bytes(to, n, true));
         Unpoint(to.O!, to.I, n);

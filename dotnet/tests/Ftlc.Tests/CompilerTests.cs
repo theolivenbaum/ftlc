@@ -17,17 +17,23 @@ public sealed class CompilerTests
         var d = new TheoryData<string, int>();
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
             for (int o = 0; o <= 3; o++) d.Add(Path.GetFileName(f), o);
-        foreach (string f in Directory.EnumerateFiles(Path.Combine(Corpus, "cxx"), "*.cpp").Order(StringComparer.Ordinal))
-            for (int o = 0; o <= 2 && !f.Contains('+'); o += 2) d.Add("cxx/" + Path.GetFileName(f), o);
+        foreach (string n in CxxPrograms())
+            for (int o = 0; o <= 2; o += 2) d.Add(n + ".cpp", o);
         return d;
     }
 
-    private static byte[] Compile(string path, string text, int level, int threads = 2, bool whole = false) =>
-        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)), .. More(path)], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole });
+    /// <summary>cxx/NAME, without the further files of a program: a+*.cpp are of the program a.cpp.</summary>
+    internal static IEnumerable<string> CxxPrograms() => Directory.EnumerateFiles(Path.Combine(Corpus, "cxx"), "*.cpp").Select(f => "cxx/" + Path.GetFileNameWithoutExtension(f)).Where(n => !n.Contains('+')).Order(StringComparer.Ordinal);
 
-    /// <summary>The other files of the program a.cpp: a+*.cpp.</summary>
-    private static IEnumerable<Source> More(string path) => !path.EndsWith(".cpp", StringComparison.Ordinal) ? []
-        : Directory.EnumerateFiles(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "+*.c*").Order(StringComparer.Ordinal).Select(f => new Source(f, File.ReadAllBytes(f)));
+    /// <summary>The files of a program: a path of the corpus, perhaps without its extension.</summary>
+    internal static string[] Files(string path)
+    {
+        if (!Path.HasExtension(path)) path += File.Exists(path + ".cpp") ? ".cpp" : ".c";
+        return !path.EndsWith(".cpp", StringComparison.Ordinal) ? [path] : [path, .. Directory.EnumerateFiles(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "+*.c*").Order(StringComparer.Ordinal)];
+    }
+
+    private static byte[] Compile(string path, string text, int level, int threads = 2, bool whole = false) =>
+        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)), .. path.Contains('/') ? Files(path)[1..].Select(f => new Source(f, File.ReadAllBytes(f))) : []], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole });
 
     internal static async Task<Outcome> RunAsync(byte[] image)
     {
