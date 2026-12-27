@@ -10,7 +10,7 @@ typedef struct { long a, b, c; } Big; typedef struct { double x, y; } Two;
 static int hits;
 N long add3(long a, long b, long c) { hits++; return a * 100 + b * 10 + c; }
 N long many(long a, long b, long c, long d, long e, long f, long g, long h) { hits++; return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h; }
-N long sees(long *p, int n) { long s = 0; volatile char fill[200]; for (int i = 0; i < 200; i++) fill[i] = (char)0xEE; for (int i = 0; i < n; i++) s = s * 7 + p[i]; return s + fill[3]; }
+N long sees(long *p, int n) { long s = 0; volatile signed char fill[200]; for (int i = 0; i < 200; i++) fill[i] = (signed char)0xEE; for (int i = 0; i < n; i++) s = s * 7 + p[i]; return s + fill[3]; }
 N double half(double x) { return x / 2; }
 N float third(float x) { return x / 3; }
 N unsigned char low(int x) { return (unsigned char)x; }

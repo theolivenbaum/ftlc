@@ -3,12 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 #define N __attribute__((noinline))
-struct P { int a, b; }; struct Q { short a, b; int c; }; struct R { void *p; int n; }; struct B { char a, b, c, d, e, f, g, h; };
+struct P { int a, b; }; struct Q { short a, b; int c; }; struct R { void *p; int n; }; struct B { signed char a, b, c, d, e, f, g, h; };
 struct F { float x, y; }; struct M { int i; float f; }; struct U3 { unsigned char a; unsigned short b; int c; };
 N struct P swap(struct P x) { struct P y = { x.b, x.a }; return y; }
 N struct P addp(struct P x, struct P y) { x.a += y.a; x.b -= y.b; return x; }
 N struct Q shorts(struct Q x) { x.a++; x.b = -x.b; x.c ^= x.a; return x; }
-N struct B bytes(struct B x) { char t = x.a; x.a = x.h; x.h = t; x.d += x.e; return x; }
+N struct B bytes(struct B x) { signed char t = x.a; x.a = x.h; x.h = t; x.d += x.e; return x; }
 N struct F floats(struct F x) { struct F r = { x.y * 2, x.x + 1 }; return r; }
 N struct M mixed(struct M m, int n) { while (n-- > 0) { m.i += 3; m.f *= 0.5f; } return m; }
 N struct U3 holes(struct U3 x) { x.b += x.a; x.c -= x.b; return x; }
