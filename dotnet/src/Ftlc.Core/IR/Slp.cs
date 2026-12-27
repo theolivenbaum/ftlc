@@ -87,8 +87,6 @@ public sealed class Slp
 
     // ---- which memory operations may change places ----
 
-    private static bool Touches(Inst i) => i.Op is Op.Load or Op.VMaskLoad or Op.VGather || i.WritesMemory;
-
     private bool Overlap(Inst i, Inst at)
     {
         if (i.Op is not (Op.Load or Op.Store) || i.Volatile) return true;
@@ -102,7 +100,7 @@ public sealed class Slp
         int last = _stores.Max(s => s.Id), first = _stores.Min(s => s.Id);
         foreach (Inst i in _b.Insts)
         {
-            if (i.Id <= first || i.Id >= last || !Touches(i) || _stores.Contains(i)) continue;
+            if (i.Id <= first || i.Id >= last || !i.TouchesMemory || _stores.Contains(i)) continue;
             foreach (Inst s in _stores) if (s.Id < i.Id && Overlap(i, s)) return false;
         }
         return true;

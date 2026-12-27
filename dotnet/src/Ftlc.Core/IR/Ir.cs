@@ -110,6 +110,8 @@ public sealed class Inst(Op op, Ty ty)
 
     public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore;
 
+    public bool TouchesMemory => Op is Op.Load or Op.VMaskLoad or Op.VGather || WritesMemory;
+
     public Inst Clone() => new(Op, Ty)
     {
         Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Bits = Bits, Fn = Fn,

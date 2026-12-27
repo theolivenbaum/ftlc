@@ -63,7 +63,7 @@ public sealed partial class Lower
     // ---- building ----
 
     private Inst Emit(Op op, Ty ty, Inst? a = null, Inst? b = null, Inst? c = null, long imm = 0) =>
-        _b.Add(new Inst(op, ty) { A = a, B = b, C = c, Imm = imm, Volatile = Rounding && op is (>= Op.FAdd and <= Op.FDiv) or Op.FSqrt or Op.Fma or Op.SIToF or Op.UIToF or Op.FTrunc });
+        _b.Add(new Inst(op, ty) { A = a, B = b, C = c, Imm = imm, Volatile = Rounding && op is (>= Op.FAdd and <= Op.FDiv) or Op.FSqrt or Op.Fma or Op.SIToF or Op.UIToF or Op.FTrunc || (Rounding && op == Op.FRound && (imm & 4) != 0) });
 
     private Inst I32(long v) => Emit(Op.Const, Ty.I32, imm: (int)v);
     private Inst I64(long v) => Emit(Op.Const, Ty.I64, imm: v);

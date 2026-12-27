@@ -9,7 +9,7 @@ public sealed partial class Lower
     private Inst LoadVec(Inst p, Ty t) => _b.Add(new Inst(Op.Load, t) { A = p, Mem = Vec.MemOf(t) });
     private Inst StoreVec(Inst p, Inst v) => _b.Add(new Inst(Op.Store, Ty.None) { A = p, B = v, Mem = Vec.MemOf(v.Ty) });
     private Inst EmitVec(Op op, Ty t, Mem lane, Inst? a, Inst? b = null, Inst? c = null, long imm = 0) =>
-        _b.Add(new Inst(op, t) { A = a, B = b, C = c, Mem = lane, Imm = imm });
+        _b.Add(new Inst(op, t) { A = a, B = b, C = c, Mem = lane, Imm = imm, Volatile = Rounding && (lane >= Mem.F32 || op == Op.VCvt) && op is Op.VAdd or Op.VSub or Op.VMul or Op.VDiv or Op.VSqrt or Op.VFma or Op.VCvt or Op.VRound });
 
     private Inst X86Builtin(Expr e)
     {
