@@ -59,14 +59,14 @@ public sealed partial class A64Codegen : ICodeGen
         _a.Reset();
         _fixes.Clear();
         _literals.Clear();
-        _lastMem = -1;
+        _lastMem = -2;
         Prologue();
         List<Block> blocks = _f.Blocks;
         for (int k = 0; k < blocks.Count; k++)
         {
             Block b = blocks[k];
             _blockAt[k] = _a.Pos;
-            _lastMem = -1;
+            _lastMem = -2;
             if (k > 0 && _final[k] != b) continue;
             Block? next = null;
             for (int m = k + 1; m < blocks.Count && next == null; m++) if (_final[m] == blocks[m]) next = blocks[m];
@@ -418,7 +418,7 @@ public sealed partial class A64Codegen : ICodeGen
     }
 
     // The last plain access, for joining it with the next one into a pair.
-    private int _lastMem = -1;
+    private int _lastMem = -2;
     private (int Size, int Opc, bool V, int T, int Base, long Off) _last;
 
     private void Access(int size, int opc, bool v, int t, in M m, bool isVolatile = false)
@@ -434,7 +434,7 @@ public sealed partial class A64Codegen : ICodeGen
             {
                 bool first = _last.Off == low;
                 _a.Code[_a.Count - 1] = Pair(opc == 1, v, size, first ? _last.T : t, first ? t : _last.T, m.Base, (int)low);
-                _lastMem = -1;
+                _lastMem = -2;
                 return;
             }
         }

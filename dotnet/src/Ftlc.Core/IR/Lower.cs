@@ -125,6 +125,9 @@ public sealed class Lower
 
     private Inst Temp(CType t) => Alloca(t.Size, t.Align);
 
+    private static bool HasLabel(Stmt? s) => s != null && (s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default
+        || HasLabel(s.Init) || HasLabel(s.Body) || HasLabel(s.Else) || (s.Items != null && s.Items.Exists(HasLabel)));
+
     // ---- functions ----
 
     public Function Run(Func src)
@@ -231,10 +234,11 @@ public sealed class Lower
             {
                 if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
                 {
-                    // Both arms may hold labels: the one not taken is reached only through them.
+                    // The arm not taken is reached only through labels in it.
                     Block after = NewBlock(), dead = NewBlock();
                     Stmt? live = s.E.I != 0 ? s.Body : s.Else, other = s.E.I != 0 ? s.Else : s.Body;
                     if (live != null) Statement(live);
+                    if (!HasLabel(other)) return;
                     Go(after);
                     Start(dead);
                     if (other != null) Statement(other);
@@ -1177,7 +1181,7 @@ public sealed class Lower
         {
             // Variable arguments in consecutive 8-byte slots of the caller's frame; va_list points at them.
             long size = 0;
-            for (int k = fixedCount; k < e.Args.Length; k++) size += (e.Args[k].Ty.Size + 7) / 8 * 8;
+            for (int k = fixedCount; k < e.Args.Length; k++) size += SlotBytes(e.Args[k].Ty.Unq);
             Inst slots = Alloca(Math.Max(size, 8), 16);
             long at = 0;
             for (int k = fixedCount; k < e.Args.Length; k++)
@@ -1190,7 +1194,7 @@ public sealed class Lower
                     if (v.Ty == Ty.I32) v = Emit(t.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
                     Emit(Op.Store, Ty.None, slots, v, imm: at).Mem = v.Ty == Ty.F64 ? Mem.F64 : Mem.I64;
                 }
-                at += (t.Size + 7) / 8 * 8;
+                at += SlotBytes(t);
             }
             a.Add(slots);
         }
@@ -1209,13 +1213,15 @@ public sealed class Lower
         return result ?? call;
     }
 
+    /// <summary>What a variable argument takes; a long double that is a double has one slot, whatever its size.</summary>
+    private static long SlotBytes(CType t) => t.IsMemory ? (t.Size + 7) / 8 * 8 : 8;
+
     private Inst VaArg(Expr e)
     {
         CType t = e.Ty;
         Inst ap = Addr(e.A!);
         Inst p = LoadPtr(ap);
-        long step = Math.Max(8, (t.Size + 7) / 8 * 8);
-        if (t.Size == 0) step = 0;
+        long step = SlotBytes(t);
         Store(ap, Emit(Op.Add, Ty.I64, p, I64(step)), CType.Void.Ptr);
         if (t.Kind == TypeKind.Float) return Emit(Op.FTrunc, Ty.F32, Emit(Op.Load, Ty.F64, p).With(Mem.F64));
         if (t.IsMemory)
