@@ -488,7 +488,9 @@ public sealed partial class Parser
         if (K == Tok.LBrace) return XBlock();
         Scope outer = _scope;
         Push(ScopeKind.Block);
+        int at = _i;
         Stmt s = XStatement();
+        if (_warn) CostlyStatement(at);
         _scope = outer;
         return s;
     }

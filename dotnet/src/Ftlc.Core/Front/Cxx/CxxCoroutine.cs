@@ -22,6 +22,18 @@ public sealed partial class Parser
         public Stmt? Code;
     }
 
+    /// <summary>A variable-length array of a coroutine: its elements are on the heap, and an object that a scope's end
+    /// destroys holds them.</summary>
+    private void HeapVla(Var v, bool zero, Stmt into, int pos)
+    {
+        CType holder = LibSym("__ftl_co_vla", pos).Ty!;
+        var h = new Var { Name = "vla#", Ty = holder, Pos = pos, X = new VarInfo { Owner = _fn } };
+        int align = Math.Max(16, Math.Max(v.Align, v.Ty.Align));
+        AddLocal(h, new Given { Form = Tok.LParen, Args = [SizeOf(v.Ty, pos), CastTo(IntLit(align, pos), CType.ULong, pos), CastTo(IntLit(zero ? 1 : 0, pos), CType.Bool, pos)] }, into, pos, _lives, false);
+        Expr p = Descend(NameVar(h, pos), holder.Struct!.Fields[0], pos)!;
+        v.X!.Alias = DerefOf(CastTo(XRvalue(p), v.Ty.Ptr, pos), pos);
+    }
+
     private const int CoBegun = 23;                 // the offset of __ftl_coro::begun
 
     /// <summary>Whether the body at '{' or 'try' has a co_await, co_yield or co_return of its own, not only of lambdas and
@@ -168,7 +180,7 @@ public sealed partial class Parser
             PutBody(actor.Body, co);
             actor.Body.Items.Add(new Stmt(StmtKind.Return, pos) { E = IntLit(2, pos) });
             foreach (LabelDef l in _state.Labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
-            if (f.UsesVla || f.UsesAlloca) throw Unsupported(pos, "a variable-length array or alloca in a coroutine");
+            if (f.UsesAlloca) throw Unsupported(pos, "alloca in a coroutine");
         }
         finally
         {

@@ -671,18 +671,19 @@ public sealed partial class Parser
     private void LocalVla(Var v, CType t, Stmt into, int pos)
     {
         if (IsClass(ElementOf(t))) throw Unsupported(pos, "a variable-length array of class type yet (C# port)");
-        _fn!.Locals.Add(v);
-        into.HasVla = true;
-        _fn.UsesVla = true;
-        var st = new Stmt(StmtKind.Decl, pos) { V = v, E = SizeOf(t, pos) };
+        bool zero = false;
         if (K is Tok.Assign or Tok.LBrace)
         {
             Accept(Tok.Assign);
             if (K != Tok.LBrace || Peek() != Tok.RBrace) throw Err(pos, "a variable-length array cannot be initialized");
             Advance(); Advance();
-            st.Lo = 1;
+            zero = true;
         }
-        into.Items!.Add(st);
+        if (_state!.Co != null) { HeapVla(v, zero, into, pos); return; }
+        _fn!.Locals.Add(v);
+        into.HasVla = true;
+        _fn.UsesVla = true;
+        into.Items!.Add(new Stmt(StmtKind.Decl, pos) { V = v, E = SizeOf(t, pos), Lo = zero ? 1 : 0 });
     }
 
     /// <summary>The declaration of a local whose type and initializer are known.</summary>

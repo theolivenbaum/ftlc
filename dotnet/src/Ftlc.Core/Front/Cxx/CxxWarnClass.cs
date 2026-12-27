@@ -330,7 +330,7 @@ public sealed partial class Parser
             var d = new Diagnostic(PosOf(u.At), priv ? $"private field '{n}' is never {(u.Writes.Count == 0 ? "used" : "read")}" : $"field '{n}' of '{c}' is {(u.Writes.Count == 0 ? "never used" : "written but never read")} in the program")
                 .Spanned(PosOf(u.At), n.Length).Helped("remove it, or use it");
             if (u.Writes.Count > 0)
-                d.Labelled($"written in {u.Writes.Count} place{(u.Writes.Count == 1 ? "" : "s")} ({string.Join(", ", u.Writes.Take(3).Select(w => _map.Describe(PosOf(w)) is var t && t.LastIndexOf('/') is >= 0 and var sl ? t[(sl + 1)..] : _map.Describe(PosOf(w))))}{(u.Writes.Count > 3 ? ", ..." : "")})");
+                d.Labelled($"written in {u.Writes.Count} place{(u.Writes.Count == 1 ? "" : "s")} ({string.Join(", ", u.Writes.Take(3).Select(w => _map.At(PosOf(w)) is var t ? $"{System.IO.Path.GetFileName(t.File)}:{t.Line}" : ""))}{(u.Writes.Count > 3 ? ", ..." : "")})");
             Report(priv ? Warn.UnusedPrivateField : Warn.UnusedField, d);
         }
     }
