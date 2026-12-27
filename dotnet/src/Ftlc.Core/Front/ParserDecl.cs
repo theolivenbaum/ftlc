@@ -342,8 +342,9 @@ public sealed partial class Parser
             {
                 off = at / 8;
                 for (unit = 1; at + f.BitWidth > (off + unit) * 8; unit *= 2) { }
-                if (unit > 8) throw new CompileError("error: FTLC does not support a packed bit-field across 9 bytes (C# port)");
-                if (off + unit > d.Size) off = Math.Max(0, d.Size - unit);
+                if (off + unit > d.Size && unit <= Math.Min(d.Size, 8)) off = d.Size - unit;
+                // No access of a power of two lies within the struct: the bytes that hold the field, in pieces.
+                else if (off + unit > d.Size || unit > 8) unit = (at + f.BitWidth + 7) / 8 - off;
             }
             f.Offset = off;
             f.BitOffset = (int)(at - off * 8);
@@ -887,7 +888,7 @@ public sealed partial class Parser
         foreach (InitItem it in items) size = Math.Max(size, it.Offset + it.Ty.Size);   // a flexible array member
         if (size > int.MaxValue / 2) throw Err(v.Pos, "the object is too large");
         var data = new byte[size];
-        Span<byte> u = stackalloc byte[8];
+        Span<byte> u = stackalloc byte[16];
         foreach (InitItem it in items)
         {
             Span<byte> to = data.AsSpan((int)it.Offset);
@@ -907,12 +908,12 @@ public sealed partial class Parser
             if (!Eval(it.Value, out Const c)) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
             if (it.Bits is { } bf)
             {
-                ulong mask = bf.BitWidth == 64 ? ~0UL : (1UL << bf.BitWidth) - 1;
+                UInt128 mask = (UInt128.One << bf.BitWidth) - 1;
                 u.Clear();
                 data.AsSpan((int)at, bf.UnitSize).CopyTo(u);
-                ulong w = BinaryPrimitives.ReadUInt64LittleEndian(u);
+                UInt128 w = BinaryPrimitives.ReadUInt128LittleEndian(u);
                 w = w & ~(mask << bf.BitOffset) | ((ulong)c.I & mask) << bf.BitOffset;
-                BinaryPrimitives.WriteUInt64LittleEndian(u, w);
+                BinaryPrimitives.WriteUInt128LittleEndian(u, w);
                 u[..bf.UnitSize].CopyTo(to);
                 continue;
             }

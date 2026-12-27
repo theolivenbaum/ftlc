@@ -388,8 +388,6 @@ __inline__ inline
 __linux 1
 __linux__ 1
 __real __real__
-__restrict __ftl_restrict
-__restrict__ __ftl_restrict
 __signed signed
 __signed__ signed
 __unix 1
@@ -398,7 +396,6 @@ __volatile volatile
 __volatile__ volatile
 __x86_64 1
 __x86_64__ 1
-restrict __ftl_restrict
 stderr stderr
 stdin stdin
 stdout stdout

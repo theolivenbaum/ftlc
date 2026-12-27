@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Ftlc.Front;
 using Ftlc.Support;
@@ -816,39 +817,76 @@ public sealed class Lower
 
     private Inst LoadBits(Inst s, Field f, CType t)
     {
-        bool wide = f.UnitSize == 8 || t.Size == 8;
+        bool wide = f.UnitSize > 4 || t.Size == 8;
         Ty ty = wide ? Ty.I64 : Ty.I32;
-        Inst u = Emit(Op.Load, ty, s, imm: f.Offset).With(UnitMem(f));
-        u.Volatile = t.Volatile;
-        int size = wide ? 64 : 32;
-        Inst v = Emit(Op.Shl, ty, u, I32(size - f.BitOffset - f.BitWidth));
+        Inst u = LoadUnit(s, f.Offset, Math.Min(f.UnitSize, 8), ty, t.Volatile);
+        int size = wide ? 64 : 32, at = f.BitOffset;
+        if (f.UnitSize > 8)
+        {
+            // Across nine bytes, in a packed struct.
+            Inst high = LoadUnit(s, f.Offset + 8, 1, ty, t.Volatile);
+            u = Emit(Op.Or, ty, Emit(Op.Shr, ty, u, I32(at)), Emit(Op.Shl, ty, high, I32(64 - at)));
+            at = 0;
+        }
+        Inst v = Emit(Op.Shl, ty, u, I32(size - at - f.BitWidth));
         v = Emit(t.IsUnsigned ? Op.Shr : Op.Sar, ty, v, I32(size - f.BitWidth));
         return wide && t.Size < 8 ? Emit(Op.Trunc, Ty.I32, v) : v;
     }
 
-    private static Mem UnitMem(Field f) => f.UnitSize switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, _ => Mem.I64 };
+    private static Mem UnitMem(int size) => size switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, _ => Mem.I64 };
+
+    /// <summary>1 to 8 bytes, zero-extended; exactly these are read, since what follows may be another object.</summary>
+    private Inst LoadUnit(Inst s, long off, int size, Ty ty, bool isVolatile)
+    {
+        Inst? r = null;
+        for (int at = 0; at < size;)
+        {
+            int n = BitOperations.IsPow2(size - at) ? size - at : (int)BitOperations.RoundUpToPowerOf2((uint)(size - at)) / 2;
+            Inst p = Emit(Op.Load, n == 8 ? Ty.I64 : Ty.I32, s, imm: off + at).With(UnitMem(n));
+            p.Volatile = isVolatile;
+            if (p.Ty != ty) p = Emit(Op.ZExt, Ty.I64, p);
+            if (at > 0) p = Emit(Op.Shl, ty, p, I32(8 * at));
+            r = r == null ? p : Emit(Op.Or, ty, r, p);
+            at += n;
+        }
+        return r!;
+    }
+
+    private void StoreUnit(Inst s, long off, int size, Inst v, bool isVolatile)
+    {
+        for (int at = 0; at < size;)
+        {
+            int n = BitOperations.IsPow2(size - at) ? size - at : (int)BitOperations.RoundUpToPowerOf2((uint)(size - at)) / 2;
+            Inst p = at > 0 ? Emit(Op.Shr, v.Ty, v, I32(8 * at)) : v;
+            if (n < 8 && p.Ty == Ty.I64) p = Emit(Op.Trunc, Ty.I32, p);
+            Inst o = Emit(Op.Store, Ty.None, s, p, imm: off + at).With(UnitMem(n));
+            o.Volatile = isVolatile;
+            at += n;
+        }
+    }
 
     private void StoreBits(Inst s, long off, Field f, Inst v)
     {
         // off is the unit's offset.
-        bool wide = f.UnitSize == 8;
+        bool wide = f.UnitSize > 4;
         Ty ty = wide ? Ty.I64 : Ty.I32;
         if (wide && v.Ty == Ty.I32) v = Emit(Op.ZExt, Ty.I64, v);
         if (!wide && v.Ty == Ty.I64) v = Emit(Op.Trunc, Ty.I32, v);
         ulong mask = f.BitWidth == 64 ? ~0UL : (1UL << f.BitWidth) - 1;
-        Inst st;
-        if (f.BitWidth == f.UnitSize * 8) st = v;
-        else
+        if (f.BitWidth == f.UnitSize * 8)
         {
-            Inst u = Emit(Op.Load, ty, s, imm: off).With(UnitMem(f));
-            u.Volatile = f.Ty.Volatile;
-            u = Emit(Op.And, ty, u, Int(ty, (long)~(mask << f.BitOffset)));
-            v = Emit(Op.And, ty, v, Int(ty, (long)mask));
-            st = Emit(Op.Or, ty, u, Emit(Op.Shl, ty, v, I32(f.BitOffset)));
+            StoreUnit(s, off, f.UnitSize, v, f.Ty.Volatile);
+            return;
         }
-        Inst o = Emit(Op.Store, Ty.None, s, st, imm: off);
-        o.Mem = UnitMem(f);
-        o.Volatile = f.Ty.Volatile;
+        v = Emit(Op.And, ty, v, Int(ty, (long)mask));
+        int size = Math.Min(f.UnitSize, 8);
+        Inst u = LoadUnit(s, off, size, ty, f.Ty.Volatile);
+        u = Emit(Op.And, ty, u, Int(ty, (long)~(mask << f.BitOffset)));
+        StoreUnit(s, off, size, Emit(Op.Or, ty, u, Emit(Op.Shl, ty, v, I32(f.BitOffset))), f.Ty.Volatile);
+        if (f.UnitSize <= 8) return;
+        u = LoadUnit(s, off + 8, 1, ty, f.Ty.Volatile);
+        u = Emit(Op.And, ty, u, Int(ty, (long)~(mask >> (64 - f.BitOffset))));
+        StoreUnit(s, off + 8, 1, Emit(Op.Or, ty, u, Emit(Op.Shr, ty, v, I32(64 - f.BitOffset))), f.Ty.Volatile);
     }
 
     /// <summary>What a bit-field holds after <paramref name="v"/> is stored in it.</summary>

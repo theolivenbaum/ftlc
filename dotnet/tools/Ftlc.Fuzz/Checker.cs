@@ -1,0 +1,137 @@
+namespace Ftlc.Fuzz;
+
+public sealed record Failure(Tool Tool, string Why);
+
+public sealed record Report(string? Skipped, List<Failure> Failures);
+
+/// <summary>Builds a program with every compiler and compares what it prints.</summary>
+public sealed class Checker(IReadOnlyList<Tool> tools)
+{
+    private static readonly External
+        Gcc = new("gcc", "gcc", ["-w", "-O0", "-ffp-contract=off"]),
+        Clang = new("clang", "clang", ["-w", "-O2", "-ffp-contract=off"]),
+        Sanitized = new("ubsan", "gcc", ["-w", "-O1", "-ffp-contract=off", "-fsanitize=undefined,address", "-fno-sanitize=float-cast-overflow", "-fno-sanitize-recover=all"]);
+
+    private string Work(int worker)
+    {
+        string d = Path.Combine(Path.GetTempPath(), $"ftlc-fuzz-{Environment.ProcessId}-{worker}");
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    private static async Task<Outcome> TryAsync(Tool t, string source, string work, CancellationToken ct)
+    {
+        string exe = Path.Combine(work, t.Name);
+        Outcome b = await t.BuildAsync(source, exe, ct);
+        return b.Ok ? await Proc.RunAsync(exe, [], 10, ct) : b;
+    }
+
+    /// <summary>What the program must print; null when the two judges do not agree.</summary>
+    public async Task<(string? Expected, string? Why)> JudgeAsync(string source, string work, CancellationToken ct)
+    {
+        Outcome g = await TryAsync(Gcc, source, work, ct);
+        if (!g.Ok) return (null, "gcc: " + g.Text);
+        Outcome c = await TryAsync(Clang, source, work, ct);
+        if (!c.Ok) return (null, "clang: " + c.Text);
+        return g.Text == c.Text ? (g.Text, null) : (null, "gcc and clang differ: " + Difference(g.Text, c.Text));
+    }
+
+    public async Task<Report> CheckAsync(Node program, int worker, CancellationToken ct)
+    {
+        string work = Work(worker), source = Path.Combine(work, "p.c");
+        await File.WriteAllTextAsync(source, program.ToString(), ct);
+        var (expected, why) = await JudgeAsync(source, work, ct);
+        if (expected == null) return new Report(why, []);
+        var l = new List<Failure>();
+        foreach (Tool t in tools)
+        {
+            Outcome o = await TryAsync(t, source, work, ct);
+            if (!o.Ok) l.Add(new Failure(t, o.Text.Length > 300 ? o.Text[..300] : o.Text));
+            else if (o.Text != expected) l.Add(new Failure(t, Difference(expected, o.Text)));
+        }
+        // Undefined behaviour would be the generator's mistake, not the compiler's.
+        if (l.Count > 0 && await TryAsync(Sanitized, source, work, ct) is { Ok: false } u) return new Report("undefined: " + u.Text, []);
+        return new Report(null, l);
+    }
+
+    /// <summary>Whether a smaller program still shows a failure of the same kind.</summary>
+    public async Task<bool> StillFailsAsync(Node program, Tool t, bool wrongOutput, int worker, CancellationToken ct)
+    {
+        string work = Work(worker), source = Path.Combine(work, "r.c");
+        await File.WriteAllTextAsync(source, program.ToString(), ct);
+        Outcome o = await TryAsync(t, source, work, ct);
+        if (wrongOutput != (o.Ok || !o.Text.StartsWith("compile:", StringComparison.Ordinal))) return false;
+        if (await JudgeAsync(source, work, ct) is not { Expected: { } e } || (o.Ok && o.Text == e)) return false;
+        return await TryAsync(Sanitized, source, work, ct) is { Ok: true } s && s.Text == e;
+    }
+
+    private static string Difference(string a, string b)
+    {
+        string[] x = a.Split('\n'), y = b.Split('\n');
+        for (int k = 0; k < Math.Min(x.Length, y.Length); k++) if (x[k] != y[k]) return $"'{x[k]}' is '{y[k]}'";
+        return $"{x.Length} lines are {y.Length}";
+    }
+}
+
+/// <summary>Makes a failing program small: removes statements, replaces expressions by simpler ones, while it fails.</summary>
+public sealed class Reducer(Checker checker, Tool tool, int worker)
+{
+    public async Task<Node> RunAsync(Node program, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(120));
+        try
+        {
+            bool wrong = (await checker.CheckAsync(program, worker, ct)).Failures.Find(f => f.Tool == tool) is { } f0 && !f0.Why.StartsWith("compile:", StringComparison.Ordinal);
+            for (bool changed = true; changed;)
+            {
+                changed = false;
+                // Statements first, the last ones first: they use what the others declare.
+                foreach (NodeKind kind in (NodeKind[])[NodeKind.Statement, NodeKind.Int, NodeKind.Float])
+                {
+                    var l = program.All().Where(n => n.Kind == kind).Reverse().ToList();
+                    if (kind != NodeKind.Statement) l.Reverse();
+                    if (kind == NodeKind.Statement) changed |= await ManyAsync(program, l, wrong, limit.Token);
+                    var live = program.All().ToHashSet();
+                    foreach (Node n in l)
+                    {
+                        if (!live.Contains(n) || n.Parts.Length == 0) continue;
+                        foreach (object[] smaller in n.Smaller().ToList())
+                        {
+                            object[] old = n.Parts;
+                            n.Parts = smaller;
+                            bool keep = false;
+                            try { keep = await checker.StillFailsAsync(program, tool, wrong, worker, limit.Token); }
+                            finally { if (!keep) n.Parts = old; }
+                            if (!keep) continue;
+                            changed = true;
+                            live = program.All().ToHashSet();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); }
+        return program;
+    }
+
+    /// <summary>Runs of statements at once, halving.</summary>
+    private async Task<bool> ManyAsync(Node program, List<Node> all, bool wrong, CancellationToken ct)
+    {
+        bool any = false;
+        for (int size = all.Count / 2; size > 1; size /= 2)
+            for (int at = 0; at < all.Count; at += size)
+            {
+                var chunk = all.Skip(at).Take(size).Where(n => n.Parts.Length > 0).ToList();
+                if (chunk.Count == 0) continue;
+                var old = chunk.Select(n => n.Parts).ToList();
+                foreach (Node n in chunk) n.Parts = [];
+                bool keep = false;
+                try { keep = await checker.StillFailsAsync(program, tool, wrong, worker, ct); }
+                finally { if (!keep) for (int k = 0; k < chunk.Count; k++) chunk[k].Parts = old[k]; }
+                any |= keep;
+            }
+        return any;
+    }
+}
