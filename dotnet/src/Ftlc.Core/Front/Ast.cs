@@ -234,7 +234,8 @@ public sealed class Var
     public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
-    public Var? AliasTo;
+    public Var? AliasTo, Host;      // Host: the asm data that it is a part of
+    public long HostAt;
     public Var Resolved => AliasTo != null ? AliasTo.Resolved : !Defined && Fallback != null ? Fallback : this;
 }
 
@@ -248,7 +249,10 @@ public sealed class Func
     public int Pos;
     public int Align;               // of its code, when an attribute asks for more
     public bool Runtime, Static, Inline, NoInline, AlwaysInline, NoReturn, Referenced;
-    public bool HasBody => Body != null || LazyStart >= 0;
+    public bool HasBody => Body != null || LazyStart >= 0 || Asm != null || Host != null;
+    public AsmCode? Asm;            // its code, when it is written in assembly
+    public Func? Host;              // whose code it is part of, when file-scope asm defines it
+    public int HostAt;
     public List<Var> Params = [];
     public List<Var> Locals = [];
     public Stmt? Body;

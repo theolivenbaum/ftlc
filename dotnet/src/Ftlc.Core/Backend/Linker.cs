@@ -19,12 +19,14 @@ public sealed class Linker
     {
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
         var globals = new List<Var>();
+        var hosted = new List<Var>();
         var seen = new HashSet<Var>();
         var work = new Queue<Var>(extra.Where(seen.Add));
         void Need(Var? v) { if (v != null && seen.Add(v = v.Resolved)) work.Enqueue(v); }
         foreach (FuncCode c in code) foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) Need(r.Sym);
         while (work.TryDequeue(out Var? v))
         {
+            if (v.Host != null) { Need(v.Host); hosted.Add(v); continue; }
             globals.Add(v);
             foreach (Reloc r in v.Relocs) Need(r.Target);
         }
@@ -35,7 +37,7 @@ public sealed class Linker
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
         {
-            at = Align(at, Math.Max(16, c.Fn?.Align ?? 0));
+            at = Align(at, Math.Max(16, Math.Max(c.Align, c.Fn?.Align ?? 0)));
             c.Address = at;
             at += c.Code.Length;
         }
@@ -84,6 +86,7 @@ public sealed class Linker
             foreach (Var v in globals)
                 if (!ReadOnly(v) && !v.Tls && IsZero(v) && v.Ty.Size >= 1 << 20 == big) Place(v, ref at);
         long bssEnd = at;
+        foreach (Var v in hosted) _at[v] = _at[v.Host!.Resolved] + v.HostAt;
         if (bssEnd > int.MaxValue) throw new CompileError("error: the program's data does not fit below 2 GB");
 
         // The file: segments one after another, each at the page offset of its address.
@@ -100,6 +103,8 @@ public sealed class Linker
                 long v = r.Kind switch
                 {
                     RelocKind.Call => AddressOf(r.Fn!) - (c.Address + r.At + 4),
+                    RelocKind.Relative => (r.Fn != null ? AddressOf(r.Fn) : _at[r.Sym!.Resolved]) + r.Addend - (c.Address + r.At),
+                    RelocKind.Abs64 => (r.Fn != null ? AddressOf(r.Fn) : _at[r.Sym!.Resolved]) + r.Addend,
                     RelocKind.FuncAbs => AddressOf(r.Fn!) + r.Addend,
                     RelocKind.VarAbs => r.Sym == null ? _tcb : _at[r.Sym.Resolved] + r.Addend,
                     RelocKind.TlsOff => _at[r.Sym!.Resolved] + r.Addend - _tcb,
@@ -107,6 +112,7 @@ public sealed class Linker
                     RelocKind.TableAbs => tables[(c, (int)r.Addend)],
                     _ => c.Address + c.Labels[(int)r.Addend],
                 };
+                if (r.Kind == RelocKind.Abs64) { BinaryPrimitives.WriteInt64LittleEndian(o[r.At..], v); continue; }
                 if (v is < int.MinValue or > int.MaxValue) throw new CompileError($"error: an address in '{c.Name}' is out of range");
                 BinaryPrimitives.WriteInt32LittleEndian(o[r.At..], (int)v);
             }
@@ -168,7 +174,7 @@ public sealed class Linker
         at += Math.Max(SizeOf(v), 1);
     }
 
-    private long AddressOf(Func f) => _code.TryGetValue(f.Resolved, out FuncCode? c) ? c.Address : throw new CompileError($"error: undefined function '{f.Name}'");
+    private long AddressOf(Func f) => f.Resolved.Host is { } h ? AddressOf(h) + f.Resolved.HostAt : _code.TryGetValue(f.Resolved, out FuncCode? c) ? c.Address : throw new CompileError($"error: undefined function '{f.Name}'");
 
     /// <summary>The program's entry: sets the thread pointer, finds the arguments, calls main, exits.</summary>
     private static FuncCode Start(Func main, Func exit, List<Var> globals)

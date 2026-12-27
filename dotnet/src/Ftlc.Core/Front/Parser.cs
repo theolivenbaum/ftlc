@@ -215,7 +215,9 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     /// <summary>After all files: binds declarations without a definition to the runtime.</summary>
     public void ResolveFallbacks()
     {
+        DefineAsmSymbols();
         ResolveAliases();
+        ResolveAsmReferences();
         foreach (Func f in _prog.Funcs)
             if (f.Referenced && !f.HasBody && f.AliasTo == null && f.Fallback is { } r) Refer(r);
     }

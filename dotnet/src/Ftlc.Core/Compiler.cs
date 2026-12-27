@@ -82,6 +82,13 @@ public sealed class Compiler
         for (int k = 0; k < _order.Count; k++)
         {
             Func f = _order[k];
+            if (f.Asm is { } asm)
+            {
+                if (asm.Error != null) throw asm.Error;
+                foreach (CodeReloc r in asm.Relocs) Reach(r);
+                continue;
+            }
+            if (f.Host != null) { Reach(f.Host); continue; }
             if (MachineCode.Is(f))
             {
                 if (MachineCode.Callee(f) is { } c) Reach(RuntimeFunction(c));
@@ -112,7 +119,8 @@ public sealed class Compiler
         }, _ => { });
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
-            if (MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));
+            if (f.Asm is { } asm) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = asm.Bytes, Relocs = asm.Relocs, Align = asm.Align });
+            else if (f.Host == null && MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));
         return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols);
     }
 
@@ -147,6 +155,12 @@ public sealed class Compiler
         if (_seen.Add(f)) _order.Add(f);
     }
 
+    private void Reach(in CodeReloc r)
+    {
+        if (r.Fn != null) Reach(r.Fn);
+        if (r.Sym != null) ReachVar(r.Sym);
+    }
+
     private void ReachVar(string name)
     {
         foreach (Var v in _prog.Globals) if (v.Runtime && v.Defined && v.Name == name) ReachVar(v);
@@ -157,6 +171,7 @@ public sealed class Compiler
         v = v.Resolved;
         if (v is { Weak: true, Defined: false }) return;
         if (!_vars.Add(v)) return;
+        if (v.Host != null) ReachVar(v.Host);
         foreach (Reloc r in v.Relocs)
         {
             if (r.Fn != null) Reach(r.Fn);
@@ -190,6 +205,8 @@ public sealed class Compiler
         for (int k = 0; k < _order.Count; k++)
         {
             if (by.TryGetValue(_order[k], out Function? f)) Refs(f);
+            else if (_order[k].Asm is { } asm) foreach (CodeReloc r in asm.Relocs) Reach(r);
+            else if (_order[k].Host is { } host) Reach(host);
             else if (MachineCode.Callee(_order[k]) is { } c) Reach(_prog.Runtime[c]);
         }
         return [.. all.Where(f => _seen.Contains(f.Source))];

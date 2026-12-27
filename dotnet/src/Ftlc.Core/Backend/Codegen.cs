@@ -15,6 +15,7 @@ public sealed class FuncCode
     public CodeReloc[] Relocs = [];
     public int[][] Tables = [];         // jump tables: offsets into the code
     public int[] Labels = [];           // of blocks whose address is taken, by AddrId
+    public int Align;
     public long Address;
 }
 
@@ -1134,7 +1135,9 @@ public sealed class Codegen
         }
         if (i.Fn == null) moves.Add(Bring(R.Rax, i.A!));
         Parallel(moves);
-        if (i.Fn != null) _a.Call(i.Fn); else _a.CallR(R.Rax);
+        if (i.Fn is { Asm: { Inline: true } asm }) _a.Bytes(asm.Bytes.AsSpan(0, asm.Bytes.Length - 1));
+        else if (i.Fn != null) _a.Call(i.Fn);
+        else _a.CallR(R.Rax);
         if (i.Uses == 0) return;
         if (i.Ty is Ty.F32 or Ty.F64) DoneF(i, 0); else Done(i, R.Rax);
     }

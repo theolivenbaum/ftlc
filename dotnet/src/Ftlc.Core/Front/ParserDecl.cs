@@ -576,7 +576,7 @@ public sealed partial class Parser
     private void ExternalDecl()
     {
         if (IsKw(Kw.StaticAssert)) { StaticAssert(); return; }
-        if (IsKw(Kw.Asm)) throw Unsupported(P, "file-scope asm yet (C# port)");
+        if (IsKw(Kw.Asm)) { FileScopeAsm(); return; }
         if (K == Tok.LBracket)
         {
             var none = new Attrs();
