@@ -3308,6 +3308,7 @@ Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
         if (cxx() && fn_->ty->base && fn_->ty->base->is_scalar() && e->kind != ExprKind::InitList)
             brace_narrowing(e, fn_->ty->base);
     }
+    if (fn_->ty->base == decltype_auto_ret_ && e) unfold_arms(e, e->ty);
     if (cxx() && fn_->ty->base == decltype_auto_ret_ && e && e->kind != ExprKind::InitList && !e->is_lvalue()
         && !comma_last(e)->xvalue
         && !(e->kind == ExprKind::Assign && e->ty->is_class()) && !(comma_last(e)->kind == ExprKind::Var && (comma_last(e)->var->prvalue || comma_last(e)->var->is_temp))

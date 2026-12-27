@@ -140,7 +140,7 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
     `_Atomic long double` (a double in 16 bytes there) were a plain read and write: threads lost updates.
 18. (Fixed: "The conditional operator on A and const A gives const A") `(c ? plain() : make()).f()` with `A plain(); const A make();` calls the non-const `f` when `A` has its own copy or move
     constructor (`cxx/const_prvalues`).
-19. In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
+19. (Fixed: "A reference to a constant in a lambda is to the constant itself") In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
     captures by reference (`cxx/constants_captured`); other lambdas are right.
 20. (Fixed: "+= with a number on the left is the built-in operator") `n += x` with a number `n` also looked for an `operator+` of
     the class of `x`: rejected as ambiguous, or that operator was called instead of the conversion of `x`.
