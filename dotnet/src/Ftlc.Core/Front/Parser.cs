@@ -54,7 +54,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     private List<Stmt>? _pendingVla;
 
     /// <summary>Accepts what C99 and C23 took away: implicit int and functions, parameters without types.</summary>
-    public bool OldC { get; init; }
+    public bool OldC { get; set; }
     private int _unevaluated;
 
     private int Depth => _marks.Count;
@@ -182,6 +182,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         Enter();
         ParseUnit(tokens);
         Leave();
+        _poison.Clear();
     }
 
     /// <summary>Parses the bodies of the runtime functions that are referred to, and of those that they refer to.</summary>
@@ -225,7 +226,8 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         while (K != Tok.Eof)
         {
             if (Accept(Tok.Semi)) continue;
-            ExternalDecl();
+            if (Recovers) GuardedDecl();
+            else ExternalDecl();
         }
     }
 

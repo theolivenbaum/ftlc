@@ -51,7 +51,8 @@ public sealed partial class Parser
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
-            BlockItem(b);
+            if (Recovers) GuardedItem(b);
+            else BlockItem(b);
         }
         Leave();
         Advance();
