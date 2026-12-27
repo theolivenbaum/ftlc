@@ -12,7 +12,8 @@ if [ "$1" = --a64 ]; then
 fi
 [ $# = 0 ] && set -- "*.c" "cxx/*.cpp"
 for f in "$@"; do for f in $f; do
-  b=${f%.*}; first=; src=$f; std=; g=$gcc; l=$clang
+  case $f in *+*) continue; esac    # a+b.cpp is another file of the program a.cpp
+  b=${f%.*}; first=; src=$f; std=; more=$(ls "${f%.*}"+*.cpp 2>/dev/null); g=$gcc; l=$clang
   flags=$(sed -n '1s,^// flags: ,,p' "$f")
   if [ "$(head -1 "$f")" = "// c23" ]; then std=-std=gnu2x; [ -n "$run" ] || g=gcc-14; fi
   if [ "$f" = "$b.cpp" ]; then g="$(command -v g++-14 || echo g++)"; l=clang++; std=-std=c++23; [ -n "$run" ] && continue
@@ -23,7 +24,7 @@ for f in "$@"; do for f in $f; do
     l="$l $LIBCXX"; case $lib in *g++*) ;; *) g=$l;; esac
   fi
   for c in "$g -O0" "$g -O2" "$l -O0" "$l -O2"; do
-    $c $std -w -I. -ffp-contract=off $flags "$src" -o "$w/p" -lm -lpthread -latomic && timeout 30 $run "$w/p" > "$w/out" || { echo "$b: $c failed"; bad=1; continue 2; }
+    $c $std -w -I. -ffp-contract=off $flags "$src" $more -o "$w/p" -lm -lpthread -latomic && timeout 30 $run "$w/p" > "$w/out" || { echo "$b: $c failed"; bad=1; continue 2; }
     if [ -z "$first" ]; then first=1; cp "$w/out" "$w/first"; elif ! cmp -s "$w/first" "$w/out"; then echo "$b: $c differs"; bad=1; continue 2; fi
   done
   cp "$w/first" "$b$out"

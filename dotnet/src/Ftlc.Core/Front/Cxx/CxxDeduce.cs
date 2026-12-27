@@ -134,6 +134,7 @@ public sealed partial class Parser
 
         public bool UnifyValue(CType p, TArg a)
         {
+            if (Ordering && p.Kind == TypeKind.Dep && a.Pat is { Kind: TypeKind.TParam }) return false;       // -N is not every M
             if (p.Kind == TypeKind.TParam)
             {
                 if (a.VTy == null && a.Pat == null) return false;
@@ -383,8 +384,8 @@ public sealed partial class Parser
                 {
                     Array.Copy(start, _r, _r.Length);
                     if (f.X!.AutoRet) _p.NeedType(f);
-                    CType a = p.Kind is TypeKind.Ref or TypeKind.RRef ? f.Ty : f.Ty.Ptr;
-                    if (p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam) a = RefTo(f.Ty, false);
+                    CType a = p.Kind is TypeKind.Ref or TypeKind.RRef && !x.Addressed ? f.Ty : f.Ty.Ptr;
+                    if (!x.Addressed && p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam) a = RefTo(f.Ty, false);
                     if (!Unify(q, a)) continue;
                     n++;
                     found = (TArg?[])_r.Clone();
@@ -393,7 +394,7 @@ public sealed partial class Parser
                 return n > 0;
             }
             if (x.Targs != null)
-                try { _p._sfinae++; Expr s = _p.Single(e); return Unify(q, p.Kind is TypeKind.Ref or TypeKind.RRef ? p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam ? RefTo(s.Ty, false) : s.Ty : s.Ty.Ptr); }
+                try { _p._sfinae++; Expr s = _p.Single(e); return Unify(q, p.Kind is TypeKind.Ref or TypeKind.RRef && !x.Addressed ? p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam ? RefTo(s.Ty, false) : s.Ty : s.Ty.Ptr); }
                 catch (CompileError er) when (!er.Fatal) { return true; }
                 finally { _p._sfinae--; }
             return q.Kind != TypeKind.TParam;
@@ -453,7 +454,24 @@ public sealed partial class Parser
             }
             if (!d.Unify(Plainest(y), Plainest(x))) return false;
         }
+        // A parameter that is only in what cannot be deduced (an alias of a trait's type) has no value: b is the special one.
+        foreach (CType y in pb)
+            if (HasOpaque(y) && TypeText(y) is var text)
+                for (int k = 0; k < d.Raw.Length; k++)
+                    if (d.Raw[k] == null && b.Params[k].Name != 0 && HasWord(text, _names.Name(b.Params[k].Name), k)) return false;
         return true;
+    }
+
+    /// <summary>Whether a pattern's text names the parameter, by its name or by its number.</summary>
+    private static bool HasWord(string text, string name, int index)
+    {
+        return At(text, name) || At(text, "$" + index);
+        static bool At(string s, string w)
+        {
+            for (int i = s.IndexOf(w, StringComparison.Ordinal); i >= 0; i = s.IndexOf(w, i + 1, StringComparison.Ordinal))
+                if ((i == 0 || !(char.IsLetterOrDigit(s[i - 1]) || s[i - 1] is '_' or '$')) && (i + w.Length == s.Length || !(char.IsLetterOrDigit(s[i + w.Length]) || s[i + w.Length] == '_'))) return true;
+            return false;
+        }
     }
 
     private static CType SelfOf(Template t) => Info(t.Owner!).Ty.With(t.ThisQ);
@@ -554,8 +572,17 @@ public sealed partial class Parser
     private bool Satisfied(Template c, TArg[] given, int pos)
     {
         TArg[] args;
-        try { args = FixArgs(c, given, pos); }
-        catch (CompileError e) when (!e.Fatal && c.Params.Length > given.Length && c.Params[given.Length].Default.Has) { return false; }
+        if (given.Length >= c.Params.Length) args = FixArgs(c, given, pos);
+        else
+        {
+            // A default argument that does not exist for this type: not satisfied, as in the original, whose library relies on it.
+            Spot p = Save();
+            int at = _i;
+            _sfinae++;
+            try { args = FixArgs(c, given, pos); }
+            catch (CompileError e) when (!e.Fatal) { Restore(p); _i = at; return false; }
+            finally { _sfinae--; }
+        }
         c.Sat ??= new(TArgs.Eq);
         if (c.Sat.TryGetValue(args, out bool r)) return r;
         if (!c.Insts.TryAdd(args, Busy)) throw Err(pos, $"satisfaction of concept '{_names.Name(c.Name)}' depends on itself");
@@ -845,8 +872,9 @@ public sealed partial class Parser
         switch (t.Kind)
         {
             case TypeKind.Auto: return AddQ(by, t.Q);
-            case TypeKind.Ptr: return HasAuto(t.Base!) ? AddQ(Replace(t.Base!, by).Ptr, t.Q) : t;
-            case TypeKind.Ref or TypeKind.RRef: return HasAuto(t.Base!) ? RefTo(Replace(t.Base!, by), t.Kind == TypeKind.RRef) : t;
+            case TypeKind.Ptr: return AutoIn(t.Base!) != null ? AddQ(Replace(t.Base!, by).Ptr, t.Q) : t;
+            case TypeKind.Ref or TypeKind.RRef: return AutoIn(t.Base!) != null ? RefTo(Replace(t.Base!, by), t.Kind == TypeKind.RRef) : t;
+            case TypeKind.MemPtr: return AutoIn(t.Base!) != null ? AddQ(MemPtrTo(t.X!.Class!, Replace(t.Base!, by)), t.Q) : t;
             case TypeKind.Array: return new CType(TypeKind.Array) { Base = Replace(t.Base!, by), Count = t.Count, VlaCount = t.VlaCount, X = t.X };
             case TypeKind.Func: return FnType(Replace(t.Base!, by), [.. t.Params.Select(p => Replace(p, by))], t.Variadic, t.X?.FnQ ?? 0, t.X?.FnRef ?? 0, t.X?.NoThrow ?? false);
             default: return t;
@@ -855,7 +883,7 @@ public sealed partial class Parser
 
     private static CType? AutoIn(CType t)
     {
-        while (t.Kind is TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Array or TypeKind.Func) t = t.Base!;
+        while (t.Kind is TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Array or TypeKind.Func or TypeKind.MemPtr) t = t.Base!;
         return t.Kind == TypeKind.Auto ? t : null;
     }
 
@@ -885,6 +913,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl && SingleMember(e) is { } mp) e = mp;
         else if (e.Kind == ExprKind.Ovl) e = Single(e);
         if (e.Ty.Kind == TypeKind.Void) throw Err(pos, $"variable has incomplete type 'void'");
+        if (e.Ty.Kind == TypeKind.Func && !IsRef(want)) e = XRvalue(e);
         var d = new Deduction(this, AutoTemplate);
         CType p = Replace(want, AutoParam);
         if (!d.FromArg(p, e) || d.Raw[0]?.Ty is not { } t) throw Err(pos, $"unable to deduce '{TypeText(want)}' from '{TypeText(e.Ty)}'");

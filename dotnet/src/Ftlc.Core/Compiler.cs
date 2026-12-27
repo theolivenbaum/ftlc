@@ -217,6 +217,7 @@ public sealed partial class Compiler
     /// <summary>The front end: the runtime's declarations and all sources.</summary>
     private void Read(IReadOnlyList<Source> sources)
     {
+        _parser.MoreUnits = sources.Count > 1;
         _ = BackEnd.Current;        // an error for a target without one
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
         _input = sources.Count > 0 ? sources[0].Path : "";
@@ -225,7 +226,6 @@ public sealed partial class Compiler
             _units.Add(s.Path);
             bool cxx = IsCxx(s);
             _cxx |= cxx;
-            if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
             foreach (HeaderPart h in HeaderPart.Of(pp.Included))

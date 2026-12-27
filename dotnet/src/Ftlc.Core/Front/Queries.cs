@@ -21,6 +21,12 @@ public sealed partial class Preprocessor
         ["unsequenced"] = 202207, ["reproducible"] = 202207,
     };
 
+    private static readonly Dictionary<string, int> CxxAttributes = new()
+    {
+        ["nodiscard"] = 201907, ["maybe_unused"] = 201603, ["fallthrough"] = 201603, ["deprecated"] = 201309, ["noreturn"] = 200809, ["carries_dependency"] = 200809,
+        ["likely"] = 201803, ["unlikely"] = 201803, ["no_unique_address"] = 201803, ["assume"] = 202207,
+    };
+
     private static readonly HashSet<string> Features = ["c_alignas", "c_alignof", "c_atomic", "c_generic_selections", "c_static_assert", "c_thread_local"];
 
     private static string Plain(string n) => n.Length > 4 && n.StartsWith("__") && n.EndsWith("__") ? n[2..^2] : n;
@@ -35,6 +41,7 @@ public sealed partial class Preprocessor
             case Special.HasBuiltin: return Builtins.IsKnown(name) ? 1 : 0;
             case Special.HasFeature: return Features.Contains(name) ? 1 : 0;
             case Special.HasAttribute: return GnuAttributes.Contains(Plain(name)) ? 1 : 0;
+            case Special.HasStdAttribute when a.Length == 1 && Cxx: return CxxAttributes.GetValueOrDefault(Plain(name));
             case Special.HasStdAttribute when a.Length == 1: return StandardAttributes.GetValueOrDefault(Plain(name), name == "_Noreturn" ? 202202 : 0);
             case Special.HasStdAttribute:
                 return a is [{ Kind: Tok.Ident } space, { Kind: Tok.ColonColon }, _] && Plain(_names.Name(space.Sym)) is "gnu" or "clang" && GnuAttributes.Contains(Plain(name)) ? 1 : 0;
@@ -128,13 +135,13 @@ public sealed partial class Preprocessor
         {
             o.AddRange(parts.Prefix ?? []);
             // The bytes between the first and the last of many are one token, which the parser takes whole for an array.
-            int few = Cxx ? 1 << 16 : 64;
+            const int Few = 64;
             Token Number(byte b) => new() { Kind = Tok.Num, Flags = TokFlags.Space, Pos = pos, Sym = _names.Intern(b.ToString(CultureInfo.InvariantCulture)) };
             var comma = new Token { Kind = Tok.Comma, Pos = pos };
             for (int k = 0; k < data.Length; k++)
             {
                 if (k > 0) o.Add(comma);
-                if (k == 1 && data.Length > few)
+                if (k == 1 && data.Length > Few)
                 {
                     o.Add(new Token { Kind = Tok.EmbedData, Flags = TokFlags.Space, Pos = pos, Sym = _names.Intern(data[1..^1]) });
                     k = data.Length - 2;

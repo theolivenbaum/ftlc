@@ -5,12 +5,28 @@ public sealed record Failure(Tool Tool, string Why);
 public sealed record Report(string? Skipped, List<Failure> Failures);
 
 /// <summary>Builds a program with every compiler and compares what it prints.</summary>
-public sealed class Checker(IReadOnlyList<Tool> tools)
+public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
 {
-    private static readonly External
-        Gcc = new("gcc", "gcc", ["-w", "-O0", "-ffp-contract=off"]),
-        Clang = new("clang", "clang", ["-w", "-O2", "-ffp-contract=off"]),
-        Sanitized = new("ubsan", "gcc", ["-w", "-O1", "-ffp-contract=off", "-fsanitize=undefined,address", "-fno-sanitize=float-cast-overflow", "-fno-sanitize-recover=all"]);
+    private External
+        Gcc = new("gcc", cxx ? "g++" : "gcc", [.. cxx ? Cxx : [], "-w", "-O0", "-ffp-contract=off"]),
+        Clang = new("clang", cxx ? "clang++" : "clang", [.. cxx ? Cxx : [], "-w", "-O2", "-ffp-contract=off"]),
+        Sanitized = new("ubsan", cxx ? "g++" : "gcc", [.. cxx ? Cxx : [], "-w", "-O1", "-ffp-contract=off", "-fsanitize=undefined,address", "-fno-sanitize=float-cast-overflow", "-fno-sanitize-recover=all"]);
+
+    private static readonly string[] Cxx = ["-std=c++23"];
+    private readonly string _ext = cxx ? ".cpp" : ".c";
+
+    /// <summary>The library's headers once and for all, which are most of what the judges read.</summary>
+    public async Task PrepareAsync(CancellationToken ct)
+    {
+        if (!cxx) return;
+        string dir = Path.Combine(Path.GetTempPath(), $"ftlc-fuzz-{Environment.ProcessId}-pch"), header = Path.Combine(dir, "pre.hpp");
+        Directory.CreateDirectory(header + ".gch");
+        await File.WriteAllTextAsync(header, string.Concat(GeneratorCxx.Prelude.Split('\n').Where(l => l.StartsWith("#include", StringComparison.Ordinal)).Select(l => l + "\n")), ct);
+        foreach (External t in (External[])[Gcc, Sanitized]) if (await Proc.RunAsync(t.Path, [.. t.Flags, "-x", "c++-header", header, "-o", Path.Combine(header + ".gch", t.Name)], 100, ct) is { Ok: false } o) throw new InvalidOperationException(o.Text);
+        if (await Proc.RunAsync(Clang.Path, [.. Clang.Flags, "-x", "c++-header", header, "-o", header + ".pch"], 100, ct) is { Ok: false } c) throw new InvalidOperationException(c.Text);
+        (Gcc, Sanitized) = (Gcc with { Flags = [.. Gcc.Flags, "-include", header] }, Sanitized with { Flags = [.. Sanitized.Flags, "-include", header] });
+        Clang = Clang with { Flags = [.. Clang.Flags, "-include-pch", header + ".pch"] };
+    }
 
     // For programs whose first line is "// c23".
     private static readonly External
@@ -44,9 +60,10 @@ public sealed class Checker(IReadOnlyList<Tool> tools)
 
     public async Task<Report> CheckAsync(Node program, int worker, CancellationToken ct)
     {
-        string work = Work(worker), source = Path.Combine(work, "p.c");
+        string work = Work(worker), source = Path.Combine(work, "p" + _ext);
         await File.WriteAllTextAsync(source, program.ToString(), ct);
-        var (expected, why) = await JudgeAsync(source, work, ct);
+        // C++ takes the judges seconds: Clang is asked only when GCC and the port differ.
+        var (expected, why) = cxx ? await TryAsync(Gcc, source, work, ct) is { Ok: true } g ? (g.Text, null) : (null, "gcc failed") : await JudgeAsync(source, work, ct);
         if (expected == null) return new Report(why, []);
         var l = new List<Failure>();
         foreach (Tool t in tools)
@@ -55,6 +72,7 @@ public sealed class Checker(IReadOnlyList<Tool> tools)
             if (!o.Ok) l.Add(new Failure(t, o.Text.Length > 300 ? o.Text[..300] : o.Text));
             else if (o.Text != expected) l.Add(new Failure(t, Difference(expected, o.Text)));
         }
+        if (cxx && l.Count > 0 && await TryAsync(Clang, source, work, ct) is var c && (!c.Ok || c.Text != expected)) return new Report("gcc and clang differ: " + Difference(expected, c.Text), []);
         // Undefined behaviour would be the generator's mistake, not the compiler's.
         if (l.Count > 0 && await TryAsync(IsC23(source) ? Sanitized23 : Sanitized, source, work, ct) is { Ok: false } u) return new Report("undefined: " + u.Text, []);
         return new Report(null, l);
@@ -63,7 +81,7 @@ public sealed class Checker(IReadOnlyList<Tool> tools)
     /// <summary>Whether a smaller program still shows a failure of the same kind.</summary>
     public async Task<bool> StillFailsAsync(Node program, Tool t, bool wrongOutput, int worker, CancellationToken ct, bool quick = false)
     {
-        string work = Work(worker), source = Path.Combine(work, "r.c");
+        string work = Work(worker), source = Path.Combine(work, "r" + _ext);
         await File.WriteAllTextAsync(source, program.ToString(), ct);
         Outcome o = await TryAsync(t, source, work, ct);
         if (wrongOutput != (o.Ok || !o.Text.StartsWith("compile:", StringComparison.Ordinal))) return false;

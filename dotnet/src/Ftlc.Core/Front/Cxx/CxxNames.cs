@@ -25,6 +25,8 @@ public sealed partial class Parser
     private NameRef PeekName(bool typename = false)
     {
         int save = _i;
+        bool peeking = _peeking;
+        _peeking = true;
         try
         {
             NameRef r = ReadName(true, typename);
@@ -32,15 +34,19 @@ public sealed partial class Parser
             if (!typename && r.S is { Tag: not null, Kind: not (SK.Type or SK.Tag or SK.Template) }) r.Ty = null;
             return r;
         }
-        finally { _i = save; }
+        finally { _i = save; _peeking = peeking; }
     }
+
+    // Looking ahead: a pack that is not expanded is no error yet.
+    private bool _peeking;
+    private Var? _peekVar;
 
     private NameRef? TypeName2() { NameRef r = PeekName(); return r.IsType ? r : null; }
 
     private Sym Element(Sym s)
     {
         if (s.Kind != SK.Pack) return s;
-        if (s.Cur < 0) { if (_pat) return s; throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
+        if (s.Cur < 0) { if (_pat) return s; if (_peeking) return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = CType.Void, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
         if (s.SElems != null) return s.SElems[s.Cur];
         if (s.VElems != null) return new Sym { Kind = SK.Var, V = s.VElems[s.Cur], Name = s.Name, Owner = s.Owner, User = true };
         return ArgSym(s.Elems![s.Cur], s);
@@ -79,7 +85,7 @@ public sealed partial class Parser
             return new Expr(ExprKind.Cast, t.Unq, pos) { A = new Expr(ExprKind.AddrOf, v.Ty.Ptr, pos) { A = e } };
         }
         CType u = t.Unq;
-        if (u.Kind == TypeKind.LDouble) return new Expr(ExprKind.LdConst, u, pos) { L = a.C.L };
+        if (u.Kind == TypeKind.LDouble) return Literal(a.C, u, pos);
         if (u.IsFloat) return FloatLit(a.C.F, u, pos);
         return u.Is128 ? new Expr(ExprKind.Int, u, pos) { I = a.C.I, Hi = a.C.Hi, Post = true } : IntLit(a.C.I, pos, u);
     }
@@ -129,7 +135,9 @@ public sealed partial class Parser
                 if (r.ConvTy == null)
                 {
                     r.S = at != null ? InScope(at, r.Name) : declarator ? null : Find(r.Name);
-                    if (K == Tok.Lt && r.S?.Tmpls != null) r.Args = ReadArgs();
+                    // Of a lambda, not its own but the function's around it.
+                    if (at == null && r.S is { Owner: { Kind: ScopeKind.Class } lo } && Info(lo.Cls!).Lambda) { Scope here = _scope; _scope = lo.Parent!; r.S = Find(r.Name); _scope = here; }
+                    if (K == Tok.Lt && (r.S ?? (declarator && at == null ? Find(r.Name) : null))?.Tmpls != null) r.Args = ReadArgs();
                 }
                 r.End = _i;
                 return r;
@@ -156,6 +164,12 @@ public sealed partial class Parser
                 }
                 Sym? s = at == null && !r.Qualified ? Find(name, scopeNext && Find(name) is not { Kind: SK.Template or SK.Pack }) : InScope(at!, name);
                 if (s == null && cls != null && IsClass(cls) && Info(cls).Name == name) s = new Sym { Kind = SK.Type, Ty = Info(cls).Ty, T = Info(cls).Tmpl, Name = name, Owner = Info(cls).Scope, User = true };
+                // using B::B; whatever class B stands for: its constructors.
+                if (s == null && usingDecl && cls != null && IsClass(cls) && start >= 2 && _t[start - 1].Kind == Tok.ColonColon && _t[start - 2].Kind == Tok.Ident && _t[start - 2].Sym == name)
+                {
+                    r.Name = Info(cls).Name;
+                    s = new Sym { Kind = SK.Type, Ty = Info(cls).Ty, T = Info(cls).Tmpl, Name = r.Name, Owner = Info(cls).Scope, User = true };
+                }
                 if (s != null && s.Kind == SK.Pack) s = Element(s);
                 r.S = s;
                 r.In = at;
@@ -205,7 +219,7 @@ public sealed partial class Parser
                     else if (K == Tok.ColonColon && t.Kind == TK.Class) throw Err(pos, $"'{_names.Name(name)}' is used without its template arguments");
                     else if (types && t.Kind is TK.Class or TK.Alias) r.CtadOf = t;
                 }
-                else if (s.Kind == SK.Func && K == Tok.Lt && (s.Tmpls != null || tmplKw) && !(declarator && s.Tmpls == null)) r.Args = ReadArgs();
+                else if (s.Kind == SK.Func && K == Tok.Lt && (s.Tmpls != null || tmplKw || !_lib && !declarator && at == null && OpensAngle(_i)) && !(declarator && s.Tmpls == null)) r.Args = ReadArgs();
                 else if (s.Kind == SK.Value && s.Val == null) r.Dep = true;
             }
             r.End = _i;
@@ -306,6 +320,7 @@ public sealed partial class Parser
             r.ConvTy = c;
             return N("operator conversion");
         }
+        else if (t.Kind == Tok.Arrow && Peek() == Tok.Star) { Advance(); Advance(); s = "->*"; }
         else { s = System.Text.Encoding.UTF8.GetString(Lexer.Spelling(t.Kind)); Advance(); }
         return N("operator" + s);
     }
@@ -317,13 +332,14 @@ public sealed partial class Parser
         if (x?.Owner is { } own && own != _fn && !v.Global && !(x.Alias is { Kind: ExprKind.Var, V.Global: true })) return Captured(v, pos);
         if (x?.Alias is { } a) return CopyLvalue(a, pos);
         if (v.Global && x != null && !_pat) NeedInit(v);
+        if (v is { Tls: true, Defined: false, Runtime: false } && !_lib && x is { TlsInit: null } && _unevaluated == 0) TlsInitFn(v, pos);
         if (IsRef(v.Ty))
         {
             if (x?.Const is { } c && x.RefConst) return CopyLvalue(c, pos);
             var p = new Expr(ExprKind.Var, v.Ty.Base!.Ptr, pos) { V = v };
             if (v.Global) UseVar(v);
             if (x?.TlsInit is { } first) p = new Expr(ExprKind.Comma, p.Ty, pos) { A = CallInit(first, pos), B = p };
-            return new Expr(ExprKind.Deref, v.Ty.Base!, pos) { A = p, X = new ExprInfo { RefTy = v.Ty, IdExpr = true } };
+            return new Expr(ExprKind.Deref, v.Ty.Base!, pos) { A = p, X = new ExprInfo { RefTy = x?.Declared ?? v.Ty, IdExpr = true } };
         }
         return x?.TlsInit is { } ti ? OfThread(ti, VarRef(v, pos), pos) : VarRef(v, pos);
     }

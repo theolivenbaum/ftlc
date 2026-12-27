@@ -102,7 +102,7 @@ public static class WasmSig
     /// <summary>The type of a function of the program: addresses are 64-bit values, as in the IR.</summary>
     public static string Of(Func f)
     {
-        CType t = f.Ty;
+        CType t = f.X is { Scope: not null } ? Parser.CallTyOf(f) : f.Ty;
         bool import = Import(f) != null;
         var s = new StringBuilder();
         if (t.Base!.IsMemory) s.Append('l');

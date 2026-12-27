@@ -20,7 +20,7 @@ public sealed class LanguageTests
             string exe = Path.Combine(dir, "a.out");
             for (int o = 0; o <= 2; o += 2)
             {
-                await File.WriteAllBytesAsync(exe, Compiler.Compile([new Source(Path.Combine(dir, "p.c"), Encoding.UTF8.GetBytes(text))], new CompileOptions { Level = o }), stop);
+                await File.WriteAllBytesAsync(exe, Compiler.Compile([new Source(Path.Combine(dir, text.StartsWith("// C++", StringComparison.Ordinal) ? "p.cpp" : "p.c"), Encoding.UTF8.GetBytes(text))], new CompileOptions { Level = o }), stop);
                 File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 Outcome r = await Proc.RunAsync(exe, [], 30, stop);
                 Assert.True(r.Ok, $"-O{o}: {r.Text}");
@@ -93,6 +93,44 @@ public sealed class LanguageTests
               ) != (unsigned char)(299 * 7);
             }
             """, ("data.bin", data), ("empty.bin", []));
+    }
+
+    [Fact]
+    public Task EmbedInCxx()
+    {
+        byte[] data = [.. Enumerable.Range(0, 300).Select(k => (byte)(k * 7))];
+        return RunAsync("""
+            // C++
+            #include <vector>
+            extern const char a[];
+            const char a[] = {
+            #embed "data.bin"
+            };
+            static constexpr unsigned char b[] = {
+            #embed "data.bin"
+            };
+            const int c[] = {
+            #embed "data.bin"
+            };
+            const std::vector<unsigned char> v = {
+            #embed "data.bin"
+            };
+            template <class T> int f() { static const unsigned char q[] = { 7, 8,
+            #embed "data.bin"
+            , 1 }; return q[3] == 7 && q[302] == 1 ? sizeof q : 0; }
+            struct S { unsigned char d[300] = {
+            #embed "data.bin"
+            }; };
+            template <class... T> int last(T... t) { return (0, ..., t); }
+            static_assert(sizeof b == 300 && b[299] == (unsigned char)(299 * 7) && S().d[299] == b[299]);
+            int main() {
+              for (int k = 0; k < 300; k++) if ((unsigned char)a[k] != b[k] || c[k] != b[k] || v[k] != b[k] || b[k] != (unsigned char)(k * 7)) return 1;
+              if (v.size() != 300 || f<int>() != 303 || f<char>() != 303) return 2;
+              return last(
+            #embed "data.bin"
+              ) != b[299];
+            }
+            """, ("data.bin", data));
     }
 
     /// <summary>Constant objects of any type; GCC 14 does not have their members in constant expressions.</summary>

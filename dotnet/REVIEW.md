@@ -52,6 +52,29 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | A store into a struct was dropped before a copy into that struct, although the copy's source may be the same struct | fuzzer `--types` | `store_before_self_copy` |
 | A compare used the flags of an earlier value: both were spilled from the same scratch register (never merged; found by the self-build) | self-build | `spilled_flags` |
 | The compiler did not end on a `switch` with two ways out and a case for the largest `long` | fuzzer | `switch_longest_case` |
+| C++: virtual bases leaked when a constructor threw | reading | `cxx/virtual_base_unwinding` |
+| C++: temporaries bound to `static` references, and arrays of a `static initializer_list`, dangled | GCC tests | `cxx/static_temporaries` |
+| C++: inline functions and variables of several files were not merged; a destructor defined in another file was not found; `const` arrays in headers were defined twice | by hand | `cxx/units_inline`, `cxx/destructor_in_other_file`, `cxx/const_arrays_in_header` |
+| C++, WebAssembly 32: the exception flag was read as 8 bytes; offsets in coroutine frames were those of 64 bits | corpus | `cxx/exceptions_in_handlers_and_arrays`, `cxx/coroutine_*` |
+| C++: `const` variables used in a lambda by address or reference were not captured | GCC tests | `cxx/constants_captured` |
+| C++: access rights of the surrounding class were lost after an instantiation in between | cereal | `cxx/access_after_instantiation` |
+| C++: `std::function<R(A...)>` with an empty `A` took `R()` for a value | whole programs | `cxx/empty_pack_in_function_type` |
+| C++: `std::cout << 0` was ambiguous (0 as `nullptr_t` counted as an exact match) | whole programs | `cxx/inline_namespace_defined_outside` |
+| C++: templates of a namespace, and functions of its inline namespaces, defined outside it were taken for others | whole programs | `cxx/template_defined_outside`, `cxx/inline_namespace_defined_outside` |
+| C++: `f(A auto)` and `f(B auto)` were one template; `using B::B` with a parameter or alias `B` was an error | whole programs | `cxx/abbreviated_by_concept`, `cxx/inherit_by_parameter` |
+| C++: functions of the library whose overloads a template was the first to use were not visible in it | whole programs | `cxx/library_first_used_in_template` |
+| C++: `T m{x}` in an implicit constructor or an aggregate did not find explicit constructors | whole programs | `cxx/member_braces_explicit` |
+| C++: `auto x = v[i]` of a `vector<bool>` was a copy, not a proxy; a first fix broke insertion, which only the self-build showed | whole programs, self-build | `cxx/vector_bool_reference`, `cxx/vector_bool_insert` |
+| C++, ARM64 and WebAssembly: `long double` in constant evaluation, literal operators and template arguments was 0 (x87 bytes on every target) | corpus on other targets | `cxx/constexpr_long_double` |
+| C++, WebAssembly 32: in constant evaluation an address in a `long` was an error, and reading a static object back cleared the 4 bytes after each pointer | corpus on other targets | `cxx/program_idioms`, `cxx/constexpr_fields_after_pointers` |
+| C++, WebAssembly 32: `std::function` lost the second half of callables of 9 to 16 bytes (two captured references) | corpus on other targets | `cxx/function_with_references` |
+| C++: `int y(args...)` with an empty pack of values declared a function | GCC tests | `cxx/empty_pack_as_initializer` |
+| C++: initializing an empty base wrote a zero over the member that shares its place: `overloaded{[e](A) {…}, [](B) {…}}` lost `e` | whole programs | `cxx/empty_bases_after_captures` |
+| C++, WebAssembly: member functions were an internal error after their classes had been let go of (merge) | corpus on other targets | `cxx/lib-*` |
+| C++, several files: a virtual call found no functions of other files (merge) | corpus | `cxx/units*` |
+| C++: `for (auto b : v)` over a `vector<bool>` changed copies | against the original | `cxx/vector_bool_loop` |
+| C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
+| Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 
 ## Bugs found in the original (`src/`, not fixed)
 
@@ -112,6 +135,10 @@ Beyond these, neither Csmith nor the fuzzer found wrong code in the original. It
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
 overflow, floating-point exceptions of folded operations. The random programs covered C only so far.
 
+Real C++ libraries that the original rejects: `{fmt}` and spdlog (`fmt/format.h:958`: "~format_error() is declared but never
+defined"), range-v3 (`random.hpp:122`: no matching `operator()`), robin-map ("call to 'erase' is ambiguous"). In
+`g++.old-deja` it passes 21 tests fewer than the port.
+
 ## Diagnostics against the original
 
 `tests/compare-diagnostics.py PORT ORIGINAL DIRECTORY` compiles every file of a directory with both. With GCC's `gcc.dg` tests that carry
@@ -128,6 +155,14 @@ Of the 418, 198 are in one file (`c90-intconst-1.c`) and 130 are about `_Complex
 GCC accepts: `ifunc`, constants computed by calls of the math library, overflow in some constant expressions.
 
 ## Differences that are not bugs of FTLC
+
+**Order of arguments.** The language leaves it open. On x86-64 the original, GCC and the port evaluate the arguments of a call
+from right to left when at least two of them have effects (or one has and another reads memory). In C++ the original and the port go
+from left to right if more than one argument builds an object or an argument is of a class with effects, where GCC still goes from
+the right. Clang goes from left to right,
+and so does FTLC for ARM64. Operators, constructors' braces and `this` keep the order that C++ prescribes. The port went from
+left to right at first, which was no error but made the FTLC it compiles differ from the original's output by 173 bytes.
+`cxx/argument-order` and `cxx/eval-order` hold what must stay in the prescribed order.
 
 GCC 13 folds `0.0 - (double)u` to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and

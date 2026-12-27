@@ -568,8 +568,13 @@ public sealed partial class Lower
     {
         Scope? scope = null;
         if (e.Body!.HasVla) _scopes.Push(scope = new Scope { Vla = e.Body });
+        Clean? due = _due;
+        Stmt? around = _block;
+        _block = e.Body;
         foreach (Stmt x in CollectionsMarshal.AsSpan(e.Body.Items)) Statement(x);
         Inst v = e.A == null ? I32(0) : Value(e.A);
+        RunDown(due);
+        _block = around;
         if (scope == null) return v;
         if (e.A != null && e.Ty.IsMemory)
         {
@@ -644,7 +649,7 @@ public sealed partial class Lower
         bool bits = false;
         // Only what follows without a gap: two items for one place must not hide a place without any.
         foreach (InitItem i in items) { if (i.Offset == covered) covered += i.Ty.Size; bits |= i.Bits != null; }
-        bool zeroed = covered < t.Size || bits || items.Count(i => IsZero(i.Value)) > 4;
+        bool zeroed = t.Struct is not { NoBytes: true } && (covered < t.Size || bits || items.Count(i => IsZero(i.Value)) > 4);
         if (zeroed && t.Size > 256) CallRuntime("memset", to, I32(0), I64(t.Size));
         else if (zeroed && t.Size > 0) Emit(Op.MemZero, Ty.None, to, imm: t.Size);
         foreach (InitItem i in items)
@@ -1445,7 +1450,7 @@ public sealed partial class Lower
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
         if (direct is { Weak: true, HasBody: false }) direct = null;
         if (direct is { Host: not null, Ty.Variadic: true }) return AsmVariadic(e, direct);
-        if (direct != null && Printf(direct, e.Args) is { } pieces) return pieces;
+        if (direct != null && Printf(direct, e.Args, e.Post) is { } pieces) return pieces;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();
         Inst? result = null;
@@ -1512,16 +1517,16 @@ public sealed partial class Lower
     private Inst[]? FromRight(Expr[] args, int first)
     {
         if (Ftlc.Target.Current.Arch == Arch.A64 || args.Length < first + 2) return null;
-        int effects = 0;
+        int effects = 0, objects = 0;
         bool loads = false, scalar = true;
         for (int k = first; k < args.Length; k++)
         {
             if (Any(args[k], static x => x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.AssignOp or ExprKind.IncDec or ExprKind.StmtExpr)) effects++;
             else loads |= Any(args[k], static x => x.Kind == ExprKind.Deref || x is { Kind: ExprKind.Var, V: { Global: true } or { AddrTaken: true } });
-            scalar &= !Any(args[k], static x => x.Kind is ExprKind.StmtExpr or ExprKind.Init or ExprKind.Obj or ExprKind.Live
-                || (x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.Cond && x.Ty.IsMemory));
+            if (Any(args[k], static x => x.Kind is ExprKind.StmtExpr or ExprKind.Init or ExprKind.Obj or ExprKind.Live
+                || (x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.Cond && x.Ty.IsMemory))) { objects++; scalar &= !args[k].Ty.IsMemory; }
         }
-        if (!scalar || effects < 1 || (effects < 2 && !loads)) return null;
+        if (objects > 1 || !scalar || effects < 1 || (effects < 2 && !loads)) return null;
         var v = new Inst[args.Length];
         for (int k = 0; k < first; k++) v[k] = Value(args[k]);
         for (int k = args.Length - 1; k >= first; k--) v[k] = Value(args[k]);

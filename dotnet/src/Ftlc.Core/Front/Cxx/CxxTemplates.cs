@@ -93,8 +93,8 @@ public sealed partial class Parser
             if (s is { Kind: SK.Namespace } && _t[i].Kind == Tok.ColonColon) { at = s.Ns; i++; continue; }
             if (s is not { Kind: SK.Template, T.Kind: TK.Concept }) return false;
             if (_t[i].Kind == Tok.Lt) i = SkipAngles(i);
-            if (KwAt(i) is Kw.Auto or Kw.Decltype) return false;
             end = i;
+            if (KwAt(i) is Kw.Auto or Kw.Decltype) return false;
             return true;
         }
     }
@@ -388,6 +388,8 @@ public sealed partial class Parser
         at.Lazy?.Load(this, at, name);
         if (t.Body.Has && !pattern.Has) Displace(at, name);
         Sym? old = isFriend ? (at.Kind == ScopeKind.Class ? at.Space : at).Find(name) : at.Find(name);
+        // A qualified name also finds what is in an inline namespace.
+        if (old == null && at != outer && at.Kind == ScopeKind.Namespace && InSpace(at, name) is { Kind: SK.Template } inner) { old = inner; t.Scope = at = inner.T!.Scope; }
         if (old is { Kind: SK.Type, T: not null } && at.Kind == ScopeKind.Class && old.T!.Kind == TK.Class) old = null;
         if (pattern.Has)
         {
@@ -523,7 +525,8 @@ public sealed partial class Parser
             foreach (Template o in other.Find(t.Name)?.Tmpls ?? []) if (o.ParamPats.Length == t.ParamPats.Length && o.Params.Length == t.Params.Length) (Info(outer.Cls!).Friends ??= []).Add(o);
             return;
         }
-        Scope to = s.Friend ? outer.Space : d.Id?.In is { } home && !s.Friend ? home : outer;
+        Scope to = s.Friend ? d.Id?.In is { Kind: ScopeKind.Namespace } named ? named : outer.Space : d.Id?.In is { } home && !s.Friend ? home : outer;
+        if (d.Id?.In == to && to.Kind == ScopeKind.Namespace) t.Scope = to = HomeOf(to, t.Name, q => q.Tmpls?.Exists(o => { t.Scope = o.Scope; return SameTemplate(o, t); }) == true) ?? to;
         to.Lazy?.Load(this, to, t.Name);
         Sym? y = to.Find(t.Name);
         if (y != null && (y.Kind is SK.Tag or SK.Type) && y.T == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, Tag = y.Ty, User = !_lib });
@@ -556,6 +559,7 @@ public sealed partial class Parser
         }
         else foreach (var (space, f) in _friendTemplates) if (space == to && f.Name == t.Name && f.Def == null && SameTemplate(f, t)) f.Def = t;
         if (y == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, User = !_lib, Access = _access });
+        if (outer.Kind == ScopeKind.Class && y.Tmpls != null) y.Tmpls.RemoveAll(o => o.Owner != null && o.Owner.Struct != outer.Cls!.Struct && SameHidden(o, t));      // hides one that 'using' brought
         (y.Tmpls ??= []).Add(t);
         if (!_lib) { y.User = true; y.Hidden = false; }
     }
@@ -565,14 +569,72 @@ public sealed partial class Parser
     private bool SameTemplate(Template a, Template b)
     {
         if (a.Params.Length != b.Params.Length || a.ParamPats.Length != b.ParamPats.Length || a.Variadic != b.Variadic) return false;
-        if (a.Scope != b.Scope && !(a.Scope.Space == b.Scope.Space)) return false;
+        if (a.Scope != b.Scope && !(a.Scope.Space == b.Scope.Space) && !a.Friend && !b.Friend) return false;
         if (a.Owner != b.Owner && (a.Owner != null && b.Owner != null)) return false;
         if (a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
-        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has || a.Params[k].Inner?.Length != b.Params[k].Inner?.Length) return false;
+        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has || !SameInner(a.Params[k].Inner, b.Params[k].Inner)) return false;
         for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
+        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k] is { Kind: 1, TypeAt.Has: true } && b.Params[k].TypeAt.Has && ValueTypeKey(a.Params, k) != ValueTypeKey(b.Params, k) && (ValueType(a, k) is var x && (IsDependent(x) || !SameType(x, ValueType(b, k))))) return false;
         if (a.RetPat != null && b.RetPat != null && !SameType(a.RetPat, b.RetPat)) return false;
         if (a.HeadReq.Has != b.HeadReq.Has || a.TrailReq.Has != b.TrailReq.Has) return false;
         return Constraints(a) == Constraints(b);
+    }
+
+    /// <summary>The type of a value parameter, as a pattern.</summary>
+    private CType ValueType(Template t, int k) => At(t.Params[k].TypeAt, PatternScope(t), () => { _pat = true; XSpec q = XSpecifiers(typeOnly: true); return XDeclarator(q.Ty, new XDecl()); });
+
+    /// <summary>The text of that type, with the template's parameters by number.</summary>
+    private string ValueTypeKey(TParam[] ps, int of)
+    {
+        (Token[]? t, int i) = (ps[of].TypeAt.T, ps[of].TypeAt.I);
+        var b = new System.Text.StringBuilder();
+        for (int depth = 0, inner = 0; ; i++)
+        {
+            Token x = t![i];
+            if (x.Kind is Tok.LParen or Tok.LBrace or Tok.LBracket) { inner++; depth++; }
+            else if (x.Kind is Tok.RParen or Tok.RBrace or Tok.RBracket && inner > 0) { inner--; depth--; }
+            else if (inner > 0) { }     // a '<' in parentheses compares
+            else if (x.Kind == Tok.Eof) return b.ToString();
+            else if (x.Kind == Tok.Lt) { if (t[i - 1].Kind == Tok.Ident) depth++; }     // after ) or 4 it compares
+            else if (depth == 0 && x.Kind is Tok.Comma or Tok.Gt or Tok.Shr or Tok.Assign or Tok.Eof) return b.ToString();
+            else if (x.Kind is Tok.RParen or Tok.RBrace or Tok.RBracket or Tok.Gt) depth--;
+            else if (x.Kind == Tok.Shr) { if (depth == 1) return b.ToString(); depth -= 2; }
+            if (x.Kind != Tok.Ident) { b.Append(x.Kind is Tok.Num or Tok.Str or Tok.Char ? _names.Name(x.Sym) : System.Text.Encoding.UTF8.GetString(Lexer.Spelling(x.Kind))).Append(' '); continue; }
+            if (x.Sym == ps[of].Name && depth == 0) continue;
+            int n = Array.FindIndex(ps, p => p.Name == x.Sym);
+            b.Append(n >= 0 ? "$" + n : _names.Name(x.Sym)).Append(' ');
+        }
+    }
+
+    private static bool SameHidden(Template a, Template b)
+    {
+        if (!SameInner(a.Params, b.Params) || a.ParamPats.Length != b.ParamPats.Length || a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
+        for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
+        return true;
+    }
+
+    private static bool SameInner(TParam[]? a, TParam[]? b)
+    {
+        if (a == null || b == null) return a == b;
+        if (a.Length != b.Length) return false;
+        for (int k = 0; k < a.Length; k++) if (a[k].Kind != b[k].Kind || a[k].Pack != b[k].Pack || !SameInner(a[k].Inner, b[k].Inner)) return false;
+        return true;
+    }
+
+    /// <summary>Whether a template may stand for a template parameter: the arguments the parameter is given fit it.</summary>
+    private static bool Fits(TParam[] of, TParam[] want)
+    {
+        int k = 0;
+        foreach (TParam w in want)
+        {
+            if (k >= of.Length) return false;
+            if (of[k].Kind != w.Kind && !(of[k].Kind == 1 && w.Kind == 1)) return false;
+            if (w.Kind == 2 && w.Inner != null && of[k].Inner is { } i && !Fits(i, w.Inner)) return false;
+            if (w.Pack) { for (; k < of.Length; k++) if (of[k].Kind != w.Kind) return false; return true; }
+            if (!of[k].Pack) k++;
+        }
+        for (; k < of.Length; k++) if (!of[k].Pack && !of[k].Default.Has) return false;
+        return true;
     }
 
     private string Constraints(Template t)
@@ -681,6 +743,7 @@ public sealed partial class Parser
         ty = XDeclarator(s.Ty, d);
         _autoAt = -1;
         Attributes(ref d.A);
+        ty = Attributed(ty, ref d.A, d.Pos);
         if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
         _scope = pattern;
         if (ty.Kind == TypeKind.Func && d.Params != null)
@@ -694,7 +757,7 @@ public sealed partial class Parser
             t.Xobj = d.Params.Count > 0 && d.Params[0].This;
             if (t.Xobj) t.ParamPats = [.. d.Params.Select(p => p.Pack ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
             t.HasDefault = [.. d.Params.Select(p => p.Default.Has)];
-            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit, Lib = _lib, ParamScope = d.ReqAt.Has ? d.ParamScope : null };
+            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit, Lib = _lib, ParamScope = d.ParamScope };
             t.PackLast = d.Params.Count > 0 && d.Params[^1].Pack;
             t.MinArgs = d.Params.Count(p => !p.Default.Has && !p.Pack);
             if (d.Id?.ConvTy is { } cv) t.RetPat = cv;
@@ -711,9 +774,9 @@ public sealed partial class Parser
         // IsConstructorName looks at the class around: the template's parameters are in between.
         int name = Info(cls.Cls!).Name;
         int i = _i;
-        while (KwAt(i) is Kw.Explicit or Kw.Constexpr or Kw.Consteval or Kw.Inline or Kw.Friend || _t[i].Kind == Tok.LBracket)
+        while (KwAt(i) is Kw.Explicit or Kw.Constexpr or Kw.Consteval or Kw.Inline or Kw.Inline2 or Kw.Inline3 or Kw.Extension or Kw.Friend or Kw.Attribute or Kw.Attribute2 || _t[i].Kind == Tok.LBracket)
         {
-            i = _t[i].Kind == Tok.LBracket ? Matching(i) + 1 : i + 1;
+            i = _t[i].Kind == Tok.LBracket ? Matching(i) + 1 : KwAt(i) is Kw.Attribute or Kw.Attribute2 ? Matching(i + 1) + 1 : i + 1;
             if (_t[i].Kind == Tok.LParen && KwAt(i - 1) == Kw.Explicit) i = Matching(i) + 1;
         }
         if (_t[i].Kind == Tok.Ident && _t[i].Sym == name && (_t[i + 1].Kind == Tok.LParen || (_t[i + 1].Kind == Tok.Lt && _t[SkipAngles(i + 1)].Kind == Tok.LParen)))
@@ -726,7 +789,7 @@ public sealed partial class Parser
                     case Kw.Explicit: s.Explicit = true; if (Peek() == Tok.LParen) { Advance(); s.ExplicitAt = Here; SkipBalanced(); continue; } break;
                     case Kw.Constexpr: s.Constexpr = true; break;
                     case Kw.Consteval: s.Constexpr = s.Consteval = true; break;
-                    default: if (K == Tok.LBracket) { Attributes(ref s.A); continue; } break;
+                    default: if (K == Tok.LBracket || XKw is Kw.Attribute or Kw.Attribute2) { Attributes(ref s.A); continue; } break;
                 }
                 Advance();
             }
@@ -770,6 +833,7 @@ public sealed partial class Parser
     private TArg Argument()
     {
         int start = _i, pos = P;
+        bool member = false;            // a dependent T::x without 'typename' and more after it: a value
         if (K is Tok.Ident or Tok.ColonColon && XKw != Kw.This)
         {
             // A template's name alone.
@@ -782,19 +846,27 @@ public sealed partial class Parser
                 {
                     if (r.CtadOf != null || (r.T != null && r.Args == null && r.T.Kind is TK.Class or TK.Alias or TK.Param && r.S?.Kind != SK.Type)) { _i = r.End; return new TArg { T = r.CtadOf ?? r.T }; }
                 }
+                member = _pat && r is { Dep: true, Qualified: true, Ty.Kind: TypeKind.Dep } && _t[r.End].Kind is not (Tok.Comma or Tok.Gt or Tok.Ellipsis);
                 _i = save;
             }
-            if (XStartsType())
+            if (!member && XStartsType())
             {
                 int save = _i;
                 bool type = true;
-                if (KwAt(_i) is not Kw.CxxCount and not Kw.Decltype || _pat) { }
+                if (KwAt(_i) == Kw.Decltype && _t[_i + 1].Kind == Tok.LParen && _t[Matching(_i + 1) + 1].Kind == Tok.ColonColon) type = PeekName().IsType;
+                else if (KwAt(_i) is not Kw.CxxCount and not Kw.Decltype && (!IsTypeKeyword(KwAt(_i)) || KwAt(_i) == Kw.Typeof) || _pat) { }
                 else
                 {
                     // T(...) or T{...} may be a value; T alone, T*, T& and T(args) with types are not.
                     int e = SkipTypeWords();
                     if (_t[e].Kind == Tok.LBrace) type = false;
-                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) { _i = e + 1; type = IsName && Find(_t[_i].Sym) is { Kind: SK.Pack } pack ? IsTypeSym(pack) : XStartsType(); _i = save; if (!type && IsMemberPointerAt(e + 1)) type = true; }
+                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) {
+                        // bool(int(x) & 1): what is in the parentheses must go on as a parameter does.
+                        _i = e + 1;
+                        type = IsName && Find(_t[_i].Sym) is { Kind: SK.Pack } pack ? IsTypeSym(pack) : XStartsType();
+                        if (type && SkipTypeWords() is var q && _t[q].Kind is Tok.LParen or Tok.LBrace) type = _t[q].Kind == Tok.LParen && _t[Matching(q) + 1].Kind is Tok.Comma or Tok.RParen or Tok.LParen or Tok.LBracket;
+                        _i = save;
+                        if (!type && IsMemberPointerAt(e + 1)) type = true; }
                     else if (_t[e].Kind == Tok.ColonColon && _t[e + 1].Kind != Tok.Star) type = false;
                 }
                 if (type)
@@ -896,9 +968,10 @@ public sealed partial class Parser
     private Scope BindFirst(Template t, TArg?[] r, int n, Scope? names = null)
     {
         var s = new Scope(ScopeKind.Template, (names ?? t.Scope).Kind == ScopeKind.Template && names != null ? names.Parent : t.Scope);
-        if (names?.Map != null) { foreach (var (name, y) in names.Map) if (y.Cur < n && r[y.Cur] is { } a) s.Put(name, ArgSym(a)); }
-        else for (int k = 0; k < n && k < t.Params.Length; k++) if (r[k] is { } a && t.Params[k].Name != 0) s.Put(t.Params[k].Name, ArgSym(a));
+        if (names?.Map != null) { foreach (var (name, y) in names.Map) if (y.Cur < n && r[y.Cur] is { } a) Bind(name, a, y.Cur); }
+        else for (int k = 0; k < n && k < t.Params.Length; k++) if (r[k] is { } a && t.Params[k].Name != 0) Bind(t.Params[k].Name, a, k);
         return s;
+        void Bind(int name, TArg a, int k) { Sym y = ArgSym(a); y.Types = y.Elems != null && t.Params[k].Kind == 0; s.Put(name, y); }
     }
 
     private Scope Bind(Template t, TArg[] args) => BindFirst(t, args, t.Params.Length);
@@ -915,10 +988,11 @@ public sealed partial class Parser
         if (p.Kind == 2)
         {
             if (a.T == null && a.Ty is not { Kind: TypeKind.Dep or TypeKind.Expand }) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' must be a template");
+            if (a.T is { Kind: TK.Class or TK.Alias, Params: { } have } && p.Inner is { } inner && !Fits(have, inner)) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' has other parameters");
             return a;
         }
         if (a.Pat != null) return a;
-        if (a.Ty is { Kind: TypeKind.Dep } && pattern) return new TArg { Pat = a.Ty, VTy = CType.Int };
+        if (a.Ty is { Kind: TypeKind.Dep } or { Kind: TypeKind.Expand, Base.Kind: TypeKind.Dep } && pattern) return new TArg { Pat = a.Ty, VTy = CType.Int };
         if (a.VTy == null) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' must be a value");
         // The parameter's type may depend on the arguments before it.
         CType want;
@@ -958,6 +1032,7 @@ public sealed partial class Parser
         }
         if (t.Kind == TypeKind.Struct)
         {
+            if (!IsClass(e.Ty) || e.Ty.Struct != t.Struct) e = Coerce(e, t.Unq, pos, false);
             Var v = ConstObject(e, t, pos);
             return new TArg { VTy = t, C = new Const { Base = v } };
         }
@@ -1160,6 +1235,7 @@ public sealed partial class Parser
             CType ty = XDeclarator(s.Ty, d);
             _autoAt = -1;
             Attributes(ref d.A);
+            ty = Attributed(ty, ref d.A, d.Pos);
             if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
             _scope = at;
             CType? cls = t.Friend ? null : t.Owner;
@@ -1214,10 +1290,12 @@ public sealed partial class Parser
             Expect(Tok.Semi);
             if (!define || r.Ty == null || !IsClass(r.Ty)) return;
             Complete(r.Ty);
+            if (MoreUnits && !_lib) { NeedMembers(r.Ty); return; }
             foreach (Func f in Info(r.Ty).Bodies.ToArray()) if (f.X!.Body.Has && !f.X.ReqAt.Has && !_lib) NeedBody(f);
             return;
         }
         // A function's or variable's instance is made when something uses it.
+        if (define && MoreUnits && !_lib) { NeedInstance(); Expect(Tok.Semi); return; }
         while (K != Tok.Semi) { if (K is Tok.LParen or Tok.LBracket or Tok.LBrace) SkipBalanced(); else Advance(); }
         Advance();
     }
@@ -1263,32 +1341,38 @@ public sealed partial class Parser
     /// <summary>template &lt;&gt; int f&lt;int&gt;(int), or f(int) with the arguments deduced.</summary>
     private Func SpecializeFunction(in XSpec s, XDecl d, CType t, Scope home)
     {
+        if (d.Id?.ConvTy is { } conv) t = FnType(conv, t.Params, false, d.ThisQ, d.ThisRef);
+        if (Specialized(d, t, home, out TArg[] args) is not { } best) throw Err(d.Pos, $"'{_names.Name(d.Name)}' does not match any template declaration");
+        Func f = NewFn(d.Name, t, d.Pos, s, _scope, best.Owner);
+        FuncInfo x = f.X!;
+        x.Tmpl = best;
+        x.Args = args;
+        x.Static = best.Static;
+        x.Conv = d.Id?.ConvTy != null;
+        x.Access = best.Access;
+        if (best.Owner == null) { f.Inline = s.Inline; x.Pretty = LinkName(f, home, false) + ArgsText(args); }
+        Finish(f, d);
+        best.Insts[args] = f;
+        return f;
+    }
+
+    /// <summary>The template that a declaration with these arguments and this type is an instance of.</summary>
+    private Template? Specialized(XDecl d, CType t, Scope home, out TArg[] args)
+    {
         Sym? y = home.Kind == ScopeKind.Class ? MemberOf(home.Cls!, d.Name) : InSpace(home, d.Name);
         TArg[]? given = d.Id?.Args;
         Template? best = null;
-        TArg[] args = [];
-        foreach (Template q in y?.Tmpls ?? [])
+        args = [];
+        CType? conv = d.Id?.ConvTy;
+        foreach (Template q in conv != null && home.Cls != null ? Info(home.Cls).ConvTmpls : y?.Tmpls ?? [])
         {
             var dd = new Deduction(this, q);
             if (given != null && !dd.Explicit(given)) continue;
             if (q.ParamPats.Length != t.Params.Length && !Array.Exists(q.ParamPats, p => p.Kind == TypeKind.Expand)) continue;
             if (!dd.Types(q.ParamPats, t.Params) || (q.RetPat is { Kind: not TypeKind.Auto } rp && !dd.Unify(rp, t.Base!))) continue;
             if (dd.Finish(d.Pos) is not { } a || !Constrained(q, a)) continue;
-            if (best == null || MoreSpecialized(q, best, t.Params.Length)) (best, args) = (q, a);
+            if (best == null || MoreSpecialized(q, best, t.Params.Length + (q.Owner != null && !q.Static && !q.Ctor ? 1 : 0))) (best, args) = (q, a);
         }
-        if (best != null)
-        {
-            Func f = NewFn(d.Name, t, d.Pos, s, _scope, best.Owner);
-            FuncInfo x = f.X!;
-            x.Tmpl = best;
-            x.Args = args;
-            x.Static = best.Static;
-            x.Access = best.Access;
-            if (best.Owner == null) { f.Inline = s.Inline; f.X!.Pretty = LinkName(f, home, false) + ArgsText(args); }
-            Finish(f, d);
-            best.Insts[args] = f;
-            return f;
-        }
-        throw Err(d.Pos, $"'{_names.Name(d.Name)}' does not match any template declaration");
+        return best;
     }
 }

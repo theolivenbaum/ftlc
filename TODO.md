@@ -51,13 +51,14 @@
 - [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`
 - [ ] `-S` for Windows, macOS and WebAssembly, as in the original
 
-## 3a. C++ (x86-64 Linux; see `dotnet/CXX.md` for what is open)
+## 3a. C++ (see `dotnet/CXX.md` for what is open)
 
 - [x] The language to C++23, the library from the original's sources; the port compiles the original itself into a compiler that
       writes the same bytes (`src/unity.cpp`: the check to repeat after each change of the optimizer or of C++)
 - [x] Coroutines, C++26 contracts, `import std`, several errors per run, `-g`
 - [x] Warnings: C's and those only C++ has (`dotnet/CXX.md` names the few that lack)
-- [ ] The other targets; less common parts of the library
+- [x] The other targets: ARM64 Linux and macOS, WebAssembly, Windows (coroutines and contracts too)
+- [ ] Less common parts of the library
 - [ ] Named modules other than `std`, as in the original
 - [ ] Language server, objects and archives of other compilers
 

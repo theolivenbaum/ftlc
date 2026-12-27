@@ -74,6 +74,7 @@ public sealed partial class Parser
             Expr e = NameVar(v, at);
             CType t = e.Ty;
             if (e.Kind is not (ExprKind.Var or ExprKind.Deref or ExprKind.Member)) return;       // a constant
+            if (t.VlaCount != null) throw Unsupported(at, "the capture of a variable length array");
             caps.Add(new Capture { V = v, Init = e, ByRef = byRef || t.Kind == TypeKind.Func, Ty = byRef || t.Kind == TypeKind.Func ? RefTo(t, false) : IsRef(v.X?.Declared ?? v.Ty) ? t : t });
         }
         // The tokens from here to the end of the body.
@@ -86,7 +87,9 @@ public sealed partial class Parser
             bool wantThis = false;
             // Names that parameters of the lambda hide.
             var own = new HashSet<int>();
-            for (int i = head; i < body; i++) if (_t[i].Kind == Tok.Ident && _t[i].Sym >= (int)Kw.CxxCount && _t[i + 1].Kind is Tok.Comma or Tok.RParen or Tok.Assign or Tok.LBracket && _t[i - 1].Kind is not (Tok.LParen or Tok.Comma or Tok.Lt)) own.Add(_t[i].Sym);
+            int ps = _t[head].Kind == Tok.Lt ? SkipAngles(head) : head, pe = _t[ps].Kind == Tok.LParen ? Matching(ps) + 1 : ps;
+            for (int i = head; i < pe; i++) if (_t[i].Kind == Tok.Ident && _t[i].Sym >= (int)Kw.CxxCount && _t[i + 1].Kind is Tok.Comma or Tok.RParen or Tok.Assign or Tok.LBracket && _t[i - 1].Kind is not (Tok.LParen or Tok.Comma or Tok.Lt)) own.Add(_t[i].Sym);
+            bool whole = false;
             List<(int From, int To)>? later = null;
             for (int i = head; i < end; i++)
             {
@@ -103,14 +106,18 @@ public sealed partial class Parser
                 if (KwAt(i) == Kw.This) { wantThis = true; return; }
                 if (_t[i].Sym < (int)Kw.CxxCount || _t[i - 1].Kind is Tok.Dot or Tok.Arrow or Tok.ColonColon || own.Contains(_t[i].Sym)) return;
                 if (Find(_t[i].Sym) is not { } s) return;
+                whole = Whole(i);
                 if (s.Kind == SK.Pack) { if (s.Elems == null) foreach (Var v in PackVars(s)) if (Wanted(v)) Plain(v, byRef, pos); }
                 else if (s is { Kind: SK.Var, V: { Global: false } v }) { if (Wanted(v)) Plain(v, byRef, pos); }
                 else if (s.Kind == SK.Field || (s is { Kind: SK.Func or SK.Template, Owner.Kind: ScopeKind.Class })) wantThis = true;
             }
+            // Whether a constant's address may be needed there: of '&a', and of an operand that a reference may be bound to.
+            bool Whole(int i) => _t[i - 1].Kind == Tok.Amp ? !(_t[i - 2].Kind is Tok.RParen or Tok.RBracket or Tok.Num || _t[i - 2].Kind == Tok.Ident && _t[i - 2].Sym >= (int)Kw.CxxCount)
+                : (_t[i - 1].Kind is Tok.LParen or Tok.Comma or Tok.LBrace or Tok.Assign or Tok.Question or Tok.Colon || KwAt(i - 1) == Kw.Return) && _t[i + 1].Kind is Tok.RParen or Tok.Comma or Tok.RBrace or Tok.Semi or Tok.Colon;
             bool Wanted(Var v)
             {
                 if (v.X?.Owner == null) return false;
-                if (v.X.Const != null && (v.X.RefConst || v.X.Const.Ty.IsScalar)) return false;
+                if (v.X.Const != null && (v.X.RefConst || v.X.Const.Ty.IsScalar && !whole)) return false;
                 if (v.X.Alias is { Kind: ExprKind.Var, V.Global: true }) return false;
                 if (v.X.Owner != _fn && !(_fn?.X?.Cls is { } o && Info(o).Caps?.ContainsKey(v) == true)) return false;
                 CType t = NoRef(v.Ty);
@@ -122,6 +129,7 @@ public sealed partial class Parser
         foreach (Capture c in caps)
         {
             c.F = new Field { Name = N("." + k++ + c.V.Name), Ty = c.Ty, X = new FieldInfo { Pos = pos, Checked = c.Checked } };
+            Complete(c.F.Ty);       // a reference to it did not need that
             cls.Struct.Fields.Add(c.F);
             x.Caps[c.V] = c.F;
         }
@@ -238,7 +246,7 @@ public sealed partial class Parser
             if (KwAt(i) == Kw.Requires)
             {
                 int save = _i;
-                _i = i + 1;
+                _i = i;
                 SkipConstraint();
                 l.AddRange(_t.AsSpan(i, _i - i));
                 i = _i;
@@ -304,6 +312,7 @@ public sealed partial class Parser
             if (f.X!.Checked && _contract?.F == _fn) throw Err(pos, $"'{v.Name}' is captured only by a contract assertion: capture it explicitly");
             Expr e = FieldOf(Closure(_fn!, pos), f, pos);
             (e.X ??= new ExprInfo()).IdExpr = true;
+            if (x is { RefConst: false, Const: { Ty.IsScalar: true } k0 }) e.X!.Value = k0;
             e.X!.RefTy = x.Declared ?? (IsRef(v.Ty) ? v.Ty : null);
             return e;
         }
