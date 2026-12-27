@@ -361,7 +361,8 @@ public sealed partial class Parser
                 Advance();
                 if (Literals.ParseNumber(_names.Bytes(t.Sym)) is not { } n) throw Err(pos, $"invalid number '{_names.Name(t.Sym)}'");
                 if (n.IsFloat)
-                    return n.Long80 ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = n.L } : FloatLit(n.F, n.Single ? CType.Float : CType.Double, pos);
+                    return n.Long80 && Target.Current.X87 ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = n.L }
+                        : FloatLit(n.F, n.Single ? CType.Float : n.Long80 ? CType.LDouble : CType.Double, pos);
                 if (n.Int > ulong.MaxValue) throw Err(pos, "integer constant is too large for its type");
                 ulong v = (ulong)n.Int;
                 CType ty;

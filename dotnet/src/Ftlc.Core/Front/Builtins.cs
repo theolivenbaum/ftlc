@@ -347,14 +347,14 @@ public sealed partial class Parser
 
     private Expr Fabs(Expr x, int pos)
     {
-        if (x.Ty.Kind != TypeKind.LDouble) return Special("fabs", x.Ty.Unq, pos, x);
+        if (!x.Ty.IsX87) return Special("fabs", x.Ty.Unq, pos, x);
         var (set, v) = Once(x);
         return Then(set, MakeCond(SignBitOf(v, pos), new Expr(ExprKind.Neg, CType.LDouble, pos) { A = VarRef(v, pos) }, VarRef(v, pos), pos));
     }
 
     private Expr SignBit(Expr a, int pos)
     {
-        if (a.Ty.Kind == TypeKind.LDouble)
+        if (a.Ty.IsX87)
         {
             var (set, v) = Once(a);
             return Then(set, SignBitOf(v, pos));
@@ -372,14 +372,14 @@ public sealed partial class Parser
     private static Expr Largest(CType t, int pos) => t.Kind switch
     {
         TypeKind.Float => FloatLit(float.MaxValue, CType.Float, pos),
-        TypeKind.Double => FloatLit(double.MaxValue, CType.Double, pos),
+        TypeKind.Double or TypeKind.LDouble when !t.IsX87 => FloatLit(double.MaxValue, t, pos),
         _ => new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = new Ld80(ulong.MaxValue, 0x7FFE) },
     };
 
     private static Expr Smallest(CType t, int pos) => t.Kind switch
     {
         TypeKind.Float => FloatLit(1.17549435082228750797e-38, CType.Float, pos),
-        TypeKind.Double => FloatLit(2.2250738585072014e-308, CType.Double, pos),
+        TypeKind.Double or TypeKind.LDouble when !t.IsX87 => FloatLit(2.2250738585072014e-308, t, pos),
         _ => new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = new Ld80(1UL << 63, 1) },
     };
 
