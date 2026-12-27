@@ -48,7 +48,7 @@ __FTL_WASI(path_symlink)
 uint32_t __wasi_path_symlink(uint32_t target, uint32_t tlen, uint32_t fd, uint32_t path, uint32_t len);
 __FTL_WASI(path_unlink_file) uint32_t __wasi_path_unlink_file(uint32_t fd, uint32_t path, uint32_t len);
 __FTL_WASI(poll_oneoff) uint32_t __wasi_poll_oneoff(uint32_t in, uint32_t out, uint32_t n, uint32_t nevents);
-__FTL_WASI(proc_exit) _Noreturn void __wasi_proc_exit(uint32_t code);
+__FTL_WASI(proc_exit) __attribute__((noreturn)) void __wasi_proc_exit(uint32_t code);
 __FTL_WASI(random_get) uint32_t __wasi_random_get(uint32_t buf, uint32_t len);
 __FTL_WASI(sched_yield) uint32_t __wasi_sched_yield(void);
 

@@ -1389,7 +1389,8 @@ struct Preprocessor {
                       "CMSG_FIRSTHDR(m) ((m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr*)(m)->msg_control : (struct cmsghdr*)0)\n"
                       "CMSG_NXTHDR(m, c) __ftl_cmsg_nxthdr(m, c)\n");
         if (lex_options.cxx) define_inttypes_macros();
-        for (const char* n : {"__extension__", "_Noreturn"}) macros[interner().intern(n)] = Macro{};
+        macros[interner().intern("__extension__")] = Macro{};
+        if (lex_options.cxx) macros[interner().intern("_Noreturn")] = Macro{};
         if (lex_options.cxx) text_macros("__decltype decltype\n");
         if (lex_options.cxx) text_macros(alt_token_macros);
         text_macros("__restrict __ftl_restrict\n__restrict__ __ftl_restrict\n");
@@ -1483,10 +1484,7 @@ struct Preprocessor {
         int_macro("__STDC_UTF_16__", 1);
         int_macro("__STDC_UTF_32__", 1);
         int_macro("__STDC_ISO_10646__", 201706, true);
-        if (!lex_options.cxx) {
-            int_macro("__bool_true_false_are_defined", 1);
-            text_macros("_Noreturn __attribute__((noreturn))\n");
-        }
+        if (!lex_options.cxx) int_macro("__bool_true_false_are_defined", 1);
         if (lex_options.cxx) {
             int_macro("__GNUG__", 16);
             int_macro("__EXCEPTIONS", 1);
