@@ -45,11 +45,12 @@ public sealed partial class Parser
         for (int k = 0; k < f.Params.Count; k++)
         {
             Var p = f.Params[k];
-            if (p.Ty.Kind != TypeKind.Float || f.Ty.Params[k].Kind != TypeKind.Double) continue;
-            var d = new Var { Name = "", Ty = CType.Double, Pos = p.Pos };
+            // An old-style definition's: it arrives as the argument promotions make it, or as a prototype says.
+            if (CType.Same(p.Ty, f.Ty.Params[k])) continue;
+            var d = new Var { Name = "", Ty = f.Ty.Params[k], Pos = p.Pos };
             f.Params[k] = d;
             f.Locals.Add(p);
-            f.Body.Items!.Add(new Stmt(StmtKind.Decl, p.Pos) { V = p, E = Cast(VarRef(d, p.Pos), CType.Float) });
+            f.Body.Items!.Add(new Stmt(StmtKind.Decl, p.Pos) { V = p, E = Cast(VarRef(d, p.Pos), p.Ty, true) });
         }
         int open = _i;
         if (_warn) BeginFunctionWarnings();
@@ -61,6 +62,17 @@ public sealed partial class Parser
         CheckJumps();
         _paramDepth = -1;
         _fn = null;
+    }
+
+    private Stack<(Stmt Block, int Name, LabelDef? Outer)>? _localLabels;       // __label__
+
+    /// <summary>A statement that is a scope of its own, as the parts of other statements are.</summary>
+    private Stmt Substatement()
+    {
+        Enter();
+        Stmt s = Statement();
+        Leave();
+        return s;
     }
 
     private Stmt? _block;       // the innermost, while it is parsed
@@ -82,6 +94,12 @@ public sealed partial class Parser
             if (_warn) UnreachableAfter(at);
         }
         _block = outer;
+        while (_localLabels != null && _localLabels.TryPeek(out var local) && local.Block == b)
+        {
+            _localLabels.Pop();
+            if (_labels.Remove(local.Name, out LabelDef? l) && !l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+            if (local.Outer != null) _labels[local.Name] = local.Outer;
+        }
         _vlaScope = vla;
         Leave();
         Advance();
@@ -94,7 +112,12 @@ public sealed partial class Parser
         if (IsKw(Kw.Label))
         {
             Advance();
-            do Ident(); while (Accept(Tok.Comma));
+            do
+            {
+                int name = Ident();
+                (_localLabels ??= new()).Push((b, name, _labels.GetValueOrDefault(name)));
+                _labels.Remove(name);
+            } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
             return;
         }
@@ -132,6 +155,7 @@ public sealed partial class Parser
             FlushVla(b);
             if (d.Name == 0) throw Err("expected a name in the declaration");
             AsmLabel(ref d);
+            if (s.Register && d.Label != null && Target.Current.Arch == Arch.X64 && !AsmRegister(d.Label, out _, out _)) throw Err(d.Pos, $"invalid register name for '{_names.Name(d.Name)}'");
             Attributes(ref d.A);
             t = TypeAttributes(t, ref d.A, d.Pos);
             FlushVla(b);
@@ -166,9 +190,14 @@ public sealed partial class Parser
                 if (Accept(Tok.Assign))
                 {
                     if (AtLoad) Load(v, s.AutoType);
-                    else if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty; StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
-                    else StaticInitializer(v);
-                    if (s.Constexpr) RememberConstant(d.Name, v);
+                    else if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
+                    else
+                    {
+                        // Its compound literals are static too: they can only be constants.
+                        _staticLiterals++;
+                        StaticInitializer(v, s.Constexpr);
+                        _staticLiterals--;
+                    }
                 }
                 else if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
                 if (_warn && !s.Constexpr) NoteLocal(v, d, true);
@@ -187,7 +216,7 @@ public sealed partial class Parser
                 b.Items!.Add(ds);
                 continue;
             }
-            v = new Var { Name = name, Ty = t, Pos = d.Pos, Align = d.A.Align, Label = d.Label };
+            v = new Var { Name = name, Ty = t, Pos = d.Pos, Align = d.A.Align, Label = d.Label, StackPointer = IsStackPointer(s, d) };
             _fn!.Locals.Add(v);
             Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
             var st = new Stmt(StmtKind.Decl, d.Pos) { V = v };
@@ -217,6 +246,7 @@ public sealed partial class Parser
                     var items = new List<InitItem>();
                     long n = Initializer(t, items);
                     if (t.Kind == TypeKind.Array && t.Count < 0) v.Ty = t = CType.ArrayOf(t.Base!, n);
+                    if (s.Constexpr) RememberConstant(v, items);
                     st.E = items is [{ Offset: 0, Value.Ty.Kind: TypeKind.Struct } one] && CType.Same(one.Value.Ty, t) ? one.Value
                         : new Expr(ExprKind.Init, t, d.Pos) { Items = items };
                 }
@@ -226,8 +256,8 @@ public sealed partial class Parser
                     Initializer(t, items);
                     st.E = items[0].Value;
                     if (Checks != 0) AtStore(st.E, d.Pos);
-                    if (s.Constexpr && t.IsInteger && !t.Is128 && TryConstInt(st.E, out long cv))
-                        Bind(d.Name, new Symbol { Kind = SymKind.EnumConst, Value = cv, Ty = t.Unq });
+                    if ((t.Q & Quals.Const) != 0) v.Init = st.E;
+                    if (s.Constexpr) RememberConstant(v, items);
                 }
             }
             if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
@@ -291,6 +321,7 @@ public sealed partial class Parser
                 Advance();
                 if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
+                Enter();
                 int c0 = _i, e0 = 0;
                 Expr c = Truth(Expression());
                 int c1 = _i, b0 = _i + 1;
@@ -299,7 +330,7 @@ public sealed partial class Parser
                 bool dead = c.Kind == ExprKind.Int && !HasLabel(_i);
                 var s = new Stmt(StmtKind.If, pos) { E = c };
                 if (dead && c.I == 0) _unevaluated++;
-                s.Body = Statement();
+                s.Body = Substatement();
                 if (dead && c.I == 0) { _unevaluated--; s.Body = new Stmt(StmtKind.Empty, pos); }
                 int b1 = _i;
                 if (AcceptKw(Kw.Else))
@@ -307,10 +338,11 @@ public sealed partial class Parser
                     e0 = _i;
                     dead = c.Kind == ExprKind.Int && c.I != 0 && !HasLabel(_i);
                     if (dead) _unevaluated++;
-                    s.Else = Statement();
+                    s.Else = Substatement();
                     if (dead) { _unevaluated--; s.Else = null; }
                 }
                 if (_warn) IfWarnings(s, c, c0, c1, b0, b1, e0, _i);
+                Leave();
                 return s;
             }
             case Kw.While:
@@ -318,19 +350,24 @@ public sealed partial class Parser
                 Advance();
                 if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
+                Enter();
                 Expr c = Truth(Expression());
                 Expect(Tok.RParen);
-                return new Stmt(StmtKind.While, pos) { E = c, Body = LoopBody() };
+                var s = new Stmt(StmtKind.While, pos) { E = c, Body = LoopBody() };
+                Leave();
+                return s;
             }
             case Kw.Do:
             {
                 Advance();
+                Enter();
                 Stmt body = LoopBody();
                 if (!AcceptKw(Kw.While)) throw Err("expected 'while' after the body of 'do'");
                 if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
                 Expr c = Truth(Expression());
                 Expect(Tok.RParen);
+                Leave();
                 Expect(Tok.Semi);
                 return new Stmt(StmtKind.DoWhile, pos) { E = c, Body = body };
             }
@@ -340,7 +377,8 @@ public sealed partial class Parser
                 Expect(Tok.LParen);
                 Enter();
                 var s = new Stmt(StmtKind.For, pos);
-                if (StartsType())
+                if (IsKw(Kw.StaticAssert)) StaticAssert();
+                else if (StartsType())
                 {
                     var init = new Stmt(StmtKind.Block, pos) { Items = [] };
                     LocalDecl(init);
@@ -410,6 +448,7 @@ public sealed partial class Parser
             {
                 Advance();
                 Expect(Tok.LParen);
+                Enter();
                 int c0 = _i;
                 Expr e = Rvalue(Expression());
                 CType type = e.Ty;
@@ -421,7 +460,8 @@ public sealed partial class Parser
                 _switches.Push(s);
                 _switchTypes.Push(e.Ty.Unq);
                 _switchScopes.Push(_vlaScope);
-                s.Body = Statement();
+                s.Body = Substatement();
+                Leave();
                 _switches.Pop();
                 _switchTypes.Pop();
                 _switchScopes.Pop();
@@ -477,13 +517,13 @@ public sealed partial class Parser
     private Stmt Labelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
-        if (IsKw(Kw.Attribute))
+        if (K == Tok.LBracket || CurKw == Kw.Attribute)
         {
             var a = new Attrs();
             int at = _i;
             Attributes(ref a);
             if (Accept(Tok.Semi)) return new Stmt(StmtKind.Empty, P);
-            _i = at;
+            if (StartsType()) _i = at;
         }
         if (!(K == Tok.Ident && Peek() == Tok.Colon) && StartsType())
         {
@@ -499,7 +539,7 @@ public sealed partial class Parser
     private Stmt LoopBody()
     {
         _loops++;
-        Stmt s = Statement();
+        Stmt s = Substatement();
         _loops--;
         return s;
     }
@@ -518,131 +558,6 @@ public sealed partial class Parser
             else if (t.Kind == Tok.Ident && (t.Sym is (int)Kw.Case or (int)Kw.Default || (t.Sym >= (int)Kw.Count && _t[i + 1].Kind == Tok.Colon))) return true;
             if (depth < 0) return true;
         }
-    }
-
-    private Stmt AsmStatement()
-    {
-        int pos = P;
-        Advance();
-        while (AcceptKw(Kw.Volatile) || AcceptKw(Kw.Inline) || AcceptKw(Kw.Goto)) { }
-        Expect(Tok.LParen);
-        Expr s = StringLiteral();
-        string text = System.Text.Encoding.UTF8.GetString(s.V!.Data.AsSpan(0, s.V.Data!.Length - 1)).Trim();
-        var outs = new List<Expr>();
-        var ins = new List<Expr>();
-        var cons = new List<string>();
-        for (int part = 0; K is Tok.Colon or Tok.ColonColon; part++)
-        {
-            if (K == Tok.ColonColon) part++;
-            Advance();
-            if (K is Tok.Colon or Tok.ColonColon or Tok.RParen) continue;
-            do
-            {
-                if (part >= 2) { if (K == Tok.Str) StringLiteral(); else Ident(); continue; }
-                if (Accept(Tok.LBracket)) { Ident(); Expect(Tok.RBracket); }
-                Expr c = StringLiteral();
-                cons.Add(System.Text.Encoding.UTF8.GetString(c.V!.Data.AsSpan(0, c.V.Data!.Length - 1)));
-                Expect(Tok.LParen);
-                Expr e = Expression();
-                Expect(Tok.RParen);
-                (part == 0 ? outs : ins).Add(part == 0 || (cons[^1] == "m" && text.Length > 0) ? e : Rvalue(e));
-            } while (Accept(Tok.Comma));
-        }
-        Expect(Tok.RParen);
-        Expect(Tok.Semi);
-        if (text.Length == 0)
-        {
-            // An empty template: a barrier; what goes in must be computed, what comes out is what was there (a "+r")
-            // or the input tied to it.
-            foreach (Expr o in outs) MakeAddrOfAny(o);
-            for (int k = 0; k < outs.Count; k++)
-            {
-                if (cons[k].StartsWith('+') || cons[k].Contains('m')) continue;
-                int tied = cons.FindIndex(outs.Count, c => c == k.ToString());
-                if (tied < 0) throw Unsupported(pos, "this inline asm (C# port)");
-                outs[k] = MakeAssign(outs[k], ins[tied - outs.Count], pos);
-            }
-            return new Stmt(StmtKind.Asm, pos) { E = new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "asm_barrier", Args = [.. outs, .. ins] } };
-        }
-        // cpuid that saves rbx itself, and inputs tied to an output's register.
-        if (text is "xchg{q}\t{%%}rbx, %q1; cpuid; xchg{q}\t{%%}rbx, %q1" && cons.IndexOf("=&r") is >= 0 and var saved && saved < outs.Count) (text, cons[saved]) = ("cpuid", "=b");
-        if (text == "cpuid")
-            for (int k = outs.Count; k < cons.Count; k++) if (int.TryParse(cons[k], out int n) && n < outs.Count) cons[k] = cons[n].TrimStart('=', '+', '&');
-        Expr In(string c, CType t)
-        {
-            int k = cons.FindIndex(outs.Count, x => x == c);
-            return k < 0 ? throw Unsupported(pos, "this inline asm (C# port)") : Cast(ins[k - outs.Count], t);
-        }
-        Expr? Out(string c) => cons.FindIndex(0, outs.Count, x => x == c) is var k and >= 0 ? outs[k] : null;
-        Expr Raw(int kind, Expr a, Expr b, Expr c) => new(ExprKind.Builtin, CType.Long, pos) { Name = "asm_op", I = kind, Args = [a, b, c] };
-        Expr FloatState(int op, Expr p) => Raw(AsmKind.Fenv | op << 8, IntLit(0, pos, CType.Long), p, IntLit(0, pos, CType.Long));
-        var body = new Stmt(StmtKind.Block, pos) { Items = [] };
-        void Do(Expr e) => body.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = e });
-        void Set(Expr? to, Expr v) { if (to != null) Do(MakeAssign(to, Cast(v, to.Ty.Unq), pos)); }
-        Expr Hi(Var v) => Binary(ExprKind.Shr, Cast(VarRef(v, pos), CType.ULong), IntLit(32, pos), pos);
-        switch (text)
-        {
-            case "divq %4":
-            {
-                var (s0, u0) = Once(In("a", CType.ULong));
-                var (s1, u1) = Once(In("d", CType.ULong));
-                var (s2, v) = Once(In("r", CType.ULong));
-                Do(s0); Do(s1); Do(s2);
-                var (sq, q) = Once(Raw(AsmKind.DivQ, Cast(VarRef(u0, pos), CType.Long), Cast(VarRef(u1, pos), CType.Long), Cast(VarRef(v, pos), CType.Long)));
-                Do(sq);
-                Set(Out("=a"), VarRef(q, pos));
-                Set(Out("=d"), Binary(ExprKind.Sub, VarRef(u0, pos), Binary(ExprKind.Mul, VarRef(q, pos), VarRef(v, pos), pos), pos));
-                break;
-            }
-            case "cpuid":
-            {
-                var (s0, a) = Once(In("a", CType.UInt));
-                var (s1, c) = Once(In("c", CType.UInt));
-                Do(s0); Do(s1);
-                var (s2, ab) = Once(Raw(AsmKind.CpuidAB, Cast(VarRef(a, pos), CType.Long), Cast(VarRef(c, pos), CType.Long), IntLit(0, pos, CType.Long)));
-                var (s3, cd) = Once(Raw(AsmKind.CpuidCD, Cast(VarRef(a, pos), CType.Long), Cast(VarRef(c, pos), CType.Long), IntLit(0, pos, CType.Long)));
-                Do(s2); Do(s3);
-                Set(Out("=a"), VarRef(ab, pos)); Set(Out("=b"), Hi(ab)); Set(Out("=c"), VarRef(cd, pos)); Set(Out("=d"), Hi(cd));
-                break;
-            }
-            case "xgetbv":
-            {
-                var (s0, x) = Once(Raw(AsmKind.Xgetbv, IntLit(0, pos, CType.Long), IntLit(0, pos, CType.Long), IntLit(0, pos, CType.Long)));
-                Do(s0);
-                Set(Out("=a"), VarRef(x, pos)); Set(Out("=d"), Hi(x));
-                break;
-            }
-            // Without the arguments that need variables in named registers.
-            case "syscall" when Target.Current.Os == Os.Linux && ins.Count is >= 1 and <= 4:
-            {
-                string[] regs = ["a", "D", "S", "d"];
-                if (outs.Count == 1 && cons[0] == "=a" && cons.IndexOf("0") is var tie and > 0) cons[tie] = "a";
-                if (outs.Count > 0 && Out("=a") == null) throw Unsupported(pos, "this inline asm (C# port)");
-                Expr call = Special("syscall", CType.Long, pos, [.. regs.Take(ins.Count).Select(r => In(r, CType.Long))]);
-                Do(outs.Count == 0 ? call : MakeAssign(outs[0], Cast(call, outs[0].Ty.Unq), pos));
-                break;
-            }
-            case "fninit": Do(FloatState(8, IntLit(0, pos, CType.Long))); break;
-            case "stmxcsr %0" or "ldmxcsr %0" or "fnstcw %0" or "fldcw %0" when outs.Count + ins.Count == 1 && cons[0].EndsWith('m'):
-                Do(FloatState(text[0] == 's' ? 0 : text[0] == 'l' ? 1 : text[1] == 'n' ? 2 : 3, Cast(MakeAddr(outs.Count > 0 ? outs[0] : ins[0], pos), CType.Long)));
-                break;
-            case "pcmpistri %3, %2, %1" or "pcmpistrm %3, %2, %1" or "pcmpestri %5, %4, %3" or "pcmpestrm %5, %4, %3":
-            {
-                bool lengths = text[4] == 'e';
-                int k = lengths ? 2 : 0;
-                if (ins.Count != k + 3 || !TryConstInt(ins[k + 2], out long imm)) throw Unsupported(pos, "a string compare whose control is not an integer constant");
-                int want = cons[0] switch { "=c" => 0, "=Yz" => 1, "=@cca" => 0x97, "=@ccc" => 0x92, "=@cco" => 0x90, "=@ccs" => 0x98, "=@ccz" => 0x94, _ => throw Unsupported(pos, "this inline asm (C# port)") };
-                Var r = NewTemp(want == 1 ? outs[0].Ty.Unq : CType.Int, pos);
-                Expr At(Expr e) => e.IsLvalue ? MakeAddr(e, pos) : throw Unsupported(pos, "this inline asm (C# port)");
-                Do(new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "vstr", I = imm & 255 | (long)(uint)want << 8,
-                    Args = [MakeAddr(VarRef(r, pos), pos), At(ins[k]), At(ins[k + 1]), .. lengths ? (Expr[])[Cast(ins[0], CType.Int), Cast(ins[1], CType.Int)] : []] });
-                Do(MakeAssign(outs[0], Cast(VarRef(r, pos), outs[0].Ty.Unq), pos));
-                break;
-            }
-            // An error where it is reached: headers have functions with such asm that nobody calls.
-            default: Do(new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "asm_unknown", Args = [] }); break;
-        }
-        return body;
     }
 
     private void MakeAddrOfAny(Expr o)

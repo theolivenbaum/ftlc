@@ -34,22 +34,24 @@ public static partial class Lexer
         if (text.AsSpan().IndexOf("\\\n"u8) < 0 && text.AsSpan().IndexOf("\\\r\n"u8) < 0) return text;
         var o = new byte[text.Length];
         var from = new List<int>();
-        int n = 0, owed = 0;
+        int n = 0, owed = 0, raw = 0;
+        List<(int From, int To)> keep = RawStrings(text);
         for (int k = 0; k < text.Length; k++)
         {
+            if (raw < keep.Count && k == keep[raw].From)
+            {
+                int to = keep[raw++].To;
+                text.AsSpan(k, to - k).CopyTo(o.AsSpan(n));
+                n += to - k;
+                k = to - 1;
+                continue;
+            }
             byte b = text[k];
             if (b == '\\')
             {
                 int e = k + 1;
                 if (e < text.Length && text[e] == '\r') e++;
                 if (e < text.Length && text[e] == '\n') { owed++; k = e; from.AddRange([n, k + 1]); continue; }
-            }
-            if (cxx && b == 'R' && RawEnd(text, k) is var raw and > 0)
-            {
-                text.AsSpan(k..raw).CopyTo(o.AsSpan(n));
-                n += raw - k;
-                k = raw - 1;
-                continue;
             }
             o[n++] = b;
             if (b != '\n' || owed == 0) continue;
@@ -131,7 +133,7 @@ public static partial class Lexer
                     kind = Tok.Num;
                     sym = names.Intern(s[start..i]);
                 }
-                else if (cls != 0 || (c == '\\' && UcnEnd(s, i) > 0))
+                else if (cls != 0)
                 {
                     i = NameEnd(s, i);
                     if (cxx && i < s.Length && s[i] == '"' && RawPrefix(s[start..i]) is >= 0 and var pre)
@@ -146,7 +148,21 @@ public static partial class Lexer
                         if (cxx) i = SuffixEnd(s, i);
                         sym = names.Intern(s[start..i]);
                     }
-                    else { kind = Tok.Ident; sym = names.Intern(i < s.Length && s[i] == '\\' && UcnEnd(s, i) > 0 ? UcnName(s, start, ref i) : s[start..i]); }
+                    else if (i < s.Length && s[i] == '"' && s[i - 1] == 'R' && IsRawPrefix(s[start..i]) && RawEnd(s, i) is > 0 and var raw)
+                    {
+                        kind = Tok.Str;
+                        i = raw;
+                    }
+                    else kind = Tok.Ident;
+                    if (sym != 0) { }
+                    else if (i < s.Length && s[i] == '\\' && kind == Tok.Ident)
+                    {
+                        i = start;
+                        List<byte> name = [];
+                        UniversalName(s, ref i, name);
+                        sym = names.Intern([.. name]);
+                    }
+                    else sym = names.Intern(s[start..i]);
                 }
                 else if (c is (byte)'"' or (byte)'\'')
                 {
@@ -158,7 +174,15 @@ public static partial class Lexer
                 else
                 {
                     kind = Punct(s, ref i);
-                    if (kind == Tok.Other) sym = names.Intern(s[start..i]);
+                    if (kind == Tok.Other)
+                    {
+                        List<byte> name = [];
+                        i = start;
+                        if (c == '\\' && UniversalName(s, ref i, name)) { kind = Tok.Ident; sym = names.Intern([.. name]); }
+                        else sym = names.Intern(s[start..++i]);
+                    }
+                    else if (c is (byte)'<' or (byte)':' or (byte)'%' && kind is Tok.LBracket or Tok.RBracket or Tok.LBrace or Tok.RBrace or Tok.Hash or Tok.HashHash)
+                        flags |= TokFlags.Digraph;
                 }
                 if (n == o.Length)
                 {
@@ -176,32 +200,6 @@ public static partial class Lexer
             return r;
         }
         finally { ArrayPool<Token>.Shared.Return(o); }
-    }
-
-    /// <summary>The end of a \uXXXX or \UXXXXXXXX at <paramref name="i"/>, or 0.</summary>
-    private static int UcnEnd(ReadOnlySpan<byte> s, int i)
-    {
-        int e = i + 1 >= s.Length ? 0 : s[i + 1] == 'u' ? i + 6 : s[i + 1] == 'U' ? i + 10 : 0;
-        return e == 0 || e > s.Length || s[(i + 2)..e].ContainsAnyExcept(HexDigits) ? 0 : e;
-    }
-
-    private static readonly SearchValues<byte> HexDigits = SearchValues.Create("0123456789abcdefABCDEF"u8);
-
-    /// <summary>A name with such characters, in UTF-8.</summary>
-    private static byte[] UcnName(ReadOnlySpan<byte> s, int start, ref int i)
-    {
-        var o = new List<byte>();
-        Span<byte> u = stackalloc byte[4];
-        for (i = start; i < s.Length;)
-        {
-            int e = NameEnd(s, i);
-            o.AddRange(s[i..e]);
-            i = e;
-            if (e >= s.Length || s[e] != '\\' || UcnEnd(s, e) is not (> 0 and var end) || !System.Text.Rune.TryCreate(uint.Parse(s[(e + 2)..end], System.Globalization.NumberStyles.AllowHexSpecifier), out var rune)) break;
-            o.AddRange(u[..rune.EncodeToUtf8(u)]);
-            i = end;
-        }
-        return [.. o];
     }
 
     private static bool IsPrefix(ReadOnlySpan<byte> p) =>
@@ -262,7 +260,7 @@ public static partial class Lexer
             case (byte)'/': return Eq(d, ref i, Tok.SlashEq, Tok.Slash);
             case (byte)'%':
                 if (d == '>') { i++; return Tok.RBrace; }
-                if (d == ':') { i++; return Tok.Hash; }
+                if (d == ':') { i++; if (e == '%' && i + 1 < s.Length && s[i + 1] == ':') { i += 2; return Tok.HashHash; } return Tok.Hash; }
                 return Eq(d, ref i, Tok.PercentEq, Tok.Percent);
             case (byte)'&':
                 if (d == '&') { i++; return Tok.AndAnd; }

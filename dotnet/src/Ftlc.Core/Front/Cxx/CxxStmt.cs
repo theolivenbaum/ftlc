@@ -263,7 +263,7 @@ public sealed partial class Parser
         var b = new Stmt(StmtKind.Block, P) { Items = [] };
         Expect(Tok.LBrace);
         Scope outer = _scope;
-        Dictionary<int, int>? labels = _localLabels;
+        Dictionary<int, int>? labels = _blockLabels;
         Push(ScopeKind.Block);
         if (top) { _state!.Top = _scope; _state.TopBlock = b; }
         while (K != Tok.RBrace)
@@ -274,12 +274,12 @@ public sealed partial class Parser
             if (_warn) UnreachableAfter(at);
         }
         _scope = outer;
-        _localLabels = labels;
+        _blockLabels = labels;
         Advance();
         return b;
     }
 
-    private Dictionary<int, int>? _localLabels;         // __label__
+    private Dictionary<int, int>? _blockLabels;         // __label__
 
     private void XItem(Stmt b)
     {
@@ -306,8 +306,8 @@ public sealed partial class Parser
             case Kw.Namespace: NamespaceDecl(false); return;
             case Kw.Label:
                 Advance();
-                _localLabels = _localLabels == null ? [] : new(_localLabels);
-                do { int n = Ident(); _localLabels[n] = N(_names.Name(n) + "#" + P); } while (Accept(Tok.Comma));
+                _blockLabels = _blockLabels == null ? [] : new(_blockLabels);
+                do { int n = Ident(); _blockLabels[n] = N(_names.Name(n) + "#" + P); } while (Accept(Tok.Comma));
                 Expect(Tok.Semi);
                 return;
             case Kw.Extension when IsDeclaration(): Advance(); XItem(b); return;
@@ -371,7 +371,7 @@ public sealed partial class Parser
 
     private LabelDef XLabel(int name, int pos)
     {
-        if (_localLabels != null && _localLabels.TryGetValue(name, out int own)) name = own;
+        if (_blockLabels != null && _blockLabels.TryGetValue(name, out int own)) name = own;
         if (!_state!.Labels.TryGetValue(name, out LabelDef? l)) _state.Labels[name] = l = new LabelDef { Name = _names.Name(name), Pos = pos };
         return l;
     }
@@ -961,7 +961,7 @@ public sealed partial class Parser
         Push(ScopeKind.Block);
         Expr? value = null;
         int lives = _lives;
-        Dictionary<int, int>? labels = _localLabels;
+        Dictionary<int, int>? labels = _blockLabels;
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(pos, "this '{' has no '}'");
@@ -973,7 +973,7 @@ public sealed partial class Parser
             if (K == Tok.RBrace) value = e; else b.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(Discarded(e), lives) });
         }
         _scope = old;
-        _localLabels = labels;
+        _blockLabels = labels;
         Advance();
         _pendingVla = outer;
         if (value == null || value.Ty.Kind == TypeKind.Void)

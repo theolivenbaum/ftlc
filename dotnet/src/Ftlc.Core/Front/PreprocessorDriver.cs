@@ -169,7 +169,7 @@ public sealed partial class Preprocessor : IMacroTrace
         Token[] line = Lexer.Lex(new SourceFile("<pragma>", Encoding.UTF8.GetBytes("#pragma " + Literal(s)), 1), _names, _map);
         for (int k = 0; k < line.Length; k++) line[k].Pos = pos;
         Push(new Source { Tokens = line, End = line.Length - 1, IsFile = true });
-        Directive(null, _argConds);
+        Directive(null, _conds);
     }
 
     private void LineDirective(ReadOnlySpan<Token> t, in Token at)

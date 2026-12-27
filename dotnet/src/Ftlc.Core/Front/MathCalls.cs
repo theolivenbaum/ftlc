@@ -79,7 +79,7 @@ public sealed partial class Parser
             : p.IsComplex && p.Base!.Kind == t.Kind ? t.Complex : p;
         f = new Func
         {
-            Name = name, Ty = CType.Function(Named(g.Ty.Base!), [.. g.Ty.Params.Select(Named)], g.Ty.Variadic, false), Pos = g.Pos, Runtime = true, AliasTo = g,
+            Name = name, Ty = CType.Function(stem.StartsWith("ll") ? CType.LLong : Named(g.Ty.Base!), [.. g.Ty.Params.Select(Named)], g.Ty.Variadic, false), Pos = g.Pos, Runtime = true, AliasTo = g,
         };
         _formatFunctions[name] = f;
         _prog.Funcs.Add(f);
@@ -147,6 +147,7 @@ public sealed partial class Parser
         "inf", "huge_val", "nan", "nans", "fabs", "copysign", "sqrt", "floor", "ceil", "trunc", "rint", "nearbyint", "roundeven", "fma", "signbit",
         "isnan", "isinf", "isfinite", "finite", "isnormal", "isinf_sign", "issubnormal", "iszero", "issignaling", "iseqsig", "isgreater", "isgreaterequal", "isless",
         "islessequal", "islessgreater", "isunordered", "fpclassify", "creal", "cimag", "conj",
+        "iceil", "lceil", "llceil", "ifloor", "lfloor", "llfloor", "irint", "iround",
     ];
 
     /// <summary>__builtin_NAME, where NAME may end in the suffix of a type.</summary>
@@ -174,6 +175,12 @@ public sealed partial class Parser
         if (a.Count != want) throw Err(pos, $"wrong number of arguments to '__builtin_{n}'");
         switch (n)
         {
+            case ['i' or 'l', .. "ceil" or "floor" or "rint" or "round"] or "llceil" or "llfloor":
+            {
+                string f = n.StartsWith("ll") ? n[2..] : n[1..];
+                f += t.Kind switch { TypeKind.Float => "f", TypeKind.LDouble => "l", TypeKind.Float128 => "f128", _ => "" };
+                return Cast(MakeCall(FuncPtr(RuntimeNamed(f)!, pos), a, pos), n[0] == 'i' ? CType.Int : n[1] == 'l' ? CType.LLong : CType.Long);
+            }
             case "inf" or "huge_val": return Literal(FloatFormat.Infinity(t), t, pos);
             case "nan" or "nans":
             {
@@ -191,7 +198,7 @@ public sealed partial class Parser
         if (t.IsHalf && n == "fma") return HalfCall("fma", t, a, pos)!;
         if (t.IsMemory)
         {
-            Func f = RuntimeNamed(n + (t.IsLd80 ? "l" : "f128")) ?? throw Err(pos, $"no version of '{n}' for '{t}'");
+            Func f = RuntimeNamed(n + (t.IsX87 ? "l" : "f128")) ?? throw Err(pos, $"no version of '{n}' for '{t}'");
             return Cast(MakeCall(FuncPtr(f, pos), a, pos), t);
         }
         if (n == "sqrt" && a[0].Kind == ExprKind.Float && a[0].F >= 0) return FloatLit(t.Kind == TypeKind.Double ? Math.Sqrt(a[0].F) : MathF.Sqrt((float)a[0].F), t, pos);
@@ -232,8 +239,7 @@ public sealed partial class Parser
         {
             var (s0, x) = Once(Cast(a[0], t));
             var (s1, y) = Once(Cast(a[1], t));
-            Expr Cmp(ExprKind op) => Binary(op, VarRef(x, pos), VarRef(y, pos), pos);
-            // The quiet comparisons differ from the operators only in the invalid flag.
+            Expr Cmp(ExprKind op) => n == "iseqsig" ? Binary(op, VarRef(x, pos), VarRef(y, pos), pos) : Quiet(op, VarRef(x, pos), VarRef(y, pos), pos);
             Expr two = n switch
             {
                 "isgreater" => Cmp(ExprKind.Gt), "isgreaterequal" => Cmp(ExprKind.Ge), "isless" => Cmp(ExprKind.Lt), "islessequal" => Cmp(ExprKind.Le),
@@ -241,13 +247,18 @@ public sealed partial class Parser
                 _ => Unordered(),
             };
             Expr Unordered() => Binary(ExprKind.LogOr, Binary(ExprKind.Ne, VarRef(x, pos), VarRef(x, pos), pos), Binary(ExprKind.Ne, VarRef(y, pos), VarRef(y, pos), pos), pos);
-            if (n is not ("isunordered" or "iseqsig")) two = Binary(ExprKind.LogAnd, Not(Unordered()), two, pos);
             return Then(s0, Then(s1, two));
         }
         if (IsNumber(Cast(last, t)) && FoldTest(n, Cast(last, t), t, a, pos) is { } known) return known;
         if (n == "issignaling")
         {
-            string f = t.Kind switch { TypeKind.Float => "__ftl_issignalingf", TypeKind.LDouble when t.IsLd80 => "__ftl_x87_issignaling", TypeKind.Float128 => "__ftl_f128_issignaling", _ => "issignaling" };
+            if (t.Kind == TypeKind.Float16 && last is { IsLvalue: true, Ty.Kind: TypeKind.Float16 })
+            {
+                // Reading it as a number would make it quiet.
+                Expr bits = Binary(ExprKind.BitAnd, MakeDeref(Cast(MakeAddr(last, pos), CType.UShort.With(last.Ty.Q).Ptr, true), pos), IntLit(0x7FFF, pos), pos);
+                return Binary(ExprKind.Lt, Cast(Binary(ExprKind.Sub, bits, IntLit(0x7C01, pos), pos), CType.UInt), IntLit(0x1FF, pos, CType.UInt), pos);
+            }
+            string f = t.Kind switch { TypeKind.Float or TypeKind.BFloat16 => "__ftl_issignalingf", TypeKind.LDouble when t.IsX87 => "__ftl_x87_issignaling", TypeKind.Float128 => "__ftl_f128_issignaling", _ => "issignaling" };
             return RuntimeCall(f, pos, Cast(last, t));
         }
         var (set, v) = Once(Cast(last, t));
@@ -263,18 +274,26 @@ public sealed partial class Parser
                 r = MakeCond(Binary(ExprKind.Eq, X(), Lit(FloatFormat.Infinity(t)), pos), IntLit(1, pos),
                     MakeCond(Binary(ExprKind.Eq, X(), Lit(FloatFormat.Infinity(t, true)), pos), IntLit(-1, pos), IntLit(0, pos), pos), pos);
                 break;
-            case "isfinite": r = Binary(ExprKind.Le, Fabs(X(), pos), max, pos); break;
-            case "isnormal": r = Binary(ExprKind.LogAnd, Binary(ExprKind.Ge, Fabs(X(), pos), min, pos), Binary(ExprKind.Le, Fabs(X(), pos), max, pos), pos); break;
+            case "isfinite": r = Quiet(ExprKind.Le, Fabs(X(), pos), max, pos); break;
+            case "isnormal": r = Binary(ExprKind.LogAnd, Quiet(ExprKind.Ge, Fabs(X(), pos), min, pos), Quiet(ExprKind.Le, Fabs(X(), pos), max, pos), pos); break;
             case "iszero": r = Binary(ExprKind.Eq, X(), zero, pos); break;
-            case "issubnormal": r = Binary(ExprKind.LogAnd, Binary(ExprKind.Lt, Fabs(X(), pos), min, pos), Binary(ExprKind.Ne, X(), zero, pos), pos); break;
+            case "issubnormal": r = Binary(ExprKind.LogAnd, Quiet(ExprKind.Lt, Fabs(X(), pos), min, pos), Binary(ExprKind.Ne, X(), zero, pos), pos); break;
             default:    // fpclassify
                 r = MakeCond(Binary(ExprKind.Ne, X(), X(), pos), a[0],
                     MakeCond(Binary(ExprKind.Eq, X(), zero, pos), a[4],
-                        MakeCond(Binary(ExprKind.Gt, Fabs(X(), pos), max, pos), a[1],
-                            MakeCond(Binary(ExprKind.Lt, Fabs(X(), pos), min, pos), a[3], a[2], pos), pos), pos), pos);
+                        MakeCond(Quiet(ExprKind.Gt, Fabs(X(), pos), max, pos), a[1],
+                            MakeCond(Quiet(ExprKind.Lt, Fabs(X(), pos), min, pos), a[3], a[2], pos), pos), pos), pos);
                 break;
         }
         return Then(set, r);
+    }
+
+    /// <summary>A comparison that differs from the operator in that a NaN is not invalid.</summary>
+    private Expr Quiet(ExprKind op, Expr a, Expr b, int pos)
+    {
+        Expr e = Binary(op, a, b, pos);
+        if (e.Kind == op) e.Post = true;
+        return e;
     }
 
     private Expr? FoldTest(string n, Expr x, CType t, List<Expr> a, int pos)
@@ -288,6 +307,7 @@ public sealed partial class Parser
         {
             "isnan" => IntLit(nan ? 1 : 0, pos), "isinf" => IntLit(inf ? 1 : 0, pos), "isinf_sign" => IntLit(inf ? neg ? -1 : 1 : 0, pos),
             "isfinite" => IntLit(nan || inf ? 0 : 1, pos), "isnormal" => IntLit(nan || inf || zero || small ? 0 : 1, pos), "iszero" => IntLit(zero ? 1 : 0, pos),
+            "issignaling" => IntLit(nan && !FloatFormat.IsQuiet(c, t) ? 1 : 0, pos),
             "issubnormal" => IntLit(small ? 1 : 0, pos), "fpclassify" => nan ? a[0] : inf ? a[1] : zero ? a[4] : small ? a[3] : a[2], _ => null,
         };
     }
@@ -318,6 +338,6 @@ public sealed partial class Parser
     private Expr SignBitOf(Var v, int pos)
     {
         Expr p = Cast(MakeAddr(VarRef(v, pos), pos), CType.Short.Ptr);
-        return Binary(ExprKind.Lt, MakeDeref(Binary(ExprKind.Add, p, IntLit(v.Ty.IsLd80 ? 4 : 7, pos), pos), pos), IntLit(0, pos), pos);
+        return Binary(ExprKind.Lt, MakeDeref(Binary(ExprKind.Add, p, IntLit(v.Ty.IsX87 ? 4 : 7, pos), pos), pos), IntLit(0, pos), pos);
     }
 }

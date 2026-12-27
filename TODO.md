@@ -16,12 +16,16 @@
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
 - [x] SIMD intrinsics (`<immintrin.h>` and the like, without MMX and AVX-512); `-march=`: AVX2, FMA, BMI2, LZCNT are required
-- [ ] `_Complex` arithmetic, `_BitInt`, decimal floats, `_Float16` and `_Float128` arithmetic
-- [ ] `vector_size` types, general inline asm, nested functions
-- [ ] Attributes that change the meaning: `alias`, `weak`, `mode`, `ms_abi`, `scalar_storage_order`
-- [ ] A typedef with an alignment of its own, variable-length arrays in structs, `__int128` bit-fields
-- [ ] `<fenv.h>` constants, signaling NaN constants, `__builtin_*_overflow_p`, storage classes in compound literals
-- [ ] `__builtin_object_size` always answers "unknown", which is allowed but useless
+- [x] `_Complex`, `_BitInt(N)` up to 128 bits, `_Float16`, `__bf16`, `_Float32/64/32x/64x`, `_Float128`, fixed-size `vector_size` types
+  (16 and 32 bytes in registers, others by element)
+- [x] General inline asm for x86-64 (AT&T syntax, `asm goto`, at file scope, naked functions); one that cannot be assembled is
+  an error where it is reached
+- [x] `alias`, `weak`, `mode`, `cleanup`, `constructor`, `section`, `common`, `transparent_union`, `naked` ...; `#embed`, `constexpr`,
+  `auto`, `_Pragma`, universal names, raw strings; the headers and builtins of the original
+- [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `weakref`, `ifunc`,
+  variable-length arrays in structs, `__builtin_apply*`, `__builtin_setjmp`; `target_clones` is a hint without effect
+- [ ] Variadic functions and functions with struct arguments whose body is asm; a program's own `cexpl` and the like called before
+  its definition; `#` twice on a name with `\u` in it shows the character
 
 ## 2. Other targets
 

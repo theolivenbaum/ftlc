@@ -28,7 +28,7 @@ public sealed partial class Lower
             if (p.PrecArg && (next >= args.Length || TyOf(args[next++].Ty) != Ty.I32)) return null;
             if (next >= args.Length) return null;
             CType t = args[next++].Ty.Unq;
-            if (p.Length == 'L') { if (!t.IsLd80) return null; continue; }
+            if (p.Length == 'L') { if (!t.IsX87) return null; continue; }
             if (t.IsMemory) return null;
             Ty want = p.Conv switch
             {

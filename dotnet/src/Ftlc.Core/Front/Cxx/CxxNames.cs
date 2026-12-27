@@ -164,6 +164,12 @@ public sealed partial class Parser
                 }
                 Sym? s = at == null && !r.Qualified ? Find(name, scopeNext && Find(name) is not { Kind: SK.Template or SK.Pack }) : InScope(at!, name);
                 if (s == null && cls != null && IsClass(cls) && Info(cls).Name == name) s = new Sym { Kind = SK.Type, Ty = Info(cls).Ty, T = Info(cls).Tmpl, Name = name, Owner = Info(cls).Scope, User = true };
+                // using B::B; whatever class B stands for: its constructors.
+                if (s == null && usingDecl && cls != null && IsClass(cls) && start >= 2 && _t[start - 1].Kind == Tok.ColonColon && _t[start - 2].Kind == Tok.Ident && _t[start - 2].Sym == name)
+                {
+                    r.Name = Info(cls).Name;
+                    s = new Sym { Kind = SK.Type, Ty = Info(cls).Ty, T = Info(cls).Tmpl, Name = r.Name, Owner = Info(cls).Scope, User = true };
+                }
                 if (s != null && s.Kind == SK.Pack) s = Element(s);
                 r.S = s;
                 r.In = at;

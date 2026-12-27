@@ -1,0 +1,11 @@
+5
+610
+[1, 4, 12.25]
+"xy"
+3
+error: unbound foo at 4
+error: bad operands of + at 3
+error: expected ) at 2
+exception
+error: arity at 22
+<fn>

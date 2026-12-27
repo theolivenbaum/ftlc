@@ -7,7 +7,7 @@ public sealed partial class Parser
 {
     internal struct Attrs
     {
-        public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn, Weak, Transparent, GnuInline;
+        public bool Packed, PackStruct, MsStruct, NoInline, AlwaysInline, NoReturn, Weak, Naked, Transparent, GnuInline;
         public int Align;
         public long VectorSize;
         public bool VectorOfPattern;
@@ -133,6 +133,7 @@ public sealed partial class Parser
         {
             case "ftl_pack_struct": a.PackStruct = true; break;
             case "packed": a.Packed = true; break;
+            case "ms_struct": a.MsStruct = true; break;
             case "noinline" or "noipa": a.NoInline = true; break;
             case "always_inline": a.AlwaysInline = true; break;
             case "gnu_inline": a.GnuInline = true; break;
@@ -142,7 +143,10 @@ public sealed partial class Parser
             case "returns_nonnull": a.ReturnsNonnull = true; break;
             case "weak": a.Weak = true; break;
             case "transparent_union": a.Transparent = true; break;
-            case "naked" or "ifunc" or "weakref" or "scalar_storage_order" or "ms_struct" or "ms_abi" or "hardbool" or "strub" or "target_clones" or "interrupt":
+            case "naked": a.Naked = true; break;
+            // The runtime's own imports are known by their prefix.
+            case "import_module" or "import_name" or "export_name" or "dllimport" or "dllexport" when !_runtime:
+            case "ifunc" or "weakref" or "scalar_storage_order" or "ms_abi" or "hardbool" or "strub" or "interrupt":
                 throw Unsupported(pos, $"attribute '{n}'");
         }
     }
@@ -158,7 +162,7 @@ public sealed partial class Parser
     private string ParenString()
     {
         Expect(Tok.LParen);
-        string s = StringText();
+        string s = K == Tok.LParen ? ParenString() : StringText();
         Expect(Tok.RParen);
         return s;
     }
@@ -299,7 +303,7 @@ public sealed partial class Parser
         JoinUnits();
         foreach (Func f in _prog.Funcs)
         {
-            if (f.AliasName is not { } n || f.HasBody) continue;
+            if (f.AliasName is not { } n || f.HasBody || f.AliasTo != null) continue;
             Func t = _prog.Funcs.Find(x => x != f && x.LinkName == n && !x.Runtime && (x.HasBody || x.AliasName != null) && (!x.Static || x.Unit == f.Unit))
                 ?? throw Err(f.Pos, $"'{f.Name}' aliased to undefined symbol '{n}'");
             for (Func? x = t; x != null; x = x.AliasTo) if (x == f) throw Err(f.Pos, $"'{f.Name}' is an alias of itself");
@@ -308,7 +312,7 @@ public sealed partial class Parser
         }
         foreach (Var v in _prog.Globals)
         {
-            if (v.AliasName is not { } n) continue;
+            if (v.AliasName is not { } n || v.AliasTo != null) continue;
             v.AliasTo = _prog.Globals.Find(x => x != v && x.LinkName == n && !x.Runtime && (x.Defined || x.AliasName != null) && (!x.Static || x.Unit == v.Unit))
                 ?? throw Err(v.Pos, $"'{v.Name}' aliased to undefined symbol '{n}'");
             if (v.Used) UseVar(v.AliasTo);

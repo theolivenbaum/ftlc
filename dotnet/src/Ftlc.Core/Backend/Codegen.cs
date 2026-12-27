@@ -15,6 +15,7 @@ public class FuncCode
     public CodeReloc[] Relocs = [];
     public int[][] Tables = [];         // jump tables: offsets into the code
     public int[] Labels = [];           // of blocks whose address is taken, by AddrId
+    public int Align;
     public long Address;
     public int Frame, Spills;           // bytes; slots
     public FuncDebug? Debug;
@@ -737,11 +738,12 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             // a < b is b > a, whose code is false for a NaN.
             if (c.Op is Op.FLt or Op.FLe) (x, y) = (y, x);
             int pp = x.Ty == Ty.F64 ? 1 : 0;
-            if (InMemory(y) && y is not { Op: Op.FConst, Imm: 0 } && MemF(y) is { Tls: false } m) _a.VexRM(1, pp, 0x2E, UseF(x, F1), 0, m);
+            byte op = c.Op is Op.FLt or Op.FLe && !c.Signed ? (byte)0x2F : (byte)0x2E;      // comisd: a NaN is invalid
+            if (InMemory(y) && y is not { Op: Op.FConst, Imm: 0 } && MemF(y) is { Tls: false } m) _a.VexRM(1, pp, op, UseF(x, F1), 0, m);
             else
             {
                 int ry = UseF(y, F0);
-                _a.VexRR(1, pp, 0x2E, UseF(x, F1), 0, ry);
+                _a.VexRR(1, pp, op, UseF(x, F1), 0, ry);
             }
             return c.Op switch { Op.FLt => 7, Op.FLe => 3, _ => 5 };
         }
@@ -1405,7 +1407,9 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
         if (i.Fn == null) moves.Add(Bring(R.Rax, i.A!));
         Parallel(moves);
-        if (i.Fn != null) _a.Call(i.Fn); else _a.CallR(R.Rax);
+        if (i.Fn is { Asm: { Inline: true } asm }) _a.Bytes(asm.Bytes.AsSpan(0, asm.Bytes.Length - 1));
+        else if (i.Fn != null) _a.Call(i.Fn);
+        else _a.CallR(R.Rax);
         if (i.Uses == 0) return;
         if (i.Ty is Ty.F32 or Ty.F64) DoneF(i, 0); else Done(i, R.Rax);
     }
