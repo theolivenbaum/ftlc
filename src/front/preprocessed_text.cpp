@@ -61,6 +61,7 @@ struct PreprocessedText {
 
     void write(LexResult& lx, usize base) {
         static const u32 sym_pragma = interner().intern("_Pragma");
+        const i64 sym_support = interner().find("__ftl_support");
         String cur_file;
         u32 cur_line = 0;
         bool line_start = true, resync = true;
@@ -81,6 +82,9 @@ struct PreprocessedText {
         for (usize k = base; k < ts.size(); ++k) {
             const Token& t = ts[k];
             if (t.kind == Tok::Eof) break;
+            // Of a literal in backticks, only the code that it stands for; it compiles without the plugin.
+            if ((t.kind == Tok::PluginLit && lx.lits[t.str].ntok) || (t.kind == Tok::Ident && i64{t.sym} == sym_support))
+                continue;
             auto [file, line] = where(lx, t.line);
             if (t.kind == Tok::Ident && t.sym == sym_pragma && k + 3 < ts.size() && ts[k + 1].kind == Tok::LParen
                 && ts[k + 2].kind == Tok::StrLit && ts[k + 3].kind == Tok::RParen) {
