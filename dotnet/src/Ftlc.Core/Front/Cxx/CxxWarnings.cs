@@ -9,7 +9,11 @@ public sealed partial class Parser
 {
     private bool _warnOn;           // somebody collects warnings, and the code at hand is the user's
 
-    private bool _warn => _warnOn && !(_cxx && (_lib || _sfinae + _unevaluated > 0));
+    private bool _warnInst;         // the same, but in an instance of a template: only what the tokens say
+
+    private bool Silent => _cxx && (_lib || _sfinae + _unevaluated > 0);
+    private bool _warn => _warnOn && !Silent;
+    private bool _warnTokens => (_warnOn || _warnInst) && !Silent;
 
     /// <summary>What the warnings of a function gather while its body is read; bodies are read inside of others.</summary>
     private sealed class WarnState
@@ -19,14 +23,19 @@ public sealed partial class Parser
         public required (int, int, int, int, long, Var?)[] Hits;
         public required (int, int, int)[] Divisions;
         public required int Errors;
-        public required bool On;
+        public required bool On, Inst;
+        public required (int, Expr?, Func?, int)[] Moves;
+        public required (int, int, int, int, bool, bool)[] Views;
     }
 
     private WarnState? EnterWarnings(Func f, bool library)
     {
         if (Engine == null || Engine.Warnings.None) return null;
-        var s = new WarnState { Locals = [.. _locals], Uninit = [.. _uninit], Loops = [.. _loopBounds], Hits = [.. _boundsHits], Divisions = [.. _divisions], Errors = _errorsBefore, On = _warnOn };
-        _warnOn = !library && !IsInstance(f);
+        var s = new WarnState { Locals = [.. _locals], Uninit = [.. _uninit], Loops = [.. _loopBounds], Hits = [.. _boundsHits], Divisions = [.. _divisions], Errors = _errorsBefore, On = _warnOn, Inst = _warnInst, Moves = [.. _moves], Views = [.. _views] };
+        bool inst = IsInstance(f);
+        _warnOn = !library && !inst;
+        _warnInst = !library && inst;
+        if (!library) _readBodies[f] = f.X!.Body;
         BeginFunctionWarnings();
         return s;
     }
@@ -40,15 +49,17 @@ public sealed partial class Parser
         _loopBounds.AddRange(s.Loops);
         _boundsHits.AddRange(s.Hits);
         _divisions.AddRange(s.Divisions);
-        (_errorsBefore, _warnOn) = (s.Errors, s.On);
+        _moves.AddRange(s.Moves);
+        _views.AddRange(s.Views);
+        (_errorsBefore, _warnOn, _warnInst) = (s.Errors, s.On, s.Inst);
     }
 
     /// <summary>Whether a function comes from a template, or is inside of what does.</summary>
-    private bool IsInstance(Func f)
+    private static bool IsInstance(Func f) => f.X!.Tmpl != null || InTemplate(f.X.Cls != null ? Info(f.X.Cls).Scope : f.X.Scope);
+
+    private static bool InTemplate(Scope? s)
     {
-        FuncInfo x = f.X!;
-        if (x.Tmpl != null) return true;
-        for (Scope? s = x.Cls != null ? Info(x.Cls).Scope : x.Scope; s != null; s = s.Parent)
+        for (; s != null; s = s.Parent)
             if (s.Kind == ScopeKind.Template || s.Cls?.Struct?.X is { Tmpl: not null } || (s.Fn is { X.Tmpl: not null })) return true;
         return false;
     }
@@ -58,7 +69,33 @@ public sealed partial class Parser
     {
         while (e.Kind is ExprKind.Deref or ExprKind.Guard && e.A != null) e = e.A;
         while (e.Kind == ExprKind.Obj && e.A != null) e = e.A;
-        if (e is { Kind: ExprKind.Call, A: { } callee }) CallWarnings(callee, given, open, pos);
+        if (e is { Kind: ExprKind.Call, A: { } callee } && _warn) CallWarnings(callee, given, open, pos);
+    }
+
+    /// <summary>After a body that began at a token. Of an instance only what the text says is told: what is wrong for one
+    /// type may be right for another.</summary>
+    private void BodyWarnings(Func f, int open)
+    {
+        int end = _i;
+        if (Engine!.Errors == _errorsBefore)
+        {
+            if (_moves.Count > 0 && Engine.On(Warn.UseAfterMove)) MoveWarnings(end);
+            if (_views.Count > 0) ViewWarnings(open, end);
+        }
+        if (_warn)
+        {
+            JoinableThreads(f, open);
+            FunctionWarnings(f, open);
+            if (Engine.Errors == _errorsBefore) ValueParams(f, open, end);
+        }
+        else if (Engine.Errors == _errorsBefore && Engine.On(Warn.UnusedVariable)) UnusedLocals(end);
+    }
+
+    /// <summary>Whether a call that was made is std::move.</summary>
+    private bool Moved(Expr e)
+    {
+        while (e.Kind is ExprKind.Deref or ExprKind.Cast && e.A != null) e = e.A;
+        return Callee(e) is not { } f || (f.X is { Cls: null } && !IsUser(f));
     }
 
     // ---- statements ----
@@ -74,9 +111,11 @@ public sealed partial class Parser
     /// <summary>An expression statement in C++: classes come back through objects, and the library's emptiness test is no emptying.</summary>
     private void DiscardedX(Expr e, int from)
     {
+        UnusedGuard(e, from);
         while (e.Kind is ExprKind.Obj or ExprKind.Guard or ExprKind.Full or ExprKind.Deref && e.A != null) e = e.A;
         if (Callee(e) is { X: { Cls: { } c } x } f && _names.Name(x.Name) == "empty" && f.Ty.Params.Length == 0 && !Info(c).User && Warns(Warn.UnusedResult) && TextOf(from, _i - 1) is { Length: > 0 } text)
             Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring return value of '{text}', declared with attribute 'nodiscard'").Spanned(PosOf(from), text.Length));
+        else if (Callee(e) is { } u && Unchecked(u, from)) { }
         else if (Callee(e) is { } g && g.Ty.Base is { Struct: { } s } && _noDiscard.Contains(s) && Warns(Warn.UnusedResult))
             Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring returned value of type '{TypeText(g.Ty.Base.Unq)}', declared with attribute 'nodiscard'")
                 .Spanned(PosOf(from), SpanOf(from, _i - 1)).Labelled("result discarded").Helped("use it, or cast to '(void)' if dropping it is intended"));
@@ -189,11 +228,20 @@ public sealed partial class Parser
         }
         _ctorCalls.Clear();
         _userClasses.Clear();
+        ResourceClasses();
+        if (Engine!.Errors == 0)
+        {
+            if (Engine.On(Warn.BadComparator)) Comparators();
+            ContainerCalls();
+            WrittenClasses();
+        }
+        _readBodies.Clear();
     }
 
     /// <summary>A class of the user is complete: functions that override without saying so, where others say so.</summary>
-    private void ClassWarnings(CType cls, ClassInfo x)
+    private void ClassWarnings(CType cls, ClassInfo x, int from)
     {
+        NoteClass(cls, x, from);
         if (!x.Polymorphic || x.Bases.Count == 0) return;
         _userClasses.Add(cls);
         List<Func> own = [.. OwnVirtuals(cls, x)];

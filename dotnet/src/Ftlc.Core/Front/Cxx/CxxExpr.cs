@@ -757,11 +757,12 @@ public sealed partial class Parser
                     Advance();
                     List<Expr> a = Nested(() => ListOf(Tok.RParen, InitClause));
                     if (e.Kind == ExprKind.Ovl && SpecialCall(e, a, pos) is { } s) e = s;
-                    else if (!_warn) e = CallExprX(e, a, pos);
+                    else if (!_warnTokens) e = CallExprX(e, a, pos);
                     else
                     {
                         List<Expr> given = [.. a];
                         e = CallExprX(e, a, pos);
+                        if (given.Count == 1 && Kind(open - 1) == Tok.Ident && Named(open - 1, "move") && Moved(e)) { NoteMove(e, given[0]); PointlessMove(open); }
                         CallMade(e, given, open, pos);
                     }
                     break;
@@ -849,6 +850,7 @@ public sealed partial class Parser
             if (r.S == null || home == null) throw Err(at, $"'{TypeText(o.Ty)}' has no member named '{_names.Name(r.Name)}'");
             return MemberIs(r.S, IsClass(home) && home.Struct != o.Ty.Struct && r.S.Kind is SK.Func or SK.Field && DerivedFrom(o.Ty, home) ? AsBase(o, home, at) : o, r.Args, r.Name, true, at);
         }
+        if (_warn) NoteContainer(o);
         int name;
         if (XKw == Kw.Operator)
         {

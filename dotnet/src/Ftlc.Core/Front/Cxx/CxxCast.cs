@@ -55,6 +55,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl) { if (Pick(e, t) is { } f) return FuncValue(f, t, pos); e = Single(e); }
         Expr v = XRvalue(e);
         CType s = v.Ty.Unq;
+        if (_warn && (s.IsPtr || t.IsPtr)) AsBytes(v, t);
         CompileError Bad() => Err(pos, $"invalid cast from type '{TypeText(e.Ty)}' to type '{TypeText(t)}'");
         if (SameType(s, t)) return AsValueOf(v);
         if (t.IsPtr && (s.IsPtr || s.IsInteger) || (s.IsPtr && t.IsInteger)) { if (t.IsInteger && t.Size < 8) throw Err(pos, $"cast from '{TypeText(s)}' to '{TypeText(t)}' loses precision"); return CastTo(v, t, pos); }

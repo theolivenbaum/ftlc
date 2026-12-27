@@ -651,7 +651,7 @@ public sealed partial class Parser
         var sym = new Sym { Kind = SK.Var, V = v, User = true };
         if (!isAuto) at.Put(d.Name, sym);
         if (t.IsVla) { at.Put(d.Name, sym); LocalVla(v, t, into, pos); return; }
-        int lives = _lives;
+        int lives = _lives, init = _i;
         Given g = ReadInit();
         t = Settle(t, g, s.Ctad, pos);
         if (s.Constexpr) t = AddQ(t, Quals.Const);
@@ -661,7 +661,9 @@ public sealed partial class Parser
         if (!IsRef(t)) { CType e = t; while (e.Kind == TypeKind.Array) e = e.Base!; if (IsClass(e)) Complete(e); if (!t.IsComplete) throw Err(pos, $"'{TypeText(t)} {name}' has incomplete type"); }
         if (g.None && !IsRef(t) && (CvOf(t) & Quals.Const) != 0 && !IsClass(ElementOf(t))) throw Err(pos, $"uninitialized 'const {name}'");
         AddLocal(v, g, into, pos, lives, s.Constexpr);
-        if (_warn) NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
+        if (!_warnTokens) return;
+        NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
+        NoteView(v, g, init, d.Name);
     }
 
     private static CType ElementOf(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }

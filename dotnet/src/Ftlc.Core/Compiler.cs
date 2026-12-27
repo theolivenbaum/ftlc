@@ -223,7 +223,7 @@ public sealed partial class Compiler
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
-            (_parser.Cxx26, _parser.ContractMode) = (s.Unit is { StdCxx: >= 2026 }, s.Unit?.Contracts ?? 0);
+            (_parser.StdCxx, _parser.ContractMode) = (s.Unit?.StdCxx ?? 2023, s.Unit?.Contracts ?? 0);
             (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
             UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
             _parser.Loads = new LoadContext(u.Files, u.IncludeDirs, f => { if (!_headers.Contains((f, false))) _headers.Add((f, false)); });

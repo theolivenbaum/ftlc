@@ -1424,6 +1424,7 @@ public sealed partial class Parser
     {
         Scope at = _scope;
         if (into == null) (_late, _lateScope) = ([], at);
+        int first = _i;
         XSpec s;
         try { s = XSpecifiers(); }
         catch { _late = null; throw; }
@@ -1445,6 +1446,7 @@ public sealed partial class Parser
         }
         if (Accept(Tok.Semi)) return;
         if (s.Auto && K is Tok.LBracket or Tok.Amp or Tok.AndAnd && IsBinding()) { StructuredBinding(s, into); return; }
+        if (_warn && K == Tok.LParen && into != null) GuardDeclared(s.Ty, first);
         while (true)
         {
             var d = new XDecl { A = s.A };

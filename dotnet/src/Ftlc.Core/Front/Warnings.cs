@@ -263,6 +263,8 @@ public sealed partial class Parser
         _loopBounds.Clear();
         _boundsHits.Clear();
         _divisions.Clear();
+        _moves.Clear();
+        _views.Clear();
         _ifs.Clear();
         _caseTokens.Clear();
         _errorsBefore = Engine!.Errors;
@@ -275,13 +277,8 @@ public sealed partial class Parser
         int end = _i;
         if (Warns(Warn.InfiniteRecursion)) InfiniteRecursion(f);
         if (_uninit.Count > 0 && Warns(Warn.Uninitialized)) Uninitialized(f, end);
-        if (_locals.Count > 0 && Warns(Warn.UnusedVariable))
-        {
-            var seen = Seen(_locals.Select(l => l.Sym), _locals[0].From, end);
-            foreach (var (v, sym, from) in _locals)
-                if (seen[sym].Last < from) Report(Warn.UnusedVariable, new Diagnostic(v.Pos, $"unused variable '{v.Name}'"));
-        }
-        if (Warns(Warn.UnusedParameter))
+        if (Warns(Warn.UnusedVariable)) UnusedLocals(end);
+        if (f.X?.Cls == null && Warns(Warn.UnusedParameter))
         {
             int name = open;
             while (name > 0 && _t[name].Pos != f.Pos) name--;
@@ -290,13 +287,24 @@ public sealed partial class Parser
                 if (p.Name.Length > 0 && p.Name[0] != '_' && p.Name != "this" && !p.MaybeUnused && seen[_names.Intern(p.Name)] is var (first, last) && first >= 0 && first == last)
                     Report(Warn.UnusedParameter, new Diagnostic(PosOf(first), $"unused parameter '{p.Name}'"));
         }
-        if (f.Ty.Base!.Kind != TypeKind.Void && f.Name != "main" && !f.Name.StartsWith("__", StringComparison.Ordinal) && Warns(Warn.ReturnType) && FallsThrough(f.Body))
+        if (f.Ty.Base!.Kind != TypeKind.Void && f.Name != "main" && !f.Name.StartsWith("__", StringComparison.Ordinal) && !OddName(f) && Warns(Warn.ReturnType) && FallsThrough(f.Body))
         {
             int last = end - 1;
             while (last > open && _t[last].Kind != Tok.RBrace) last--;
             Report(Warn.ReturnType, new Diagnostic(PosOf(last), $"non-void function '{ShownName(f)}' does not return a value on every path")
                 .Labelled("control can reach the end without a return"));
         }
+    }
+
+    /// <summary>Operators, lambdas and instances: the original says nothing about a missing return there.</summary>
+    private bool OddName(Func f) => f.X is { } x && (x.Tmpl != null || (x.Cls != null && (Info(x.Cls).Tmpl != null || Info(x.Cls).Name == 0)) || _names.Name(x.Name).StartsWith("operator", StringComparison.Ordinal));
+
+    private void UnusedLocals(int end)
+    {
+        if (_locals.Count == 0) return;
+        var seen = Seen(_locals.Select(l => l.Sym), _locals[0].From, end);
+        foreach (var (v, sym, from) in _locals)
+            if (seen[sym].Last < from) Report(Warn.UnusedVariable, new Diagnostic(v.Pos, $"unused variable '{v.Name}'"));
     }
 
     // ---- infinite recursion ----
