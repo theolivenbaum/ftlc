@@ -46,6 +46,17 @@ public static partial class Lexer
                 k = to - 1;
                 continue;
             }
+            // As much as nothing happens to: to the next backslash, or to the end of the line that owes some.
+            ReadOnlySpan<byte> rest = text.AsSpan(k, (raw < keep.Count ? keep[raw].From : text.Length) - k);
+            int plain = owed == 0 ? rest.IndexOf((byte)'\\') : rest.IndexOfAny((byte)'\\', (byte)'\n');
+            if (plain != 0)
+            {
+                if (plain < 0) plain = rest.Length;
+                rest[..plain].CopyTo(o.AsSpan(n));
+                n += plain;
+                k += plain - 1;
+                continue;
+            }
             byte b = text[k];
             if (b == '\\')
             {
