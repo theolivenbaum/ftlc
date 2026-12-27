@@ -226,7 +226,9 @@ public sealed partial class Parser
         if (x.Aggregate && !x.UserCtor) return MakeObj(t, pos, to => AggregateAt(t, to, l, pos));
         if (l.X?.Desig != null) throw Err(pos, $"designated initializers cannot be used with a non-aggregate type '{TypeText(t)}'");
         if (l.Args.Length == 0 && DefaultCtor(t) != null) return ConstructObj(t, [], pos, true);
-        Func f = ListCtor(t, l, pos, out bool amb, out bool asList) ?? throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts([.. l.Args])})'{(amb ? " is ambiguous" : "")}");
+        Func? g = ListCtor(t, l, pos, out bool amb, out bool asList);
+        if (g == null && l.Args is [{ } only] && IsClass(only.Ty) && (amb ? x.Ctors is [{ X.Lib: true }, ..] : direct)) return ConstructObj(t, [only], pos, true);
+        Func f = g ?? throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts([.. l.Args])})'{(amb ? " is ambiguous" : "")}");
         if (!direct && IsExplicit(f)) throw Err(pos, $"converting to '{TypeText(t)}' from initializer list would use explicit constructor '{Pretty(f)}'");
         if (!asList) for (int k = 0; k < l.Args.Length && k < f.Ty.Params.Length; k++) if (NoRef(f.Ty.Params[k]) is { IsArith: true } pt && !(IsRef(f.Ty.Params[k]) && SameUnq(pt, l.Args[k].Ty))) CheckNarrow(l.Args[k], pt, l.Args[k].Pos);
         return MakeObj(t, pos, to => CtorCall(f, to, asList ? [l] : [.. l.Args], pos, true));

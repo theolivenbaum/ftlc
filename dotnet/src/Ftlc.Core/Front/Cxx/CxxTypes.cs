@@ -474,7 +474,7 @@ public sealed partial class Parser
                 var s = new StringBuilder(inner).Append('(').AppendJoin(", ", t.Params.Select(TypeText));
                 if (t.Variadic) s.Append(t.Params.Length > 0 ? ", ..." : "...");
                 s.Append(')');
-                if (t.X is { } x) s.Append((x.FnQ & Quals.Const) != 0 ? " const" : "").Append(x.FnRef == 1 ? " &" : x.FnRef == 2 ? " &&" : "").Append(x.NoThrow ? " noexcept" : "");
+                if (t.X is { } x) s.Append((x.FnQ & Quals.Const) != 0 ? " const" : "").Append(x.FnRef == 1 ? " &" : x.FnRef == 2 ? " &&" : "").Append(x.NoThrow ? " noexcept" : x.Class != null ? $" noexcept({TypeText(x.Class)})" : "");
                 return Around(t.Base!, s.ToString()[..].Insert(0, inner.StartsWith(' ') ? "" : " "));
             }
         }

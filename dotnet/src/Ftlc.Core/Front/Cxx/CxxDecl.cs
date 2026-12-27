@@ -570,6 +570,7 @@ public sealed partial class Parser
             byte rq = 0;
             if (K == Tok.Amp) { rq = 1; Advance(); } else if (K == Tok.AndAnd) { rq = 2; Advance(); }
             bool nt = false;
+            CType? nxPat = null;
             Src nx = default;
             if (IsX(Kw.Noexcept))
             {
@@ -577,6 +578,7 @@ public sealed partial class Parser
                 Advance();
                 if (K == Tok.LParen)
                 {
+                    if (!owns && _pat && Peek() == Tok.Ident && Peek(2) == Tok.RParen && Find(_t[_i + 1].Sym) is { Kind: SK.Value, Ty.Kind: TypeKind.TParam } np) nxPat = np.Ty;
                     if (owns || _pat) { SkipBalanced(); nt = false; }
                     else { Advance(); nt = ConstTrue(XConditional()); Expect(Tok.RParen); }
                 }
@@ -610,7 +612,9 @@ public sealed partial class Parser
             }
             else _autoAt = autos;
             CType[] pt = [.. ps.Select(p => p.Pack && _pat ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
-            return FnType(ret, pt, variadic, fq, rq, nt);
+            CType made = FnType(ret, pt, variadic, fq, rq, nt);
+            if (nxPat != null) (made.X ??= new CxxType()).Class = nxPat;
+            return made;
         }
         return t;
     }
@@ -618,6 +622,7 @@ public sealed partial class Parser
     /// <summary>At the '(' after a declared name: parameters, not an initializer.</summary>
     private bool LooksLikeParameters()
     {
+        if (_scope.Kind == ScopeKind.Class) return true;
         Tok n = Peek();
         if (_fn != null && !_pat && K == Tok.LParen && Matching(_i) is var close && _t[close - 1].Kind == Tok.Ellipsis && n != Tok.Ellipsis && PacksIn(_i + 1, close - 1) is { Count: > 0 } packs && packs.TrueForAll(p => p.Cur < 0))
         {

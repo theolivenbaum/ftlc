@@ -97,6 +97,7 @@ public sealed partial class Parser
             }
         }
         if (s == null && ns == _std && FromC(name) is { } c && (c.Kind != SK.Tag || _names.Name(name) is "tm" or "lconv" or "timespec")) s = c;
+        if (s == null && depth == 0 && ns.Parent == _std && ns is { Name: "pmr", Lazy: not null } && !_names.Bytes(name).StartsWith("__"u8)) s = InSpace(_std, N("__ftl_pmr_" + _names.Name(name)));
         if (s == null && ns.Root) s = ns.Parent == null ? FromC(name) : InSpace(ns.Parent, name);
         return s;
     }

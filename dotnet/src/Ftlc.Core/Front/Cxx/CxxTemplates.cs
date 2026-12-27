@@ -276,7 +276,7 @@ public sealed partial class Parser
                 case Tok.Assign: init |= KwAt(_i - 1) != Kw.Operator; Advance(); continue;
                 case Tok.LParen or Tok.LBracket: SkipBalanced(); continue;
                 case Tok.Lt when OpensAngle(_i): _i = SkipAngles(_i) - 1; Advance(); continue;
-                case Tok.Colon when !cls: { int s = _i; SkipBody(); if (_i == s) Advance(); return; }
+                case Tok.Colon when !cls && !init: { int s = _i; SkipBody(); if (_i == s) Advance(); return; }
                 case Tok.LBrace:
                     SkipBalanced();
                     if (cls || init) continue;
@@ -764,6 +764,7 @@ public sealed partial class Parser
 
     /// <summary>What stands after T::name says that it is a value: T::den / 2.</summary>
     private bool Computes(int end) => end > 0 && (_t[end].Kind is Tok.Slash or Tok.Plus or Tok.Minus or Tok.Percent or Tok.EqEq or Tok.Ne or Tok.Le or Tok.OrOr or Tok.Question
+        || (_t[end].Kind == Tok.LParen && _t[end + 1].Kind == Tok.RParen && KwAt(_i) != Kw.Typename && _t[end - 2].Kind == Tok.ColonColon)
         || (_t[end].Kind == Tok.Star && _t[end + 1].Kind is Tok.Num or Tok.LParen or Tok.Ident && KwAt(end + 1) == Kw.CxxCount));
 
     private TArg Argument()

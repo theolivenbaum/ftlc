@@ -53,3 +53,11 @@ template <class It, class O = It> constexpr bool __ftl_flat_v = is_pointer_v<It>
     is_same_v<remove_const_t<remove_pointer_t<It>>, remove_pointer_t<O>> && is_trivially_copyable_v<remove_pointer_t<O>>;
 template <class It> constexpr bool __ftl_scalar_ptr_v = is_pointer_v<It> && !is_volatile_v<remove_pointer_t<It>>
     && (is_integral_v<remove_cv_t<remove_pointer_t<It>>> || is_pointer_v<remove_cv_t<remove_pointer_t<It>>>);
+//@section array
+template <class T, class... U> array(T, U...) -> array<T, 1 + sizeof...(U)>;
+//@section *
+template <class A, class B> pair(A, B) -> pair<A, B>;
+//@section vector deque queue stack list forward_list map set memory_resource scoped_allocator @alloc
+template <input_iterator I> deque(I, I) -> deque<iter_value_t<I>>;
+template <input_iterator I> list(I, I) -> list<iter_value_t<I>>;
+template <input_iterator I> forward_list(I, I) -> forward_list<iter_value_t<I>>;

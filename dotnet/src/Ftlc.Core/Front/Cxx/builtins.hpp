@@ -310,13 +310,13 @@ template <class S> inline constexpr bool __ftl_is_mofn<copyable_function<S>> = t
 template <class T> inline constexpr bool __ftl_is_inplace_t = false;
 template <class T> inline constexpr bool __ftl_is_inplace_t<in_place_type_t<T>> = true;
 #define __FTL_FNWRAP(W, COPY, C, Q, CALLQ, INVQ)                                                                   \
-template <class R, class... A> class W<R(A...) C Q> {                                                      \
+template <class R, class... A, bool NX> class W<R(A...) C Q noexcept(NX)> {                                                      \
   R (*__f)(const __ftl_fbox*, A&&...) = nullptr;                                                                       \
   __ftl_fbox __b;                                                                                                      \
   template <class T> static R __call(const __ftl_fbox* b, A&&... a) {                                                  \
     return std::invoke_r<R>(static_cast<C T INVQ>(*__ftl_fbox::__at<T>(b)), static_cast<A&&>(a)...);                    \
   }                                                                                                                    \
-  template <class T> static constexpr bool __ok = is_invocable_r_v<R, C T CALLQ, A...> && is_invocable_r_v<R, C T INVQ, A...>; \
+  template <class T> static constexpr bool __ok = NX ? is_nothrow_invocable_r_v<R, C T CALLQ, A...> && is_nothrow_invocable_r_v<R, C T INVQ, A...> : is_invocable_r_v<R, C T CALLQ, A...> && is_invocable_r_v<R, C T INVQ, A...>; \
  public:                                                                                                               \
   using result_type = R;                                                                                               \
   W() noexcept {}                                                                                                      \
@@ -345,7 +345,7 @@ template <class R, class... A> class W<R(A...) C Q> {                           
   }                                                                                                                    \
   friend void swap(W& a, W& b) noexcept { a.swap(b); }                                                                 \
   explicit operator bool() const noexcept { return __f != nullptr; }                                                   \
-  R operator()(A... a) C Q { return __f(&__b, static_cast<A&&>(a)...); }                                  \
+  R operator()(A... a) C Q noexcept(NX) { return __f(&__b, static_cast<A&&>(a)...); }                                  \
   friend bool operator==(const W& f, decltype(nullptr)) noexcept { return !f; }                                        \
 };
 #define __FTL_FNWRAPS(W, COPY)                                                                                        \

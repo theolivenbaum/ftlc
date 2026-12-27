@@ -549,7 +549,8 @@ public sealed partial class Parser
         if (c == null && !amb && !list && direct && x.Aggregate && !x.UserCtor && args.Count > 0 && !(args.Count == 1 && IsClass(args[0].Ty) && args[0].Ty.Struct == t.Struct))
             return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [.. args], X = new ExprInfo { Paren = true } }, pos);
         // T(x) where x has an explicit conversion to T: the parameter of the copy constructor may use it.
-        if (c == null && !amb && direct && args.Count == 1 && IsClass(args[0].Ty) && ConvertBy(args[0], t, true) is { Ambiguous: false } u && CallMethod(u.F, args[0], [], pos) is { } made && made.Ty.Struct == t.Struct)
+        // (year_month_day of a year_month_day_last has a constructor of its own in the standard, a conversion in the library.)
+        if (c == null && (!amb || x.Ctors is [{ X.Lib: true }, ..]) && direct && args.Count == 1 && IsClass(args[0].Ty) && ConvertBy(args[0], t, true) is { Ambiguous: false } u && CallMethod(u.F, args[0], [], pos) is { } made && made.Ty.Struct == t.Struct)
             return ConstructAt(t, to, [made], pos, true, false, complete);
         if (c == null && !amb) Explained(x.Ctors, x.CtorTmpls, args, null, null, pos, new ResolveOptions { NoExplicit = !direct && !list, Class = t });
         if (c == null) throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts(args)})'{(amb ? " is ambiguous" : "")}");
