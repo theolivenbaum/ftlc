@@ -171,6 +171,8 @@ public sealed partial class Parser
         return Unary();
     }
 
+    private int _staticLiterals;    // in the initializer of a static object of a function
+
     private Expr CompoundLiteral(CType t, int pos)
     {
         var items = new List<InitItem>();
@@ -181,7 +183,7 @@ public sealed partial class Parser
 
     private Expr MakeCompound(CType t, List<InitItem> items, int pos)
     {
-        if (_fn == null)
+        if (_fn == null || (_staticLiterals > 0 && items.TrueForAll(i => i.Value.Kind == ExprKind.Str || Eval(i.Value, out _))))
         {
             Var g = NewStatic("compound", t, pos);
             StaticInit(g, items);
@@ -340,7 +342,18 @@ public sealed partial class Parser
         callee = Rvalue(callee);
         if (!callee.Ty.IsPtr || callee.Ty.Base!.Kind != TypeKind.Func) throw Err(callee.Pos, "called object is not a function");
         CType ft = callee.Ty.Base!;
-        if (!ft.NoProto && (args.Count < ft.Params.Length || (args.Count > ft.Params.Length && !ft.Variadic)))
+        if (ft.OldStyle)
+        {
+            for (int k = 0; k < Math.Min(args.Count, ft.Params.Length); k++)
+                if (args[k].Ty.IsScalar && ft.Params[k] is { IsScalar: true } p && args[k].Ty.IsPtr | p.IsPtr && !args[k].Ty.IsFloat && !p.IsFloat) args[k] = Cast(args[k], p, true);
+            for (int k = args.Count; k < ft.Params.Length; k++)
+                if (ft.Params[k].IsScalar) args.Add(Cast(IntLit(0, pos), ft.Params[k], true));
+        }
+        // The library's functions take any pointer to data, as the original has it: comparisons for qsort above all.
+        if (!_runtime && callee is { Kind: ExprKind.FuncRef, Fn: { } lib } && (lib.Runtime || lib.Fallback is { Runtime: true }))
+            for (int k = 0; k < Math.Min(args.Count, ft.Params.Length); k++)
+                if (args[k].Ty.IsPtr && ft.Params[k].IsPtr && !CType.Same(args[k].Ty, ft.Params[k])) args[k] = Cast(args[k], ft.Params[k], true);
+        if (!ft.NoProto && (args.Count < ft.Params.Length || (args.Count > ft.Params.Length && !ft.Variadic && !ft.OldStyle)))
             throw ArgumentCount(callee, ft, args.Count, pos);
         for (int k = 0; k < args.Count; k++)
         {
@@ -565,10 +578,16 @@ public sealed partial class Parser
         Stmt b = Block();
         _pendingVla = outer;
         Expr? value = null;
-        if (b.Items is { Count: > 0 } l && l[^1] is { Kind: StmtKind.Expr } last)
+        if (b.Items is { Count: > 0 } l)
         {
-            value = last.E!;
-            l.RemoveAt(l.Count - 1);
+            // ({ ...; label: value; }) too.
+            Stmt? outside = null, last = l[^1];
+            while (last is { Kind: StmtKind.Label, Body: { } inner }) (outside, last) = (last, inner);
+            if (last is { Kind: StmtKind.Expr })
+            {
+                value = last.E!;
+                if (outside == null) l.RemoveAt(l.Count - 1); else outside.Body = new Stmt(StmtKind.Empty, last.Pos);
+            }
         }
         CType t = value?.Ty.Unq ?? CType.Void;
         return new Expr(ExprKind.StmtExpr, t, pos) { Body = b, A = value };

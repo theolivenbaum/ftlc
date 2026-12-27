@@ -21,6 +21,7 @@ public sealed class CType
     public Var? VlaCount;           // of a variable-length array: a local that holds the element count
     public CType[] Params = [];
     public bool Variadic, NoProto;
+    public bool OldStyle;           // of a definition f(a, b) int a, b; {...}: calls convert nothing, as without a prototype
     public StructDef? Struct;
     public EnumDef? Enum;
     public CType Unq;               // without qualifiers
@@ -170,11 +171,25 @@ public sealed class CType
             case TypeKind.Func:
                 if (!Same(a.Base!, b.Base!)) return false;
                 if (a.NoProto || b.NoProto) return true;
+                if (a.OldStyle != b.OldStyle) return a.OldStyle ? AsOldStyle(b, a) : AsOldStyle(a, b);
                 if (a.Variadic != b.Variadic || a.Params.Length != b.Params.Length) return false;
                 for (int k = 0; k < a.Params.Length; k++) if (!Same(a.Params[k], b.Params[k])) return false;
                 return true;
             default: return true;
         }
+    }
+
+    /// <summary>Whether a prototype declares what an old-style definition defines: its parameters are what the default argument
+    /// promotions make of the definition's (as GCC, also the same types before promotion).</summary>
+    private static bool AsOldStyle(CType proto, CType old)
+    {
+        if (proto.Params.Length != old.Params.Length) return false;
+        for (int k = 0; k < old.Params.Length; k++)
+        {
+            CType p = proto.Params[k], o = old.Params[k];
+            if (!Same(p, o) && !(o.Kind == TypeKind.Double && p.Kind == TypeKind.Float) && !(o.Kind == TypeKind.Int && p.IsInteger && p.Size < 4)) return false;
+        }
+        return true;
     }
 
     public override string ToString()
@@ -227,8 +242,8 @@ public sealed class Var
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused;
     public bool AddrTaken;
-    public bool Promoted;           // a float parameter that callers without a prototype pass as a double
     public int Align;               // 0: the type's
+    public Expr? Init;              // of a const local scalar: what static initializers may take for it
     public bool IsConstexpr;
     public Expr? Value;             // of a constexpr scalar
     public Var? Shadow;             // what holds the bytes of a constexpr object that is not static

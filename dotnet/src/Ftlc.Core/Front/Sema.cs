@@ -220,10 +220,8 @@ public sealed partial class Parser
         {
             if (cmp)
             {
-                if (pa && pb)
-                {
-                }
-                else if (!_runtime && !IsNull(pa ? b : a)) throw Err(pos, $"comparison between pointer and integer ('{a.Ty}' and '{b.Ty}')");
+                // An integer is compared as the pointer it would be, as GCC does it (with a warning).
+                if (a.Ty.IsFloat || b.Ty.IsFloat) throw Err(pos, $"comparison between pointer and number ('{a.Ty}' and '{b.Ty}')");
                 if (!pa) a = Cast(a, b.Ty);
                 if (!pb) b = Cast(b, a.Ty);
                 if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int) return IntLit(Compare(op, (ulong)a.I, (ulong)b.I) ? 1 : 0, pos);
@@ -354,6 +352,8 @@ public sealed partial class Parser
                 if (_runtime || a.Kind == TypeKind.Void || b.Kind == TypeKind.Void || CType.Same(a, b) || IsNull(e)
                     || (a.IsInteger && b.IsInteger && a.Size == b.Size && Rank(a) == Rank(b))
                     || (a.Kind == TypeKind.Array && b.Kind == TypeKind.Array && CType.Same(a.Base!.Unq, b.Base!.Unq))) return Cast(e, t);
+                // As the original: a handler without parameters, an address of code as one of data.
+                if (b.Kind == TypeKind.Func && (a.Kind != TypeKind.Func || (b.Params.Length == 0 && CType.Same(a.Base!, b.Base!)))) return Cast(e, t);
                 if (PermitsPointer(e, to)) return Cast(e, t);
                 throw Err(pos, $"incompatible pointer types: '{e.Ty}' to '{to}'");
             }
@@ -461,11 +461,11 @@ public sealed partial class Parser
             if (IsNull(a) && !IsNull(b)) t = b.Ty.Unq;
             else if (IsNull(b)) t = a.Ty.Unq;
             else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 ? y : x).With(q).Ptr;
-            else if (x.Kind == TypeKind.Void || y.Kind == TypeKind.Void || _runtime) t = CType.Void.With(q).Ptr;
-            else throw Err(pos, $"operands to '?:' have different types '{a.Ty}' and '{b.Ty}'");
+            // Of unrelated types too, as GCC does it (with a warning).
+            else t = CType.Void.With(q).Ptr;
         }
-        else if (a.Ty.IsPtr && (IsNull(b) || (_runtime && b.Ty.IsInteger))) t = a.Ty.Unq;
-        else if (b.Ty.IsPtr && (IsNull(a) || (_runtime && a.Ty.IsInteger))) t = b.Ty.Unq;
+        else if (a.Ty.IsPtr && b.Ty.IsInteger) t = a.Ty.Unq;
+        else if (b.Ty.IsPtr && a.Ty.IsInteger) t = b.Ty.Unq;
         else if (CType.Same(a.Ty, b.Ty)) t = a.Ty.Unq;
         else throw Err(pos, $"operands to '?:' have different types '{a.Ty}' and '{b.Ty}'");
         a = Cast(a, t);
@@ -530,6 +530,13 @@ public sealed partial class Parser
             case ExprKind.FuncRef: c.Fn = e.Fn; return true;
             case ExprKind.LabelAddr: c.Label = e.Label; return true;
             case ExprKind.Decay or ExprKind.AddrOf: return EvalAddr(e.A!, out c);
+            case ExprKind.Var when _static && e.V is { Global: false, Init: { } init } && (e.Ty.Q & (Quals.Const | Quals.Volatile)) == Quals.Const: return Eval(init, out c);
+            case ExprKind.CompoundLit:
+                if (_strict || t.IsMemory || !t.IsScalar || e.V is not { Data: { } bytes } made) return false;
+                if (made.Relocs.Count == 0) return Read(bytes, t, ref c);
+                Reloc r0 = made.Relocs[0];
+                c = new Const { Base = r0.Target, Fn = r0.Fn, I = r0.Addend, Label = r0.Label, Minus = r0.Minus };
+                return true;
             case ExprKind.Var:
                 return !_strict && e.V is { Global: true, Data: { } d, Relocs.Count: 0 } && (e.Ty.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && t.IsScalar
                     && !t.IsMemory && Read(d, t, ref c);
@@ -580,6 +587,14 @@ public sealed partial class Parser
                 if (e.Kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(e.Kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
             }
             if (e.Kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = e.Kind == ExprKind.Ne ? 1 : 0; return true; }
+            if (_static && e.Kind is >= ExprKind.Eq and <= ExprKind.Ge && x.IsAddress != y.IsAddress && (x.IsAddress ? y.I : x.I) == 0)
+            {
+                c.I = Compare(e.Kind, x.IsAddress ? 1u : 0, y.IsAddress ? 1u : 0) ? 1 : 0;
+                return true;
+            }
+            // Two objects have two addresses.
+            if (e.Kind is ExprKind.Eq or ExprKind.Ne && x is { Base: { Weak: false, AliasName: null } o1, Minus: null } && y is { Base: { Weak: false, AliasName: null } o2, Minus: null } && o1 != o2 && (o1.Defined || o1.Static) && (o2.Defined || o2.Static)
+                && x.I >= 0 && y.I >= 0 && x.I < o1.Ty.Size && y.I < o2.Ty.Size && !o1.IsString && !o2.IsString) { c.I = e.Kind == ExprKind.Ne ? 1 : 0; return true; }
             if (e.Kind == ExprKind.Sub && x is { Label: not null, Minus: null } && y is { Label: not null, Minus: null })
             {
                 c = x;
@@ -691,7 +706,13 @@ public sealed partial class Parser
             else if (t.Kind == TypeKind.Bool) c.I = FloatFormat.IsZero(a, f) ? 0 : 1;
             else
             {
-                if (!FloatFormat.ToInt(a, f, t, out Int128 n)) return false;
+                if (!FloatFormat.ToInt(a, f, t, out Int128 n))
+                {
+                    if (!_static) return false;
+                    // Out of range: undefined; GCC and Clang take the nearest value.
+                    int w = Width(t);
+                    n = FloatFormat.IsNaN(a, f) ? 0 : FloatFormat.IsNegative(a, f) ? t.IsUnsigned ? 0 : -(Int128.One << w - 1) : (Int128)((UInt128.One << (t.IsUnsigned ? w : w - 1)) - 1);
+                }
                 Set(ref c, n, t);
             }
             return true;

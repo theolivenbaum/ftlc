@@ -500,3 +500,10 @@ OSSwapHostToLittleInt64(x) ((unsigned long)(x))
 OSSwapLittleToHostInt16(x) ((unsigned short)(x))
 OSSwapLittleToHostInt32(x) ((unsigned int)(x))
 OSSwapLittleToHostInt64(x) ((unsigned long)(x))
+[pthread.h]
+pthread_cleanup_push(f,a) { __ftl_cleanup_t __ftl_cu = __ftl_cleanup_push(f,a);
+pthread_cleanup_pop(x) __ftl_cleanup_pop(&__ftl_cu,x); }
+
+[setjmp.h]
+_setjmp setjmp
+_longjmp longjmp

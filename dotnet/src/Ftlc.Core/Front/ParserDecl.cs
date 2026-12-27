@@ -237,11 +237,14 @@ public sealed partial class Parser
         {
             if (Accept(Tok.Semi)) continue;
             if (IsKw(Kw.StaticAssert)) { StaticAssert(); continue; }
+            int start = _i;
             Spec s = Specifiers();
+            bool untagged = s.Ty.Struct is { Name: "<anonymous>" } && Array.FindIndex(_t, start, _i - start, x => x.Kind == Tok.LBrace) >= 0;
             a.Packed |= s.A.PackStruct;
             if (Accept(Tok.Semi))
             {
-                if (s.Ty.Kind == TypeKind.Struct) { d.Fields.Add(new Field { Ty = s.Ty }); aligns.Add((s.A.Align, s.A.Packed)); places.Add(P); }
+                // A tag, or a typedef name, alone declares no member.
+                if (untagged && s.Ty.Kind == TypeKind.Struct) { d.Fields.Add(new Field { Ty = s.Ty }); aligns.Add((s.A.Align, s.A.Packed)); places.Add(P); }
                 continue;
             }
             do
@@ -371,7 +374,7 @@ public sealed partial class Parser
         int name = K == Tok.Ident ? Ident() : 0;
         Attributes(ref a);
         CType? fixedTy = null;
-        if (K == Tok.Colon)
+        if (K == Tok.Colon && StartsType(1))
         {
             Advance();
             fixedTy = Specifiers().Ty.Unq;
@@ -459,6 +462,10 @@ public sealed partial class Parser
             // (name)(parameters) declares the same as name(parameters).
             int k = inside;
             while (_t[k].Kind == Tok.LParen) k++;
+            if (_t[k].Kind == Tok.Ident && _t[k].Sym is (int)Kw.Attribute or (int)Kw.Attribute2)
+                for (int open = 0; _t[++k].Kind != Tok.Eof;)
+                    if (_t[k].Kind == Tok.LParen) open++;
+                    else if (_t[k].Kind == Tok.RParen && --open == 0) { k++; break; }
             bool plain = _t[k].Kind == Tok.Ident && _t[k + 1].Kind == Tok.RParen;
             var none = new Declared();
             if (plain) t = Suffix(t, ref d, true); else t = Suffix(t, ref none, false);
@@ -481,6 +488,7 @@ public sealed partial class Parser
 
     private CType Suffix(CType t, ref Declared d, bool named)
     {
+        if (K == Tok.LBracket && Peek() == Tok.LBracket) Attributes(ref d.A);
         if (K == Tok.LBracket && Peek() != Tok.LBracket)
         {
             Advance();
@@ -518,7 +526,7 @@ public sealed partial class Parser
             if (elem.Kind == TypeKind.Func) throw Err(pos, "an array of functions");
             if (!elem.IsComplete && elem.Kind != TypeKind.Array && !elem.IsVla) throw Err(pos, $"an array of incomplete type '{elem}'");
             if (n < -1 || (n > 0 && elem.Size > 0 && n > (1L << 46) / elem.Size)) throw Err(pos, "the array is too large");
-            return new CType(TypeKind.Array) { Base = elem.With(q), Count = n, VlaCount = vla };
+            return new CType(TypeKind.Array) { Base = elem, Q = q, Count = n, VlaCount = vla };
         }
         if (K == Tok.LParen)
         {
@@ -548,7 +556,7 @@ public sealed partial class Parser
                     CType pt = Declarator(s.Ty, ref n);
                     Attributes(ref n.A);
                     pt = TypeAttributes(pt, ref n.A, P);
-                    if (pt.Kind == TypeKind.Array) pt = pt.Base!.Ptr;
+                    if (pt.Kind == TypeKind.Array) pt = pt.Base!.Ptr.With(pt.Q);
                     else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
                     var v = new Var { Name = n.Name == 0 ? "" : _names.Name(n.Name), Ty = pt, Pos = n.Pos == 0 ? P : n.Pos, Runtime = _runtime, MaybeUnused = n.A.Unused };
                     ps.Add(v);
@@ -630,7 +638,7 @@ public sealed partial class Parser
             _pendingVla = null;
             CType t = Declarator(s.Ty, ref d);
             if (d.Name == 0) throw Err("expected a name in the declaration");
-            if (d.OldStyle && t.Kind == TypeKind.Func && K is not (Tok.LBrace or Tok.Semi or Tok.Comma)) t = OldParameters(t, d.Params!);
+            if (d.OldStyle && t.Kind == TypeKind.Func && K is not (Tok.Semi or Tok.Comma)) t = OldParameters(t, d.Params!);
             else if (d.OldStyle && !OldC && K != Tok.LBrace) throw Err(d.Params![0].Pos, $"'{d.Params[0].Name}' does not name a type");
             AsmLabel(ref d);
             Attributes(ref d.A);
@@ -655,7 +663,7 @@ public sealed partial class Parser
                         throw Unsupported(d.Pos, $"a definition of '{f.Name}' of one's own (C# port)");
                     if (t.NoProto && StdC >= 202311 && !OldC) t = CType.Function(t.Base!, [], false, false);
                     // The definition's own parameters, whatever declarations came before.
-                    f.Ty = t;
+                    if (!t.OldStyle || f.Ty.NoProto) f.Ty = t;
                     f.Unit = _unit;
                     f.Params = d.Params ?? [];
                     f.Pos = d.Pos;
@@ -683,6 +691,8 @@ public sealed partial class Parser
     /// <summary>int f(a, p) char* p; { ... }</summary>
     private CType OldParameters(CType t, List<Var> ps)
     {
+        Enter();
+        foreach (Var p in ps) if (p.Name.Length > 0) Bind(_names.Intern(p.Name), new Symbol { Kind = SymKind.Var, V = p });
         while (K != Tok.LBrace)
         {
             Spec s = Specifiers();
@@ -694,12 +704,16 @@ public sealed partial class Parser
                 else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
                 string name = d.Name == 0 ? "" : _names.Name(d.Name);
                 if (ps.Find(p => p.Name == name) is not { } v) throw Err(d.Pos, $"'{name}' is not a parameter");
-                v.Promoted = pt is { Kind: TypeKind.Float, Variant: 0 };
                 v.Ty = pt;
             } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
         }
-        return CType.Function(t.Base!, [.. ps.Select(p => p.Promoted ? CType.Double : p.Ty.Unq)], false, false);
+        Leave();
+        return new CType(TypeKind.Func)
+        {
+            Base = t.Base, OldStyle = true,
+            Params = [.. ps.Select(p => p.Ty is { Kind: TypeKind.Float, Variant: 0 } ? CType.Double : p.Ty.IsInteger ? Promoted(new Expr(ExprKind.Var, p.Ty.Unq, p.Pos)) : p.Ty.Unq)],
+        };
     }
 
     private Func DeclareFunction(in Declared d, in Spec s, CType t)

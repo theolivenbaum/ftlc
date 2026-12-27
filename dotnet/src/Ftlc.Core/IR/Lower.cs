@@ -160,7 +160,7 @@ public sealed partial class Lower
         }
         if (memRet) _sret = Arg(Ty.I64);
         Inst? va = src.VaPtr != null ? Arg(Ty.I64) : null;
-        var args = src.Params.Select(p => Arg(p.Promoted ? Ty.F64 : TyOf(p.Ty))).ToList();
+        var args = src.Params.Select(p => Arg(TyOf(p.Ty))).ToList();
         for (int k = 0; k < args.Count; k++)
         {
             Var p = src.Params[k];
@@ -177,7 +177,7 @@ public sealed partial class Lower
             p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
             // It arrives rounded: a signaling NaN stays one.
             if (p.Ty.Kind == TypeKind.BFloat16) { Emit(Op.Store, Ty.None, p.Slot, Emit(Op.Shr, Ty.I32, Emit(Op.FBits, Ty.I32, args[k]), I32(16))).With(Mem.I16); continue; }
-            Store(p.Slot, p.Promoted ? Emit(Op.FTrunc, Ty.F32, args[k]) : args[k], p.Ty.Unq);
+            Store(p.Slot, args[k], p.Ty.Unq);
         }
         if (va != null)
         {
@@ -1300,7 +1300,7 @@ public sealed partial class Lower
         var a = new List<Inst>();
         Inst? result = null;
         if (ret.IsMemory) a.Add(result = Temp(ret));
-        int fixedCount = ft.NoProto ? e.Args.Length : ft.Params.Length;
+        int fixedCount = ft.NoProto || (ft.OldStyle && !ft.Variadic) ? e.Args.Length : ft.Params.Length;
         int vaAt = a.Count;
         var named = new Inst[Math.Min(fixedCount, e.Args.Length)];
         for (int k = 0; k < named.Length; k++)

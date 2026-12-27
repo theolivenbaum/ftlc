@@ -55,6 +55,8 @@ public sealed partial class Preprocessor
     internal void OwnMacros(string header)
     {
         if (header is "complex.h" or "tgmath.h") DefineAll(Resource.Lines("hdr/complex"), keep: true);
+        // Before C23 made keywords of them: true is an int.
+        if (header == "stdbool.h" && StdC < 202311) DefineAll(["bool _Bool", "true 1", "false 0"], keep: true);
         if (header == "tgmath.h") DefineAll(Resource.Lines("hdr/tgmath"));
         if (OwnLines.Value.TryGetValue(header, out List<string>? own)) DefineAll([.. own], keep: true);
     }

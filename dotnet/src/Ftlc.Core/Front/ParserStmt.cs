@@ -45,11 +45,12 @@ public sealed partial class Parser
         for (int k = 0; k < f.Params.Count; k++)
         {
             Var p = f.Params[k];
-            if (p.Ty.Kind != TypeKind.Float || f.Ty.Params[k].Kind != TypeKind.Double) continue;
-            var d = new Var { Name = "", Ty = CType.Double, Pos = p.Pos };
+            // An old-style definition's: it arrives as the argument promotions make it, or as a prototype says.
+            if (CType.Same(p.Ty, f.Ty.Params[k])) continue;
+            var d = new Var { Name = "", Ty = f.Ty.Params[k], Pos = p.Pos };
             f.Params[k] = d;
             f.Locals.Add(p);
-            f.Body.Items!.Add(new Stmt(StmtKind.Decl, p.Pos) { V = p, E = Cast(VarRef(d, p.Pos), CType.Float) });
+            f.Body.Items!.Add(new Stmt(StmtKind.Decl, p.Pos) { V = p, E = Cast(VarRef(d, p.Pos), p.Ty, true) });
         }
         int open = _i;
         if (_warn) BeginFunctionWarnings();
@@ -187,7 +188,13 @@ public sealed partial class Parser
                 if (Accept(Tok.Assign))
                 {
                     if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
-                    else StaticInitializer(v, s.Constexpr);
+                    else
+                    {
+                        // Its compound literals are static too: they can only be constants.
+                        _staticLiterals++;
+                        StaticInitializer(v, s.Constexpr);
+                        _staticLiterals--;
+                    }
                 }
                 else if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
                 if (_warn && !s.Constexpr) NoteLocal(v, d, true);
@@ -239,6 +246,7 @@ public sealed partial class Parser
                     var items = new List<InitItem>();
                     Initializer(t, items);
                     st.E = items[0].Value;
+                    if ((t.Q & Quals.Const) != 0) v.Init = st.E;
                     if (s.Constexpr) RememberConstant(v, items);
                 }
             }
@@ -359,7 +367,8 @@ public sealed partial class Parser
                 Expect(Tok.LParen);
                 Enter();
                 var s = new Stmt(StmtKind.For, pos);
-                if (StartsType())
+                if (IsKw(Kw.StaticAssert)) StaticAssert();
+                else if (StartsType())
                 {
                     var init = new Stmt(StmtKind.Block, pos) { Items = [] };
                     LocalDecl(init);
