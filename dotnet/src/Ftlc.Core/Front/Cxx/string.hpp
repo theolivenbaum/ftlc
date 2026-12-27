@@ -45,19 +45,19 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
     else { __big(n); __ftl_str_set(__r(), p, (long)n); }
     return *this;
   }
-  static constexpr void __big(unsigned long n) {
-    if (n > 0x7ffffffffffffffeUL) throw length_error("basic_string::_M_create");
-    if (n > (1UL << 30)) __ftl_alloc_guard((long)n, 1);
+  static constexpr void __big(unsigned long n, unsigned long have = 0) {
+    if (n > 0x7ffffffffffffffeUL - have) throw length_error("basic_string::_M_create");
+    if (n += have; n > (1UL << 30)) __ftl_alloc_guard((long)n, 1);
   }
   constexpr basic_string& __put(unsigned long at, unsigned long cut, const char* p, unsigned long k) {
     if consteval { __ce(at, cut, p, k); }
-    else { __big(size() - cut + k); __ftl_str_splice(__r(), (long)at, (long)cut, p, (long)k); }
+    else { __big(k, size() - cut); __ftl_str_splice(__r(), (long)at, (long)cut, p, (long)k); }
     return *this;
   }
   constexpr basic_string& __putn(unsigned long at, unsigned long cut, unsigned long k, char c) {
     if consteval { __ce(at, cut, nullptr, k, true, c); }
     else {
-      if (at == size() && !cut) { __ftl_str_resize(*this, (long)(at + k), c); return *this; }
+      if (at == size() && !cut) { __big(k, at); __ftl_str_resize(*this, (long)(at + k), c); return *this; }
       basic_string t(k, c);
       __put(at, cut, t.data(), k);
     }
@@ -247,7 +247,7 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
 
   constexpr basic_string& append(const char* s, size_type n) {
     if consteval { __ce(size(), 0, s, n); }
-    else { __big(size() + n); __ftl_str_append_raw(__r(), s, (long)n); }
+    else { __big(n, size()); __ftl_str_append_raw(__r(), s, (long)n); }
     return *this;
   }
   constexpr basic_string& append(const char* s) { return append(s, __len(s)); }
@@ -550,7 +550,7 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   static constexpr basic_string __cat(const char* a, unsigned long n, const char* b, unsigned long m) {
     basic_string r;
     if consteval { r.__ce(0, 0, a, n); r.__ce(n, 0, b, m); }
-    else { __big(n + m); r.reserve(n + m); r.append(a, n); r.append(b, m); }
+    else { __big(m, n); r.reserve(n + m); r.append(a, n); r.append(b, m); }
     return r;
   }
   friend constexpr basic_string operator+(const basic_string& a, const basic_string& b) { return __cat(a.data(), a.size(), b.data(), b.size()); }

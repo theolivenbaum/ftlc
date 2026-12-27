@@ -791,7 +791,7 @@ Expr* Parser::finish_cond(Expr* c, Expr* a, Expr* b, const CondSyntax& syntax) {
     if (any_string && !a->ty->is_class() && !b->ty->is_class()) return string_result();
     if (cxx() && a->ty->is_class() && same_type(a->ty, b->ty)
         && (full_dtor(a->ty) || !trivial_temp_type(a->ty) || deleted_ctor_classes_.contains(a->ty->sd))) {
-        Type* ct = a->ty;
+        Type* ct = obj_const(a) || obj_const(b) ? qual(a->ty, Type::cv_const) : a->ty;
         Var* tv = prvalue_temp(ct, c->loc);
         auto into = [&](Expr* x) -> Expr* {
             if (Expr* m = elide_into(var_ref(tv, c->loc), x)) return m;

@@ -322,12 +322,28 @@ public sealed partial class Parser
             else WriteScalar(To(off), t.Unq, new Const { F = d, L = Ld80.FromDouble(d) });
         }
 
+        /// <summary>A long double has more bits than a double: it is read as a literal with the suffix L. False: out of its range.</summary>
+        private bool PutLongDouble(long off, CType t, ReadOnlySpan<byte> num)
+        {
+            string s = System.Text.Encoding.ASCII.GetString(num).Replace("_", "").TrimStart('+');
+            bool neg = s[0] == '-';
+            if (neg) s = s[1..];
+            if (s.Contains('n')) { PutFloat(off, t, s == "nan" ? double.NaN : neg ? double.NegativeInfinity : double.PositiveInfinity); return true; }
+            s += s.AsSpan().IndexOfAny('.', 'e', 'E') < 0 ? ".0L" : "L";
+            Const c = Literals.ParseNumber(System.Text.Encoding.ASCII.GetBytes(s))!.Value.Value;
+            if ((c.L.Se & 0x7FFF) == 0x7FFF || (c.L.M == 0 && s.Split('e', 'E')[0].AsSpan().IndexOfAnyInRange('1', '9') >= 0)) return false;
+            if (_o != null) WriteFloat(t, (neg ? "-" : "") + s);
+            else WriteScalar(To(off), t.Unq, neg ? new Const { F = -c.F, L = c.L.Negate() } : c);
+            return true;
+        }
+
         private void Integer(long off, CType t, Field? bits, bool neg, ulong mag, int pos, ReadOnlyMemory<byte> num)
         {
             Class c = Classify(t);
             ulong v = neg ? 0 - mag : mag;
             switch (c)
             {
+                case Class.Float when t.Unq.IsX87: PutLongDouble(off, t, System.Text.Encoding.ASCII.GetBytes((neg ? "-" : "") + mag)); return;
                 case Class.Float: PutFloat(off, t, (neg ? -1 : 1) * (t.Kind == TypeKind.Float ? (float)mag : (double)mag)); return;
                 case Class.Bool: throw Fail(pos, "expected true or false, got a number", num.Length);
                 case Class.Enum:
@@ -347,6 +363,11 @@ public sealed partial class Parser
             Class c = Classify(t);
             if (c == Class.Float)
             {
+                if (t.Unq.IsX87)
+                {
+                    if (!PutLongDouble(off, t, num.Span)) throw Fail(pos, $"{Str(num)} is out of the range of '{Shown(t.Unq)}'", len);
+                    return;
+                }
                 bool ok;
                 double d;
                 if (t.Kind != TypeKind.Float) ok = NumberText.Value(num.Span, out d);

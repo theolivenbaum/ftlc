@@ -75,6 +75,8 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: `for (auto b : v)` over a `vector<bool>` changed copies | against the original | `cxx/vector_bool_loop` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
+| C++: `s.append((size_t)-1, 'x')` shortened a string, `s.append(p, (size_t)-1)` crashed: the sum with the size wrapped around | against the original | `cxx/string_length_wraps` |
+| `__load` read a `long double` through a `double` | by hand | `PluginTests.ALongDoubleHasAllItsBits` |
 
 ## Bugs found in the original (`src/`)
 
@@ -138,22 +140,25 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
     and as a `+r` operand it set the stack pointer to 0.
 17. (Fixed: "arm64 Linux: += on an _Atomic long double is atomic") On ARM64 Linux, `+=`, `++` and `--` on an
     `_Atomic long double` (a double in 16 bytes there) were a plain read and write: threads lost updates.
-18. `(c ? plain() : make()).f()` with `A plain(); const A make();` calls the non-const `f` when `A` has its own copy or move
+18. (Fixed: "The conditional operator on A and const A gives const A") `(c ? plain() : make()).f()` with `A plain(); const A make();` calls the non-const `f` when `A` has its own copy or move
     constructor (`cxx/const_prvalues`).
-19. In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
+19. (Fixed: "A reference to a constant in a lambda is to the constant itself") In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
     captures by reference (`cxx/constants_captured`); other lambdas are right.
 20. (Fixed: "+= with a number on the left is the built-in operator") `n += x` with a number `n` also looked for an `operator+` of
     the class of `x`: rejected as ambiguous, or that operator was called instead of the conversion of `x`.
-21. `_Noreturn` is a macro there, whose text is `_Noreturn __attribute__((noreturn))` (`src/front/preprocess.cpp:1488`), so `#` and
+21. (Fixed: "_Noreturn is a keyword, not a macro") `_Noreturn` is a macro there, whose text is `_Noreturn __attribute__((noreturn))` (`src/front/preprocess.cpp:1488`), so `#` and
     `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
-22. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
+22. (Fixed: "One clear error for a variadic function defined by asm", still not supported: the caller does not know, and passes the arguments FTLC's way) Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
     arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
-23. ``re`$^` `` does not match the empty string: `any_bol` in `plugins/regex/re.cpp:694` and `:742` is never set.
-24. `-E` prints a literal in backticks and then the code that it stands for, so its output does not compile.
-25. `inline constexpr T x = __load("f");` in a header that two source files include is "redefinition of 'x'"
+23. (Fixed: "regex: re`$^` matches the empty string") ``re`$^` `` does not match the empty string: `any_bol` in `plugins/regex/re.cpp:694` and `:742` is never set.
+24. (Fixed: "-E prints only the code that a literal in backticks stands for") `-E` prints a literal in backticks and then the code that it stands for, so its output does not compile.
+25. (Fixed: "__load into an inline variable of a header is one variable") `inline constexpr T x = __load("f");` in a header that two source files include is "redefinition of 'x'"
     (`load_variable` from `src/front/parse_decls.cpp:7256` makes the variable without looking at `inline`); `docs/plugins.md` tells
     people to write this. The port accepts it.
-26. `__load` into a `long double` says "expected an object, got a number" (`src/plugin/load.cpp`). The port fills it.
+26. (Fixed: "__load fills a long double") `__load` into a `long double` says "expected an object, got a number" (`src/plugin/load.cpp`). The port fills it.
+27. (Fixed: "Format arguments: an index that does not fit a long is past the end") `format_args::get` and `format_context::arg`
+    compared the index as a `long` (`src/rt/prelude/format.hpp`), so `get((size_t)-1)` read out of bounds, and
+    `std::vformat("{18446744073709551617}", args)` printed argument 1. The port compiles the same file.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined

@@ -614,6 +614,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         if (sym >= special.size()) special.resize(sym + 1, 0);
         special[sym] = 1;
     }
+    if (!cxx) special.resize(max<usize>(special.size(), S__Noreturn + 1)), special[S__Noreturn] = 1;
     u32 sym_ft = interner().intern("fallthrough"), sym_ft2 = interner().intern("__fallthrough__");
     auto mark_fallthrough = [&](usize a, usize b) {
         if (b < t.size() && t[b].kind == Tok::Semi)
@@ -852,6 +853,11 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             if (body && packed_mark.sym) t[w++] = packed_mark;
             align_mark.clear();
             packed_mark.sym = 0;
+            continue;
+        }
+        if (!cxx && t[i].kind == Tok::Ident && t[i].sym == S__Noreturn) {
+            lx.attrs.push_back({.at = u32(w), .fn = FnAttr::NoReturn});
+            ++i;
             continue;
         }
         if (t[i].kind == Tok::Ident

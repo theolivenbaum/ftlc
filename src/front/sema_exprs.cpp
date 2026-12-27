@@ -487,6 +487,7 @@ Expr* Parser::addr_of(Expr* e) {
     }
     if (e->kind == ExprKind::Comma) return comma(e->a, addr_of(e->b));
     if (e->kind == ExprKind::Str) return un(ExprKind::AddrOf, ptr(e->ty), e);
+    unfold_arms(e, e->ty);
     if (cxx() && e->kind == ExprKind::Cond && designates_lvalue(e->b) && designates_lvalue(e->c)
         && same_type(e->b->ty, e->c->ty) && e->ty->kind != TypeKind::Void && !comma_last(e->b)->bit_width
         && !comma_last(e->c)->bit_width) {

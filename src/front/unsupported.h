@@ -51,6 +51,7 @@ inline constexpr UnsupportedFeature decimal{"C23 decimal floating point (_Decima
     ms_abi{"the Microsoft x64 calling convention (the `ms_abi` attribute, `__builtin_ms_va_list`)", false},
     nested_functions{"GNU nested functions (a function defined inside another's body)", true},
     shufflevector_lengths{"`__builtin_shufflevector` with operands of different lengths", false},
+    variadic_asm{"variadic functions defined by assembly (file-scope `asm`, `naked`)", false},
     startup_sections{"variables in the startup sections (.init_array, .fini_array, .preinit_array, .ctors, .dtors)", true,
                      "the `constructor` and `destructor` attributes"};
 }

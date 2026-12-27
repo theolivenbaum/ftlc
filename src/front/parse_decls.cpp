@@ -7244,6 +7244,12 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
     Vec<Expr*> args;
     bool paren = false;
     if (at_load()) {
+        const bool shared = tu_main_lines_ && ds.is_inline && cxx();
+        if (const Entry* e = shared ? lookup(name) : nullptr; e && e->kind == EntryKind::Var && e->depth == 0 && e->ns == cur_ns_
+            && inline_var_defined_.contains(static_cast<Var*>(e->p))) {
+            next(), next(), skip_parens();
+            return;
+        }
         const Entry* prev = own || ds.is_auto ? nullptr : lookup(name);
         Var* into = prev && !prev->rt && prev->kind == EntryKind::Var && prev->depth == 0 && (!cxx() || prev->ns == cur_ns_)
             ? static_cast<Var*>(prev->p)
@@ -7258,6 +7264,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
             g->tls = ds.is_tls;
             g->align = u16(max<u32>(g->align, ds.align));
             if (!into) declare(name, EntryKind::Var, g, 0, loc);
+            if (shared) inline_var_defined_.insert(g);
         }
         return;
     }

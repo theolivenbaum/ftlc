@@ -4251,6 +4251,7 @@ class Parser {
     Expr* convert_arg(Expr* e, Type* to);
     Expr* promote_vararg(Expr* e);
     Var* folded_object(Expr* e);
+    void unfold_arms(Expr* e, Type* bound);
     Expr* materialize(Expr* e);
     Expr* condition(Expr* e);
     Type* cmp_type() { return cxx() ? bool_type : int_type; }

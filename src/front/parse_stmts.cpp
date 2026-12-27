@@ -1058,6 +1058,7 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
 Stmt* Parser::asm_defined_body(Func* f, usize code) {
     Type* rt = f->ty->base;
     if (rt->is_vector()) fatal(f->loc, "a function defined by asm cannot return a vector");
+    if (f->ty->variadic) fatal_unsupported(f->loc, Unsupported::variadic_asm);
     for (Type* p : f->ty->params)
         if (p->kind == TypeKind::Ref && p->copy_in)
             fatal(f->loc, "a function defined by asm cannot take a class by value");
@@ -3307,6 +3308,7 @@ Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
         if (cxx() && fn_->ty->base && fn_->ty->base->is_scalar() && e->kind != ExprKind::InitList)
             brace_narrowing(e, fn_->ty->base);
     }
+    if (fn_->ty->base == decltype_auto_ret_ && e) unfold_arms(e, e->ty);
     if (cxx() && fn_->ty->base == decltype_auto_ret_ && e && e->kind != ExprKind::InitList && !e->is_lvalue()
         && !comma_last(e)->xvalue
         && !(e->kind == ExprKind::Assign && e->ty->is_class()) && !(comma_last(e)->kind == ExprKind::Var && (comma_last(e)->var->prvalue || comma_last(e)->var->is_temp))

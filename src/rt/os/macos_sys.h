@@ -86,7 +86,7 @@ int __darwin_poll(void*, unsigned, int); long __darwin_pread(int, void*, unsigne
 int __darwin_pselect(int, void*, void*, void*, const void*, const void*); int __darwin_pthread_attr_destroy(long*);
 int __darwin_pthread_attr_init(long*); int __darwin_pthread_attr_setdetachstate(long*, int);
 int __darwin_pthread_attr_setstacksize(long*, unsigned long);
-int __darwin_pthread_create(long*, const long*, long, void*); _Noreturn void __darwin_pthread_exit(void*);
+int __darwin_pthread_create(long*, const long*, long, void*); __attribute__((noreturn)) void __darwin_pthread_exit(void*);
 long __darwin_pthread_from_mach_thread_np(unsigned); unsigned long __darwin_pthread_get_stacksize_np(long);
 void* __darwin_pthread_get_stackaddr_np(long); int __darwin_pthread_getname_np(long, char*, unsigned long);
 int __darwin_pthread_key_create(unsigned long*, void*); int __darwin_pthread_kill(long, int);
