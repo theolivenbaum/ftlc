@@ -8,13 +8,13 @@ namespace Ftlc.Tests;
 public sealed class WasmWindowsTests
 {
     private static readonly string Corpus = Path.Combine(AppContext.BaseDirectory, "corpus");
-    private static readonly string? Node = Find("node");
-    private static readonly string? Wine = Find("wine64") ?? (File.Exists("/usr/lib/wine/wine64") ? "/usr/lib/wine/wine64" : null);
-    private static readonly string WinePrefix = Path.Combine(Path.GetTempPath(), "ftlc-test-wine");
+    internal static readonly string? Node = Find("node");
+    internal static readonly string? Wine = Find("wine64") ?? (File.Exists("/usr/lib/wine/wine64") ? "/usr/lib/wine/wine64" : null);
+    internal static readonly string WinePrefix = Path.Combine(Path.GetTempPath(), "ftlc-test-wine");
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there; rounding modes.</summary>
-    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "rint_rounding_mode", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
+    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "rint_rounding_mode", "clear_cache", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
         "cxx/lib-io", "cxx/lib-misc", "cxx/lib-filesystem", "cxx/lib-threads", "cxx/thread-local-objects", "cxx/units_inline"];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler. Wine makes no symbolic links
@@ -38,7 +38,7 @@ public sealed class WasmWindowsTests
 
     private static string? Find(string program) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':').Select(d => Path.Combine(d, program)).FirstOrDefault(File.Exists);
 
-    private static async Task<string> CompileAsync(string target, string source, params string[] options)
+    internal static async Task<string> CompileAsync(string target, string source, params string[] options)
     {
         string[] sources = CompilerTests.Files(source);
         string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N") + ".exe");

@@ -7,7 +7,7 @@ State: C, x86-64 Linux, against GCC 13, Clang and the original FTLC 0.4.25.
 | Source of programs | Size | Judge |
 | --- | --- | --- |
 | `tests/corpus` | 25 programs at `-O0` to `-O3`, run by `dotnet test` | expected output on which GCC and Clang agree at `-O0` and `-O2` |
-| `tools/Ftlc.Fuzz` | random programs without undefined behaviour | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
+| `tools/Ftlc.Fuzz` | random programs without undefined behaviour; `--loops`: loops to vectorize; `--types`: unions, linked structs, `goto`, `long double`, GNU vectors, `_BitInt` | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
 | Csmith | several thousand programs | GCC |
 | GCC `gcc.c-torture/execute` | about 1,700 programs | the test's own `abort` |
 | GCC `gcc.dg` and `c-c++-common`, tests that run | 2,981 programs | the test's own `abort` |
@@ -49,6 +49,9 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Bit-fields of `_BitInt` types beyond 64 bits were laid out as if aligned to their size | random structs | `bitint_field_layout` |
 | A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
 | The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
+| A store into a struct was dropped before a copy into that struct, although the copy's source may be the same struct | fuzzer `--types` | `store_before_self_copy` |
+| A compare used the flags of an earlier value: both were spilled from the same scratch register (never merged; found by the self-build) | self-build | `spilled_flags` |
+| The compiler did not end on a `switch` with two ways out and a case for the largest `long` | fuzzer | `switch_longest_case` |
 | C++: virtual bases leaked when a constructor threw | reading | `cxx/virtual_base_unwinding` |
 | C++: temporaries bound to `static` references, and arrays of a `static initializer_list`, dangled | GCC tests | `cxx/static_temporaries` |
 | C++: inline functions and variables of several files were not merged; a destructor defined in another file was not found; `const` arrays in headers were defined twice | by hand | `cxx/units_inline`, `cxx/destructor_in_other_file`, `cxx/const_arrays_in_header` |
@@ -114,12 +117,17 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
     instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
     in the frame; GCC 14 does that as well, the port does not.
 
-12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
+12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8 (on ARM64 16 is right: the port does that there);
     `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
 13. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
 14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in
     `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
-15. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
+15. `register long sp asm("rsp");` read outside of an `asm` statement is 0, not the stack pointer.
+16. `_Noreturn` is a macro there, whose text is `_Noreturn __attribute__((noreturn))` (`src/front/preprocess.cpp:1488`), so `#` and
+    `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
+17. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
+    arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
+18. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
     itself for types without an overload of their own. `using std::ranges::blah;` with an unknown name is accepted.
     `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
 
@@ -175,8 +183,11 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 `kernels -O2` is now 56 to 76 ms, measured while other work ran on the machine; hello got faster, because only what a program
 uses of the runtime is parsed and compiled. A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.75 times, `-O3` 0.78, original 0.80, GCC
-without vectorizing 1.5, Clang 0.97. Slower than the original: `interp`, `trees`, `nqueens`, `divide`, `strings`.
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.71 times, `-O3` 0.71, original 0.80, GCC
+without vectorizing 1.47, Clang 0.96. Slower than the original: `strings` and `nqueens` (15 to 20 %), `trees` (15 to 20 %), `sort` (5 %).
+What closed the gaps to the original: wide constants in registers where a loop uses them, one multiplication for 32-bit divisions, signs
+known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
+read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
 
 Size of the executables at `-O2`, 63 programs of `tests/corpus`: 1.05 times the original's (it was 3.6 times on 34 of them, `-O0` and `-O2`); hello world has 2.1 KB.
 What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and

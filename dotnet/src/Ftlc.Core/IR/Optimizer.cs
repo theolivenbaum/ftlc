@@ -36,9 +36,10 @@ public static class Optimizer
         if (Calls.Run(f)) Verify(f, "calls");
         Clean(f);
         if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
+        if (TailCalls.Accumulate(f)) { Verify(f, "tail sums"); Clean(f); }
     }
 
-    public static void Late(Function f, int level)
+    public static void Late(Function f, int level, bool small)
     {
         if (Calls.Run(f)) { Verify(f, "calls"); Promote.Run(f); Tidy(f, "promote"); }
         if (Threading.Decided(f)) Tidy(f, "decided");
@@ -48,20 +49,20 @@ public static class Optimizer
         if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
         if (level > 1) { f.Dominators(); if (SinkStores.Run(f)) Verify(f, "sink stores"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
-        if (Unswitch.Run(f)) Tidy(f, "unswitch");
-        if (Unroll.Full(f)) Tidy(f, "unroll");
+        if (!small && Unswitch.Run(f)) Tidy(f, "unswitch");
+        if (!small && Unroll.Full(f)) Tidy(f, "unroll");
         if (LoopPasses.Registers(f)) { Verify(f, "registers"); Promote.Run(f); Tidy(f, "promote"); }
         bool wide = Target.Current.PtrSize == 8;     // (These know 64-bit addresses only.)
         if (wide && Widen.Run(f)) Tidy(f, "widen");
-        if (level > 1) Vectors(f);
-        if (Unroll.Rounds(f)) Tidy(f, "unroll");
+        if (level > 1) Vectors(f, small);
+        if (!small && Unroll.Rounds(f)) Tidy(f, "unroll");
         if (Memory.DeadStores(f)) { Passes.Dce(f); Verify(f, "dead stores"); }
         if (wide && Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Gvn.Run(f); Verify(f, "gvn");
         LoopPasses.Licm(f); Verify(f, "licm");
         Simplify.Run(f, late: true); Verify(f, "late simplify");
-        if (Threading.Dispatch(f)) { Verify(f, "dispatch"); Simplify.Run(f, late: true); }
+        if (!small && Threading.Dispatch(f)) { Verify(f, "dispatch"); Simplify.Run(f, late: true); }
         if (Memory.Merge(f)) Verify(f, "merge stores");
         if (wide && Advance.Run(f)) Verify(f, "advance");
         Passes.Tests(f);
@@ -69,11 +70,11 @@ public static class Optimizer
         Passes.Cfg(f); Verify(f, "cfg");
     }
 
-    private static void Vectors(Function f)
+    private static void Vectors(Function f, bool small)
     {
-        bool any = LoopVectorizer.Run(f);
+        bool any = !small && LoopVectorizer.Run(f);
         if (any) Verify(f, "vectorize");
-        if (VectorSearch.Run(f)) { any = true; Verify(f, "vector search"); }
+        if (!small && VectorSearch.Run(f)) { any = true; Verify(f, "vector search"); }
         if (Slp.Run(f)) { any = true; Verify(f, "slp"); }
         if (!any) return;
         Simplify.Run(f, late: true); Verify(f, "late simplify");

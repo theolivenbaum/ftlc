@@ -218,7 +218,7 @@ public sealed partial class Parser
             if (name == 0) throw Err("expected a struct name or '{'");
             Tag? g = LookupTag(name);
             // "struct s;" alone declares a new type in this scope.
-            if (g != null && !(K == Tok.Semi && g.Depth != Depth && !(!_runtime && Depth == 1 && g.Ty.IsComplete))) return g.Ty;
+            if (g != null && !(K == Tok.Semi && g.Depth != Depth && !(!_runtime && Depth == 1 && g.Ty.IsComplete)) && !(g.Depth == 0 && !_runtime && Own().Tags.Contains(name))) return g.Ty;
             t = new CType(TypeKind.Struct) { Struct = new StructDef { Unit = _unit, Name = _names.Name(name), IsUnion = isUnion } };
             BindTag(name, t);
             return t;
@@ -757,7 +757,7 @@ public sealed partial class Parser
                 {
                     if (!s.Static) _externFuncs[link] = f;
                     if (elsewhere != null) elsewhere.Fallback = f;
-                    if (RuntimeNamed(link) is { } r) UseFallback(f, r);
+                    if (RuntimeNamed(link) is { } r) UseFallback(f, r, d.Name);
                 }
             }
         }
@@ -785,11 +785,11 @@ public sealed partial class Parser
         return f;
     }
 
-    private static void UseFallback(Func f, Func r)
+    private void UseFallback(Func f, Func r, int name)
     {
         f.Fallback = r;
         // The runtime's long double _Complex is another type than the user's.
-        if (ReferenceEquals(r.Ty.Base, CType.ComplexRt) || r.Ty.Params.Any(p => ReferenceEquals(p, CType.ComplexRt))) f.Ty = r.Ty;
+        if ((ReferenceEquals(r.Ty.Base, CType.ComplexRt) || r.Ty.Params.Any(p => ReferenceEquals(p, CType.ComplexRt))) && !Own().Funcs.Contains(name)) f.Ty = r.Ty;
     }
 
     private static bool IsStackPointer(in Spec s, in Declared d) => s.Register && d.Label?.TrimStart('%') is { } n
@@ -827,6 +827,7 @@ public sealed partial class Parser
         bool wasWeak = v.Weak;
         v.Weak |= d.A.Weak;
         v.Section ??= d.A.Section;
+        v.WeakRef |= d.A.WeakRef;
         if (d.A.Alias != null) { v.AliasName = d.A.Alias; return; }
         v.Align = Math.Max(v.Align, d.A.Align);
         if (Accept(Tok.Assign))

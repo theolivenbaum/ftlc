@@ -18,6 +18,7 @@ public sealed record Unit
     public IReadOnlyList<string> Forced { get; init; } = [];
     public string Target { get; init; } = Ftlc.Target.Current.Name;
     public int Level { get; init; }
+    public bool ForSize { get; init; }
     public bool OldC { get; init; }
     public int StdC { get; init; } = 202311;
     public bool Cxx { get; init; }
@@ -57,7 +58,7 @@ public static class ObjectFile
         void List(string key, IEnumerable<string> l) { foreach (string s in l) Text(key, s); }
         Text("path", u.Path);
         Text("target", u.Target);
-        Text("mode", $"{u.QuoteCount} {u.SystemFrom} {u.Level} {(u.OldC ? 1 : 0)} {u.StdC} {(u.Cxx ? 1 : 0)} {u.StdCxx} {u.Contracts}");
+        Text("mode", $"{u.QuoteCount} {u.SystemFrom} {u.Level} {(u.OldC ? 1 : 0)} {u.StdC} {(u.Cxx ? 1 : 0)} {u.StdCxx} {u.Contracts} {(u.ForSize ? 1 : 0)}");
         List("incdir", u.IncludeDirs);
         List("define", u.Defines);
         List("forced", u.Forced);
@@ -77,7 +78,7 @@ public static class ObjectFile
         var files = new Dictionary<string, byte[]>();
         string path = "", target = "", file = "";
         byte[] source = [];
-        int[] mode = new int[8];
+        int[] mode = new int[9];
         while (b.Length > 0)
         {
             int sp = b.IndexOf((byte)' '), nl = b.IndexOf((byte)'\n');
@@ -107,7 +108,7 @@ public static class ObjectFile
         }
         return new Unit
         {
-            Path = path, Text = source, Files = files, IncludeDirs = dirs, QuoteCount = mode[0], SystemFrom = mode[1], Level = mode[2], OldC = mode[3] != 0,
+            Path = path, Text = source, Files = files, IncludeDirs = dirs, QuoteCount = mode[0], SystemFrom = mode[1], Level = mode[2], ForSize = mode.Length > 8 && mode[8] != 0, OldC = mode[3] != 0,
             StdC = mode[4], Cxx = mode[5] != 0, StdCxx = mode[6], Contracts = mode[7], Defines = defines, Forced = forced, Flags = flags, Defined = defs, Undefined = undefs, Target = target,
         };
     }

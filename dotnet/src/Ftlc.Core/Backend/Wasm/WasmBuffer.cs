@@ -117,7 +117,7 @@ public static class WasmSig
 
     /// <summary>The module and the name that a host function is imported from.</summary>
     public static (string Module, string Name)? Import(Func f) =>
-        !f.HasBody && f.Name.StartsWith("__wasi_", StringComparison.Ordinal) ? ("wasi_snapshot_preview1", f.Name["__wasi_".Length..]) : null;
+        HostNames.Import(f) is { } i ? i : !f.HasBody && f.Name.StartsWith("__wasi_", StringComparison.Ordinal) ? ("wasi_snapshot_preview1", f.Name["__wasi_".Length..]) : null;
 }
 
 /// <summary>A function's body without the places that the linker fills: <see cref="FuncCode.Relocs"/> says what to insert

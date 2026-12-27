@@ -596,6 +596,11 @@ public sealed class Simplify(Function f)
         if (s == 1) return rem ? C(t, 0) : a;
         if (s == -1) return rem ? C(t, 0) : Become(i, Op.Neg, a);
         if (!Late) return i;
+        if (s != (w ? long.MinValue : int.MinValue) && Facts.Make(a).Lo >= 0)
+        {
+            Inst size = C(t, Math.Abs(s));
+            return rem ? Become(i, Op.URem, a, size) : s > 0 ? Become(i, Op.UDiv, a, size) : Become(i, Op.Neg, New(Op.UDiv, t, a, size));
+        }
         bool multiply = !w || Ftlc.Target.Current.MulHigh;
         if (rem)
         {
@@ -637,9 +642,8 @@ public sealed class Simplify(Function f)
                     return Become(i, Op.Trunc, New(Op.Shr, Ty.I64, New(Op.Mul, Ty.I64, x, C(Ty.I64, (long)m)), C(Ty.I32, 32 + l)));
             }
             if (!Ftlc.Target.Current.MulHigh) return i;
-            // The 33-bit multiplier, shifted to the top of 64 bits: the high half of the product.
-            BigInteger m64 = m << (31 - 0);
-            return Become(i, Op.Trunc, New(Op.Shr, Ty.I64, New(Op.MulHU, Ty.I64, x, C(Ty.I64, unchecked((long)(ulong)m64))), C(Ty.I32, l - 1)));
+            // 2^64 / d, rounded up, is too large by less than d: times 32 bits, by less than 2^64. The high half needs no shift.
+            return Become(i, Op.Trunc, New(Op.MulHU, Ty.I64, x, C(Ty.I64, unchecked((long)(ulong.MaxValue / d + 1)))));
         }
         int even = 0;
         ulong e = d;

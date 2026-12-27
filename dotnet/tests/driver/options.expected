@@ -117,3 +117,14 @@ $ ftlc -Werror -Wall -fsyntax-only args.c
 $ ftlc --cache=maybe a.c
 ftlc: error: '--cache=maybe': expected on, off, stats or clear
 exit 2
+$ ftlc -Os size.c -o size
+$ ./size
+small
+$ ftlc -Oz -c size.c -o size.o
+$ ftlc size.o -o size
+$ ./size
+small
+$ ftlc -O2 size.c -o size
+$ ./size
+$ ftlc -Os -S size.c -o size.s
+# size.c: FTLC 0.4.25 -Os, the machine code of the program's functions (decoded by objdump; not meant to be re-assembled)

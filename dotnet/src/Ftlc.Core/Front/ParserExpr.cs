@@ -584,6 +584,7 @@ public sealed partial class Parser
             c = e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 } ? e.Ty.Unq : e.Ty.Unq;
         }
         if (c.Enum != null) c = Plain(c);
+        if (c is { Kind: TypeKind.Ptr, Base: { Kind: TypeKind.Func, NoProto: true } g } && StdC >= 202311 && !OldC) c = CType.Function(g.Base!, [], false, false).Ptr;
         Expr? chosen = null, other = null;
         while (Accept(Tok.Comma))
         {

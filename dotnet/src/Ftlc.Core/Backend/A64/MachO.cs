@@ -18,6 +18,8 @@ public sealed class MachO
     private readonly Dictionary<Func, FuncCode> _code = [];
     private readonly Dictionary<Func, int> _imports = [];
     private readonly List<Func> _importList = [];
+    private readonly List<string> _libraries = ["/usr/lib/libSystem.B.dylib"];
+    private readonly List<(int Library, string Name)> _places = [];  // of the imports
     private readonly List<long> _pointers = [];      // what the loader moves with the image
     private long _stubs;
 
@@ -46,7 +48,19 @@ public sealed class MachO
 
     public byte[] Link(LinkInput p)
     {
-        IReadOnlyList<FuncCode> code = p.Code;
+        List<FuncCode> code = [.. p.Code];
+        var exports = new List<(string Name, FuncCode Code)>();
+        foreach (var (name, f) in p.Exports)
+        {
+            // The system leaves the upper half of an int undefined; the program's own calls clear it.
+            var a = new A64Assembler();
+            int ints = 0;
+            foreach (CType t in f.Ty.Params) if (!t.IsFloat && ints++ is < 8 and var r && t.Size < 8) a.Put(MovR(false, r, r));
+            a.Reloc(0x14000000, RelocKind.Branch26, f, null);
+            code.Add(new FuncCode { Name = "__ftl_export." + f.Name, Code = a.Bytes(), Relocs = [.. a.Relocs] });
+            exports.Add(("_" + name, code[^1]));
+        }
+        exports.Sort((x, y) => string.CompareOrdinal(x.Name, y.Name));
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
         List<Var> globals = Linker.Reachable(code, p.Extra);
         FuncCode start = Start(p, globals);
@@ -64,8 +78,16 @@ public sealed class MachO
             c.Address = at = Linker.Align(at, al);
             at += c.Code.Length;
             foreach (ref readonly CodeReloc r in c.Relocs.AsSpan())
-                if (r.Fn?.Resolved is { HasBody: false } f && f.Name.StartsWith("__darwin_", StringComparison.Ordinal) && !_code.ContainsKey(f) && _imports.TryAdd(f, _importList.Count))
-                    _importList.Add(f);
+                if (r.Fn?.Resolved is { } f) Import(f);
+        }
+        foreach (Var v in globals) foreach (Reloc r in v.Relocs) if (r.Fn?.Resolved is { } f) Import(f);
+        void Import(Func f)
+        {
+            if (A64MachineCode.Import(f) is not { } i || _code.ContainsKey(f) || !_imports.TryAdd(f, _importList.Count)) return;
+            _importList.Add(f);
+            string library = i.Module == "env" ? _libraries[0] : i.Module;
+            if (!_libraries.Contains(library)) _libraries.Add(library);
+            _places.Add((_libraries.IndexOf(library) + 1, "_" + i.Name));
         }
         long textEnd = at;
         _stubs = Linker.Align(at, 16);
@@ -212,7 +234,7 @@ public sealed class MachO
                 locals++;
             }
         }
-        foreach (Func f in _importList) Symbol(f.Name["__darwin_".Length..], 1, 0, 1 << 8, 0);
+        foreach (var (library, name) in _places) Symbol(name[1..], 1, 0, (ushort)(library << 8), 0);
 
         long linkAt = file.Count;
         (uint At, uint Size) Blob(ByteWriter w)
@@ -224,6 +246,11 @@ public sealed class MachO
         }
         var rebase = Blob(Rebase(segments));
         var bind = Blob(Bind());
+        var trie = new List<byte>();
+        if (exports.Count > 0) ExportNode(trie, exports.ConvertAll(x => (x.Name, (ulong)(x.Code.Address - Base))), 0);
+        var exported = new ByteWriter();
+        exported.Bytes([.. trie]);
+        var export = exports.Count > 0 ? Blob(exported) : (At: 0, Size: 0);
         var symbolTable = Blob(symbols);
         var stringTable = Blob(strings);
         file.Align(16);
@@ -235,7 +262,7 @@ public sealed class MachO
         var commands = new ByteWriter();
         foreach (Segment s in segments) Command(commands, s);
         uint imports = (uint)_importList.Count, n = (uint)locals;
-        commands.U32s([0x80000022, 48, rebase.At, rebase.Size, bind.At, bind.Size, 0, 0, 0, 0, 0, 0]);
+        commands.U32s([0x80000022, 48, rebase.At, rebase.Size, bind.At, bind.Size, 0, 0, 0, 0, export.At, export.Size]);
         commands.U32s([2, 24, symbolTable.At, n + imports, stringTable.At, stringTable.Size]);
         commands.U32s([0xB, 80, 0, n, n, 0, n, imports, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         Command(commands, 0xE, [], "/usr/lib/dyld");
@@ -243,12 +270,12 @@ public sealed class MachO
         commands.U32s([0x1B, 24, 0, 0, 0, 0]);
         commands.U32s([0x32, 24, 1, MinVersion, SdkVersion, 0]);
         commands.U32s([0x80000028, 24, HeaderSize, 0, 0, 0]);
-        Command(commands, 0xC, [2, 0x10000, 0x10000], "/usr/lib/libSystem.B.dylib");
+        foreach (string library in _libraries) Command(commands, 0xC, [2, 0x10000, 0x10000], library);
         commands.U32s([0x1D, 16, (uint)signAt, (uint)signSize]);
         var head = new ByteWriter();
-        head.U32s([0xFEEDFACF, 0x0100000C, 0, 2, (uint)segments.Count + 9, (uint)commands.Count, 0x200085, 0]);
+        head.U32s([0xFEEDFACF, 0x0100000C, 0, 2, (uint)(segments.Count + 8 + _libraries.Count), (uint)commands.Count, 0x200085, 0]);
         head.Bytes(commands.Written);
-        if (head.Count > HeaderSize) throw new InvalidOperationException("the load commands do not fit");
+        if (head.Count > HeaderSize) throw new CompileError("error: the names of the libraries that functions are imported from are too long");
         head.Written.CopyTo(file.Written);
 
         // The signature: the hash of each page. The identity in the first one comes from the hashes without it.
@@ -359,6 +386,33 @@ public sealed class MachO
         return w;
     }
 
+    /// <summary>A node of the tree of exported names, sorted ones that start alike, and what is below it.</summary>
+    private static void ExportNode(List<byte> o, List<(string Name, ulong At)> names, int depth)
+    {
+        static void Three(List<byte> to, int at, int v) { for (int k = 0; k < 3; k++) to[at + k] = (byte)((v >> 7 * k & 127) | (k < 2 ? 128 : 0)); }
+        int first = 0;
+        var leaf = new ByteWriter();
+        if (names[0].Name.Length == depth) { leaf.U8(0); leaf.Uleb(names[0].At); first = 1; }
+        o.Add((byte)leaf.Count);
+        o.AddRange(leaf.Written);
+        int count = o.Count;
+        o.Add(0);
+        var below = new List<(int At, int From, int To)>();
+        for (int k = first, n; k < names.Count; k = n)
+        {
+            for (n = k + 1; n < names.Count && names[n].Name[depth] == names[k].Name[depth];) n++;
+            o.AddRange([(byte)names[k].Name[depth], 0]);
+            below.Add((o.Count, k, n));
+            o.AddRange([0, 0, 0]);
+            o[count]++;
+        }
+        foreach (var (at, from, to) in below)
+        {
+            Three(o, at, o.Count);
+            ExportNode(o, names.GetRange(from, to - from), depth + 1);
+        }
+    }
+
     /// <summary>The imports, in the order of their places at the start of __DATA_CONST.</summary>
     private ByteWriter Bind()
     {
@@ -366,11 +420,11 @@ public sealed class MachO
         w.U8(0x51);
         w.U8(0x72);
         w.Uleb(0);
-        foreach (Func f in _importList)
+        foreach (var (library, name) in _places)
         {
-            w.U8(0x11);
+            if (library < 16) w.U8((byte)(0x10 | library)); else { w.U8(0x20); w.Uleb((ulong)library); }
             w.U8(0x40);
-            w.Text("_" + f.Name["__darwin_".Length..]);
+            w.Text(name);
             w.U8(0x90);
         }
         w.U8(0);

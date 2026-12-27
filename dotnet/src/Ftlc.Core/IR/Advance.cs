@@ -8,6 +8,49 @@ public static class Advance
     {
         if (f.Loops.Count == 0 && !f.Blocks.Exists(b => b.Insts[0].Op == Op.Phi)) return false;
         LoopPasses.Preheaders(f);
+        return Counters(f) | Pointers(f);
+    }
+
+    /// <summary>The same for pointers that are read directly, <c>next = p + 1; x = p[1]</c>, wherever the ways join (the cases of
+    /// an interpreter): only when nothing else needs the old pointer after the new one exists.</summary>
+    private static bool Pointers(Function f)
+    {
+        Dictionary<Inst, Inst?>? next = null;      // phi: its only successor; null: there is none that would do
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+                if (i.Op == Op.Phi)
+                    foreach (Inst a in i.Args!)
+                        if (a is { Op: Op.Add, Ty: Ty.I64, A.Op: Op.Phi, B: { IsConst: true, Imm: > -4096 and < 4096 } })
+                            (next ??= [])[a.A!] = next.TryGetValue(a.A!, out Inst? had) && had != a ? null : a;
+        if (next == null) return false;
+        f.Renumber();
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+            {
+                if (i.Op == Op.Phi) { for (int k = 0; k < i.Args!.Length; k++) if (Has(i.Args[k], out Inst n) && !Before(null, b.Preds[k], n)) next[i.Args[k]] = null; continue; }
+                Check(i.A, i.Op is Op.Load or Op.Store);
+                Check(i.B, false);
+                Check(i.C, false);
+                foreach (Inst a in i.Args ?? []) Check(a, false);
+
+                void Check(Inst? v, bool address)
+                {
+                    if (v != null && Has(v, out Inst n) && i != n && !Before(i, b, n) && !(address && After(i, b, n))) next[v] = null;
+                }
+            }
+        bool any = false;
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+                if (i.Op is Op.Load or Op.Store && Has(i.A!, out Inst n) && After(i, b, n)) { i.A = n; i.Imm -= n.B!.Imm; any = true; }
+        return any;
+
+        bool Has(Inst v, out Inst n) { bool r = next.TryGetValue(v, out Inst? x) && x != null; n = x!; return r; }
+        static bool Before(Inst? u, Block b, Inst n) => b == n.Block ? u != null && u.Id < n.Id : b.Dominates(n.Block);
+        static bool After(Inst u, Block b, Inst n) => b == n.Block ? u.Id > n.Id : n.Block.Dominates(b);
+    }
+
+    private static bool Counters(Function f)
+    {
         List<(Inst Phi, Inst Next, long Step)>? work = null;
         foreach (Loop l in f.Loops)
         {

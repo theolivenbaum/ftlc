@@ -11,6 +11,7 @@ public class Linker
 
     private List<Var> _globals = [];
 
+    public bool Packed { get; init; }
     protected virtual long Page => 4096;
     protected virtual int Machine => 62;
 
@@ -37,7 +38,7 @@ public class Linker
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
         {
-            at = Align(at, Math.Max(16, Math.Max(c.Align, c.Fn?.Align ?? 0)));
+            at = Align(at, Math.Max(Packed ? Machine == 62 ? 1 : 4 : 16, Math.Max(c.Align, c.Fn?.Align ?? 0)));
             c.Address = at;
             at += c.Code.Length;
         }
@@ -198,7 +199,8 @@ public class Linker
     }
 
     internal static long Align(long v, long a) => (v + a - 1) / a * a;
-    internal static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
+    /// <summary>What the ABI asks for; large arrays get lines of the cache of their own, for the loops with vectors.</summary>
+    internal static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind != TypeKind.Array ? 1 : v.Ty.Size >= 1024 ? 64 : v.Ty.Size >= 32 ? 16 : 1);
     internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
     internal static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
 

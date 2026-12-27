@@ -11,7 +11,7 @@ cat > f.c <<'E'
 #include <stdio.h>
 #include <stdlib.h>
 static inline int sq(int x) { return x * x; }
-int fact(int n) { return n < 2 ? 1 : n * fact(n - 1); }
+int fact(int n) { return n < 2 ? 1 : n * fact(n - 1) ^ 1; }
 __attribute__((noinline)) int big(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += sq(a[i]) ^ s; return s; }
 int main(int c, char **v) { int *p = malloc(40); for (int i = 0; i < 10; i++) p[i] = fact(i % 5 + c); printf("%d\n", big(p, 10)); free(p); return 0; }
 E

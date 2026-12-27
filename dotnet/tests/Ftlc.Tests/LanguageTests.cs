@@ -30,6 +30,29 @@ public sealed class LanguageTests
         finally { Directory.Delete(dir, true); }
     }
 
+    /// <summary>GCC and Clang each reject some of these sums in static initializers.</summary>
+    [Fact]
+    public Task LabelSums() => RunAsync("""
+        #include <stdio.h>
+        typedef __UINTPTR_TYPE__ uptr;
+        extern int e1, e2;
+        int c1 = &e1 == &e1, c2 = &e1 != &e2;
+        static long f(int k) {
+          static const uptr one = ((char *)&&l1 - (char *)&&l1) - 1;
+          static const uptr none = ((char *)&&l2 - (char *)&&l3) + ((char *)&&l3 - (char *)&&l2) + 5;
+          static const long far = ((char *)&&l2 - (char *)&&l3) + ((char *)&&l1 - (char *)&&l2) + 7;
+          static const int at[] = { (char *)&&l1 - (char *)&&l3 + 7, (int)(((char *)&&l2 - (char *)&&l1) - ((char *)&&l3 - (char *)&&l1) + 7) };
+          static void *const to[] = { &&l1, &&l2, &&l3 };
+          if (k < 3) goto *to[k];
+          return 100 + (long)one + (long)none + (far == at[0]) + (far - 7 == (char *)&&l1 - (char *)&&l3) + (at[1] - 7 == (char *)&&l2 - (char *)&&l3);
+        l1: return 1;
+        l2: return 2;
+        l3: return 3;
+        }
+        int e1, e2;
+        int main(void) { printf("%ld %ld %ld %ld %d %d\n", f(0), f(1), f(2), f(3), c1, c2); }
+        """, "1 2 3 107 1 1\n");
+
     [Fact]
     public Task Embed()
     {

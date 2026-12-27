@@ -15,6 +15,12 @@ public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exi
 {
     public Dwarf? Debug { get; init; }
     public bool Gui { get; init; }
+    /// <summary>Functions follow each other without padding.</summary>
+    public bool Packed { get; init; }
+    /// <summary>A WebAssembly module without main: the entry only initializes.</summary>
+    public bool Reactor { get; init; }
+    /// <summary>What the host finds by name, in order.</summary>
+    public IReadOnlyList<(string Name, Func Fn)> Exports { get; init; } = [];
     /// <summary>A function that the entry code calls first.</summary>
     public Func? First { get; init; }
 }
@@ -70,5 +76,5 @@ public sealed class X64LinuxBackEnd : BackEnd
     public override bool Provides(Func f) => MachineCode.Is(f);
     public override string[] Callees(Func f) => MachineCode.Callee(f) is { } c ? [c] : [];
     public override FuncCode Make(Func f, Func<string, Func> runtime) => MachineCode.Make(f, MachineCode.Callee(f) is { } c ? runtime(c) : null);
-    public override byte[] Link(LinkInput p) => new Linker { Debug = p.Debug, First = p.First }.Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
+    public override byte[] Link(LinkInput p) => new Linker { Debug = p.Debug, First = p.First, Packed = p.Packed }.Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
 }

@@ -66,3 +66,30 @@ exit 2
 $ ftlc --target=vax m.c
 ftlc: error: unknown target 'vax' (known: x64-linux, a64-linux, a64-macos, x64-windows, wasm64-wasi, wasm32-wasi)
 exit 1
+$ ftlc --target=a64-linux -S -O2 s.c -o s.s
+1 	.globl	f
+1 	.globl	h
+1 	.quad	0x400d99999999999a
+1 	adrp	x15, g+0x4
+1 	adrp	x15, g+0xc
+1 	ldr	w0, [x15, :lo12:g+0x4]
+1 	ldr	w0, [x15, :lo12:g+0xc]
+1 .L1:
+1 .L2:
+1 .L3:
+1 .L4:
+1 .L5:
+1 .L6:
+1 .L7:
+1 .L8:
+1 .L9:
+1 f:
+1 h:
+$ ftlc --target=wasm32-wasi -Wl,--export=nope m.c
+ftlc: error: -Wl,--export=nope: no function 'nope' is defined
+
+1 error
+exit 1
+$ ftlc --target=x64-windows -Wl,--export=main m.c
+ftlc: error: '-Wl,--export=main' is a WebAssembly option: this ftlc does not write WebAssembly
+exit 2

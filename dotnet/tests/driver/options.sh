@@ -38,3 +38,13 @@ try run args.c one "two three"
 try -ferror-limit=1 -fsyntax-only x.c
 try -Werror -Wall -fsyntax-only args.c
 try --cache=maybe a.c
+printf '#include <stdio.h>\nint main(void) {\n#ifdef __OPTIMIZE_SIZE__\n    puts("small");\n#endif\n    return 0;\n}\n' > size.c
+try -Os size.c -o size
+launch ./size
+try -Oz -c size.c -o size.o
+try size.o -o size
+launch ./size
+try -O2 size.c -o size
+launch ./size
+try -Os -S size.c -o size.s
+head -1 size.s
