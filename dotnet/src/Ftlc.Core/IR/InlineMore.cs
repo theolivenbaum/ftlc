@@ -83,16 +83,18 @@ public sealed partial class Inliner
     private void Itself(Function f)
     {
         if (f.Source.NoInline || f.Source.Runtime || f.NoPromote || f.HasLabels) return;
-        for (int round = 0; round < 2; round++)
+        for (int round = 0; round < 3; round++)
         {
             int size = Size(f);
-            if (size > SelfLimit) return;
+            if (size > (round < 2 ? SelfLimit : SelfGrown)) return;
             var self = new List<Inst>();
+            bool plain = true;          // computes only: nothing that could be done once is done again at each level
             foreach (Block b in f.Blocks)
                 foreach (Inst i in b.Insts)
                     if (i.Op == Op.Alloca) return;
+                    else if (i.Op is Op.Load or Op.Store || i.Op == Op.Call && i.Fn != f.Source || i.WritesMemory && i.Op != Op.Call) plain = false;
                     else if (i.Op == Op.Call && i.Fn == f.Source && Matches(i, f)) self.Add(i);
-            if (self.Count is 0 or > 2 || size * (1 + self.Count) > SelfGrown) return;
+            if (self.Count is 0 or > 2 || size * (1 + self.Count) > (plain && self.Count == 1 ? 2 * SelfGrown : SelfGrown) || round == 2 && !(plain && self.Count == 1)) return;
             Function g = Copy(f);
             Number(g);
             foreach (Inst c in self) Expand(f, c, g);

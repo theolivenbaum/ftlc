@@ -68,6 +68,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         if (optimize) _ra.FindHomes();
         _marker = FramePointer || (Debug && !optimize && f.Debug);
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
+        FindTails(optimize);
         Layout();
         if (_dbg != null && f.Debug) Line(f.Source.Pos);
         _before = main != null ? Before(main) : null;
@@ -95,6 +96,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             {
                 if (homes) MoveHomes(i.Num);
                 if (_dbg != null && i.Pos != _dbgPos && i.Pos != 0 && i.Op is not (Op.Phi or Op.Arg or Op.Alloca) && !_fold.IsFolded(i)) Line(i.Pos);
+                if (i == _tails[k]) { Call(i, true); break; }
                 if (i.IsTerm) Terminator(b, i, next);
                 else if (!_fold.IsFolded(i) && i.Op is not (Op.Phi or Op.Arg) && (i.Uses > 0 || i.HasEffect)) Emit(i);
             }
@@ -209,7 +211,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         size = (size + 15) & ~15;
         if (!_realign && (8 + 8 * pushes + size) % 16 != 0) size += 8;
         // A leaf without a frame need not align anything.
-        if (size == 8 && outgoing == 0 && _ra.Slots == 0 && !_f.Blocks.Exists(b => b.Insts.Exists(i => i.Op is Op.Call or Op.Alloca))) size = 0;
+        if (size == 8 && outgoing == 0 && _ra.Slots == 0 && !_f.Blocks.Exists(b => b.Insts.Exists(i => i.Op == Op.Alloca || i.Op == Op.Call && i != _tails[b.Order]))) size = 0;
         if (size > int.MaxValue / 2) throw new CompileError($"error: the locals of '{_f.Name}' are too large");
         _frame = (int)size;
         _align = maxAlign;
@@ -307,9 +309,9 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         Frame(7, 8 + 8 * _dbg.Saves.Count, 0, _dbg.Saves.Count);
     }
 
-    private void Epilogue()
+    private void Epilogue(Inst? tail = null)
     {
-        if (_bare) { _a.Byte(0xC3); return; }
+        if (_bare) { Leave(tail); return; }
         if (_canary >= 0)
         {
             _a.RM(0x8B, S1, new MemRef(R.Rsp, _canary), true);
@@ -324,8 +326,13 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         if (_frame > 0) Frame(7, 8 + 8 * saved, 0, saved);
         for (int r = 15; r >= 0; r--) if ((_ra.UsedSaved >> r & 1) != 0 && !(_marker && r == R.Rbp)) Restore(r);
         if (_marker) Restore(R.Rbp);
-        _a.Byte(0xC3);
+        Leave(tail);
         if (_dbg != null) FrameOfBody();
+    }
+
+    private void Leave(Inst? tail)
+    {
+        if (tail == null) _a.Byte(0xC3); else if (tail.Fn != null) _a.Jump(tail.Fn); else _a.JumpR(R.Rax);
     }
 
     // ---- where values are ----
@@ -1434,7 +1441,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 
     // ---- calls ----
 
-    private void Call(Inst i)
+    private void Call(Inst i, bool tail = false)
     {
         Inst[] args = i.Args!;
         Span<Ty> tys = args.Length <= 64 ? stackalloc Ty[args.Length] : new Ty[args.Length];
@@ -1451,6 +1458,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
         if (i.Fn == null) moves.Add(Bring(R.Rax, i.A!));
         Parallel(moves);
+        if (tail) { Epilogue(i); return; }
         if (i.Fn is { Asm: { Inline: true } asm }) _a.Bytes(asm.Bytes.AsSpan(0, asm.Bytes.Length - 1));
         else if (i.Fn != null) _a.Call(i.Fn);
         else _a.CallR(R.Rax);

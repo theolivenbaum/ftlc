@@ -148,6 +148,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         // The runtime was written with its calls in mind.
         if (!caller.Source.Runtime || !callee.Runtime)
         {
+            if (callee.Runtime && _size <= 60 && (!_anyCold || call.Block.Mark)) limit += 8;       // its fast ways, such as those of free()
             if (call.Block.LoopDepth > 0) limit += limit / 2;
             foreach (Inst a in call.Args!) if (a.Op is Op.Const or Op.FuncAddr) limit += 6;
         }
