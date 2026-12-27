@@ -193,24 +193,41 @@ Clang needs minutes for a `long double` constant with 11,000 digits.
 
 Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows include starting the process.
 
-| | hello `-O0` | hello `-O2` | kernels `-O2` |
-| --- | --- | --- | --- |
-| Port, warm, in process | 7 | 14 | 42 |
-| Port, NativeAOT process | 40 | 54 | 98 |
-| Original, process | 2.5 | 3 | 20 |
-| GCC, process | 26 | 28 | 241 |
-| Clang, process | 48 | 51 | 126 |
+| | hello `-O0` | hello `-O2` | kernels `-O0` | kernels `-O2` |
+| --- | --- | --- | --- | --- |
+| Port, warm, in process | 6 | 7 | 11 | 32 |
+| Port, NativeAOT process | 9 | 9 | 18 | 45 |
+| Original, process | 2.5 | 3 | 6 | 17 |
+| GCC, process | 25 | 26 | 47 | 238 |
+| Clang, process | 50 | 52 | 59 | 128 |
 
-`kernels -O2` is now 56 to 76 ms, measured while other work ran on the machine; hello got faster, because only what a program
-uses of the runtime is parsed and compiled. A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
+(One other program ran on the four processors.) A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.71 times, `-O3` 0.71, original 0.80, GCC
-without vectorizing 1.47, Clang 0.96. Slower than the original: `strings` and `nqueens` (15 to 20 %), `trees` (15 to 20 %), `sort` (5 %).
+Compiling at `-O2` as a process, on a quiet machine: wall time, processor time and peak memory.
+
+| | Port | Original |
+| --- | --- | --- |
+| hello in C | 9 ms, 11 ms | 3 ms, 3 ms |
+| hello with `<iostream>` (GCC: 255 ms) | 27 ms, 31 ms | 6 ms, 6 ms |
+| `println("hello")` | 19 ms, 22 ms | 4 ms, 4 ms |
+| `cxx/lib-ranges` | 0.59 s, 0.69 s, 489 MB | 0.12 s, 0.19 s, 95 MB |
+| `cxx/lib-format` | 0.46 s, 0.71 s, 371 MB | 0.12 s, 0.34 s, 120 MB |
+| `cxx/lib-algorithms` | 0.36 s, 0.47 s, 245 MB | 0.05 s, 0.12 s, 72 MB |
+| FTLC itself (`unity.cpp`) | 40.6 s, 51.4 s, 4.1 GB | 4.2 s, 12.0 s, 1.5 GB |
+
+The port uses little more than one processor for the last one, the original nearly three.
+
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels on a quiet machine: port `-O2` 0.71 times, `-O3` 0.71,
+original 0.81, GCC without vectorizing 1.47, Clang 0.96. Slower than the original: `trees` (26 %), `strings` and `nqueens` (18 %),
+`sort` (3 %). A large program tells more: FTLC built by the port at `-O2` compiles itself in 13.4 s of processor time, built by the
+original in 11.9 s, so there the port's code is 13 % slower.
+
 What closed the gaps to the original: wide constants in registers where a loop uses them, one multiplication for 32-bit divisions, signs
 known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
 read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
 
-Size of the executables at `-O2`, 63 programs of `tests/corpus`: 1.05 times the original's (it was 3.6 times on 34 of them, `-O0` and `-O2`); hello world has 2.1 KB.
+Size of the executables at `-O2`, average over `tests/corpus`: 26.5 KB for 100 C programs (original 25.6), 39.6 KB for 127 C++
+programs (original 40.5); FTLC itself 27.8 MB (original 26.1). Hello world has 1.7 KB in C, 3.2 KB with `<iostream>`, as the original's.
 What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and
 functions dropped once more after the last passes.
 
@@ -227,4 +244,4 @@ Still scalar where GCC has vectors: groups of 3 or 4 (`rgba`, points), minimum a
 reduction, counters of 8 or 16 bits. Not there: `_m_*` of MMX (nor in the
 original), AVX-512, processors without AVX2, FMA, BMI2 and LZCNT (`-march=x86-64` is refused).
 
-NativeAOT works without warnings: one file of 4.9 MB with the runtime sources inside.
+NativeAOT works without warnings: one file of 19.7 MB, with the runtime's sources and the prepared C++ library inside.

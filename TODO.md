@@ -73,4 +73,4 @@
 ## 5. Measurements
 
 - [x] Benchmarks after warm-up (`dotnet/tools/Ftlc.Bench`)
-- [x] NativeAOT: works, one file of about 5 MB
+- [x] NativeAOT: works, one file of about 20 MB
