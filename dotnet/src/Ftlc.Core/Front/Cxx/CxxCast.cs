@@ -221,7 +221,7 @@ public sealed partial class Parser
             _i = at;
             e = Lvalued(Nested(XExpression));
             Expect(Tok.RParen);
-            bool check = e.Kind == ExprKind.Deref && e.X?.RefTy == null && !IsThis(e.A!) && !(e.A!.Kind == ExprKind.Comma);
+            bool check = e.Kind == ExprKind.Deref && e.X?.RefTy == null && !IsThis(e.A!);
             Expr p = AddrOf(e, pos);
             if (check)
             {
@@ -249,8 +249,11 @@ public sealed partial class Parser
     private bool HasCookie(CType el, Func? delete)
     {
         CType e = ElementOf(el);
-        return IsClass(e) && (!Info(e).TrivialDtor && Info(e).Dtor?.X!.Deleted != true || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
+        return IsClass(e) && (!Info(e).TrivialDtor && (Info(e).Dtor?.X!.Deleted != true || MembersNeedDtor(e)) || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
     }
+
+    /// <summary>A deleted destructor still counts when a member or base has one that does something.</summary>
+    private static bool MembersNeedDtor(CType c) => c.Struct!.Fields.Exists(f => ElementOf(f.Ty) is { } t && IsClass(t) && !Info(t).TrivialDtor);
 
     /// <summary>A class's operator delete[] that wants the size, when there is none that does not.</summary>
     private Func? SizedDelete(CType el) => MemberOf(el, N("operator delete[]")) is { Fns: { } l } && !l.Exists(q => q.Ty.Params.Length == 1) ? l.Find(q => q.Ty.Params.Length == 2 && q.Ty.Params[1].IsInteger) : null;

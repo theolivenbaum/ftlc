@@ -36,7 +36,7 @@ public sealed partial class Parser
             case "__integer_pack": return null;
         }
         if (Peek() != Tok.LParen && Peek() != Tok.Lt) return null;
-        if (n.StartsWith("__is_", StringComparison.Ordinal) || n.StartsWith("__has_", StringComparison.Ordinal) || n is "__reference_binds_to_temporary" or "__reference_constructs_from_temporary" or "__reference_converts_from_temporary" or "__array_rank" or "__array_extent")
+        if (Peek() == Tok.LParen && (n.StartsWith("__is_", StringComparison.Ordinal) || n.StartsWith("__has_", StringComparison.Ordinal) || n is "__reference_binds_to_temporary" or "__reference_constructs_from_temporary" or "__reference_converts_from_temporary" or "__array_rank" or "__array_extent"))
             return Trait(n, pos);
         if (!n.StartsWith("__builtin_", StringComparison.Ordinal)) return TryBuiltin(n, pos);
         string b = n[10..];

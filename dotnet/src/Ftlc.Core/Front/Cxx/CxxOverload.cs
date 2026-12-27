@@ -630,6 +630,8 @@ public sealed partial class Parser
             fns = [.. fns];
             tmpls = [.. tmpls];
             Adl(x.Name, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(args), fns, tmpls);
+            // Iterators are pointers here, which name no namespace: find(v.begin(), v.end(), x) means std's.
+            if (fns.Count == 0 && tmpls.Count == 0 && _sfinae == 0 && !_lib && args.Exists(a => a.Ty.IsPtr) && InSpace(_std, x.Name) is { Kind: SK.Func } s) { fns.AddRange(s.Fns ?? []); tmpls.AddRange(s.Tmpls ?? []); }
         }
         Expr? obj = x.Obj;
         Cand? c = Resolve(fns, tmpls, args, obj, x.Targs, callee.Pos, default, out bool amb);

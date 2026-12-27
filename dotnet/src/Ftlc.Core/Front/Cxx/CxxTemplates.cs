@@ -815,7 +815,7 @@ public sealed partial class Parser
             {
                 int save = _i;
                 bool type = true;
-                if (KwAt(_i) is not Kw.CxxCount and not Kw.Decltype || _pat) { }
+                if (KwAt(_i) is not Kw.CxxCount and not Kw.Decltype && (!IsTypeKeyword(KwAt(_i)) || KwAt(_i) == Kw.Typeof) || _pat) { }
                 else
                 {
                     // T(...) or T{...} may be a value; T alone, T*, T& and T(args) with types are not.

@@ -132,6 +132,7 @@ public sealed partial class Parser
 
         public bool UnifyValue(CType p, TArg a)
         {
+            if (Ordering && p.Kind == TypeKind.Dep && a.Pat is { Kind: TypeKind.TParam }) return false;       // -N is not every M
             if (p.Kind == TypeKind.TParam)
             {
                 if (a.VTy == null && a.Pat == null) return false;

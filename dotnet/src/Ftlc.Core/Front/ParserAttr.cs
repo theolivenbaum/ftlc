@@ -33,12 +33,15 @@ public sealed partial class Parser
             {
                 Advance();
                 Advance();
+                // [[using gnu: packed, unused]]
+                bool all = false;
+                if (_cxx && K == Tok.Ident && _t[_i].Sym == (int)Kw.Using && Peek(2) == Tok.Colon) { all = _names.Name(_t[_i + 1].Sym).Trim('_') is "gnu" or "clang"; _i += 3; }
                 while (K != Tok.RBracket)
                 {
                     if (Accept(Tok.Comma)) continue;
                     if (K != Tok.Ident) throw Err("expected an attribute name");
                     // [[gnu::packed]] is __attribute__((packed)); of the standard ones only noreturn matters here.
-                    bool scoped = Peek() == Tok.ColonColon, gnu = false;
+                    bool scoped = Peek() == Tok.ColonColon, gnu = all;
                     if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }
                     if (gnu) { Attribute(ref a); continue; }
                     if (!scoped && _names.Name(_t[_i].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
