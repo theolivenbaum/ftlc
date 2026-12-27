@@ -198,6 +198,7 @@ public sealed partial class Parser
     private char KindOf(CType t, bool wide)
     {
         TypeKind chr = wide ? TypeKind.WChar : TypeKind.Char;
+        if (t.Enum != null) return '\0';
         if (t.Kind == chr) return 'c';
         if (t.Kind == TypeKind.Bool) return 'b';
         if (t.IsFloat) return 'f';
