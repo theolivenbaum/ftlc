@@ -433,7 +433,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private bool InMemory(Inst v) => _fold.IsFolded(v = _fold.Value(v)) ? v.Op is Op.Load or Op.FConst or Op.VConst : _ra.Of[v.Num]!.Reg < 0;
 
     /// <summary>An address as an operand. Uses S0, and for a moment S1.</summary>
-    private MemRef Address(Inst p, long off)
+    private MemRef Address(Inst p, long off, bool sum = false)
     {
         var m = new MemRef(R.None, off);
         Inst? idx = null, bas = null;
@@ -466,7 +466,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             else if (bas == null) bas = x;
             else throw new InvalidOperationException($"{_f.Name}: address {p}");
         }
-        if (_fold.IsFolded(p) && p.Op == Op.Add) { Part(p.A!); Part(p.B!); }
+        if ((_fold.IsFolded(p) || sum) && p.Op == Op.Add) { Part(p.A!); Part(p.B!); }
         else Part(p);
         if (bas != null && m.Base != R.None && idx == null) (idx, bas) = (bas, null);
         if (bas != null && m.Base != R.None) throw new InvalidOperationException($"{_f.Name}: address of three parts {p}");
@@ -1024,7 +1024,13 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             {
                 Inst a = i.A!, b = i.B!;
                 int d = Dst(i);
-                if (w && b.Op == Op.GlobalAddr && _fold.IsFolded(b))
+                if (_fold.IsFolded(a) && a.Op == Op.Shl || _fold.IsFolded(b) && b.Op == Op.Shl)
+                {
+                    MemRef m = Address(i, 0, true);
+                    if (w) _a.Lea(d, m); else _a.Lea32(d, m);
+                    Done(i, d);
+                }
+                else if (w && b.Op == Op.GlobalAddr && _fold.IsFolded(b))
                 {
                     _a.Lea(d, new MemRef(Use(a, S0), b.Imm) { HasReloc = true, Kind = RelocKind.VarAbs, Sym = b.Sym });
                     Done(i, d);

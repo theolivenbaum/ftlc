@@ -103,7 +103,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     /// <summary>Whether a function is as it will be when this one is done.</summary>
     private static bool Done(Function g, Function forThis) => g.Level < forThis.Level;
 
-    private const int ColdLimit = 8;
+    private const int Large = 6000;
+    private const int ColdLimit = 14, Tiny = 9;
 
     /// <summary>Unmarks the blocks that end the program, or leave the function by an exception.</summary>
     private void Cold(Function f)
@@ -170,8 +171,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
             bool some = false;
             foreach (Inst c in sites)
             {
-                if (size > 6000) break;
                 Function g = _by[c.Fn!];
+                if (size > Large && (size > 4 * Large || g.Size > Tiny + c.Args!.Length)) continue;       // (One that is no longer than its call.)
                 size += g.Size;
                 Expand(f, c, g, _recursive.Contains(c.Fn!) ? this : null);
                 some = true;

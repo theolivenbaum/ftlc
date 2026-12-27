@@ -40,6 +40,7 @@ public sealed class Gvn
     public static bool Run(Function f)
     {
         var g = new Gvn(f);
+        g.Twins();
         g.Number();
         g._alias.Done();
         _old = (g._mem, g._from, g._heads, g._next, g._items);
@@ -96,6 +97,52 @@ public sealed class Gvn
         for (int k = 0; k < _phis.Length; k++) if (_phis[k] is { } p) _f.Blocks[k].Insts.InsertRange(0, p);
         if (_entry.Count > 0) _f.Entry.Insts.InsertRange(0, _entry);
         if (_any) _f.ResolveAll();
+    }
+
+    // ---- phis that are always equal ----
+
+    private const int Steps = 40;
+    private readonly List<(Inst A, Inst B)> _equal = [];
+    private int _steps;
+
+    /// <summary>Counters that start and go on alike are one: two phis are equal if that follows from their being equal.</summary>
+    private void Twins()
+    {
+        foreach (Block b in _f.Blocks)
+        {
+            List<Inst> l = b.Insts;
+            for (int k = 1; k < l.Count && l[k].Op == Op.Phi && k < 48; k++)
+                for (int j = 0; j < k; j++)
+                {
+                    Inst p = l[j], q = l[k];
+                    if (p.Fwd != null || p.Ty != q.Ty || p.Args!.Length == 0 || p.Args[0].Resolve() != q.Args![0].Resolve() && p.Args[^1].Resolve() != q.Args[^1].Resolve()) continue;
+                    _equal.Clear();
+                    _steps = 0;
+                    if (!Alike(p, q)) continue;
+                    q.Fwd = p;
+                    _any = true;
+                    break;
+                }
+        }
+        if (_any) foreach (Block b in _f.Blocks) b.Insts.RemoveAll(i => i is { Op: Op.Phi, Fwd: not null });
+    }
+
+    private bool Alike(Inst x, Inst y)
+    {
+        (x, y) = (x.Resolve(), y.Resolve());
+        if (x == y || _equal.Contains((x, y))) return true;
+        if (x.Op != y.Op || x.Ty != y.Ty || ++_steps > Steps) return false;
+        if (x.Op == Op.Phi)
+        {
+            if (x.Block != y.Block) return false;
+            _equal.Add((x, y));
+            for (int k = 0; k < x.Args!.Length; k++) if (!Alike(x.Args[k], y.Args![k])) return false;
+            return true;
+        }
+        if (!x.IsPure || x.Args != null || y.Args != null || x.Imm != y.Imm || x.Sym != y.Sym || x.Fn != y.Fn || x.Signed != y.Signed || x.Mem != y.Mem || !Equals(x.Bits, y.Bits)) return false;
+        return Both(x.A, y.A) && Both(x.B, y.B) && Both(x.C, y.C);
+
+        bool Both(Inst? a, Inst? b) => a == null || b == null ? a == b : Alike(a, b);
     }
 
     // ---- pure values ----

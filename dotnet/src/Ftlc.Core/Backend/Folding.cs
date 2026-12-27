@@ -79,7 +79,7 @@ public class Folding
         var asIndex = new int[_folded.Length];
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Add && _folded[i.Id])
+                if (i.Op == Op.Add && (_folded[i.Id] || Sum(i)))
                 {
                     if (Scaled(i.B!)) asIndex[i.B!.Id]++;
                     else if (Scaled(i.A!)) asIndex[i.A!.Id]++;
@@ -128,7 +128,7 @@ public class Folding
             else if (v.Op is Op.Neg or Op.Not && Same(v.A)) x = v.A!;
             else if (v.Op == Op.Shl && Same(v.A) && v.B!.IsConst && s.Mem >= Mem.I32) x = v.A!;
             else continue;
-            if (v.Op == Op.And && _folded[v.B!.Id] && !Remat(v.B)) continue;
+            if (v.Op is Op.And or Op.Add && _folded[v.B!.Id] && !Remat(v.B)) continue;
             int j = k - 1;
             while (j >= 0 && l[j] != x && !l[j].WritesMemory) j--;
             if (j >= 0 && l[j] == x) _folded[v.Id] = _folded[x.Id] = true;
@@ -172,7 +172,12 @@ public class Folding
         }
     }
 
-    private static bool Scaled(Inst i) => i is { Op: Op.Shl, Ty: Ty.I64, B: { IsConst: true, Imm: >= 1 and <= 3 } };
+    /// <summary>Whether x + (y &lt;&lt; n) can be one instruction that is not an address.</summary>
+    private static bool Sum(Inst i) => i.Uses > 0 && !(Scaled(i.A!) && Remat(i.B!) && !Fits32(i.B!)) && !BothSpecial(i) && !(i.Ty == Ty.I32 && (Remat(i.A!) || Remat(i.B!)));
+
+    private bool HasScaled(Inst i) => i.Op == Op.Add && (_folded[i.A!.Id] && Scaled(i.A!) || _folded[i.B!.Id] && Scaled(i.B!));
+
+    private static bool Scaled(Inst i) => i is { Op: Op.Shl, B: { IsConst: true, Imm: >= 1 and <= 3 } };
 
     // An address of two symbols has no encoding.
     private static bool BothSpecial(Inst i) => Remat(i.A!) && Remat(i.B!) && !i.B!.IsConst || i.A!.Op is Op.TlsAddr or Op.FuncAddr or Op.LabelAddr || i.B!.Op is Op.TlsAddr or Op.FuncAddr or Op.LabelAddr;
@@ -230,6 +235,7 @@ public class Folding
             && x.Mem == Vec.MemOf(t);
         switch (u.Op)
         {
+            case Op.Add when HasScaled(u): return null;
             case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.FAdd or Op.FMul:
                 if (Can(u.B, u.Ty)) return u.B;
                 if (Can(u.A, u.Ty) && !_folded[u.B!.Id]) { (u.A, u.B) = (u.B, u.A); return u.B; }
