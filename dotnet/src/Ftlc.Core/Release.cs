@@ -10,6 +10,7 @@ public sealed partial class Compiler
     {
         if (_o.Debug || _o.Facts != null || _o.Listing || _parser.FollowUsers) return;
         _parser = null!;
+        _prog.Runtime.Load = null;
         foreach (Func f in _prog.Funcs)
         {
             if (!f.HasBody) continue;

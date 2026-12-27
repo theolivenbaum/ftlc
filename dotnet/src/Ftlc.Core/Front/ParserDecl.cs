@@ -800,6 +800,7 @@ public sealed partial class Parser
     {
         string name = _names.Name(d.Name);
         bool auto = s.AutoType;
+        _declared?.Add(d.Name);
         Symbol? old = Lookup(d.Name);
         Var? v = old is { Kind: SymKind.Var, V.Global: true } && old.Depth == Depth ? old.V : null;
         if (v == null && old != null && old.Depth == Depth) throw Err(d.Pos, $"'{name}' redeclared as a different kind of symbol");

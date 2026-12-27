@@ -4,7 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace Ftlc.Front;
 
 // The runtime and the library are large, and a program uses little of either: with a prepared image (Prepared.cs), tokens are
-// decoded where they are read, and a function of the runtime is declared when its name is first looked up.
+// decoded where they are read, and a function or variable of the runtime is declared when its name is first looked up.
 
 /// <summary>Tokens of an image, decoded in pieces. Shared by the compilations of a process: two threads that decode the same
 /// piece write the same.</summary>
@@ -90,7 +90,7 @@ public sealed class RuntimeFunctions : IEnumerable<KeyValuePair<string, Func>>
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
-/// <summary>Which tokens of the runtime declare functions and nothing else, by name, and where the others are.</summary>
+/// <summary>Which tokens of the runtime declare functions or variables and nothing else, by name, and where the others are.</summary>
 internal sealed record RuntimeIndex(LibSpace Functions, int[] Others);
 
 public sealed partial class Parser
@@ -114,6 +114,9 @@ public sealed partial class Parser
         foreach (var (name, by) in _wide) if (_prog.Runtime.Has(name)) Stand(name, by);
         _runtime = false;
     }
+
+    /// <summary>The runtime's variables of this name are in the program's list then.</summary>
+    public void DeclareRuntime(string name) { if (_onDemand != null) LoadLate(name); }
 
     private void Declare(int from, int to)
     {
@@ -179,11 +182,11 @@ public sealed partial class Parser
         int count = 0;
         while (K != Tok.Eof)
         {
-            int from = _i, tags = _undo.Count, vars = _prog.Globals.Count;
+            int from = _i, tags = _undo.Count;
             if (K == Tok.PragmaPack) throw new InvalidOperationException("#pragma pack in the runtime");
             (_declared ??= []).Clear();
             if (!Accept(Tok.Semi)) ExternalDecl();
-            bool only = _declared.Count > 0 && _prog.Globals.Count == vars && _undo.Take(_undo.Count - tags).All(u => !u.Tag && _syms[u.Sym]!.Kind == SymKind.Func);
+            bool only = _declared.Count > 0 && _undo.Take(_undo.Count - tags).All(u => !u.Tag && _syms[u.Sym]!.Kind is SymKind.Func or SymKind.Var);
             if (only)
             {
                 foreach (int n in _declared.Distinct()) (names.TryGetValue(n, out var l) ? l : names[n] = []).Add(new LibDecl(from, _i, count));
@@ -197,5 +200,5 @@ public sealed partial class Parser
         return new RuntimeIndex(space, [.. others]);
     }
 
-    private List<int>? _declared;       // names of functions, for the index
+    private List<int>? _declared;       // names of functions and variables, for the index
 }

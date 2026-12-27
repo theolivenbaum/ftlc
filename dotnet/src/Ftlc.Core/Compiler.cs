@@ -403,6 +403,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
 
     private Var RuntimeVar(string name)
     {
+        _parser?.DeclareRuntime(name);
         if (!_runtimeVars.TryGetValue(name, out Var? v)) _runtimeVars[name] = v = _prog.Globals.Find(v => v.Runtime && v.Defined && v.Name == name) ?? throw new InvalidOperationException(name);
         return v;
     }
@@ -415,6 +416,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
 
     private void ReachVar(string name)
     {
+        _parser?.DeclareRuntime(name);
         foreach (Var v in _prog.Globals) if (v.Runtime && v.Defined && v.Name == name) ReachVar(v);
     }
 
