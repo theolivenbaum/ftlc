@@ -999,7 +999,7 @@ public sealed class Lower
         _ => Emit(Op.FBits, Ty.I64, v),
     };
 
-    private Inst Xchg(Inst a, Inst v, CType t) => Emit(Op.AsmOp, Ty.I64, I64(0), a, AsLong(v), AsmKind.Xchg | t.Size << 8);
+    private Inst Xchg(Inst a, Inst v, CType t) => Emit(Op.AsmOp, Ty.I64, I64(0), a, AsLong(v), AsmKind.Xchg | AccessSize(t) << 8);
 
     /// <summary>Computes the new value of an lvalue from its old one, in <c>Calc</c>.</summary>
     private Inst Step(Inst old, CType t, CType calc, ExprKind op, Inst r, Expr e)
@@ -1046,10 +1046,10 @@ public sealed class Lower
         Inst old = Load(slot, plain);
         Inst n = step(old);
         Inst want = AsLong(old);
-        Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | t.Size << 8);
+        Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | AccessSize(t) << 8);
         // Of the value found only the low bytes count.
         Inst same;
-        if (t.Size == 8) same = Emit(Op.Eq, Ty.I32, got, want);
+        if (AccessSize(t) == 8) same = Emit(Op.Eq, Ty.I32, got, want);
         else
         {
             Inst x = Emit(Op.Xor, Ty.I32, Emit(Op.Trunc, Ty.I32, got), Emit(Op.Trunc, Ty.I32, want));
@@ -1059,7 +1059,7 @@ public sealed class Lower
         }
         CondGo(same, done, again);
         Start(again);
-        Inst st = Emit(Op.Store, Ty.None, slot, t.Size == 8 ? got : Emit(Op.Trunc, Ty.I32, got));
+        Inst st = Emit(Op.Store, Ty.None, slot, AccessSize(t) == 8 ? got : Emit(Op.Trunc, Ty.I32, got));
         st.Mem = m is Mem.F32 ? Mem.I32 : m is Mem.F64 ? Mem.I64 : m;
         Go(loop);
         Start(done);
@@ -1177,7 +1177,7 @@ public sealed class Lower
         {
             // Variable arguments in consecutive 8-byte slots of the caller's frame; va_list points at them.
             long size = 0;
-            for (int k = fixedCount; k < e.Args.Length; k++) size += (e.Args[k].Ty.Size + 7) / 8 * 8;
+            for (int k = fixedCount; k < e.Args.Length; k++) size += SlotSize(e.Args[k].Ty);
             Inst slots = Alloca(Math.Max(size, 8), 16);
             long at = 0;
             for (int k = fixedCount; k < e.Args.Length; k++)
@@ -1190,7 +1190,7 @@ public sealed class Lower
                     if (v.Ty == Ty.I32) v = Emit(t.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
                     Emit(Op.Store, Ty.None, slots, v, imm: at).Mem = v.Ty == Ty.F64 ? Mem.F64 : Mem.I64;
                 }
-                at += (t.Size + 7) / 8 * 8;
+                at += SlotSize(t);
             }
             a.Add(slots);
         }
@@ -1209,13 +1209,18 @@ public sealed class Lower
         return result ?? call;
     }
 
+    /// <summary>What a variable argument takes of the caller's slots; a long double that is computed as double is passed as one.</summary>
+    private static long SlotSize(CType t) => t.Kind == TypeKind.LDouble && !t.IsX87 ? 8 : (t.Size + 7) / 8 * 8;
+
+    /// <summary>The bytes that an access to a scalar moves.</summary>
+    private static long AccessSize(CType t) => t.Kind == TypeKind.LDouble && !t.IsX87 ? 8 : t.Size;
+
     private Inst VaArg(Expr e)
     {
         CType t = e.Ty;
         Inst ap = Addr(e.A!);
         Inst p = LoadPtr(ap);
-        long step = Math.Max(8, (t.Size + 7) / 8 * 8);
-        if (t.Size == 0) step = 0;
+        long step = SlotSize(t);
         Store(ap, Emit(Op.Add, Ty.I64, p, I64(step)), CType.Void.Ptr);
         if (t.Kind == TypeKind.Float) return Emit(Op.FTrunc, Ty.F32, Emit(Op.Load, Ty.F64, p).With(Mem.F64));
         if (t.IsMemory)

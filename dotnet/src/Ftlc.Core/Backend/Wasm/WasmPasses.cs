@@ -12,6 +12,7 @@ public static class WasmPasses
     public static void Prepare(Function f)
     {
         Legalize(f); Verify(f, "wasm operations");
+        if (f.TailCalls) { ReturnEarly(f); Verify(f, "early returns"); }
         Passes.Switches(f); Verify(f, "switches");
         ComputedGoto(f); Verify(f, "computed goto");
         // From here on uses may lie behind a longjmp, which the verifier does not know of: such values have their own locals.
@@ -84,6 +85,31 @@ public static class WasmPasses
     }
 
     // ---- control flow ----
+
+    /// <summary>A jump to nothing but a return is a return: then a call before it can be a tail call.</summary>
+    private static void ReturnEarly(Function f)
+    {
+        bool any = false;
+        for (bool changed = true; changed; any |= changed)
+        {
+            changed = false;
+            foreach (Block b in f.Blocks)
+            {
+                if (b.Insts is not ([{ Op: Op.Ret, A: null }] or [{ Op: Op.Phi }, { Op: Op.Ret }]) || (b.Insts.Count == 2 && b.Term.A != b.Insts[0])) continue;
+                for (int k = b.Preds.Count - 1; k >= 0; k--)
+                {
+                    Block p = b.Preds[k];
+                    if (p.Term.Op != Op.Br) continue;
+                    p.Insts.RemoveAt(p.Insts.Count - 1);
+                    p.Add(new Inst(Op.Ret, Ty.None) { A = b.Insts[0].Args?[k] });
+                    b.Preds.RemoveAt(k);
+                    if (b.Insts[0].Args is { } a) b.Insts[0].Args = [.. a.Where((_, j) => j != k)];
+                    changed = true;
+                }
+            }
+        }
+        if (any) f.Rebuild();
+    }
 
     /// <summary>Leads edges through one new block that jumps on by a number; phis of the targets move there. An operand
     /// that an edge does not give a value for is a constant with <see cref="Undefined"/>.</summary>

@@ -268,8 +268,12 @@ public sealed partial class WasmCodegen : ICodeGen, IStructureSink
     {
         Inst i = b.Insts[k];
         if (!_f.TailCalls || i.Op != Op.Call || _frame > 0 || k != b.Insts.Count - 2 || b.Term.Op != Op.Ret || (b.Term.A != null && b.Term.A != i)) return false;
-        if (i.Fn is { } f && (BackEnd.Current.Provides(f) || Result(WasmSig.Of(f)) != (_f.Ret == Ty.None ? "" : Wop.Char(_f.Ret).ToString()))) return false;
-        if (i.Fn == null && i.Ty != _f.Ret) return false;
+        if ((i.Fn ?? (i.A!.Op == Op.FuncAddr ? i.A.Fn : null)) is { } f)
+        {
+            f = f.Resolved;
+            if (BackEnd.Current.Provides(f) || Result(WasmSig.Of(f)) != (_f.Ret == Ty.None ? "" : Wop.Char(_f.Ret).ToString())) return false;
+        }
+        else if (i.Ty != _f.Ret) return false;
         Call(i, true);
         return true;
     }

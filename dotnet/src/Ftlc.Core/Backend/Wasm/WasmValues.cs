@@ -394,7 +394,8 @@ public sealed partial class WasmCodegen
     {
         Inst[] args = i.Args!;
         string sig;
-        if (i.Fn is { } f)
+        // Also a call through a cast of the function's name.
+        if ((i.Fn ?? (i.A!.Op == Op.FuncAddr ? i.A.Fn : null)) is { } f)
         {
             f = f.Resolved;
             if (Intrinsic(i, f)) return;
