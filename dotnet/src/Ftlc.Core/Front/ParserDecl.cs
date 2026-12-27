@@ -300,7 +300,8 @@ public sealed partial class Parser
             if (f.BitWidth == 0) run = 0;
             if (f.BitWidth != 0)
             {
-                long unit = f.Ty.Size * 8;
+                // A field stays within its type's size from one of the places that the type's alignment allows.
+                long unit = f.Ty.Size * 8, step = f.Ty.Bits > 64 ? Math.Min(unit, f.Ty.Unq.Align * 8) : unit;
                 if (a.MsStruct)
                 {
                     // Fields share a unit only when their types have the same size, and a unit takes all of its room.
@@ -320,14 +321,14 @@ public sealed partial class Parser
                 }
                 if (f.BitWidth < 0)
                 {
-                    bits = (bits + unit - 1) / unit * unit;
+                    bits = (bits + step - 1) / step * step;
                     size = Math.Max(size, bits / 8);
                     if (aapcs) align = Math.Max(align, f.Ty.Align);
                     continue;
                 }
                 if (!packed && pack == 0)
                 {
-                    if (bits / unit != (bits + f.BitWidth - 1) / unit) bits = (bits + unit - 1) / unit * unit;
+                    if (bits % step + f.BitWidth > unit) bits = (bits + step - 1) / step * step;
                 }
                 else if (aligns[k].Align > 0) bits = (bits + al * 8 - 1) / (al * 8) * (al * 8);
                 f.Offset = bits;    // in bits, until the size is known
