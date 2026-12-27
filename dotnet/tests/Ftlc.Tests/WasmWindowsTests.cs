@@ -14,7 +14,7 @@ public sealed class WasmWindowsTests
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there; rounding modes.</summary>
-    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "atomic_long_double", "rint_rounding_mode", "clear_cache", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
+    private static readonly string[] NotWasi = ["threads", "tls_arrays", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "atomic_long_double", "rint_rounding_mode", "clear_cache", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
         "cxx/lib-io", "cxx/lib-misc", "cxx/lib-filesystem", "cxx/lib-threads", "cxx/thread-local-objects", "cxx/units_inline"];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler. Wine makes no symbolic links
