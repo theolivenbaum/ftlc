@@ -1,0 +1,25 @@
+{
+  "list": [1, 2.5, true, null, []],
+  "name": "a\"b",
+  "o": {
+    "x": {
+    },
+    "y": -300
+  }
+}
+-300 5
+bad char }
+want :
+bad word
+bad char ÿ
+2 3 4***
+13 52
+-67
+|The quick brown |
+|fox jumps over  |
+|the lazy dog and|
+|runs away       |
+2024-2-28 3 2024-2-29 4 2024-3-1 5 366
+03142
+18 00101000001000
+7509580

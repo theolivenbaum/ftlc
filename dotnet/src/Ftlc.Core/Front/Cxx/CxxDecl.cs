@@ -1651,7 +1651,7 @@ public sealed partial class Parser
         Func f = NewFn(d.Name, t, d.Pos, s, _scope, null);
         FuncInfo x = f.X!;
         x.CLinkage = c;
-        x.Seq = _templateSeq++;
+        x.Seq = _lib ? 0 : _templateSeq++;      // the library is read when it is needed, but it was there
         x.AutoRet = t.Base!.Kind == TypeKind.Auto || HasAuto(t.Base);
         Finish(f, d);
         if (s.Constexpr || s.Inline) f.Inline = true;

@@ -241,7 +241,7 @@ public sealed class ExprInfo
     public Var? Temp;                   // Obj: where it goes when nobody says otherwise
     public bool Dtor;                   // Obj: must be destroyed if it stays a temporary
     public CType? RefTy;                // the reference type an expression had (decltype)
-    public bool Paren, IdExpr, NullLit, StrLit, FromList;
+    public bool Paren, Direct, IdExpr, NullLit, StrLit, FromList;
     public bool Lv;                     // an assignment, ?: or comma whose result is the lvalue that Lvalued() makes of it
     public bool IsThrow, Addressed;
     public CType? MemberOf;             // C::m, which '&' makes a pointer to member of C

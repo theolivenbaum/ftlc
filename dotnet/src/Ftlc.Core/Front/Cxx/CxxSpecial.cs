@@ -276,7 +276,7 @@ public sealed partial class Parser
                 return At(m.X!.Init, x.Scope, () =>
                 {
                     _fn = null; _state = null; _pat = false;
-                    return Unevaluated(() => WithThisValue(x.Ty, () => !MayThrow(K == Tok.LBrace ? InitFrom(m.Ty, BracedList(), P, false) : InitFrom(m.Ty, AfterAssign(), P, false))));
+                    return Unevaluated(() => WithThisValue(x.Ty, () => !MayThrow(K == Tok.LBrace ? InitFrom(m.Ty, BracedList(), P, true) : InitFrom(m.Ty, AfterAssign(), P, false))));
                 });
             }
             if (!IsClass(t)) return true;

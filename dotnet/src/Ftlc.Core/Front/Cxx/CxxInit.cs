@@ -213,6 +213,7 @@ public sealed partial class Parser
     /// <summary>A prvalue of type <paramref name="t"/> from a braced list.</summary>
     private Expr ListInit(CType t, Expr l, int pos, bool direct)
     {
+        direct |= l.X is { Direct: true };
         if (IsRef(t)) return BindRef(l, t, pos, direct);
         if (t.Kind == TypeKind.Array) return ArrayTemp(t.Count < 0 ? SizedBy(t, l, pos) : t, l, pos);
         t = t.Unq;
@@ -502,7 +503,14 @@ public sealed partial class Parser
             Expr? old = _this;
             _this = p.Ty.Base!.Struct == of.Ty.Struct ? p : new Expr(ExprKind.Cast, of.Ty.Ptr, P) { A = p };
             _pat = false;
-            try { return K == Tok.Assign ? AfterAssign() : BracedList(); }
+            if (K == Tok.Assign) { try { return AfterAssign(); } finally { _this = old; } }
+            try
+            {
+                // T m{x}: explicit constructors count.
+                Expr l = BracedList();
+                (l.X ??= new ExprInfo()).Direct = true;
+                return l;
+            }
             finally { _this = old; }
         });
     }

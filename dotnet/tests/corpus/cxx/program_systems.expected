@@ -1,0 +1,8 @@
+120 0 1 2 3 (98)
+vm: bad op pop
+vm: no label x
+vm: underflow
+vm: overflow
+ran off
+55 1
+50 56520 328
