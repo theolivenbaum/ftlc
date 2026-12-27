@@ -322,11 +322,20 @@ public sealed partial class Parser
             if (x?.Const is { } c && x.RefConst) return CopyLvalue(c, pos);
             var p = new Expr(ExprKind.Var, v.Ty.Base!.Ptr, pos) { V = v };
             if (v.Global) UseVar(v);
+            if (x?.TlsInit is { } first) p = new Expr(ExprKind.Comma, p.Ty, pos) { A = CallInit(first, pos), B = p };
             return new Expr(ExprKind.Deref, v.Ty.Base!, pos) { A = p, X = new ExprInfo { RefTy = v.Ty, IdExpr = true } };
         }
-        Expr e = VarRef(v, pos);
-        return e;
+        return x?.TlsInit is { } ti ? OfThread(ti, VarRef(v, pos), pos) : VarRef(v, pos);
     }
+
+    private Expr CallInit(Func f, int pos)
+    {
+        Refer(f);
+        return new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, f.Ty.Ptr, pos) { Fn = f }, Args = [] };
+    }
+
+    /// <summary>A thread_local that this thread may use for the first time.</summary>
+    private Expr OfThread(Func init, Expr v, int pos) => _unevaluated > 0 ? v : new Expr(ExprKind.Deref, v.Ty, pos) { A = new Expr(ExprKind.Comma, v.Ty.Ptr, pos) { A = CallInit(init, pos), B = AddrOf(v, pos) }, X = new ExprInfo { IdExpr = true } };
 
     /// <summary>An lvalue without side effects, again: trees are changed in place, so none is used twice.</summary>
     private static Expr CopyLvalue(Expr e, int pos)

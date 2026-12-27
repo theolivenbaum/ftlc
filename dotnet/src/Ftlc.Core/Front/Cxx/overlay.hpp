@@ -26,6 +26,27 @@ void operator delete[](void* p, ::std::align_val_t a, const ::std::nothrow_t&) n
 inline constexpr void operator delete(void*, void*) noexcept {}
 inline constexpr void operator delete[](void*, void*) noexcept {}
 //@section *
+struct __ftl_tls_node { void (*f)(); __ftl_tls_node* next; };
+inline thread_local __ftl_tls_node* __ftl_tls_list = nullptr;
+inline thread_local bool __ftl_tls_known = false;
+inline void __ftl_tls_run() noexcept {
+  while (__ftl_tls_node* n = __ftl_tls_list) {
+    __ftl_tls_list = n->next;
+    void (*f)() = n->f;
+    free(n);
+    f();
+  }
+}
+extern "C" int __ftl_gettid(void);
+extern "C" int getpid(void);
+inline void __ftl_tls_atexit(void (*f)()) noexcept {
+  __ftl_tls_node* n = (__ftl_tls_node*)malloc(sizeof(__ftl_tls_node));
+  n->f = f, n->next = __ftl_tls_list, __ftl_tls_list = n;
+  if (!__ftl_tls_known) {
+    __ftl_tls_known = true;
+    if (__ftl_gettid() == getpid()) atexit(__ftl_tls_run);
+  }
+}
 using size_t = unsigned long;
 using ptrdiff_t = long;
 using nullptr_t = decltype(nullptr);

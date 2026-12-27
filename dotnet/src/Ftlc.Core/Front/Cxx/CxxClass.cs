@@ -100,6 +100,7 @@ public sealed partial class Parser
         while (t.Kind == TypeKind.Array) t = t.Base!;
         if (t.Kind != TypeKind.Struct) return;
         ClassInfo x = Info(t);
+        if (x.Laid && x.FromC && x.Dtor == null) DeclareSpecials(x.Ty);     // a struct of the C runtime
         if (x.Laid || x.Completing) return;
         if (x.Broken != null) throw x.Broken;
         t = x.Ty;

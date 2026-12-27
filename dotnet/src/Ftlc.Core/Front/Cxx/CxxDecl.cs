@@ -1425,7 +1425,14 @@ public sealed partial class Parser
     private void SimpleDecl(Stmt? into)
     {
         Scope at = _scope;
-        XSpec s = XSpecifiers();
+        if (into == null) (_late, _lateScope) = ([], at);
+        XSpec s;
+        try { s = XSpecifiers(); }
+        catch { _late = null; throw; }
+        if (_late is { Count: 0 }) _late = null;
+        List<(CType Owner, byte Access, int Pos, string Name)>? late = _late;
+        _late = null;
+        if (late != null && K == Tok.Semi) { _late = late; LateAccess(new XDecl()); }
         FlushVlaTo(into);
         if (K == Tok.Semi && s.Defines && IsClass(s.Ty) && s.Ty.Struct!.IsUnion && Info(s.Ty).Name == 0)
         {
@@ -1445,6 +1452,7 @@ public sealed partial class Parser
             var d = new XDecl { A = s.A };
             if (IsAbbreviated(s)) { AbbreviatedTemplate(s, at); _scope = at; return; }
             CType t = XDeclarator(s.Ty, d);
+            if (late != null) { _late = late; LateAccess(d); }
             FlushVlaTo(into);
             if (d.Name == 0 && d.Id == null) throw Err($"expected a name in the declaration before {Shown()}");
             Attributes(ref d.A);
@@ -1561,7 +1569,7 @@ public sealed partial class Parser
         {
             Name = _names.Name(name), Ty = t, Pos = pos, Inline = s.Inline || s.Constexpr || cls != null, Static = s.Static && cls == null,
             NoInline = s.A.NoInline, AlwaysInline = s.A.AlwaysInline, NoReturn = s.A.NoReturn, Align = s.A.Align,
-            X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
+            X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
         };
         _prog.Funcs.Add(f);
         return f;

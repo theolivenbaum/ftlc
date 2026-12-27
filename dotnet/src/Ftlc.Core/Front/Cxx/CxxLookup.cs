@@ -377,9 +377,26 @@ public sealed partial class Parser
 
     private int _noAccess;
 
+    // What the type before a declarator may not name, unless the declarator is a member of the class: A::Private A::f().
+    private List<(CType Owner, byte Access, int Pos, string Name)>? _late;
+
+    private Scope? _lateScope;
+
+    private void LateAccess(XDecl d)
+    {
+        if (_late is not { } l) return;
+        _late = null;
+        if (l.Count == 0) return;
+        Scope at = _scope;
+        if (d.Id?.In is { } home) _scope = home;
+        foreach (var (owner, access, pos, name) in l) CheckAccess(owner, access, pos, name);
+        _scope = at;
+    }
+
     private void CheckAccess(CType owner, byte access, int pos, string name, CType? via = null)
     {
         if (access == 0 || _lib || MayAccess(owner, access, via)) return;
+        if (_late != null && _scope == _lateScope && _sfinae == 0) { _late.Add((owner, access, pos, name)); return; }
         throw Err(pos, $"'{name}' is {(access == 1 ? "protected" : "private")} within this context");
     }
 }

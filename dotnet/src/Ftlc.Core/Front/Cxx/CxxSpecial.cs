@@ -13,6 +13,7 @@ public sealed partial class Parser
     /// <summary>The constructor or assignment that a class's own special members use for a base or member of type <paramref name="m"/>.</summary>
     private Func? SpecialFn(CType m, Synth k, bool constSrc = true)
     {
+        Complete(m, soft: true);
         ClassInfo x = Info(m);
         CType q = m.Unq, src = constSrc ? q.With(Quals.Const) : q;
         bool amb;

@@ -56,10 +56,11 @@ public sealed partial class Parser
         _ => false,
     };
 
-    private static bool Runs(Func f) => f.X is { } x ? x.Constexpr || x.Consteval || x.Synth != Synth.None || (x.Cls?.Struct?.X?.Lambda ?? false) || CallsBack(f) || IsAlloc(f) || Known(f.Name) : f.Runtime && Known(f.Name);
+    private static bool Runs(Func f) => f.X is { } x ? x.Constexpr || x.Consteval || x.Synth != Synth.None || (x.Cls?.Struct?.X?.Lambda ?? false) || IsAlloc(f) || Known(f.Name) : f.Runtime && Known(f.Name);
 
     private static bool Known(string n) => n is "memcpy" or "memmove" or "memset" or "memcmp" or "strlen" or "strcmp" or "strncmp" or "memchr" or "strchr" or "abs" or "labs" or "llabs" or "__ftl_new_array_length" or "__ftl_new_array_init_length" or "wcslen" or "wmemcpy" or "wmemcmp"
-        || n is "fabs" or "fabsf" or "floor" or "ceil" or "trunc" or "sqrt" or "fmod" or "round" or "pow" or "exp" or "log" or "sin" or "cos";
+        || n is "fabs" or "fabsf" or "floor" or "ceil" or "trunc" or "sqrt" or "fmod" or "round" or "pow" or "exp" or "log" or "sin" or "cos"
+        || n is "__ftl_memeq" or "__ftl_memeq_long" or "__ftl_memeq32" or "__ftl_mismatch" or "__ftl_cmp_bytes" or "__ftl_index_of" or "__ftl_memchr_long" or "__ftl_find_raw" or "__ftl_count_bytes" or "__ftl_find_any32" or "__ftl_rfind_any32" or "__ftl_hexval";
 
     private static bool IsAlloc(Func f) => f.Name.StartsWith("operator ", StringComparison.Ordinal) && f.X is { Cls: null } && f.Name is "operator new" or "operator new[]" or "operator delete" or "operator delete[]";
 
@@ -769,7 +770,66 @@ public sealed partial class Parser
                 for (long k = 0; k < n; k++) { byte p = At(x, k), q = At(y, k); if (p != q) { c.I = p < q ? -1 : 1; break; } if (p == 0) break; }
                 return true;
             }
-            case "memchr" or "strchr":
+            case "__ftl_memeq" or "__ftl_memeq_long" or "__ftl_memeq32" or "__ftl_mismatch":
+            {
+                Const x = A(0), y = A(1);
+                long n = A(2).I, same = n <= 0 ? 0 : Bytes(x, n, false).CommonPrefixLength(Bytes(y, n, false));
+                c.I = f.Name == "__ftl_mismatch" ? same : same == n ? 1 : 0;
+                return true;
+            }
+            case "__ftl_cmp_bytes":
+            {
+                Const x = A(0);
+                long an = A(1).I;
+                Const y = A(2);
+                long n = A(3).I, m = Math.Min(an, n);
+                int d = m <= 0 ? 0 : Bytes(x, m, false).SequenceCompareTo(Bytes(y, m, false));
+                c.I = d != 0 ? Math.Sign(d) : Math.Sign(an - n);
+                return true;
+            }
+            case "__ftl_index_of":
+            {
+                Const h = A(0);
+                long from = A(1).I, n = A(2).I;
+                byte v = (byte)A(3).I;
+                h.I += from;
+                int k = from >= n ? -1 : Bytes(h, n - from, false).IndexOf(v);
+                c.I = k < 0 ? -1 : from + k;
+                return true;
+            }
+            case "__ftl_find_raw":
+            {
+                Const h = A(0);
+                long hn = A(1).I;
+                Const p = A(2);
+                long n = A(3).I, from = A(4).I;
+                h.I += from;
+                int k = from < 0 || from > hn || n > hn - from ? -1 : n == 0 ? 0 : Bytes(h, hn - from, false).IndexOf(Bytes(p, n, false));
+                c.I = k < 0 ? -1 : from + k;
+                return true;
+            }
+            case "__ftl_count_bytes":
+            {
+                Const h = A(0);
+                byte v = (byte)A(1).I;
+                long n = A(2).I;
+                c.I = n <= 0 ? 0 : Bytes(h, n, false).Count(v);
+                return true;
+            }
+            case "__ftl_find_any32" or "__ftl_rfind_any32":
+            {
+                bool back = f.Name[6] == 'r';
+                Const h = A(0);
+                long pos = A(1).I, n = back ? 0 : A(2).I;
+                Const set = A(back ? 2 : 3);
+                long m = A(back ? 3 : 4).I;
+                c.I = -1;
+                if (m > 0)
+                    for (; back ? pos >= 0 : pos < n; pos += back ? -1 : 1) if (Bytes(set, m, false).Contains(At(h, pos))) { c.I = pos; break; }
+                return true;
+            }
+            case "__ftl_hexval": { long v = A(0).I; c.I = v is >= 0 and < 128 && char.IsAsciiHexDigit((char)v) ? Convert.ToInt32(((char)v).ToString(), 16) : -1; return true; }
+            case "memchr" or "strchr" or "__ftl_memchr_long":
             {
                 Const x = A(0);
                 byte v = (byte)A(1).I;

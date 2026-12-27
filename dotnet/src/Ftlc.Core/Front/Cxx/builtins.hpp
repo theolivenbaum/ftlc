@@ -1,5 +1,13 @@
 // Library functions that the reference compiler answers itself. A definition here takes the place of the library's
 // own declaration of the same signature, which there only names the function.
+//@replace __ftl_ref_res_t
+template <class D, bool C, bool V, int K> struct __ftl_ref_res { using type = D; };
+template <class D, bool C, bool V, int K> requires(K != 0) struct __ftl_ref_res<D, C, V, K> {
+  using __c = conditional_t<C, const remove_cvref_t<D>, remove_reference_t<D>>;
+  using __v = conditional_t<V, volatile __c, __c>;
+  using type = conditional_t<K == 1, __v&, __v&&>;
+};
+template <class D, bool C, bool V, int K> using __ftl_ref_res_t = typename __ftl_ref_res<D, C, V, K>::type;
 //@replace invoke bind __ftl_callee_t
 //@section *
 template <class T, T... I> struct integer_sequence;

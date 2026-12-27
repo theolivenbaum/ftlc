@@ -306,11 +306,25 @@ public sealed partial class Parser
                     if (args[k].Kind is not ExprKind.List && _p.Implicit(args[k], ps[k], !noUser) == null) return false;
                     continue;
                 }
-                if (_given > 0 && Known(ps[k])) continue;
+                if ((_given > 0 && Known(ps[k])) || !Deducible(ps[k])) continue;
                 if (!FromArg(ps[k], args[k])) return false;
             }
             return true;
         }
+
+        /// <summary>Whether an argument tells anything: format_string&lt;type_identity_t&lt;A&gt;...&gt; does not.</summary>
+        private static bool Deducible(CType t) => t.Kind switch
+        {
+            TypeKind.TParam or TypeKind.Auto => true,
+            TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Expand => Deducible(t.Base!),
+            TypeKind.Array => Deducible(t.Base!) || (t.X?.Class != null && Deducible(t.X.Class)),
+            TypeKind.MemPtr => Deducible(t.Base!) || Deducible(t.X!.Class!),
+            TypeKind.Func => Deducible(t.Base!) || Array.Exists(t.Params, Deducible),
+            TypeKind.TInst => t.X!.Tmpl!.Kind == TK.Param || Array.Exists(t.X.Args, Deducible),
+            _ => false,
+        };
+
+        private static bool Deducible(TArg a) => a.Pack != null ? Array.Exists(a.Pack, Deducible) : a.Ty != null ? Deducible(a.Ty) : a.Pat != null ? Deducible(a.Pat) : a.T is { Kind: TK.Param };
 
         /// <summary>Whether the explicit arguments say all there is to say about a type: then the argument may convert to it.</summary>
         private bool Known(CType t) => t.Kind switch
@@ -334,7 +348,7 @@ public sealed partial class Parser
             CType q = r ? p.Base! : p;
             if (e.Kind == ExprKind.List)
             {
-                if (q.Kind == TypeKind.TInst && q.X!.Tmpl == _p._initList)
+                if (q.Kind == TypeKind.TInst && q.X!.Tmpl == _p.InitListTemplate())
                 {
                     TArg inner = q.X.Args[0];
                     foreach (Expr x in e.Args) if (inner.Ty == null || !FromArg(inner.Ty, x)) return false;

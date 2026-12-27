@@ -986,7 +986,9 @@ public sealed partial class Parser
         f.Body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = drop }] };
         Walk(drop, x => { if (x.V is { Global: false } l && _fn!.Locals.Remove(l)) f.Locals.Add(l); });
         _prog.Funcs.Add(f);
-        return RuntimeCall(v.Tls ? "__ftl_tls_atexit" : "atexit", pos, FuncPtr(f, pos));
+        if (!v.Tls) return RuntimeCall("atexit", pos, FuncPtr(f, pos));
+        if (_prog.Runtime.TryGetValue("__ftl_tls_fini", out Func? fini)) fini.Fallback ??= LibFunc("__ftl_tls_run", pos);
+        return LibCall("__ftl_tls_atexit", pos, FuncPtr(f, pos));
     }
 
     private Stmt Guarded(Stmt body, Var v, int pos)
