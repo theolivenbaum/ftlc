@@ -75,6 +75,8 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: `for (auto b : v)` over a `vector<bool>` changed copies | against the original | `cxx/vector_bool_loop` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
+| C++: `s.append((size_t)-1, 'x')` shortened a string, `s.append(p, (size_t)-1)` crashed: the sum with the size wrapped around | against the original | `cxx/string_length_wraps` |
+| `__load` read a `long double` through a `double` | by hand | `PluginTests.ALongDoubleHasAllItsBits` |
 
 ## Bugs found in the original (`src/`)
 
