@@ -66,7 +66,8 @@ public sealed class WasmWindowsTests
         string path = Path.Combine(Corpus, name);
         // convert.wasm.expected: what GCC and Clang say when double replaces long double in the source.
         await RunAsync(await CompileAsync(target, path, $"-O{level}"), File.Exists(path + ".wasm.expected") ? path + ".wasm.expected" : path + ".expected",
-            Node!, "--stack-size=60000", "--no-warnings", "--experimental-wasm-memory64", "--experimental-wasm-exnref", Path.Combine(AppContext.BaseDirectory, "wasi.mjs"));
+            // Node 22's fast fd_write may collect garbage inside V8's fast call, which crashes node itself now and then.
+            Node!, "--no-turbo-fast-api-calls", "--stack-size=60000", "--no-warnings", "--experimental-wasm-memory64", "--experimental-wasm-exnref", Path.Combine(AppContext.BaseDirectory, "wasi.mjs"));
     }
 
     [Theory, MemberData(nameof(WindowsPrograms))]

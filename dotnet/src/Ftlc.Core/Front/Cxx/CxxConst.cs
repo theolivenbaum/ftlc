@@ -195,6 +195,9 @@ public sealed partial class Parser
     /// <summary>The bytes that an address takes in an object. (A reference has eight in all targets.)</summary>
     private static int AdrSize => Target.Current.PtrSize;
 
+    /// <summary>References and 'long' have 8 bytes on every target; the library keeps addresses in a 'long' at times.</summary>
+    private static bool HoldsAddress(long size) => size == AdrSize || size == 8;
+
     private void Serialize(CObj o, Var v)
     {
         v.Data = null;
@@ -309,7 +312,8 @@ public sealed partial class Parser
         o.P = null;
         foreach (Reloc r in v.Relocs)
         {
-            BinaryPrimitives.WriteInt64LittleEndian(o.B.AsSpan((int)r.Offset), r.Addend);
+            Span<byte> to = o.B.AsSpan((int)r.Offset, AdrSize);
+            if (AdrSize == 8) BinaryPrimitives.WriteInt64LittleEndian(to, r.Addend); else BinaryPrimitives.WriteInt32LittleEndian(to, (int)r.Addend);
             (o.P ??= [])[r.Offset] = (r.Target != null ? ObjectOf(r.Target) : null, r.Fn);
         }
         o.Loaded = true;
@@ -379,7 +383,7 @@ public sealed partial class Parser
             case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector: throw new NotConstant("a value of that type");
         }
         Read(b, IsRef(t) ? CType.ULong : t, ref c);
-        if ((n == AdrSize || IsRef(t)) && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; }
+        if (HoldsAddress(n) && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; if (AdrSize == 4) c.I = (int)c.I; }
         return c;
     }
 
@@ -401,11 +405,11 @@ public sealed partial class Parser
         Const w = v;
         if (w.Base != null) { w.O = ObjectOf(w.Base); w.Base = null; }
         Span<byte> x = stackalloc byte[8];
-        BinaryPrimitives.WriteInt64LittleEndian(x, w.I);
+        BinaryPrimitives.WriteInt64LittleEndian(x, w.O == null && w.Fn == null || AdrSize == 8 ? w.I : (uint)w.I);
         x[..(int)n].CopyTo(b);
         if (w.O != null || w.Fn != null)
         {
-            if (n != AdrSize && !IsRef(t)) throw new NotConstant("part of an address");
+            if (!HoldsAddress(n)) throw new NotConstant("part of an address");
             (o.P ??= [])[at.I] = (w.O, w.Fn);
         }
     }

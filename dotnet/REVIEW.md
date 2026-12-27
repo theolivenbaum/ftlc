@@ -63,6 +63,8 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: `T m{x}` in an implicit constructor or an aggregate did not find explicit constructors | whole programs | `cxx/member_braces_explicit` |
 | C++: `auto x = v[i]` of a `vector<bool>` was a copy, not a proxy; a first fix broke insertion, which only the self-build showed | whole programs, self-build | `cxx/vector_bool_reference`, `cxx/vector_bool_insert` |
 | C++, ARM64 and WebAssembly: `long double` in constant evaluation, literal operators and template arguments was 0 (x87 bytes on every target) | corpus on other targets | `cxx/constexpr_long_double` |
+| C++, WebAssembly 32: in constant evaluation an address in a `long` was an error, and reading a static object back cleared the 4 bytes after each pointer | corpus on other targets | `cxx/program_idioms`, `cxx/constexpr_fields_after_pointers` |
+| C++, WebAssembly 32: `std::function` lost the second half of callables of 9 to 16 bytes (two captured references) | corpus on other targets | `cxx/function_with_references` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 
