@@ -39,6 +39,7 @@ does not support gives one error (the few noted below throw at run time instead)
   file-scope `asm` block (`call f`, `jmp f`); an `asm` statement inside a function cannot name it yet.
 - Machine code made at run time (a JIT) is callable through a cast pointer with up to 5 integer and 8
   floating-point arguments and a word-sized or `void` result, not variadic.
+- A function that assembly defines (file-scope `asm`, a naked function) cannot be variadic, nor take a class by value.
 
 ## Numbers
 

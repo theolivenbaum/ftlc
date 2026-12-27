@@ -146,7 +146,7 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
     the class of `x`: rejected as ambiguous, or that operator was called instead of the conversion of `x`.
 21. (Fixed: "_Noreturn is a keyword, not a macro") `_Noreturn` is a macro there, whose text is `_Noreturn __attribute__((noreturn))` (`src/front/preprocess.cpp:1488`), so `#` and
     `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
-22. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
+22. (Fixed: "One clear error for a variadic function defined by asm", still not supported: the caller does not know, and passes the arguments FTLC's way) Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
     arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
 23. ``re`$^` `` does not match the empty string: `any_bol` in `plugins/regex/re.cpp:694` and `:742` is never set.
 24. `-E` prints a literal in backticks and then the code that it stands for, so its output does not compile.

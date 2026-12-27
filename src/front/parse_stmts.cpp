@@ -1058,6 +1058,7 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
 Stmt* Parser::asm_defined_body(Func* f, usize code) {
     Type* rt = f->ty->base;
     if (rt->is_vector()) fatal(f->loc, "a function defined by asm cannot return a vector");
+    if (f->ty->variadic) fatal_unsupported(f->loc, Unsupported::variadic_asm);
     for (Type* p : f->ty->params)
         if (p->kind == TypeKind::Ref && p->copy_in)
             fatal(f->loc, "a function defined by asm cannot take a class by value");
