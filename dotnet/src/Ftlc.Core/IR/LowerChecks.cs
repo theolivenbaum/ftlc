@@ -8,6 +8,9 @@ public sealed partial class Lower
 {
     public CheckOptions Checks { get; init; }
 
+    /// <summary>-frounding-math</summary>
+    public bool Rounding { get; init; }
+
     /// <summary>In a function of the user's, with checks.</summary>
     private bool _ub;
 

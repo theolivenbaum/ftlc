@@ -109,12 +109,13 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     private UnitOptions UnitFor(SourceFiles files) => new()
     {
         IncludeDirs = o.IncludeDirs, QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, OldC = o.OldC,
-        StdC = o.StdC, Files = files,
+        StdC = o.StdC, Gnu89Inline = o.Gnu89Inline, Common = o.Common, PrefixMap = o.PrefixMap, Files = files,
     };
 
     private CompileOptions Core(int level) => new()
     {
         Level = level, Debug = o.Debug, Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
+        Wrapv = o.Wrapv, AnyAlias = !o.StrictAliasing, Rounding = o.RoundingMath,
         FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
 
@@ -352,22 +353,25 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         applier.Run();
         int n = applier.Files.SelectMany(f => f.Fixes).Distinct().Count();
         static string Count(int n, string what) => $"{n} {what}{(n == 1 ? "" : what.EndsWith('x') ? "es" : "s")}";
+        string done;
+        _r.Err.Append('\n');
         foreach (var (at, what, why) in applier.Refused) _r.Err.Append($"not fixed: {at.File}:{at.Line}:{at.Col}: {what} ({why})\n");
         if (o.Diagnostics.Fix == FixMode.DryRun)
         {
             foreach (FixApplier.Changed f in applier.Files) _r.Out.Write(Encoding.UTF8.GetBytes(FixApplier.Diff(f.Path, f.Before, f.After)));
-            _r.Err.Append($"ftlc --fix: {Count(n, "fix")} would be applied in {Count(applier.Files.Count, "file")}\n");
+            done = $"ftlc --fix-dry-run: {(n == 0 ? "no fixes to apply" : $"{Count(n, "fix")} to apply in {Count(applier.Files.Count, "file")}")}\n";
         }
         else
         {
             foreach (FixApplier.Changed f in applier.Files)
             {
                 foreach (int k in f.Fixes)
-                    if (r.Fixes[k].Edits[0] is var e && e.File == f.Path) _r.Err.Append($"fixed: {e.File}:{e.Line}:{e.Col}: {r.Fixes[k].What}\n");
+                    if (r.Fixes[k].Edits[0] is var e && e.File == f.Path) _r.Err.Append($"fixed: {e.File}:{e.Line}: {r.Fixes[k].What}\n");
                 await File.WriteAllBytesAsync(f.Path, f.After, ct);
             }
-            _r.Err.Append($"ftlc --fix: {Count(n, "fix")} applied in {Count(applier.Files.Count, "file")}\n");
+            done = $"ftlc --fix: {(n == 0 ? "no fixes to apply" : $"{Count(n, "fix")} applied in {Count(applier.Files.Count, "file")}")}\n";
         }
+        _r.Err.Append(done);
         if (r.Errors <= r.Fixes.Count && n == r.Fixes.Count) _r.Exit = 0;
     }
 

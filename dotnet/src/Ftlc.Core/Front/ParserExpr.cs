@@ -7,7 +7,7 @@ public sealed partial class Parser
     /// <summary>Messages about an expression point to its first operand.</summary>
     private static Expr At(int pos, Expr e)
     {
-        if (e.Kind is not (ExprKind.Var or ExprKind.Str or ExprKind.FuncRef)) e.Pos = pos;
+        if (e.Kind is not (ExprKind.Var or ExprKind.Str or ExprKind.FuncRef) && !(e.Kind == ExprKind.Add && e.Calc != null)) e.Pos = pos;
         return e;
     }
 
@@ -19,6 +19,7 @@ public sealed partial class Parser
     private static void AtStore(Expr v, int pos)
     {
         while (v.Kind == ExprKind.Cast) v = v.A!;
+        if (v.Calc != null) return;
         if (v.Kind is >= ExprKind.Add and <= ExprKind.Rem or ExprKind.Neg or ExprKind.Deref || (v.Kind is ExprKind.Var or ExprKind.Member && v.Ty.Kind == TypeKind.Bool)) v.Pos = pos;
     }
 
@@ -308,8 +309,14 @@ public sealed partial class Parser
                     break;
                 }
                 case Tok.LParen: e = CallExpr(e, pos); break;
-                case Tok.Dot: Advance(); pos = P; e = At(e.Pos, MakeMember(e, IdentAny(), pos)); break;
-                case Tok.Arrow: Advance(); { Expr o = At(e.Pos, MakeDeref(e, pos)); pos = P; e = At(e.Pos, MakeMember(o, IdentAny(), pos)); } break;
+                case Tok.Dot:
+                    Advance();
+                    if (Recovers && Rvalue(e).Ty is { IsPtr: true, Base.Kind: TypeKind.Struct }) throw WrongAccess(e, false, pos);
+                    pos = P; e = At(e.Pos, MakeMember(e, IdentAny(), pos)); break;
+                case Tok.Arrow:
+                    Advance();
+                    if (Recovers && e.Ty.Kind == TypeKind.Struct) throw WrongAccess(e, true, pos);
+                    { Expr o = At(e.Pos, MakeDeref(e, pos)); pos = P; e = At(e.Pos, MakeMember(o, IdentAny(), pos)); } break;
                 case Tok.PlusPlus: Advance(); e = Operation(e.Pos, IncDec(e, 1, true, pos)); break;
                 case Tok.MinusMinus: Advance(); e = Operation(e.Pos, IncDec(e, -1, true, pos)); break;
                 default: return e;

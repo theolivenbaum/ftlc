@@ -57,7 +57,7 @@ public sealed partial class Parser
         f.End = PosOf(_i - 1);
         if (_warn) FunctionWarnings(f, open);
         Leave();
-        foreach (LabelDef l in _labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+        foreach (LabelDef l in _labels.Values) if (!l.Defined) Soft(Err(l.Pos, $"label '{l.Name}' used but not defined"));
         CheckJumps();
         _paramDepth = -1;
         _fn = null;
@@ -378,7 +378,7 @@ public sealed partial class Parser
                         if (Rvalue(e).Ty.Kind != TypeKind.Void && !_runtime) throw Err(pos, "a void function returns a value");
                         s.E = Rvalue(e);
                     }
-                    else s.E = ConvertAssign(e, ret, pos);
+                    else s.E = ConvertAssign(e, ret, e.Pos);
                 }
                 else if (ret.Kind != TypeKind.Void && !_runtime) throw Err(pos, "'return' without a value in a function that returns one");
                 Expect(Tok.Semi);
@@ -437,7 +437,7 @@ public sealed partial class Parser
                 if (u ? (ulong)hi >= (ulong)lo : hi >= lo)
                 {
                     foreach (Stmt o in _switches.Peek().Cases!)
-                        if (o.Kind == StmtKind.Case && (u ? (ulong)o.Lo <= (ulong)hi && (ulong)o.Hi >= (ulong)lo : o.Lo <= hi && o.Hi >= lo)) throw Err(pos, "duplicate case value");
+                        if (o.Kind == StmtKind.Case && (u ? (ulong)o.Lo <= (ulong)hi && (ulong)o.Hi >= (ulong)lo : o.Lo <= hi && o.Hi >= lo)) Soft(Err(pos, "duplicate case value").Second(o.Pos, 0, "previously used here"));
                     _switches.Peek().Cases!.Add(s);
                 }
                 s.Body = Labelled();

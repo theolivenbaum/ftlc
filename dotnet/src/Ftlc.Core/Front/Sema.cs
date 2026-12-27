@@ -21,6 +21,7 @@ public sealed partial class Parser
     private static long Wrap(long v, CType t) => t.Bits is > 0 and < 64 ? t.IsUnsigned ? v & ((1L << t.Bits) - 1) : v << (64 - t.Bits) >> (64 - t.Bits) : t.Kind switch
     {
         TypeKind.Bool => v != 0 ? 1 : 0,
+        TypeKind.Char when !Target.Current.CharSigned => (byte)v,
         TypeKind.Char or TypeKind.SChar => (sbyte)v,
         TypeKind.UChar => (byte)v,
         TypeKind.Short => (short)v,
@@ -144,10 +145,11 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Int && !from.Is128)
         {
             if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
+            if (Rounding && to.IsFloat && !to.IsMemory && Int128.Abs(from.IsUnsigned ? (ulong)e.I : e.I) > (to.Kind == TypeKind.Double ? 1L << 53 : 1 << 24) && Modal) return new Expr(ExprKind.Cast, to, e.Pos) { A = e };
             if (to.Kind == TypeKind.Double) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
             if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
         }
-        return to.IsPtr ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });
+        return to.IsPtr || (Rounding && e.Kind == ExprKind.Float && to.Kind == TypeKind.Float && (float)e.F != e.F && Modal) ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });
     }
 
     /// <summary>A condition: an int that is 0 or 1.</summary>
@@ -282,10 +284,16 @@ public sealed partial class Parser
             } ? 1 : 0, pos);
             double r = op switch { ExprKind.Add => a.F + b.F, ExprKind.Sub => a.F - b.F, ExprKind.Mul => a.F * b.F, _ => a.F / b.F };
             // An invalid operation keeps the machine's sign of the NaN.
-            if (!double.IsNaN(r)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
+            if (!double.IsNaN(r) && !Inexact(op, a.F, b.F, r, t)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
         }
         return t.IsMemory ? Fold(new Expr(op, rt, pos) { A = a, B = b }) : new Expr(op, rt, pos) { A = a, B = b };
     }
+
+    private bool Modal => _fn != null && !_constant && !_runtime;
+
+    /// <summary>-frounding-math: the result depends on the rounding mode, and the program may have set one.</summary>
+    private bool Inexact(ExprKind op, double a, double b, double r, CType t) => Rounding && Modal
+        && ((t.Kind != TypeKind.Double && (float)r != r) || IR.Simplify.Rounded(op switch { ExprKind.Add => IR.Op.FAdd, ExprKind.Sub => IR.Op.FSub, ExprKind.Mul => IR.Op.FMul, _ => IR.Op.FDiv }, a, b, r));
 
     private static bool Compare(ExprKind op, ulong a, ulong b) => op switch
     {
@@ -373,7 +381,13 @@ public sealed partial class Parser
     }
 
     private Expr MakeAssign(Expr l, Expr r, int pos) =>
-        new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = ConvertAssign(r, l.Ty, pos) };
+        new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = AssignedTo(r, l.Ty, pos) };
+
+    private Expr AssignedTo(Expr r, CType to, int pos)
+    {
+        if (to.Kind == TypeKind.Struct && !(r = Rvalue(r)).Ty.IsVector && !CType.Same(r.Ty.Unq, to.Unq)) throw Err(r.Pos, $"incompatible types when assigning to type '{to}' from type '{r.Ty}'");
+        return ConvertAssign(r, to, pos);
+    }
 
     private Expr MakeAssignOp(ExprKind op, Expr l, Expr r, int pos)
     {

@@ -6,6 +6,7 @@ namespace Ftlc.Front;
 public sealed partial class Parser
 {
     private bool _joined;
+    private readonly List<(int Pos, Support.CompileError E)> _twice = [];
 
     /// <summary>Every declaration of a name comes to mean its one definition, whatever type the file gives it.</summary>
     private void JoinUnits()
@@ -19,7 +20,7 @@ public sealed partial class Parser
         {
             if (f.Runtime || f.Static) continue;
             ref Func? d = ref CollectionsMarshal.GetValueRefOrAddDefault(funcs, f.LinkName, out bool had);
-            if (had && Rank(f) == 3 && Rank(d!) == 3) throw Twice(f.Pos, f.Signature, d!.Pos);
+            if (had && Rank(f) == 3 && Rank(d!) == 3) { Twice(f.Pos, f.Signature, d!.Pos); continue; }
             if (!had || Rank(f) > Rank(d!)) d = f;
         }
         foreach (Func f in _prog.Funcs)
@@ -32,13 +33,13 @@ public sealed partial class Parser
         }
 
         var vars = new Dictionary<string, Var>();
-        static int RankV(Var v) => !v.Defined && v.AliasName == null ? 0 : v.Weak ? 1 : 2;
+        static int RankV(Var v) => !v.Defined && v.AliasName == null ? 0 : v.Common && v.Data == null ? 1 : v.Weak ? 2 : 3;
         foreach (Var v in _prog.Globals)
         {
             if (v.Runtime || v.Static || v.IsString || v.Name.StartsWith('.')) continue;
             ref Var? d = ref CollectionsMarshal.GetValueRefOrAddDefault(vars, v.LinkName, out bool had);
-            if (had && RankV(v) == 2 && RankV(d!) == 2) throw Twice(v.Pos, v.Name, d!.Pos);
-            if (!had || RankV(v) > RankV(d!)) d = v;
+            if (had && RankV(v) == 3 && RankV(d!) == 3) { Twice(v.Pos, v.Name, d!.Pos); continue; }
+            if (!had || RankV(v) > RankV(d!) || (RankV(v) == 1 && RankV(d!) == 1 && v.Ty.Size > d!.Ty.Size)) d = v;
         }
         foreach (Var v in _prog.Globals)
         {
@@ -47,11 +48,14 @@ public sealed partial class Parser
             d.Fallback ??= v.Fallback;
             if (v.Used) UseVar(d);
         }
+        foreach (var (_, e) in _twice.OrderBy(t => t.Pos)) Engine!.Error(e.Diagnostic);
     }
 
-    private Support.CompileError Twice(int pos, string what, int first)
+    private void Twice(int pos, string what, int first)
     {
         Support.Place p = _map.At(first);
-        return Err(pos, $"multiple definition of '{what}'").Second(first, 0, $"first defined in {p.File}:{p.Line}");
+        Support.CompileError e = Err(pos, $"multiple definition of '{what}'").Second(first, 0, $"first defined in {p.File}:{p.Line}");
+        if (!Recovers) throw e;
+        _twice.Add((pos, e));
     }
 }

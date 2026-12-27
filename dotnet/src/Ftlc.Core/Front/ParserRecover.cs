@@ -49,6 +49,14 @@ public sealed partial class Parser
         }
     }
 
+    /// <summary>An error after which parsing can go on where it is.</summary>
+    private void Soft(CompileError e)
+    {
+        if (!Recovers) throw e;
+        Engine!.Error(e.Diagnostic);
+        if (Engine.LimitReached) throw new TooManyErrors();
+    }
+
     private void Failed(CompileError e, int start)
     {
         if (Cascade(e.Diagnostic.Message, start) is var cause and > 0) { Engine!.FollowOn(cause); return; }

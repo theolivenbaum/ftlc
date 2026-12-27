@@ -64,6 +64,7 @@ public sealed class CommandLine
     public bool Gnu89Inline { get; private set; }
     public List<(string From, string To)> PrefixMap { get; } = [];
     public bool UnsignedChar { get; private set; }
+    public bool CharGiven { get; private set; }
 
     // ---- code ----
     public int Level { get; private set; } = 3;
@@ -93,7 +94,6 @@ public sealed class CommandLine
     public string? CacheCommand { get; private set; }
     public DiagnosticOptions Diagnostics { get; } = new();
     public ColorMode Color { get; private set; }
-    public string PgoTrain { get; private set; } = "";
     public List<(int At, string Name)> Libs { get; } = [];
     public List<string> LibDirs { get; } = [];
     public string PluginOut { get; private set; } = "";
@@ -220,7 +220,7 @@ public sealed class CommandLine
                 case "--emit-ir": EmitIr = true; continue;
                 case "--time": Time = true; continue;
                 case "--time=json": TimeJson = true; continue;
-                case "--pgo-train": PgoTrain = args[++i]; continue;
+                case "--pgo-train": throw NoPgo();
                 case "-h" or "--help": Answer = c => Help.Text(null, c); continue;
                 case "--version" or "-V": Answer = _ => Help.Version(); continue;
                 case "-v": Verbose = true; continue;
@@ -300,8 +300,9 @@ public sealed class CommandLine
             }
             else if (Starts(a, "-I")) IncludeDirs.Add(Value(2));
             else if (Starts(a, "-D") || Starts(a, "-U")) MacroOption(a, Value(2));
+            else if (Starts(a, "--cache=")) throw new UsageError($"'{a}': expected on, off, stats or clear");
             else if (Starts(a, "--facts=")) Facts = a[8..];
-            else if (Starts(a, "--pgo-train=")) PgoTrain = a[12..];
+            else if (Starts(a, "--pgo-train=")) throw NoPgo();
             else if (Starts(a, "--help=")) Answer = c => Help.Text(Help.GccTopic(a[7..]), c);
             else if (Starts(a, "--emit-vscode=")) VsCode = a[14..];
             else if (Starts(a, "--plugin-out=")) PluginOut = a[13..];
@@ -414,6 +415,8 @@ public sealed class CommandLine
         return true;
     }
 
+    private static UsageError NoPgo() => new("FTLC does not support --pgo-train yet (C# port)");
+
     private void FOption(string a)
     {
         bool aliasing = StrictAliasing, nulls = DeleteNullChecks, wrapv = Wrapv, rounding = RoundingMath, uchar = UnsignedChar, gnu89 = Gnu89Inline, common = Common;
@@ -421,6 +424,7 @@ public sealed class CommandLine
             || Switch(a, "strict-overflow", ref wrapv, false) || Switch(a, "rounding-math", ref rounding) || Switch(a, "unsigned-char", ref uchar)
             || Switch(a, "signed-char", ref uchar, false) || Switch(a, "gnu89-inline", ref gnu89) || Switch(a, "common", ref common))
         {
+            CharGiven |= a.EndsWith("signed-char");
             (StrictAliasing, DeleteNullChecks, Wrapv, RoundingMath, UnsignedChar, Gnu89Inline, Common) = (aliasing, nulls, wrapv, rounding, uchar, gnu89, common);
             return;
         }

@@ -31,6 +31,10 @@ public sealed record CompileOptions
     /// <summary>-fhardened: the runtime's checks of the heap.</summary>
     public bool Hardened { get; init; }
     public bool FramePointer { get; init; }
+    /// <summary>-fwrapv; -fno-strict-aliasing; -frounding-math: what is inexact is not computed by the compiler.</summary>
+    public bool Wrapv { get; init; }
+    public bool AnyAlias { get; init; }
+    public bool Rounding { get; init; }
     /// <summary>Paths of sources that were compiled and reported before: they give errors, not warnings.</summary>
     public IReadOnlyList<string> QuietSources { get; init; } = [];
     /// <summary>-P: the preprocessed text without the lines that say where it is from.</summary>
@@ -60,6 +64,11 @@ public sealed record UnitOptions
     public bool OldC { get; init; }
     /// <summary>__STDC_VERSION__ of the C standard to follow; 0 for C90.</summary>
     public int StdC { get; init; } = 202311;
+    /// <summary>-fgnu89-inline; -fcommon.</summary>
+    public bool Gnu89Inline { get; init; }
+    public bool Common { get; init; }
+    /// <summary>-fmacro-prefix-map: for __FILE__.</summary>
+    public IReadOnlyList<(string From, string To)> PrefixMap { get; init; } = [];
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -98,7 +107,7 @@ public sealed partial class Compiler
         _names = new Interner(rt.Names);
         _map = new SourceMap(rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
-        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector };
+        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -143,7 +152,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, StdC = u.StdC };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
@@ -189,6 +198,7 @@ public sealed partial class Compiler
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
+            (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
             _parser.ParseUser(t);
         }
         _parser.WrapMain();
@@ -215,7 +225,7 @@ public sealed partial class Compiler
         _listed.ForEach(Reach);
         ReachGuard();
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks };
+        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {

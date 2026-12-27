@@ -57,7 +57,7 @@ public sealed partial class Lower
     // ---- building ----
 
     private Inst Emit(Op op, Ty ty, Inst? a = null, Inst? b = null, Inst? c = null, long imm = 0) =>
-        _b.Add(new Inst(op, ty) { A = a, B = b, C = c, Imm = imm });
+        _b.Add(new Inst(op, ty) { A = a, B = b, C = c, Imm = imm, Volatile = Rounding && op is (>= Op.FAdd and <= Op.FDiv) or Op.FSqrt or Op.Fma or Op.SIToF or Op.UIToF or Op.FTrunc });
 
     private Inst I32(long v) => Emit(Op.Const, Ty.I32, imm: (int)v);
     private Inst I64(long v) => Emit(Op.Const, Ty.I64, imm: v);
@@ -129,7 +129,7 @@ public sealed partial class Lower
         _src = src;
         CType ret = src.Ty.Base!;
         _ub = Checks.On != 0 && !src.Runtime && !src.NoSanitize;
-        _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count], Debug = Debug && !src.Runtime, Pos = src.Pos };
+        _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count], Debug = Debug && !src.Runtime, Rounding = Rounding, Pos = src.Pos };
         _scopes.Clear();
         _labelScopes = null;
         _allocas = 0;
@@ -872,8 +872,8 @@ public sealed partial class Lower
     /// <summary>An I32 to the canonical form of a type of at most 32 bits.</summary>
     private Inst Narrow(Inst v, CType to) => to.Kind switch
     {
+        TypeKind.UChar or TypeKind.Char when to.IsUnsigned => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Char or TypeKind.SChar => Emit(Op.SExt8, Ty.I32, v),
-        TypeKind.UChar => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Short => Emit(Op.SExt16, Ty.I32, v),
         TypeKind.UShort => Emit(Op.ZExt16, Ty.I32, v),
         _ => v,

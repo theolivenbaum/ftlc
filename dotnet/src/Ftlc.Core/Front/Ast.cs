@@ -63,7 +63,7 @@ public sealed class CType
     public bool IsComplex => Kind == TypeKind.Complex;
     /// <summary>Has members or elements, each with a value of its own in a braced initializer.</summary>
     public bool IsAggregate => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Vector;
-    public bool IsUnsigned => Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
+    public bool IsUnsigned => (Kind == TypeKind.Char && !Target.Current.CharSigned) || Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
         or TypeKind.ULLong or TypeKind.UInt128 or TypeKind.Ptr;
     /// <summary>A variable size anywhere in the type, such as behind a pointer.</summary>
     public bool IsVariable => IsVla || (Kind is TypeKind.Ptr or TypeKind.Array or TypeKind.Func && Base!.IsVariable);
@@ -222,7 +222,7 @@ public sealed class Var
     public required string Name;
     public required CType Ty;
     public int Pos;
-    public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused;
+    public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
     public bool AddrTaken;
     public int Align;               // 0: the type's
     public byte[]? Data;            // a global's initial bytes; null: zeros
@@ -261,6 +261,7 @@ public sealed class Func
     public Func? Fallback;          // the runtime's function that a declaration without a definition means
     public bool NoSanitize, ReturnsNonnull;
     public ulong Nonnull;           // the parameters that an attribute says are not null; with checks
+    public bool GnuOnly;            // its body is an extern inline one, which another may replace
     public bool Exported;           // declared once other than as inline alone: its body is for all files
     public bool Weak, HasCleanup;
     public string? Label, AliasName;    // its name for the linker; what it is an alias of

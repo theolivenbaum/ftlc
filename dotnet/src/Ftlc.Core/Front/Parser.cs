@@ -58,6 +58,10 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     public bool OldC { get; set; }
     /// <summary>__STDC_VERSION__</summary>
     public int StdC { get; set; } = 202311;
+    public bool Gnu89Inline { get; set; }
+    public bool CommonVars { get; set; }
+    public bool Rounding { get; init; }
+    private bool _constant;         // in the initializer of a static variable
     private int _unevaluated;
 
     private int Depth => _marks.Count;
@@ -95,7 +99,11 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
 
     private void Expect(Tok k)
     {
-        if (!Accept(k)) throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' but found {Shown()}").After(PosOf(Math.Max(_i - 1, 0)));
+        if (Accept(k)) return;
+        int before = PosOf(Math.Max(_i - 1, 0));
+        if (k == Tok.Semi && Recovers && _fn != null && _map.At(before).Line < _map.At(P).Line)
+            Soft(Err("expected ';'").After(before).Label("add ';' here").Fix(new Support.Edit(Support.EditKind.AfterToken, ";", before)));
+        else throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' but found {Shown()}");
     }
 
     private string Shown() => K switch

@@ -85,8 +85,8 @@ public sealed class Inst(Op op, Ty ty)
     public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VOp
         or Op.VSplat or Op.VMov or Op.Trap || (Op == Op.Load && Volatile);
 
-    /// <summary>The value depends on the operands alone.</summary>
-    public bool IsPure => Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select;
+    /// <summary>The value depends on the operands alone. (Volatile arithmetic: also on the rounding mode.)</summary>
+    public bool IsPure => !Volatile && (Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select);
 
     public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VOp or Op.VSplat or Op.VMov;
 
@@ -158,6 +158,7 @@ public sealed class Function
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];
     public int NextBlock;
+    public bool Rounding;               // -frounding-math
     public bool Debug;                  // -g: instructions get positions
     public int Pos;
     /// <summary>The named locals that are in memory, for a debugger; indirect: their address is.</summary>

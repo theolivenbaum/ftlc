@@ -58,7 +58,8 @@ public sealed partial class Preprocessor
     private static readonly byte[] Space = " "u8.ToArray();
 
     /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
-    private static readonly Lazy<string[]> HeaderLines = new(() => [.. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
+    private static readonly Lazy<string[]> HeaderLines = new(() =>
+        [.. Target.Current.CharSigned ? (string[])[] : ["CHAR_MIN 0", "CHAR_MAX 255"], .. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
 
     public Preprocessor(Interner names, SourceMap map, IFileProvider files, IReadOnlyList<string> includeDirs)
     {
@@ -626,7 +627,7 @@ public sealed partial class Preprocessor
         {
             case Special.Line: text = _map.At(t.Pos).Line.ToString(); break;
             case Special.Counter: text = (_counter++).ToString(); break;
-            case Special.File: kind = Tok.Str; text = "\"" + _map.At(t.Pos).File.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
+            case Special.File: kind = Tok.Str; text = "\"" + Mapped(_map.At(t.Pos).File).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
             // Fixed, so that a build depends on its input alone.
             case Special.Date: kind = Tok.Str; text = "\"Jan  1 1970\""; break;
             case Special.Time: kind = Tok.Str; text = "\"00:00:00\""; break;

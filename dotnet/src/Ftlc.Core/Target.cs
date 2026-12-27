@@ -27,11 +27,17 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
         _current = t;
     }
 
+    /// <summary>-funsigned-char, -fsigned-char: before anything is compiled.</summary>
+    public static void SelectChar(bool signed)
+    {
+        if (Current.CharSigned != signed) _current = Current with { CharSigned = signed };
+    }
+
     /// <summary>The runtime's own files for this target: before and after the common ones.</summary>
     public string SysHeader => $"os/{OsName}_sys.h";
     public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c", $"os/{OsName}.c"];
     private string OsName => Os.ToString().ToLowerInvariant();
 
     /// <summary>Whether the port can make programs for it yet.</summary>
-    public bool Supported => this == X64Linux;
+    public bool Supported => Name == X64Linux.Name;
 }

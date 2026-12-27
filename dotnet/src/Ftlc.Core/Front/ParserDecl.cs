@@ -699,7 +699,11 @@ public sealed partial class Parser
         }
         else if (f.Ty.NoProto) f.Ty = t;
         f.Inline |= s.Inline;
-        f.Exported |= !s.Inline || s.Extern;
+        // GNU's older rule is the other way round: extern inline is the body for inlining alone.
+        bool gnuOnly = !_runtime && s.Inline && s.Extern && (Gnu89Inline || d.A.GnuInline);
+        f.Exported |= !_runtime && (Gnu89Inline || d.A.GnuInline) ? !gnuOnly : !s.Inline || s.Extern;
+        if (K == Tok.LBrace && f.GnuOnly && !gnuOnly) (f.Body, f.GnuOnly) = (null, false);
+        else if (K == Tok.LBrace && !f.HasBody) (f.GnuOnly, f.Pos) = (gnuOnly, d.Pos);
         FunctionAttributes(f, d);
         if (f.Fallback is { NoReturn: true }) f.NoReturn = true;
         if (_warn) NoteFunction(f, d.A);
@@ -744,6 +748,7 @@ public sealed partial class Parser
         if (Accept(Tok.Assign))
         {
             if (v.Data != null && !wasWeak) throw Err(d.Pos, $"redefinition of '{name}'");
+            v.Pos = d.Pos;
             v.Defined = true;
             if (auto) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty; StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
             else StaticInitializer(v);
@@ -751,7 +756,9 @@ public sealed partial class Parser
         }
         else if (!s.Extern)
         {
+            if (!v.Defined) v.Pos = d.Pos;
             v.Defined = true;
+            v.Common = CommonVars && !v.Tls;
             if (!v.Ty.IsComplete && !(v.Ty.Kind == TypeKind.Array && v.Ty.Base!.IsComplete) && v.Ty.Kind != TypeKind.Struct)
                 throw Err(d.Pos, $"variable has incomplete type '{v.Ty}'");
         }
@@ -772,7 +779,10 @@ public sealed partial class Parser
     private void StaticInitializer(Var v)
     {
         var items = new List<InitItem>();
+        bool outer = _constant;
+        _constant = true;
         long n = Initializer(v.Ty, items);
+        _constant = outer;
         if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = CType.ArrayOf(v.Ty.Base!, n);
         StaticInit(v, items);
     }

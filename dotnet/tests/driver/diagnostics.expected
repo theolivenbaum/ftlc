@@ -1,0 +1,240 @@
+$ ftlc names.c
+names.c:5:39: error: no member named 'z' in 'struct point'
+  5 │ int length(struct point p) { return p.z + p.x; }
+    │                                       ^
+
+names.c:9:20: error: use of undeclared identifier 'cuont'
+  9 │     printf("%d\n", cuont);
+    │                    ^^^^^ did you mean 'count' (line 8)?
+
+names.c:10:13: error: use of undeclared identifier 'y'
+ 10 │     int k = TWICE(count);
+    │             ^^^^^ expanded here
+    note: written here, in macro 'TWICE'
+  3 │ #define TWICE(x) SQUARE(x) + SQUARE(y)
+    │                                     -
+
+names.c:12:6: error: member reference type 'struct point*' is a pointer
+ 12 │     p.x = 1;
+    │      ^ use '->'
+
+names.c:13:5: error: use of undeclared identifier 'retrun'
+ 13 │     retrun 0;
+    │     ^^^^^^ did you mean 'return'?
+
+5 errors; ftlc --fix fixes 3
+exit 1
+$ ftlc syntax.c
+syntax.c:3:14: error: expected ';'
+  3 │     int b = a
+    │              ^ add ';' here
+
+syntax.c:6:22: error: expected ')' but found '{'
+  6 │ int g(int a) { if (a { return 1; } return 2; }
+    │                      ^
+
+syntax.c:7:25: error: expected an expression but found ';'
+  7 │ int h(void) { return 1 +; }
+    │                         ^
+
+syntax.c:8:22: error: expected ']' but found ';'
+  8 │ int k(void) { int a[3; return 0; }
+    │                      ^
+
+syntax.c:9:25: error: expected ';' but found '}'
+  9 │ struct s { int a; int b }
+    │                         ^
+
+5 errors; ftlc --fix fixes 1
+exit 1
+$ ftlc types.c
+types.c:6:14: error: cannot convert 'struct s' to 'int*'
+  6 │     int *p = v;
+    │              ^
+    note: 1 follow-on error suppressed
+
+types.c:7:6: error: wrong number of arguments to 'f'
+  7 │     f(1);
+    │      ^ expected 2 arguments, got 1
+    note: 'f' is declared here
+  2 │ int f(int a, char *b);
+    │     -
+
+types.c:8:6: error: wrong number of arguments to 'f'
+  8 │     f(1, 2, 3);
+    │      ^ expected 2 arguments, got 3
+    note: 'f' is declared here
+  2 │ int f(int a, char *b);
+    │     -
+
+types.c:10:9: error: incompatible types when assigning to type 'struct s' from type 'int'
+ 10 │     v = 3;
+    │         ^
+
+types.c:11:13: error: indirection requires a pointer operand ('int' invalid)
+ 11 │     int n = *5;
+    │             ^
+    note: 1 follow-on error suppressed
+
+types.c:12:7: error: invalid operands 'struct s' and 'int' to binary '+'
+ 12 │     v + 1;
+    │       ^
+
+types.c:15:5: error: break statement not within loop or switch
+ 15 │     break;
+    │     ^^^^^
+
+types.c:17:26: error: duplicate case value
+ 17 │     switch (n) { case 1: case 1: ; }
+    │                  ----    ^^^^
+    │                  previously used here
+
+types.c:18:12: error: cannot convert 'struct s' to 'int'
+ 18 │     return v;
+    │            ^
+
+types.c:16:5: error: label 'nowhere' used but not defined
+ 16 │     goto nowhere;
+    │     ^^^^
+
+10 errors
+exit 1
+$ ftlc -Wall -Wextra -Wshadow -c warnings.c
+warnings.c:4:39: warning: non-void function 'missing' does not return a value on every path [-Wreturn-type]
+  4 │ int missing(int a) { if (a) return 1; }
+    │                                       ^ control can reach the end without a return
+
+warnings.c:10:14: warning: assignment used as a condition [-Wparentheses]
+ 10 │     if (argc = 2) puts("assign");
+    │              ^ this assigns
+    help: to compare, use '=='; if the assignment is intended, wrap it in parentheses
+ 10 │     if (argc == 2) puts("assign");
+    │              ~~
+
+warnings.c:11:9: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+ 11 │     if (argc < u) puts("sign");
+    │         ^^^^ if negative, this converts to a huge 'unsigned int'
+    help: check that it is >= 0 first, or compare in a signed type
+
+warnings.c:12:23: warning: format '%s' expects argument of type 'char *', but argument 2 has type 'int' [-Wformat]
+ 12 │     printf("%s %d\n", argc, "x");
+    │             --        ^^^^ 'int'
+    │             expects 'char *'
+
+warnings.c:12:29: warning: format '%d' expects argument of type 'int', but argument 3 has type 'char *' [-Wformat]
+ 12 │     printf("%s %d\n", argc, "x");
+    │                --           ^^^ 'char *'
+    │                expects 'int'
+
+warnings.c:16:42: warning: 'case 1' falls through to 'case 2' [-Wimplicit-fallthrough]
+ 16 │     switch (argc) { case 1: puts("one"); case 2: puts("two"); }
+    │                     ------               ^^^^^^ reached from the case above, which has no 'break'
+    help: add 'break;' if unintended, or a '/* fallthrough */' comment if intended
+
+warnings.c:7:9: warning: unused variable 'never' [-Wunused-variable]
+  7 │     int never;
+    │         ^^^^^
+
+warnings.c:5:27: warning: unused parameter 'argv' [-Wunused-parameter]
+  5 │ int main(int argc, char **argv)
+    │                           ^^^^
+
+8 warnings
+$ ftlc -Wall -Werror=unused-variable -Wno-parentheses -Wno-format -c warnings.c
+warnings.c:4:39: warning: non-void function 'missing' does not return a value on every path [-Wreturn-type]
+  4 │ int missing(int a) { if (a) return 1; }
+    │                                       ^ control can reach the end without a return
+
+warnings.c:16:42: warning: 'case 1' falls through to 'case 2' [-Wimplicit-fallthrough]
+ 16 │     switch (argc) { case 1: puts("one"); case 2: puts("two"); }
+    │                     ------               ^^^^^^ reached from the case above, which has no 'break'
+    help: add 'break;' if unintended, or a '/* fallthrough */' comment if intended
+
+warnings.c:7:9: error: unused variable 'never' [-Werror=unused-variable]
+  7 │     int never;
+    │         ^^^^^
+
+1 error, 2 warnings
+ftlc: some warnings being treated as errors
+exit 1
+$ ftlc -w -c warnings.c
+$ ftlc -Wall -c pragma.c
+pragma.c:9:21: warning: careful
+  9 │ #pragma GCC warning "careful"
+    │                     ^^^^^^^^^
+
+pragma.c:10:2: warning: #warning written by hand [-Wcpp]
+ 10 │ #warning written by hand
+    │  ^^^^^^^
+
+pragma.c:11:2: error: #error stop here
+ 11 │ #error stop here
+    │  ^^^^^
+
+pragma.c:1:20: warning: unused variable 'a' [-Wunused-variable]
+  1 │ void f(void) { int a; }
+    │                    ^
+
+pragma.c:6:20: error: unused variable 'a' [-Werror=unused-variable]
+  6 │ void h(void) { int a; }
+    │                    ^
+
+pragma.c:8:20: warning: unused variable 'a' [-Wunused-variable]
+  8 │ void i(void) { int a; }
+    │                    ^
+
+2 errors, 4 warnings
+ftlc: some warnings being treated as errors
+exit 1
+$ ftlc -Iinc stack.c
+stack.c:2:2: error: 'none.h' file not found
+  2 │ #include <none.h>
+    │  ^^^^^^^
+
+1 error
+exit 1
+$ ftlc --diagnostics-format=json -Wall -c pragma.c
+{"kind":"generic","severity":"warning","file":"pragma.c","line":9,"col":21,"message":"careful","notes":[],"fixits":[]}
+{"kind":"generic","severity":"warning","file":"pragma.c","line":10,"col":2,"message":"#warning written by hand","flag":"-Wcpp","notes":[],"fixits":[]}
+{"kind":"generic","severity":"error","file":"pragma.c","line":11,"col":2,"message":"#error stop here","notes":[],"fixits":[]}
+{"kind":"generic","severity":"warning","file":"pragma.c","line":1,"col":20,"message":"unused variable 'a'","flag":"-Wunused-variable","notes":[],"fixits":[]}
+{"kind":"generic","severity":"error","file":"pragma.c","line":6,"col":20,"message":"unused variable 'a'","flag":"-Wunused-variable","notes":[],"fixits":[]}
+{"kind":"generic","severity":"warning","file":"pragma.c","line":8,"col":20,"message":"unused variable 'a'","flag":"-Wunused-variable","notes":[],"fixits":[]}
+exit 1
+$ ftlc --fix-dry-run fix.c
+fix.c:1:29: error: use of undeclared identifier 'retrun'
+  1 │ int main(void) { int a = 1; retrun a; }
+    │                             ^^^^^^ did you mean 'return'?
+
+fix.c:3:16: error: use of undeclared identifier 'put'
+  3 │ void p(void) { put("x"); }
+    │                ^^^
+
+2 errors
+
+ftlc --fix-dry-run: 1 fix to apply in 1 file
+--- a/fix.c
++++ b/fix.c
+@@ -1,3 +1,3 @@
+-int main(void) { int a = 1; retrun a; }
++int main(void) { int a = 1; return a; }
+ #include <stdio.h>
+ void p(void) { put("x"); }
+exit 1
+$ ftlc --fix fix.c
+fix.c:1:29: error: use of undeclared identifier 'retrun'
+  1 │ int main(void) { int a = 1; retrun a; }
+    │                             ^^^^^^ did you mean 'return'?
+
+fix.c:3:16: error: use of undeclared identifier 'put'
+  3 │ void p(void) { put("x"); }
+    │                ^^^
+
+2 errors
+
+fixed: fix.c:1: replace 'retrun' with 'return'
+ftlc --fix: 1 fix applied in 1 file
+exit 1
+int main(void) { int a = 1; return a; }
+#include <stdio.h>
+void p(void) { put("x"); }
