@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Ftlc.Front;
 
 namespace Ftlc.IR;
@@ -50,11 +51,28 @@ public static class Promote
         return true;
     }
 
+    /// <summary>Marks the locals that are not only read and written as a whole.</summary>
+    private static bool Pieces(Function f)
+    {
+        foreach (Inst i in f.Entry.Insts) if (i.Op == Op.Alloca) i.Mark = false;
+        bool any = false;
+        void Other(Inst? x) { if (x is { Op: Op.Alloca }) any = x.Mark = true; }
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+            {
+                if (i.Op is not (Op.Load or Op.Store) || i.Imm != 0) Other(i.A);
+                Other(i.B); Other(i.C);
+                if (i.Args != null) foreach (Inst a in i.Args) Other(a);
+            }
+        return any;
+    }
+
     private static bool Split(Function f)
     {
+        if (!Pieces(f)) return false;
         var infos = new Dictionary<Inst, Info>();
         foreach (Inst i in f.Entry.Insts)
-            if (i.Op == Op.Alloca) infos[i] = new Info { Ok = i.Imm is > 0 and <= 1024 };
+            if (i.Op == Op.Alloca && i.Mark) infos[i] = new Info { Ok = i.Imm is > 0 and <= 1024 };
         if (infos.Count == 0) return false;
         Info? Of(Inst? p, out long off)
         {
@@ -235,106 +253,164 @@ public static class Promote
 
     private sealed class Slot
     {
+        public Inst Of = null!;
         public Ty Ty;
         public int Size;
-        public bool Ok = true, F32, F64, Int, Vector;
-        public List<Block> Defs = [];
+        public bool Ok, F32, F64, Int, Vector;
         public int Index;
+        public int Last;                // of the blocks that write it
+    }
+
+    /// <summary>Lists of numbers, one for each block, in arrays that are used again.</summary>
+    private struct Chains()
+    {
+        private int[] _head = [], _tail = [];
+        private readonly List<(int What, int Next)> _all = [];
+
+        public void Clear(int n)
+        {
+            if (_head.Length < n) (_head, _tail) = (new int[n + n / 4], new int[n + n / 4]);
+            Array.Fill(_head, -1, 0, n);
+            _all.Clear();
+        }
+
+        public readonly void Add(int to, int what)
+        {
+            if (_head[to] < 0) _head[to] = _all.Count;
+            else CollectionsMarshal.AsSpan(_all)[_tail[to]].Next = _all.Count;
+            _tail[to] = _all.Count;
+            _all.Add((what, -1));
+        }
+
+        public readonly int First(int of) => _head[of];
+        public readonly int Last(int of) => _head[of] < 0 ? -1 : _all[_tail[of]].What;
+        public readonly (int What, int Next) this[int at] => _all[at];
+    }
+
+    /// <summary>What <see cref="Mem2Reg"/> needs, once for each thread.</summary>
+    private sealed class Scratch
+    {
+        [ThreadStatic] private static Scratch? _mine;
+        public static Scratch Mine => _mine ??= new();
+        public readonly List<Slot> Slots = [];
+        public int Count;
+        public Chains Defs = new(), Frontier = new(), Phis = new(), Kids = new();
+        public readonly List<Inst> Phi = [];
+        public readonly List<int> Of = [];
+        public readonly Stack<int> Work = new();
+        public int[] Placed = [];
+        public Inst?[] Now = [];
+        public readonly List<(int Slot, Inst? Was)> Undo = [];
+        public readonly Stack<(Block B, int From)> Walk = new();
+
+        public Slot? Get(Inst a) => (uint)a.Num < (uint)Count && Slots[a.Num] is var s && s.Of == a ? s : null;
     }
 
     private static bool Mem2Reg(Function f)
     {
-        var slots = new Dictionary<Inst, Slot>();
-        foreach (Inst i in f.Entry.Insts) if (i.Op == Op.Alloca) slots[i] = new Slot();
-        if (slots.Count == 0) return false;
-        void Escape(Inst? x) { if (x is { Op: Op.Alloca } && slots.TryGetValue(x, out Slot? s)) s.Ok = false; }
-        foreach (Block b in f.Blocks)
-            foreach (Inst i in b.Insts)
+        Scratch t = Scratch.Mine;
+        t.Count = 0;
+        foreach (Inst i in f.Entry.Insts)
+            if (i.Op == Op.Alloca)
+            {
+                if (t.Count == t.Slots.Count) t.Slots.Add(new Slot());
+                Slot s = t.Slots[i.Num = t.Count++];
+                (s.Of, s.Ok, s.Size, s.F32, s.F64, s.Int, s.Vector, s.Last) = (i, true, 0, false, false, false, false, -1);
+            }
+        if (t.Count == 0) return false;
+        t.Defs.Clear(t.Count);
+        void Escape(Inst? x) { if (x is { Op: Op.Alloca } && t.Get(x) is { } s) s.Ok = false; }
+        for (int n = 0; n < f.Blocks.Count; n++)
+            foreach (Inst i in f.Blocks[n].Insts)
             {
                 if (i.Op is Op.Load or Op.Store && i.A!.Op == Op.Alloca)
                 {
-                    Slot s = slots[i.A];
+                    Slot s = t.Get(i.A)!;
                     int size = SizeOf(i.Mem);
                     if (i.Volatile || i.Imm != 0 || (s.Size != 0 && s.Size != size)) s.Ok = false;
                     s.Size = size;
                     if ((i.Op == Op.Load ? i : i.B!).IsVec) s.Vector = true; else if (i.Mem == Mem.F32) s.F32 = true; else if (i.Mem == Mem.F64) s.F64 = true; else s.Int = true;
-                    if (i.Op == Op.Store && (s.Defs.Count == 0 || s.Defs[^1] != b)) s.Defs.Add(b);
+                    if (i.Op == Op.Store && s.Last != n) t.Defs.Add(i.A.Num, s.Last = n);
                     Escape(i.B);
                     continue;
                 }
                 Escape(i.A); Escape(i.B); Escape(i.C);
                 if (i.Args != null) foreach (Inst a in i.Args) Escape(a);
             }
-        var list = new List<Slot>();
-        foreach (Slot s in slots.Values)
+        int count = 0;
+        for (int k = 0; k < t.Count; k++)
         {
+            Slot s = t.Slots[k];
             if (!s.Ok || s.Size == 0 || s.Vector && s.Size < 16) { s.Ok = false; continue; }
             s.Ty = s.Vector ? TyOf(s.Size) : s.Int ? (s.Size == 8 ? Ty.I64 : Ty.I32) : s.F32 ? Ty.F32 : Ty.F64;
-            s.Index = list.Count;
-            list.Add(s);
+            s.Index = count++;
         }
-        if (list.Count == 0)
-        {
-            return DropUnused(f, slots);
-        }
+        if (count == 0) return false;
         f.Dominators();
+        int blocks = f.Blocks.Count;
         // Dominance frontiers.
-        var df = new List<Block>?[f.Blocks.Count];
+        t.Frontier.Clear(blocks);
         foreach (Block b in f.Blocks)
         {
             if (b.Preds.Count < 2) continue;
             foreach (Block p in b.Preds)
                 for (Block r = p; r != b.Idom; r = r.Idom!)
-                {
-                    List<Block> l = df[r.Order] ??= [];
-                    if (l.Count == 0 || l[^1] != b) l.Add(b);       // (All of one b come together.)
-                }
+                    if (t.Frontier.Last(r.Order) != b.Order) t.Frontier.Add(r.Order, b.Order);       // (All of one b come together.)
         }
-        var phis = new Dictionary<Inst, int>();
-        var perBlock = new List<(Inst Phi, int Slot)>?[f.Blocks.Count];
-        var placed = new HashSet<Block>();
-        List<Block> none = [];
-        foreach (Slot s in list)
+        t.Phis.Clear(blocks);
+        t.Phi.Clear();
+        t.Of.Clear();
+        if (t.Placed.Length < blocks) t.Placed = new int[blocks + blocks / 4];
+        Array.Clear(t.Placed, 0, blocks);
+        for (int k = 0; k < t.Count; k++)
         {
-            placed.Clear();
-            var work = new Stack<Block>(s.Defs);
-            while (work.TryPop(out Block? b))
-                foreach (Block d in df[b.Order] ?? none)
+            Slot s = t.Slots[k];
+            if (!s.Ok) continue;
+            for (int d = t.Defs.First(k); d >= 0; d = t.Defs[d].Next) t.Work.Push(t.Defs[d].What);
+            while (t.Work.TryPop(out int b))
+                for (int e = t.Frontier.First(b); e >= 0; e = t.Frontier[e].Next)
                 {
-                    if (!placed.Add(d)) continue;
-                    var phi = new Inst(Op.Phi, s.Ty) { Args = new Inst[d.Preds.Count], Block = d };
-                    (perBlock[d.Order] ??= []).Add((phi, s.Index));
-                    work.Push(d);
+                    int d = t.Frontier[e].What;
+                    if (t.Placed[d] == k + 1) continue;
+                    t.Placed[d] = k + 1;
+                    t.Phis.Add(d, t.Phi.Count);
+                    t.Phi.Add(new Inst(Op.Phi, s.Ty) { Args = new Inst[f.Blocks[d].Preds.Count], Block = f.Blocks[d] });
+                    t.Of.Add(s.Index);
+                    t.Work.Push(d);
                 }
         }
         var undef = new Inst?[6];
-        Inst Undef(Ty t) => undef[(int)t - 1] ??= Undefined(t, f.Entry);
-        var kids = new List<Block>[f.Blocks.Count];
-        for (int k = 1; k < f.Blocks.Count; k++) (kids[f.Blocks[k].Idom!.Order] ??= []).Add(f.Blocks[k]);
+        Inst Undef(Ty ty) => undef[(int)ty - 1] ??= Undefined(ty, f.Entry);
+        t.Kids.Clear(blocks);
+        for (int k = blocks - 1; k > 0; k--) t.Kids.Add(f.Blocks[k].Idom!.Order, k);
         // The values at the end of the dominator, and what to put back to get there from the block before.
-        var now = new Inst?[list.Count];
-        var undo = new List<(int Slot, Inst? Was)>();
+        if (t.Now.Length < count) t.Now = new Inst?[count + count / 4];
+        Inst?[] now = t.Now;
+        Array.Clear(now, 0, count);
+        List<(int Slot, Inst? Was)> undo = t.Undo;
+        undo.Clear();
         void Set(int s, Inst v) { undo.Add((s, now[s])); now[s] = v; }
-        var walk = new Stack<(Block B, int From)>();
-        walk.Push((f.Entry, 0));
-        while (walk.TryPop(out var top))
+        t.Walk.Push((f.Entry, 0));
+        while (t.Walk.TryPop(out var top))
         {
             Block b = top.B;
             for (int k = undo.Count - 1; k >= top.From; k--) now[undo[k].Slot] = undo[k].Was;
             undo.RemoveRange(top.From, undo.Count - top.From);
-            var o = new InstList(b.Insts.Count);
-            if (perBlock[b.Order] is { } ps)
-                foreach (var (phi, s) in ps) { o.Add(phi); Set(s, phi); }
-            foreach (Inst i in b.Insts)
+            int phis = 0;
+            for (int e = t.Phis.First(b.Order); e >= 0; e = t.Phis[e].Next, phis++) Set(t.Of[t.Phis[e].What], t.Phi[t.Phis[e].What]);
+            // In place: what goes is at least as much as what comes.
+            Span<Inst> l = CollectionsMarshal.AsSpan(b.Insts);
+            int to = 0;
+            foreach (Inst i in l)
             {
                 i.ResolveOps();
-                if (i.Op == Op.Alloca && slots.TryGetValue(i, out Slot? sl) && sl.Ok) continue;
-                if (i.Op is Op.Load or Op.Store && i.A!.Op == Op.Alloca && slots.TryGetValue(i.A, out Slot? s) && s.Ok)
+                if (i.Op == Op.Alloca && t.Get(i) is { Ok: true }) continue;
+                if (i.Op is Op.Load or Op.Store && i.A!.Op == Op.Alloca && t.Get(i.A) is { Ok: true } s)
                 {
                     if (i.Op == Op.Store)
                     {
                         Inst v = i.B!;
-                        if (v.Ty != s.Ty) { v = new Inst(Op.FBits, s.Ty) { A = v, Block = b }; o.Add(v); }
+                        if (v.Ty != s.Ty) l[to++] = v = new Inst(Op.FBits, s.Ty) { A = v, Block = b };
                         Set(s.Index, v);
                         continue;
                     }
@@ -343,30 +419,37 @@ public static class Promote
                     {
                         (i.Op, i.A, i.Imm) = (i.Mem == Mem.I8 ? (i.Signed ? Op.SExt8 : Op.ZExt8) : i.Signed ? Op.SExt16 : Op.ZExt16, x, 0);
                         if (i.Ty == Ty.I64) throw new InvalidOperationException("narrow load to 64 bits");
-                        o.Add(i);
+                        l[to++] = i;
                         continue;
                     }
                     if (i.Ty != x.Ty)
                     {
                         if (i.Ty == Ty.I64) throw new InvalidOperationException("narrow load to 64 bits");
                         (i.Op, i.A, i.Imm) = (Op.BitsF, x, 0);
-                        o.Add(i);
+                        l[to++] = i;
                         continue;
                     }
                     i.Fwd = x;
                     continue;
                 }
-                o.Add(i);
+                l[to++] = i;
             }
-            b.Insts = o;
+            b.Insts.RemoveRange(to, l.Length - to);
+            if (phis > 0)
+            {
+                CollectionsMarshal.SetCount(b.Insts, to + phis);
+                l = CollectionsMarshal.AsSpan(b.Insts);
+                l[..to].CopyTo(l[phis..]);
+                int k = 0;
+                for (int e = t.Phis.First(b.Order); e >= 0; e = t.Phis[e].Next) l[k++] = t.Phi[t.Phis[e].What];
+            }
             foreach (Block s in b.Succs)
             {
-                if (perBlock[s.Order] is not { } sp) continue;
+                if (t.Phis.First(s.Order) is var e && e < 0) continue;
                 int at = s.Preds.IndexOf(b);
-                foreach (var (phi, k) in sp) phi.Args![at] = now[k] ?? Undef(phi.Ty);
+                for (; e >= 0; e = t.Phis[e].Next) t.Phi[t.Phis[e].What].Args![at] = now[t.Of[t.Phis[e].What]] ?? Undef(t.Phi[t.Phis[e].What].Ty);
             }
-            if (kids[b.Order] is { } l)
-                for (int k = l.Count - 1; k >= 0; k--) walk.Push((l[k], undo.Count));
+            for (int e = t.Kids.First(b.Order); e >= 0; e = t.Kids[e].Next) t.Walk.Push((f.Blocks[t.Kids[e].What], undo.Count));
         }
         foreach (Inst? u in undef) if (u != null) f.Entry.Insts.Insert(0, u);
         f.ResolveAll();
@@ -374,7 +457,4 @@ public static class Promote
     }
 
     private static Inst Undefined(Ty t, Block b) { Inst i = Zero(t); i.Block = b; return i; }
-
-    /// <summary>Removes allocas that are only written.</summary>
-    private static bool DropUnused(Function f, Dictionary<Inst, Slot> slots) => false;
 }

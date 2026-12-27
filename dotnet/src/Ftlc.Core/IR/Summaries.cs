@@ -47,6 +47,7 @@ public static class Summaries
                         }
                         break;
                 }
+        alias.Done();
         return s;
 
         void Read(Inst? p)

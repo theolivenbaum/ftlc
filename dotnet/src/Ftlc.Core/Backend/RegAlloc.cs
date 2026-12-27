@@ -7,7 +7,7 @@ namespace Ftlc.Backend;
 /// them.</summary>
 public sealed class Interval
 {
-    public required Inst V;
+    public Inst V = null!;
     public List<(int From, int To)> Ranges = [];    // sorted, disjoint
     public double Weight;
     public int Reg = -1;
@@ -19,6 +19,15 @@ public sealed class Interval
     /// <summary>The interval that decides for this one: a phi and what flows into it share a place when they never live
     /// together.</summary>
     public Interval? Web;
+
+    /// <summary>One to begin with, in the place of one that is not needed any more.</summary>
+    internal Interval Fresh(Inst v, bool isFloat)
+    {
+        (V, Float, Weight, Reg, Slot, Forbidden, Web) = (v, isFloat, 0, -1, -1, 0, null);
+        Ranges.Clear();
+        Hints.Clear();
+        return this;
+    }
 
     public int Start => Ranges[0].From;
     public int End => Ranges[^1].To;
@@ -51,6 +60,39 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
     public uint UsedSaved, UsedSavedFloat;      // callee-saved registers that are used
     public int Count;
 
+    /// <summary>What an allocation needs, once for each thread: the next one there takes it over.</summary>
+    private sealed class Scratch
+    {
+        [ThreadStatic] private static Scratch? _mine;
+        public static Scratch Mine => _mine ??= new();
+        private readonly List<Interval> _intervals = [];
+        public int Used;
+        public Interval?[] Of = [];
+        public int[] Start = [], Fill = [], End = [];
+        public (int Pos, int Block)[] Uses = [];
+        public readonly List<(int V, int Pos, int Block)> At = [];
+        public readonly List<int> Touched = [];
+        public readonly Stack<int> Work = new();
+        public readonly List<(int At, uint Int, uint Float)> Clobbers = [];
+        public readonly List<(int From, int To)>[] Taken = [.. Enumerable.Range(0, 64).Select(_ => new List<(int, int)>())];
+        public readonly List<List<(int, int)>> Slots = [];
+
+        public Interval New(Inst v, bool isFloat)
+        {
+            if (Used == _intervals.Count) _intervals.Add(new Interval());
+            return _intervals[Used++].Fresh(v, isFloat);
+        }
+
+        /// <summary>An array of at least so many, all zero.</summary>
+        public static T[] Zero<T>(ref T[] a, int n)
+        {
+            if (a.Length < n) a = new T[n + n / 4]; else Array.Clear(a, 0, n);
+            return a;
+        }
+    }
+
+    private readonly Scratch _s = Scratch.Mine;
+
     /// <summary>Lives in a vector register.</summary>
     public static bool IsFloat(Ty t) => t >= Ty.F32;
 
@@ -78,16 +120,18 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             last[k] = n - 1;
         }
         Count = n;
-        Of = new Interval?[n];
+        _s.Used = 0;
+        Of = Scratch.Zero(ref _s.Of, n);
         var values = new List<Interval>();
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Ty != Ty.None && !fold.IsFolded(i)) values.Add(Of[i.Num] = new Interval { V = i, Float = IsFloat(i.Ty) });
+                if (i.Ty != Ty.None && !fold.IsFolded(i)) values.Add(Of[i.Num] = _s.New(i, IsFloat(i.Ty)));
 
         Live(values, first, last);
 
         // Registers that are destroyed while a value lives.
-        var clobbers = new List<(int At, uint Int, uint Float)>();
+        List<(int At, uint Int, uint Float)> clobbers = _s.Clobbers;
+        clobbers.Clear();
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
                 if (file.Clobbers(i) is var c && (c.Int | c.Float) != 0) clobbers.Add((2 * i.Num, c.Int, c.Float));
@@ -110,8 +154,9 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
     private void Live(List<Interval> values, int[] first, int[] last)
     {
         // The uses of all values, together by value: where they read, which is just before the end of a block for a phi's.
-        var start = new int[Count + 1];
-        var at = new List<(int V, int Pos, int Block)>();
+        int[] start = Scratch.Zero(ref _s.Start, Count + 1);
+        List<(int V, int Pos, int Block)> at = _s.At;
+        at.Clear();
         int pos = 0, block = 0;
         double weight = 0;
         Action<Inst> use = Use;
@@ -144,14 +189,16 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             at.Add((u.Num, pos, block));
         }
         for (int k = 0, sum = 0; k <= Count; k++) (start[k], sum) = (sum, sum + start[k]);
-        var uses = new (int Pos, int Block)[at.Count];
-        var fill = start.AsSpan().ToArray();
+        if (_s.Uses.Length < at.Count) _s.Uses = new (int, int)[at.Count + at.Count / 4];
+        (int Pos, int Block)[] uses = _s.Uses;
+        int[] fill = Scratch.Zero(ref _s.Fill, Count + 1);
+        start.AsSpan(0, Count + 1).CopyTo(fill);
         foreach (var (v, p, b) in at) uses[fill[v]++] = (p, b);
 
         // How far into each block the value lives; 0: not at all.
-        var end = new int[f.Blocks.Count];
-        var touched = new List<int>();
-        var work = new Stack<int>();
+        int[] end = Scratch.Zero(ref _s.End, f.Blocks.Count);
+        List<int> touched = _s.Touched;
+        Stack<int> work = _s.Work;
         foreach (Interval v in values)
         {
             Inst i = v.V;
@@ -205,6 +252,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             y.Hints.Add((x, -1, w));
         }
         void Fixed(Inst a, int reg, double w) { a = fold.Value(a); if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
+        Span<Ty> types = stackalloc Ty[64];
         foreach (Block b in f.Blocks)
         {
             double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
@@ -227,7 +275,8 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                     }
                     case Op.Call:
                     {
-                        var tys = i.Args!.Select(a => a.Ty).ToArray();
+                        Span<Ty> tys = i.Args!.Length <= 64 ? types[..i.Args.Length] : new Ty[i.Args.Length];
+                        for (int k = 0; k < tys.Length; k++) tys[k] = i.Args[k].Ty;
                         for (int k = 0; k < tys.Length; k++) if (file.ArgReg(tys, k) is >= 0 and var r) Fixed(i.Args![k], r, freq);
                         if (i.Ty != Ty.None) Fixed(i, 0, freq);
                         break;
@@ -272,7 +321,10 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             if (!webs.Contains(w))
             {
                 Interval of = w;
-                w = new Interval { V = of.V, Float = of.Float, Weight = of.Weight, Forbidden = of.Forbidden, Ranges = [.. of.Ranges], Hints = [.. of.Hints] };
+                w = _s.New(of.V, of.Float);
+                (w.Weight, w.Forbidden) = (of.Weight, of.Forbidden);
+                w.Ranges.AddRange(of.Ranges);
+                w.Hints.AddRange(of.Hints);
                 of.Web = w;
                 webs.Add(w);
                 merged.Add(w);
@@ -390,8 +442,8 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
 
     private void Assign(List<Interval> values)
     {
-        var taken = new List<(int From, int To)>[64];
-        for (int k = 0; k < 64; k++) taken[k] = [];
+        List<(int From, int To)>[] taken = _s.Taken;
+        foreach (var t in taken) t.Clear();
         var order = values.Where(v => v.V.Uses > 0 || v.V.HasEffect).ToList();
         static int Length(Interval v) { int n = 0; foreach (var (a, b) in v.Ranges) n += b - a; return n; }
         var keys = order.Select(v => -v.Weight / (Length(v) + 4)).ToArray();
@@ -474,16 +526,20 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         // first, so that all are aligned as far as the frame is.
         foreach (int units in (ReadOnlySpan<int>)[4, 2, 1])
         {
-            var slots = new List<List<(int, int)>>();
+            int count = 0;
             foreach (Interval v in values)
             {
                 if (v.Reg >= 0 || v.Web != null || (v.V.Uses == 0 && !v.V.HasEffect) || Vec.Bytes(v.V.Ty) != units * 8 && (units > 1 || v.V.IsVec)) continue;
-                int s = f.NoPromote || slots.Count > 400 ? -1 : slots.FindIndex(t => Fits(t, v));
-                if (s < 0) { s = slots.Count; slots.Add([]); }
-                Insert(slots[s], v);
+                int s = f.NoPromote || count > 400 ? count : 0;
+                while (s < count && !Fits(_s.Slots[s], v)) s++;
+                if (s == count)
+                {
+                    if (count++ == _s.Slots.Count) _s.Slots.Add([]); else _s.Slots[s].Clear();
+                }
+                Insert(_s.Slots[s], v);
                 v.Slot = Slots + s * units;
             }
-            Slots += slots.Count * units;
+            Slots += count * units;
         }
     }
 }

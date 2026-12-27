@@ -7,38 +7,49 @@ public static partial class Passes
 {
     // ---- dead code ----
 
+    [ThreadStatic] private static Stack<Inst>? _live;
+    [ThreadStatic] private static List<(Inst Store, int Next)>? _stores;
+
     public static bool Dce(Function f)
     {
-        foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
-        var work = new Stack<Inst>();
-        // A store to a local that nothing reads or passes on is dead too.
+        Stack<Inst> work = _live ??= new();
+        // A store to a local that nothing reads or passes on is dead too. Those of each local are chained, its Num says where from.
+        List<(Inst Store, int Next)> stores = _stores ??= [];
+        foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) { i.Mark = false; if (i.Op == Op.Alloca) i.Num = -1; }
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
             {
-                if (i.Op is Op.Store or Op.MemZero && !i.Volatile && i.A!.Op == Op.Alloca) continue;
+                if (i.Op is Op.Store or Op.MemZero && !i.Volatile && i.A!.Op == Op.Alloca) { stores.Add((i, i.A.Num)); i.A.Num = stores.Count - 1; continue; }
                 if (i.HasEffect) { i.Mark = true; work.Push(i); }
             }
-        var stores = new Dictionary<Inst, List<Inst>>();
-        foreach (Block b in f.Blocks)
-            foreach (Inst i in b.Insts)
-                if (!i.Mark && i.Op is Op.Store or Op.MemZero && i.A!.Op == Op.Alloca && !i.Volatile)
-                    (CollectionsMarshal.GetValueRefOrAddDefault(stores, i.A, out _) ??= []).Add(i);
         void Need(Inst? x)
         {
             if (x == null || x.Mark) return;
             x.Mark = true;
             work.Push(x);
-            if (x.Op == Op.Alloca && stores.Remove(x, out List<Inst>? l))
-                foreach (Inst s in l) if (!s.Mark) { s.Mark = true; work.Push(s); }
+            if (x.Op != Op.Alloca) return;
+            for (int k = x.Num; k >= 0; k = stores[k].Next) if (stores[k].Store is { Mark: false } s) { s.Mark = true; work.Push(s); }
         }
         while (work.TryPop(out Inst? i))
         {
             Need(i.A); Need(i.B); Need(i.C);
             if (i.Args != null) foreach (Inst a in i.Args) Need(a);
         }
+        stores.Clear();
         bool any = false;
-        foreach (Block b in f.Blocks) any |= b.Insts.RemoveAll(i => !i.Mark) > 0;
+        foreach (Block b in f.Blocks) any |= Sweep(b.Insts);
         return any;
+    }
+
+    private static bool Sweep(InstList l)
+    {
+        Span<Inst> s = CollectionsMarshal.AsSpan(l);
+        int to = 0;
+        while (to < s.Length && s[to].Mark) to++;
+        if (to == s.Length) return false;
+        for (int k = to + 1; k < s.Length; k++) if (s[k].Mark) s[to++] = s[k];
+        l.RemoveRange(to, s.Length - to);
+        return true;
     }
 
     // ---- control flow ----

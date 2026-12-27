@@ -48,16 +48,21 @@ public sealed class Inst(Op op, Ty ty)
     public bool Nsw;
     /// <summary>Load, Store: accesses with different nonzero tags do not touch the same object (strict aliasing).</summary>
     public byte Tag;
+    /// <summary>Alloca: a power of two, or 0. (Where others have their tag.)</summary>
+    public int Align { get => Tag == 255 ? -1 : Tag == 0 ? 0 : 1 << (Tag - 1); set => Tag = (byte)(value < 0 ? 255 : value == 0 ? 0 : System.Numerics.BitOperations.Log2((uint)value) + 1); }
+    public bool Mark;               // (scratch)
     public Inst? A, B, C;
     public Inst[]? Args;
     /// <summary>Const: the value (I32: sign-extended). FConst: the bits. Load/Store: the offset. Alloca, MemCopy, MemZero:
     /// the size. GlobalAddr: the addend.</summary>
     public long Imm;
-    public Var? Sym;
-    public VecBits? Bits;           // VConst
-    public Func? Fn;
+    // What it is about: one of these, as there are millions of instructions.
+    private object? _of;
+    public Var? Sym { get => _of as Var; set { if (value != null || _of is Var) _of = value; } }
+    public Func? Fn { get => _of as Func; set { if (value != null || _of is Func) _of = value; } }
+    public VecBits? Bits { get => _of as VecBits; set { if (value != null || _of is VecBits) _of = value; } }           // VConst
+    public long[]? Cases { get => _of as long[]; set { if (value != null || _of is long[]) _of = value; } }             // Switch: lo, hi pairs; Targets[0] is the default
     public Block[]? Targets;
-    public long[]? Cases;           // Switch: lo, hi pairs; Targets[0] is the default
     public Block Block = null!;
     public int Pos;                 // in the source, with -g
 
@@ -66,8 +71,6 @@ public sealed class Inst(Op op, Ty ty)
     public int Num;
     public int Uses;
     public Inst? Fwd;               // replaced by
-    public bool Mark;
-    public int Align;               // Alloca
 
     public bool IsConst => Op == Op.Const;
     public bool IsTerm => Op >= Op.Br;
@@ -114,11 +117,14 @@ public sealed class Inst(Op op, Ty ty)
 
     public bool TouchesMemory => Op is Op.Load or Op.VMaskLoad or Op.VGather || WritesMemory;
 
-    public Inst Clone() => new(Op, Ty)
+    public Inst Clone()
     {
-        Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Bits = Bits, Fn = Fn,
-        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align, Nsw = Nsw, Tag = Tag, Pos = Pos,
-    };
+        var c = (Inst)MemberwiseClone();
+        (c.Id, c.Num, c.Uses, c.Fwd, c.Mark, c.Block) = (int.MaxValue, 0, 0, null, false, null!);
+        if (Args != null) c.Args = (Inst[])Args.Clone();
+        if (Targets != null) c.Targets = (Block[])Targets.Clone();
+        return c;
+    }
 
     public override string ToString()
     {
@@ -345,7 +351,8 @@ public sealed class Function
                     }
                     i.Args = a;
                 }
-            b.Preds = [.. now];
+            CollectionsMarshal.SetCount(b.Preds, now.Count);
+            CollectionsMarshal.AsSpan(now).CopyTo(CollectionsMarshal.AsSpan(b.Preds));
             now.Clear();
         }
     }
@@ -454,14 +461,16 @@ public sealed class Function
     }
 
     private int[] _shape = [];
+    private int _shapeSize;
 
     /// <summary>Whether the graph is the one that <see cref="Dominators"/> saw last, whose results are then still there.</summary>
     private bool AsLastTime()
     {
         int n = Blocks.Count;
         foreach (Block b in Blocks) n += b.Preds.Count;
-        bool same = _shape.Length == n;
-        if (!same) _shape = new int[n];
+        bool same = _shapeSize == n;
+        _shapeSize = n;
+        if (_shape.Length < n) _shape = new int[n + n / 8];
         int k = 0;
         foreach (Block b in Blocks)
         {
