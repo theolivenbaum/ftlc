@@ -112,9 +112,10 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
     the low 32 bits of a shift count, and misses `3 << 31` as a constant.
 11. C++: coroutine frames do not come from a program's own global `operator new` (`docs/differences.md` says so of
-    containers, strings and `make_shared` only). The port does the same. A program that defines `std::coroutine_handle` itself
-    instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
-    in the frame; GCC 14 does that as well, the port does not.
+    containers, strings and `make_shared` only). The port does the same. (Fixed: "One clear error for a program's own std::coroutine_handle") A program
+    that defines `std::coroutine_handle` itself instead of including `<coroutine>` is rejected, by the port too; it still is, but
+    the error now says so. Promises aligned to more than 16 bytes get a frame aligned to 16; GCC 14 and Clang 18 do that as
+    well, the port does not.
 
 12. `_Complex int` is computed as `_Complex double` (its size is 16), with a warning; (Fixed: "Alignment of wide _BitInt, errors for ms_struct
     and scalar_storage_order") `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8 (the layout of their bit-fields still
@@ -134,8 +135,9 @@ Beyond these, neither Csmith nor the fuzzer found wrong code in the original. It
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
 overflow, floating-point exceptions of folded operations. The random programs covered C only so far.
 
-Real C++ libraries that the original rejects: `{fmt}` and spdlog (`fmt/format.h:958`: "~format_error() is declared but never
-defined"), range-v3 (`random.hpp:122`: no matching `operator()`), robin-map ("call to 'erase' is ambiguous"). In
+Real C++ libraries that the original rejects: range-v3 (`random.hpp:122`: no matching `operator()`); robin-map ("call to 'erase' is
+ambiguous") compiles since "A constructor template does not add a second conversion to the first". `{fmt}` and spdlog compile and
+run with `-DFMT_HEADER_ONLY`; without it "~format_error() is declared but never defined" is right, as it is in libfmt. In
 `g++.old-deja` it passes 21 tests fewer than the port.
 
 ## Diagnostics against the original

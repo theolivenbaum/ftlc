@@ -4999,6 +4999,8 @@ Expr* Parser::primary_full() {
         if (!methods.empty())
             fatal(loc, "invalid use of non-static member function '{}'", Types::signature(methods[0]));
     }
+    if (name == "__ftl_co_run" && prog_.has_coroutines)
+        fatal(loc, "a coroutine needs '#include <coroutine>': FTLC does not support a program's own std::coroutine_handle");
     if (const UnsupportedFeature* np = diag_quiet() ? nullptr : unsupported_name(name)) fatal_unsupported(loc, *np);
     if (const AbsentFacility* what = diag_quiet() ? nullptr : absent_facility(name)) fatal_absent(loc, name, *what, nullptr);
     if (!diag_quiet()) suggest_identifier(name);
