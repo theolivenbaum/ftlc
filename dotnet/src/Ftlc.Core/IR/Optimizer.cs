@@ -39,6 +39,8 @@ public static class Optimizer
 
     public static void Late(Function f)
     {
+        if (Threading.Decided(f)) Tidy(f, "decided");
+        if (Threading.Run(f)) { Verify(f, "threading"); if (Threading.Decided(f)) Verify(f, "decided"); Tidy(f, "threading"); }
         if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
         if (Unroll.Full(f)) Tidy(f, "unroll");
@@ -52,6 +54,7 @@ public static class Optimizer
         Gvn.Run(f); Verify(f, "gvn");
         LoopPasses.Licm(f); Verify(f, "licm");
         Simplify.Run(f, late: true); Verify(f, "late simplify");
+        if (Threading.Dispatch(f)) { Verify(f, "dispatch"); Simplify.Run(f, late: true); }
         if (Memory.Merge(f)) Verify(f, "merge stores");
         Passes.Dce(f); Verify(f, "dce");
         Passes.Cfg(f); Verify(f, "cfg");

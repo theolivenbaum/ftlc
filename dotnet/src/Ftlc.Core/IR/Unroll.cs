@@ -67,12 +67,16 @@ public sealed class Unroll
 
     /// <summary>What a loop computes and others use goes through memory, so that the loop can be copied;
     /// <see cref="Promote"/> undoes it.</summary>
-    public static void Close(Function f, Loop l)
+    public static void Close(Function f, Loop l) => Close(f, l.Has);
+
+    /// <summary>The same for any set of blocks.</summary>
+    public static void Close(Function f, Func<Block, bool> has)
     {
         var slots = new Dictionary<Inst, Inst>();
         foreach (Block b in f.Blocks)
         {
-            if (l.Has(b)) continue;
+            // (Inside, only what comes back from outside is of interest.)
+            bool inside = has(b);
             for (int k = 0; k < b.Insts.Count; k++)
             {
                 Inst i = b.Insts[k];
@@ -81,17 +85,18 @@ public sealed class Unroll
                     for (int n = 0; n < i.Args!.Length; n++)
                     {
                         Block p = b.Preds[n];
-                        if (!l.Has(i.Args[n].Block) || l.Has(p)) continue;
+                        if (!has(i.Args[n].Block) || has(p)) continue;
                         i.Args[n] = Get(i.Args[n], p, p.Insts.Count - 1);
                     }
                     continue;
                 }
+                if (inside) break;
                 int at = k;
-                if (i.A != null && l.Has(i.A.Block)) { i.A = Get(i.A, b, at); k++; }
-                if (i.B != null && l.Has(i.B.Block)) { i.B = Get(i.B, b, at); k++; }
-                if (i.C != null && l.Has(i.C.Block)) { i.C = Get(i.C, b, at); k++; }
+                if (i.A != null && has(i.A.Block)) { i.A = Get(i.A, b, at); k++; }
+                if (i.B != null && has(i.B.Block)) { i.B = Get(i.B, b, at); k++; }
+                if (i.C != null && has(i.C.Block)) { i.C = Get(i.C, b, at); k++; }
                 if (i.Args != null)
-                    for (int n = 0; n < i.Args.Length; n++) if (l.Has(i.Args[n].Block)) { i.Args[n] = Get(i.Args[n], b, at); k++; }
+                    for (int n = 0; n < i.Args.Length; n++) if (has(i.Args[n].Block)) { i.Args[n] = Get(i.Args[n], b, at); k++; }
             }
         }
 
@@ -223,7 +228,7 @@ public sealed class Unroll
     }
 
     /// <summary>A block gets another predecessor, which brings what an old one did.</summary>
-    private static void AddPred(Block to, Block like, Block p, Dictionary<Inst, Inst> map)
+    public static void AddPred(Block to, Block like, Block p, Dictionary<Inst, Inst> map)
     {
         if (to.Preds.Contains(p)) return;
         int at = to.Preds.IndexOf(like);
