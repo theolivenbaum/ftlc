@@ -16,6 +16,11 @@ public sealed partial class Parser
         c = default;
         Func? f = e.A is { Kind: ExprKind.Cast or ExprKind.Decay or ExprKind.AddrOf, A: { Fn: { } inner } } ? inner : e.A?.Fn;
         if (!_static || f?.Resolved is not { Runtime: true } r || e.Args.Length is 0 or > 2) return false;
+        if (r.Name is "nan" or "nanf" or "nanl" && e.Args is [{ } tag] && Eval(tag, out Const at) && at is { I: 0, Base: { IsString: true, Data: { } digits } })
+        {
+            c = FloatFormat.NaN(to, Payload(digits), true);
+            return true;
+        }
         Span<double> a = stackalloc double[2];
         for (int k = 0; k < e.Args.Length; k++)
         {

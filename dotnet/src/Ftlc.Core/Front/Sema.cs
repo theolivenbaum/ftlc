@@ -485,10 +485,13 @@ public sealed partial class Parser
             Quals q = (x.Q | y.Q) & ~Quals.Restrict;
             if (IsNull(a) && !IsNull(b)) t = b.Ty.Unq;
             else if (IsNull(b)) t = a.Ty.Unq;
-            else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 ? y : x).With(q).Ptr;
-            else if (x.Kind == TypeKind.Array && y.Kind == TypeKind.Array && CType.Same(x.Base!.Unq, y.Base!.Unq)) t = CType.Void.With(q | x.Base.Q | y.Base.Q).Ptr;
+            else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 && !x.IsVla ? y : x).With(q).Ptr;
+            // The qualifiers of an array are its elements'.
+            else if (x.Kind == TypeKind.Array && y.Kind == TypeKind.Array && !x.IsVla && !y.IsVla && CType.Same(x.Base!.Unq, y.Base!.Unq) && (x.Count == y.Count || x.Count < 0 || y.Count < 0))
+                t = CType.ArrayOf(x.Base.With(x.Base.Q | y.Base.Q), Math.Max(x.Count, y.Count)).Ptr;
+            else if (x.Kind == TypeKind.Func && y.Kind == TypeKind.Func) t = b.Ty.Unq;
             // Of unrelated types too, as GCC does it (with a warning).
-            else t = CType.Void.With(q).Ptr;
+            else t = CType.Void.With((q | ElementQuals(x) | ElementQuals(y)) & ~Quals.Restrict).Ptr;
         }
         else if (a.Ty.IsPtr && b.Ty.IsInteger) t = a.Ty.Unq;
         else if (b.Ty.IsPtr && a.Ty.IsInteger) t = b.Ty.Unq;
@@ -523,6 +526,23 @@ public sealed partial class Parser
     }
 
     private bool _strict;   // no values of const variables
+
+    private static Quals ElementQuals(CType t)
+    {
+        while (t.Kind == TypeKind.Array) t = t.Base!;
+        return t.Q;
+    }
+
+    /// <summary>The width of a bit-field, which GCC also takes from a const variable.</summary>
+    private long BitWidth(Expr e)
+    {
+        if (TryConstInt(e, out long v)) return v;
+        bool outer = _static;
+        _static = true;
+        bool ok = e.Ty.IsInteger && Eval(e, out Const c) && !c.IsAddress && (v = c.I) == c.I;
+        _static = outer;
+        return ok ? v : throw Err(e.Pos, "expression is not an integer constant");
+    }
 
     /// <summary>The address an lvalue denotes, when it is a link-time constant.</summary>
     private bool EvalAddr(Expr e, out Const c)
@@ -569,7 +589,7 @@ public sealed partial class Parser
             case ExprKind.Member or ExprKind.Deref:
             {
                 if (_strict || t.IsMemory || e.Fld is { BitWidth: > 0 } || !EvalAddr(e, out Const a) || a.Base is not { Data: { } b, Relocs.Count: 0 } g
-                    || !(g.Ty.Kind == TypeKind.Array ? g.Ty.Base! : g.Ty).Q.HasFlag(Quals.Const) || a.I < 0 || a.I + t.Size > b.Length) return false;
+                    || !g.IsString && !(g.Ty.Kind == TypeKind.Array ? g.Ty.Base! : g.Ty).Q.HasFlag(Quals.Const) || a.I < 0 || a.I + t.Size > b.Length) return false;
                 return Read(b.AsSpan((int)a.I), t, ref c);
             }
             case ExprKind.Cond:

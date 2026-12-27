@@ -431,7 +431,7 @@ public sealed partial class Parser
         var bytes = new List<byte>();
         for (; K == Tok.Str; Advance()) Literals.DecodeString(_names.Bytes(_t[_i].Sym), width, bytes);
         for (int k = 0; k < width; k++) bytes.Add(0);
-        CType e = prefix switch { 'L' => Target.Current.WcharSigned ? CType.Int : CType.UInt, 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Char };
+        CType e = prefix switch { 'L' => Target.Current.WcharSigned ? CType.Int : CType.UInt, 'U' => CType.UInt, 'u' => CType.UShort, '8' when StdC >= 202311 => CType.UChar, _ => CType.Char };
         return MakeString([.. bytes], e, pos);
     }
 

@@ -255,7 +255,7 @@ public sealed partial class Parser
                 var f = new Field { Name = n.Name, Ty = ft };
                 if (Accept(Tok.Colon))
                 {
-                    long w = ConstInt();
+                    long w = BitWidth(Rvalue(Conditional()));
                     if (!ft.IsInteger) throw Err("a bit-field must have an integer type");
                     if (w < 0 || w > (ft.Kind == TypeKind.Bool ? 1 : Width(ft))) throw Err("bit-field width out of range");
                     f.BitWidth = w == 0 ? -1 : (int)w;
@@ -429,6 +429,7 @@ public sealed partial class Parser
         bool allInt = min >= int.MinValue && max <= int.MaxValue;
         if (fixedTy == null) foreach (Symbol s in made) s.Ty = allInt ? CType.Int : under;
         var t = new CType(under.Kind, (int)under.Size, under.Align) { Enum = new EnumDef { Name = name == 0 ? "<anonymous>" : _names.Name(name), Under = under, Complete = true, Values = values } };
+        if (a.Mode is { } mode) t = ModeOf(t, mode, PosOf(_i - 1));
         if (name != 0) BindTag(name, t);
         return t;
     }
@@ -448,7 +449,7 @@ public sealed partial class Parser
                 else if (AcceptKw(Kw.Volatile)) q |= Quals.Volatile;
                 else if (AcceptKw(Kw.Restrict)) q |= Quals.Restrict;
                 else if (AcceptKw(Kw.Atomic)) q |= Quals.Atomic;
-                else if (IsKw(Kw.Attribute)) Attributes(ref d.A);
+                else if (IsKw(Kw.Attribute) || (K == Tok.LBracket && Peek() == Tok.LBracket)) Attributes(ref d.A);
                 else break;
             }
             t = t.Ptr.With(q);

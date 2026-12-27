@@ -23,3 +23,13 @@ struct __ftl_cplxl __ftl_cdivl(struct __ftl_cplxl z, struct __ftl_cplxl w) { ret
 long double dreml(long double x, long double y) { return remainderl(x, y); }
 long double significandl(long double x) { return scalblnl(x, -(long)ilogbl(x)); }
 #endif
+
+// Of <stdatomic.h>, what the original has not got.
+typedef _Atomic signed char atomic_int_least8_t;    typedef _Atomic unsigned char atomic_uint_least8_t;
+typedef _Atomic short       atomic_int_least16_t;   typedef _Atomic unsigned short atomic_uint_least16_t;
+typedef _Atomic int         atomic_int_least32_t;   typedef _Atomic unsigned int  atomic_uint_least32_t;
+typedef _Atomic long        atomic_int_least64_t;   typedef _Atomic unsigned long atomic_uint_least64_t;
+typedef _Atomic signed char atomic_int_fast8_t;     typedef _Atomic unsigned char atomic_uint_fast8_t;
+typedef _Atomic long        atomic_int_fast16_t;    typedef _Atomic unsigned long atomic_uint_fast16_t;
+typedef _Atomic unsigned long atomic_uint_fast32_t;
+typedef _Atomic long        atomic_int_fast64_t;    typedef _Atomic unsigned long atomic_uint_fast64_t;

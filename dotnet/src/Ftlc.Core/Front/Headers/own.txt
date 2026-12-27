@@ -507,3 +507,10 @@ pthread_cleanup_pop(x) __ftl_cleanup_pop(&__ftl_cu,x); }
 [setjmp.h]
 _setjmp setjmp
 _longjmp longjmp
+
+[stdnoreturn.h]
+noreturn _Noreturn
+
+[stdalign.h]
+__alignas_is_defined 1
+__alignof_is_defined 1

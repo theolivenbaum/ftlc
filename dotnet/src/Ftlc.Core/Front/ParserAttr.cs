@@ -147,7 +147,7 @@ public sealed partial class Parser
     private string ParenString()
     {
         Expect(Tok.LParen);
-        string s = StringText();
+        string s = K == Tok.LParen ? ParenString() : StringText();
         Expect(Tok.RParen);
         return s;
     }

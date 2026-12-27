@@ -73,7 +73,7 @@ public sealed partial class Preprocessor
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter), ("__INCLUDE_LEVEL__", Special.Level),
                      ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin), ("__has_ftlc_plugin", Special.HasPlugin), ("__has_include_next", Special.HasIncludeNext), ("__has_embed", Special.HasEmbed),
                      ("__has_feature", Special.HasFeature), ("__has_extension", Special.HasFeature), ("__BASE_FILE__", Special.BaseFile),
-                     ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasStdAttribute),
+                     ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasStdAttribute), ("__has_cpp_attribute", Special.HasStdAttribute),
                      ("__DATE__", Special.Date), ("__TIME__", Special.Time), ("_Pragma", Special.Pragma) })
         {
             int id = names.Intern(n);
@@ -740,7 +740,11 @@ public sealed partial class Preprocessor
                     if (n is not { Real: null, Imaginary: false }) throw pp._map.Error(pos, "bad number in #if");
                     return new((long)n.Value.Int, n.Value.Unsigned || n.Value.Int > long.MaxValue);
                 }
-                case Tok.Char: return new(Literals.CharValue(pp._names.Bytes(t.Sym), out _), false);
+                case Tok.Char:
+                {
+                    int v = Literals.CharValue(pp._names.Bytes(t.Sym), out char prefix);
+                    return new(prefix == '8' ? (byte)v : prefix is 'U' or 'u' ? (uint)v : v, prefix is '8' or 'u' or 'U');
+                }
                 case Tok.Ident: return new(t.Sym == (int)Kw.True ? 1 : 0, false);
                 default: throw pp._map.Error(pos, "bad #if expression");
             }
