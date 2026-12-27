@@ -111,13 +111,14 @@ public sealed partial class Compiler
     private readonly Interner _names;
     private readonly SourceMap _map;
     private readonly Front.Program _prog = new();
-    private readonly Parser _parser;
+    private Parser _parser;
     private readonly DiagnosticEngine? _engine;
     private readonly List<(string, bool)> _headers = [];
     private readonly List<Func> _order = [];
     private readonly HashSet<Func> _seen = [];
     private readonly HashSet<Var> _vars = [];
     private readonly Gates _gates;
+    private readonly Virtuals _virtuals;
 
     private Compiler(CompileOptions o, bool cxx)
     {
@@ -130,6 +131,7 @@ public sealed partial class Compiler
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
         _parser.FollowUsers = cxx && _engine?.On(Warn.UnusedFunction) == true;
         _gates = new Gates(_prog, o.WholeRuntime, Refs);
+        _virtuals = new Virtuals(_prog, o.WholeRuntime || o.Listing, Reach);
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -167,7 +169,6 @@ public sealed partial class Compiler
 
     /// <summary>C++ by the file's name.</summary>
     public static bool IsCxx(string path) => Path.GetExtension(path) is ".cpp" or ".cc" or ".cxx" or ".c++" or ".C" or ".cp" or ".CPP" or ".ii" or ".hpp" or ".hh" or ".hxx" or ".cppm";
-
 
     private static bool IsCxx(Source s) => s.Unit?.Cxx ?? IsCxx(s.Path);
 
@@ -290,12 +291,15 @@ public sealed partial class Compiler
             if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
             _gates.Follow(ir);
+            _virtuals.Follow();
         }
         _gates.Decide(functions, _vars);
+        _virtuals.Decide(functions, _vars, _o.Level > 0);
 
         Coroutines.Split(functions, _o.Level);
-        Lower.PruneChecks(functions);
+        Exceptions.Prune(functions);
         UndefinedVars(lower);
+        LetGo();
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -307,7 +311,7 @@ public sealed partial class Compiler
             functions = Live(functions, main, exit);
         }
         UndefinedFuncs(lower);
-        if (_cxx) _parser.UnusedFunctions(_seen);
+        if (_cxx && _parser is { FollowUsers: true }) _parser.UnusedFunctions(_seen);
         if (_engine is { Errors: > 0 }) return [];
         foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);
@@ -432,7 +436,8 @@ public sealed partial class Compiler
         if (v.Runtime && (v.Relocs.Count > 0 || v.Data != null && v.Data.AsSpan().ContainsAnyExcept((byte)0))) _gates.Written(v);
         foreach (Reloc r in v.Relocs)
         {
-            if (r.Fn != null) Reach(r.Fn);
+            if (r.Slot != null) _virtuals.Slot(r);
+            else if (r.Fn != null) Reach(r.Fn);
             if (r.Label != null) Reach(r.Label.Owner!);
             if (r.Target != null) { _gates.Written(r.Target.Resolved); ReachVar(r.Target); }
         }

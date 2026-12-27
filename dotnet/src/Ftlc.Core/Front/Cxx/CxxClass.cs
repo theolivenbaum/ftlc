@@ -181,7 +181,7 @@ public sealed partial class Parser
         _cLinkage = false;
         // Names of bases are looked up from inside, too: a template's own name.
         if (Accept(Tok.Colon)) do BaseClause(x, isClass); while (Accept(Tok.Comma));
-        if (x.Bases.Count > 0) x.Aggregate = !x.Bases.Exists(b => b.Access != 0 || b.Virtual);
+        if (x.Bases.Count > 0) x.Aggregate = !x.Bases.Exists(b => b.Access != 0 || b.Virtual || Info(b.Ty).VBases.Count > 0);
         _scope = x.Scope;
         _access = (byte)(isClass ? 2 : 0);
         Expect(Tok.LBrace);
@@ -196,7 +196,8 @@ public sealed partial class Parser
                 Advance(); Advance();
                 continue;
             }
-            MemberDecl(cls, x, aligns);
+            if (_lib && x.Args.Length > 0) LibMember(cls, x, aligns);
+            else MemberDecl(cls, x, aligns);
         }
         Advance();
         Attributes(ref attrs);
@@ -217,6 +218,8 @@ public sealed partial class Parser
 
     /// <summary>Functions that are read even when nothing uses them: friends that a class defines, and lambdas; not members, as in the original.</summary>
     private readonly List<Func> _checkLater = [];
+
+    private CType? _based;      // the class whose bases are being read: its name stands for it there already
 
     private void BaseClause(ClassInfo x, bool isClass)
     {
@@ -245,7 +248,11 @@ public sealed partial class Parser
                 else break;
             }
             int pos = P;
-            NameRef r = ReadName(true, IsX(Kw.Typename) && AcceptX(Kw.Typename));
+            CType? based = _based;
+            _based = x.Ty;
+            NameRef r;
+            try { r = ReadName(true, IsX(Kw.Typename) && AcceptX(Kw.Typename)); }
+            finally { _based = based; }
             if (r.Ty == null || !IsClass(r.Ty)) throw Err(pos, $"base type '{(r.Ty != null ? TypeText(r.Ty) : _names.Name(r.Name))}' is not a class");
             CType b = Info(r.Ty).Ty;
             Complete(b);
@@ -259,6 +266,27 @@ public sealed partial class Parser
     }
 
     // ---- members ----
+
+    /// <summary>A member of the library's own templates whose types make no sense where its constraint does not hold is left out.</summary>
+    private void LibMember(CType cls, ClassInfo x, List<(int, bool)> aligns)
+    {
+        int start = _i, declStart = _declStart;
+        Scope at = _scope;
+        try { MemberDecl(cls, x, aligns); }
+        catch (CompileError e) when (!e.Fatal && Constraining(start))
+        {
+            _i = start;
+            _scope = at;
+            _declStart = declStart;
+            SkipMember();
+        }
+    }
+
+    private bool Constraining(int i)
+    {
+        for (; _t[i].Kind is not (Tok.Semi or Tok.LBrace or Tok.RBrace); i++) if (KwAt(i) == Kw.Requires) return KwAt(i - 1) != Kw.Requires;
+        return false;
+    }
 
     private void MemberDecl(CType cls, ClassInfo x, List<(int, bool)> aligns)
     {
@@ -579,8 +607,8 @@ public sealed partial class Parser
             {
                 FuncInfo y = f.X!;
                 CType[] ps = f.Ty.Params;
-                if (y.Synth is Synth.DefaultCtor || ps.Length == 0) continue;
-                if (NoRef(ps[0]).Struct == from.Struct && ps[0].Struct == null && (ps.Length == 1 || HasDefaultAt(f, 1))) continue;
+                if (y.Synth is Synth.DefaultCtor) continue;
+                if (ps.Length > 0 && NoRef(ps[0]).Struct == from.Struct && ps[0].Struct == null && (ps.Length == 1 || HasDefaultAt(f, 1))) continue;
                 if (x.Ctors.Exists(o => SameSig(o.Ty, f.Ty))) continue;
                 x.Ctors.Add(InheritCtor(cls, f));
             }

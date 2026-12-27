@@ -28,24 +28,25 @@ public sealed partial class Parser
         public FnState? State;
         public Expr? This;
         public List<Expr>? Live;
-        public bool InFull, Gt;
+        public bool InFull, Gt, C, Block;
     }
 
     private Spot Save() => new()
     {
         T = _t, I = _i, Unevaluated = _unevaluated, Loops = _loops, Scope = _scope, Lib = _lib, Pat = _pat, Runtime = _runtime, Fn = _fn, State = _state,
-        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth,
+        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, C = _cLinkage, Block = _externBlock,
     };
 
     private void Restore(in Spot p)
     {
         (_t, _i, _unevaluated, _loops, _scope, _lib, _pat, _runtime, _fn, _state) = (p.T, p.I, p.Unevaluated, p.Loops, p.Scope, p.Lib, p.Pat, p.Runtime, p.Fn, p.State);
-        (_this, _inFull, _flags, _noGt, _patDepth) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth);
+        (_this, _inFull, _flags, _noGt, _patDepth, _cLinkage, _externBlock) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.C, p.Block);
     }
 
     private void GoTo(Src s, Scope scope)
     {
-        if (!ReferenceEquals(_t, s.T)) { _t = s.T!; _lib = ReferenceEquals(_t, _libTokens); }
+        _t = s.T!;
+        _lib = ReferenceEquals(_t, _libTokens);         // (Also where synthesized code left it off.)
         _i = s.I;
         _scope = scope;
     }
@@ -60,7 +61,8 @@ public sealed partial class Parser
         try
         {
             GoTo(s, scope);
-            _noGt = false;
+            _noGt = _externBlock = false;
+            if (ReferenceEquals(s.T, _libTokens)) _cLinkage = false;
             return read();
         }
         finally { _nest--; Restore(p); }
@@ -96,7 +98,8 @@ public sealed partial class Parser
                 else if (s.Kind == SK.Func && x.Kind == SK.Func) s = Merge(s, x);
             }
         }
-        if (s == null && ns == _std && FromC(name) is { Kind: not SK.Tag } c) s = c;
+        if (s == null && ns == _std && FromC(name) is { } c && (c.Kind != SK.Tag || _names.Name(name) is "tm" or "lconv" or "timespec")) s = c;
+        if (s == null && depth == 0 && ns.Parent == _std && ns is { Name: "pmr", Lazy: not null } && !_names.Bytes(name).StartsWith("__"u8)) s = InSpace(_std, N("__ftl_pmr_" + _names.Name(name)));
         if (s == null && ns.Root) s = ns.Parent == null ? FromC(name) : InSpace(ns.Parent, name);
         return s;
     }
@@ -174,7 +177,8 @@ public sealed partial class Parser
             else if (s.Kind == ScopeKind.Namespace)
             {
                 y = InSpace(s, name);
-                if (y == null && s == _std && !_lib) y = InSpace(_global, name);     // the program's part of std
+                // The program's part of namespace std sees the program's global names.
+                if (s == _root && !_lib && (y == null || !y.User) && InSpace(_global, name) is { } own) y = own;
                 if (used != null && (y == null || (types && !IsTypeSym(y)) || y.Kind == SK.Func))
                     foreach (Scope u in used)
                         if (InSpace(u, name) is { } x) { if (y == null || (types && !IsTypeSym(y))) y = x; else if (x.Kind == SK.Func) y = Merge(y, x); }
@@ -392,6 +396,11 @@ public sealed partial class Parser
         if (d.Id?.In is { } home) _scope = home;
         foreach (var (owner, access, pos, name) in l) CheckAccess(owner, access, pos, name);
         _scope = at;
+    }
+
+    private void CheckAccess(CType owner, byte access, int pos, Func f, CType? via = null)
+    {
+        if (access != 0 && !_lib && !MayAccess(owner, access, via)) CheckAccess(owner, access, pos, Pretty(f), via);
     }
 
     private void CheckAccess(CType owner, byte access, int pos, string name, CType? via = null)

@@ -26,12 +26,31 @@ public sealed class Interner
     /// <summary>A private copy of <paramref name="seed"/>: same ids for everything interned so far.</summary>
     public Interner(Interner seed)
     {
-        _text = (byte[])seed._text.Clone();
-        _entries = (Entry[])seed._entries.Clone();
+        // With room for the program's own.
+        _text = new byte[Math.Max(seed._text.Length, seed._used + (1 << 15))];
+        seed._text.AsSpan(0, seed._used).CopyTo(_text);
+        _entries = new Entry[Math.Max(seed._entries.Length, seed._count + 2048)];
+        seed._entries.AsSpan(0, seed._count).CopyTo(_entries);
         _table = (int[])seed._table.Clone();
         _used = seed._used;
         _count = seed._count;
         if (seed._spellings != null) _spellings = seed._spellings.ToDictionary(p => p.Key, p => p.Value.ToList());
+    }
+
+    internal Interner(Front.ImageReader r)
+    {
+        _text = r.Raw<byte>();
+        _entries = r.Raw<Entry>();
+        _table = r.Raw<int>();
+        _used = _text.Length;
+        _count = _entries.Length;
+    }
+
+    internal void Save(Front.ImageWriter w)
+    {
+        w.Raw<byte>(_text.AsSpan(0, _used));
+        w.Raw<Entry>(_entries.AsSpan(0, _count));
+        w.Raw<int>(_table);
     }
 
     public int Count => _count;

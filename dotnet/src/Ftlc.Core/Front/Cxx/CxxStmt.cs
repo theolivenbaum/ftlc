@@ -293,6 +293,17 @@ public sealed partial class Parser
     }
 
     /// <summary>Whether a declaration starts here, rather than an expression that begins with a type.</summary>
+    private bool AttributedDeclaration()
+    {
+        if (K != Tok.LBracket) return IsDeclaration();
+        int at = _i;
+        var a = new Attrs();
+        Attributes(ref a);
+        bool any = K != Tok.LBracket && IsDeclaration();
+        _i = at;
+        return any;
+    }
+
     private bool IsDeclaration()
     {
         if (K == Tok.Ident && Peek() == Tok.Colon && IsName) return false;
@@ -474,7 +485,7 @@ public sealed partial class Parser
     private Stmt XLabelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
-        if (!(IsName && Peek() == Tok.Colon) && IsDeclaration())
+        if (!(IsName && Peek() == Tok.Colon) && AttributedDeclaration())
         {
             // Its scope is the block around, which reads it next.
             return new Stmt(StmtKind.Empty, P);
@@ -489,7 +500,9 @@ public sealed partial class Parser
         Scope outer = _scope;
         Push(ScopeKind.Block);
         int at = _i;
-        Stmt s = XStatement();
+        Stmt s;
+        if (AttributedDeclaration()) SimpleDecl(s = new Stmt(StmtKind.Block, P) { Items = [] });
+        else s = XStatement();
         if (_warn) CostlyStatement(at);
         _scope = outer;
         return s;
@@ -1109,7 +1122,7 @@ public sealed partial class Parser
             {
                 Func d = DefaultCtor(b.Ty.Unq) ?? throw Err(pos, $"no matching function for call to '{TypeText(b.Ty.Unq)}::{_names.Name(Info(b.Ty).Name)}()'");
                 if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-                if (d.X.Access != 0) CheckAccess(b.Ty, d.X.Access, pos, Pretty(d), cls);
+                if (d.X.Access != 0) CheckAccess(b.Ty, d.X.Access, pos, d, cls);
                 code = d.X.Synth == Synth.DefaultCtor && Info(b.Ty).TrivialDefault ? null : CtorCall(d, bo, [], pos, false);
             }
             _noAbstract--;
@@ -1351,7 +1364,7 @@ public sealed partial class Parser
                 Expr table = new(ExprKind.Cast, ct.Ptr.Ptr, pos) { A = VptrOf(This(), x.Cls!, pos) };
                 var a = new List<Expr> { This() };
                 foreach (Var p in f.Params) if (p != x.This) a.Add(HandOn(p, pos));
-                PassCall(f, new Expr(ExprKind.Deref, ct.Ptr, pos) { A = PtrAdd(table, g.X!.VSlot * 8, ct.Ptr.Ptr, pos) }, a, g.Ty.Base!, to, !IsNoThrow(g), null, pos);
+                PassCall(f, SlotOf(table, g, ct, pos), a, g.Ty.Base!, to, !IsNoThrow(g), null, pos);
                 break;
             }
             case Synth.Body:

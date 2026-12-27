@@ -274,7 +274,8 @@ public static partial class Lexer
             case (byte)'=': return Eq(d, ref i, Tok.EqEq, Tok.Assign);
             case (byte)'<':
                 if (d == '<') { i++; if (e == '=') { i++; return Tok.ShlEq; } return Tok.Shl; }
-                if (d == ':') { i++; return Tok.LBracket; }
+                // "<::" is "<" and "::", unless a ':' or '>' follows.
+                if (d == ':' && (e != ':' || (i + 2 < s.Length && s[i + 2] is (byte)':' or (byte)'>'))) { i++; return Tok.LBracket; }
                 if (d == '%') { i++; return Tok.LBrace; }
                 if (d == '=' && e == '>') { i += 2; return Tok.Spaceship; }
                 return Eq(d, ref i, Tok.Le, Tok.Lt);

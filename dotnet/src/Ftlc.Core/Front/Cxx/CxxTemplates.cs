@@ -276,7 +276,7 @@ public sealed partial class Parser
                 case Tok.Assign: init |= KwAt(_i - 1) != Kw.Operator; Advance(); continue;
                 case Tok.LParen or Tok.LBracket: SkipBalanced(); continue;
                 case Tok.Lt when OpensAngle(_i): _i = SkipAngles(_i) - 1; Advance(); continue;
-                case Tok.Colon when !cls: { int s = _i; SkipBody(); if (_i == s) Advance(); return; }
+                case Tok.Colon when !cls && !init: { int s = _i; SkipBody(); if (_i == s) Advance(); return; }
                 case Tok.LBrace:
                     SkipBalanced();
                     if (cls || init) continue;
@@ -551,7 +551,8 @@ public sealed partial class Parser
         if (s.Friend)
         {
             (Info(outer.Cls!).Friends ??= []).Add(t);
-            if (y == null) { _friendTemplates.Add((to, t)); return; }      // visible to argument-dependent lookup only
+            _friendTemplates.Add((to, t));      // visible to argument-dependent lookup only
+            return;
         }
         else foreach (var (space, f) in _friendTemplates) if (space == to && f.Name == t.Name && f.Def == null && SameTemplate(f, t)) f.Def = t;
         if (y == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, User = !_lib, Access = _access });
@@ -693,7 +694,7 @@ public sealed partial class Parser
             t.Xobj = d.Params.Count > 0 && d.Params[0].This;
             if (t.Xobj) t.ParamPats = [.. d.Params.Select(p => p.Pack ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
             t.HasDefault = [.. d.Params.Select(p => p.Default.Has)];
-            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit };
+            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit, Lib = _lib, ParamScope = d.ReqAt.Has ? d.ParamScope : null };
             t.PackLast = d.Params.Count > 0 && d.Params[^1].Pack;
             t.MinArgs = d.Params.Count(p => !p.Default.Has && !p.Pack);
             if (d.Id?.ConvTy is { } cv) t.RetPat = cv;
@@ -761,6 +762,11 @@ public sealed partial class Parser
         finally { _noGt = g; _autoAt = autos; }
     }
 
+    /// <summary>What stands after T::name says that it is a value: T::den / 2.</summary>
+    private bool Computes(int end) => end > 0 && (_t[end].Kind is Tok.Slash or Tok.Plus or Tok.Minus or Tok.Percent or Tok.EqEq or Tok.Ne or Tok.Le or Tok.OrOr or Tok.Question
+        || (_t[end].Kind == Tok.LParen && _t[end + 1].Kind == Tok.RParen && KwAt(_i) != Kw.Typename && _t[end - 2].Kind == Tok.ColonColon)
+        || (_t[end].Kind == Tok.Star && _t[end + 1].Kind is Tok.Num or Tok.LParen or Tok.Ident && KwAt(end + 1) == Kw.CxxCount));
+
     private TArg Argument()
     {
         int start = _i, pos = P;
@@ -788,12 +794,12 @@ public sealed partial class Parser
                     // T(...) or T{...} may be a value; T alone, T*, T& and T(args) with types are not.
                     int e = SkipTypeWords();
                     if (_t[e].Kind == Tok.LBrace) type = false;
-                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) { _i = e + 1; type = XStartsType(); _i = save; if (!type && IsMemberPointerAt(e + 1)) type = true; }
+                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) { _i = e + 1; type = IsName && Find(_t[_i].Sym) is { Kind: SK.Pack } pack ? IsTypeSym(pack) : XStartsType(); _i = save; if (!type && IsMemberPointerAt(e + 1)) type = true; }
                     else if (_t[e].Kind == Tok.ColonColon && _t[e + 1].Kind != Tok.Star) type = false;
                 }
                 if (type)
                 {
-                    if (_pat && IsName) { int e = ElementEnd(_i, true); if (_t[e - 1].Kind is Tok.Num) type = false; }
+                    if (_pat && IsName) { int e = ElementEnd(_i, true); type = _t[e - 1].Kind is not Tok.Num && !Computes(PeekName().End); }
                     if (type) return TArg.Of(TypeId());
                 }
             }
@@ -902,6 +908,7 @@ public sealed partial class Parser
         TParam p = t.Params[k];
         if (p.Kind == 0)
         {
+            if (a.Ty == null && a.T != null && _based != null && Info(_based).Tmpl is { } own && (own == a.T || own.Def == a.T || a.T.Def == own)) return TArg.Of(_based);
             if (a.Ty == null) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' must be a type");
             return a;
         }
@@ -1000,6 +1007,7 @@ public sealed partial class Parser
         var x = new ClassInfo { Ty = c, Name = name, Union = union, User = !_lib };
         x.Scope = new Scope(ScopeKind.Class, outer) { Cls = c };
         c.Struct.X = x;
+        _prog.Classes.Add(c.Struct);
         return c;
     }
 

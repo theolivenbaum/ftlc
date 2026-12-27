@@ -50,7 +50,6 @@ File objects.cpp:
 13:	D &D::operator+=(D*, int);
 7:	static void D::D(D*);
 7:	static void D::~D(D*);
-7:	static void D::~D(D*, int);
 type = struct D : public A, public B2 {
     int d;
     std::basic_string<char, std::char_traits<char>, std::allocator<char> > name;

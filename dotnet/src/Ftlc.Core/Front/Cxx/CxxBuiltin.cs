@@ -157,14 +157,16 @@ public sealed partial class Parser
                 open = true;
                 string a = ArgsText([args[k]]);
                 a = a[1..^1].TrimEnd();
-                s.Append(_names.Name(t.Params[k].Name)).Append(" = ").Append(args[k].Pack != null ? "{" + a + "}" : a);
+                s.Append(ParamName(t, k)).Append(" = ").Append(args[k].Pack != null ? "{" + a + "}" : a);
             }
         }
     }
 
+    private string ParamName(Template t, int k) => t.Params[k].Name > 0 ? _names.Name(t.Params[k].Name) : t.Params[k].Name < 0 ? $"auto:{k + 1}" : $"<template-parameter-1-{k + 1}>";
+
     private string PatternText(Template t, CType p) => p.Kind switch
     {
-        TypeKind.TParam when p.X!.Index < t.Params.Length => QText(p.Q) + _names.Name(t.Params[p.X.Index].Name),
+        TypeKind.TParam when p.X!.Index < t.Params.Length => QText(p.Q) + ParamName(t, p.X.Index),
         TypeKind.Ptr => PatternText(t, p.Base!) + "*", TypeKind.Ref => PatternText(t, p.Base!) + "&", TypeKind.RRef => PatternText(t, p.Base!) + "&&",
         _ => TypeText(p),
     };
@@ -279,7 +281,14 @@ public sealed partial class Parser
                     throw Err(pos, "no such member");
                 }
                 if (n == "field" && fs.Count == 1 && fs[0].Ty.Kind == TypeKind.Array) return ElementAt(FieldOf(o, fs[0], pos), fs[0].Ty.Base!, k, pos);
-                return n == "field" ? FieldOf(o, fs[(int)k], pos) : new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = CString(_names.Name(fs[(int)k].Name), pos) };
+                if (n == "field")
+                {
+                    // Of an object that may be moved from, as std::get does it.
+                    Expr of = FieldOf(o, fs[(int)k], pos);
+                    if (fs[(int)k].Ty.Kind == TypeKind.RRef && !IsLv(o) && of.Ty.Kind != TypeKind.Func) of.XVal = true;
+                    return of;
+                }
+                return new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = CString(_names.Name(fs[(int)k].Name), pos) };
             }
             case "fields" or "bases" or "lvalue" or "xvalue" or "user_class" or "const_obj" or "vol_obj":
             {
@@ -450,6 +459,16 @@ public sealed partial class Parser
 
     private bool Trait(string n, CType[] a, int pos)
     {
+        if (!_lib && _scope == _global) return TraitOf(n, a, pos);
+        // A trait looks from outside every class, the library's own included.
+        (bool lib, Scope at, Func? fn) = (_lib, _scope, _fn);
+        (_lib, _scope, _fn) = (false, _global, null);
+        try { return TraitOf(n, a, pos); }
+        finally { (_lib, _scope, _fn) = (lib, at, fn); }
+    }
+
+    private bool TraitOf(string n, CType[] a, int pos)
+    {
         CType t = a[0];
         CType u = a.Length > 1 ? a[1] : t;
         if (n.StartsWith("has_", StringComparison.Ordinal) && t.Kind == TypeKind.Array) t = BareName(t);
@@ -526,16 +545,16 @@ public sealed partial class Parser
             case "is_nothrow_move_constructible": return Refless(t) && Constructible(t, [RefTo(t, true)], pos, out Expr? e7) && Quiet(t, e7);
             case "is_trivially_move_constructible": return Refless(t) && Constructible(t, [RefTo(t, true)], pos, out Expr? e8) && Plain(t, e8, false);
             case "is_assignable": Two(2); return Assignable(t, u, out _);
-            case "is_nothrow_assignable": Two(2); return Assignable(t, u, out Expr? f1) && !MayThrow(f1);
+            case "is_nothrow_assignable": Two(2); return Assignable(t, u, out Expr? f1) && !MightThrow(f1);
             case "is_trivially_assignable": Two(2); return Assignable(t, u, out Expr? f2) && !HasCall(f2);
             case "is_copy_assignable": return Refless(t) && Assignable(RefTo(t, false), RefTo(AddQ(t, Quals.Const), false), out _);
-            case "is_nothrow_copy_assignable" or "has_nothrow_assign": return Refless(t) && Assignable(RefTo(t, false), RefTo(AddQ(t, Quals.Const), false), out Expr? f3) && !MayThrow(f3);
+            case "is_nothrow_copy_assignable" or "has_nothrow_assign": return Refless(t) && Assignable(RefTo(t, false), RefTo(AddQ(t, Quals.Const), false), out Expr? f3) && !MightThrow(f3);
             case "is_trivially_copy_assignable" or "has_trivial_assign": return Refless(t) && Assignable(RefTo(t, false), RefTo(AddQ(t, Quals.Const), false), out Expr? f4) && !HasCall(f4);
             case "is_move_assignable": return Refless(t) && Assignable(RefTo(t, false), RefTo(t, true), out _);
-            case "is_nothrow_move_assignable": return Refless(t) && Assignable(RefTo(t, false), RefTo(t, true), out Expr? f5) && !MayThrow(f5);
+            case "is_nothrow_move_assignable": return Refless(t) && Assignable(RefTo(t, false), RefTo(t, true), out Expr? f5) && !MightThrow(f5);
             case "is_trivially_move_assignable": return Refless(t) && Assignable(RefTo(t, false), RefTo(t, true), out Expr? f6) && !HasCall(f6);
             case "is_destructible": return Destructible(t, out _);
-            case "is_nothrow_destructible": return Destructible(t, out Expr? d1) && (d1 == null || !MayThrow(d1));
+            case "is_nothrow_destructible": return Destructible(t, out Expr? d1) && (d1 == null || !MightThrow(d1));
             case "is_trivially_destructible" or "has_trivial_destructor": return Destructible(t, out Expr? d2) && d2 == null;
             case "reference_constructs_from_temporary" or "reference_converts_from_temporary" or "reference_binds_to_temporary":
                 Two(2);
@@ -565,7 +584,7 @@ public sealed partial class Parser
     private bool NoThrowing(Func<Expr> read, CType? made = null)
     {
         bool ok = false;
-        return Attempt(() => { Expr e = read(); ok = !MayThrow(e) && (made == null || !IsClass(made) || Destroy(Probe(made.Unq, true), 0) is not { } d || !MayThrow(d)); }) && ok;
+        return Attempt(() => { Expr e = read(); ok = !MightThrow(e) && (made == null || !IsClass(made) || Destroy(Probe(made.Unq, true), 0) is not { } d || !MightThrow(d)); }) && ok;
     }
 
     private bool Convertible(CType f, CType t)
@@ -608,7 +627,7 @@ public sealed partial class Parser
     private bool Quiet(CType t, Expr? e)
     {
         CType el = BareName(t);
-        return (e == null || !MayThrow(e.Kind == ExprKind.Obj ? e.A : e)) && (!IsClass(el) || Destroy(Probe(el.Unq, true), 0) is not { } d || !MayThrow(d));
+        return (e == null || !MightThrow(e.Kind == ExprKind.Obj ? e.A : e)) && (!IsClass(el) || Destroy(Probe(el.Unq, true), 0) is not { } d || !MightThrow(d));
     }
 
     private bool Plain(CType t, Expr? e, bool none)

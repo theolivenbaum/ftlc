@@ -13,6 +13,18 @@
   </PropertyGroup>
   <!-- With -p:Plugins=true: a compiler with the plugins of dotnet/plugins (see PLUGINS.md). -->
   <PropertyGroup Condition="'$(Plugins)' == 'true'"><DefineConstants>$(DefineConstants);PLUGINS</DefineConstants></PropertyGroup>
+  <!-- The runtime and the C++ library, lexed when the driver is built (Prepared.cs). -->
+  <ItemGroup>
+    <ProjectReference Include="../../tools/Ftlc.Image/Ftlc.Image.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" OutputItemType="ImageTool" />
+  </ItemGroup>
+  <Target Name="MakeImage" AfterTargets="ResolveProjectReferences" BeforeTargets="SplitResourcesByCulture;AssignTargetPaths" DependsOnTargets="ResolveProjectReferences">
+    <PropertyGroup><ImageDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)image/</ImageDir></PropertyGroup>
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec &quot;@(ImageTool)&quot; &quot;$(ImageDir)&quot;" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(ImageDir)runtime" LogicalName="runtime" WithCulture="false" Type="Non-Resx" />
+      <EmbeddedResource Include="$(ImageDir)library" LogicalName="library" WithCulture="false" Type="Non-Resx" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <ProjectReference Include="../Ftlc.Core/Ftlc.Core.csproj" />
     <ProjectReference Include="../../plugins/Ftlc.Plugins.csproj" Condition="'$(Plugins)' == 'true'" />

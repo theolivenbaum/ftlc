@@ -103,11 +103,13 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
     `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
 17. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
     arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
+18. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
+    itself for types without an overload of their own. `using std::ranges::blah;` with an unknown name is accepted.
+    `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
-overflow, floating-point exceptions of folded operations. The searches covered C only: nothing is known about C++,
-WebAssembly or Windows.
+overflow, floating-point exceptions of folded operations. The random programs covered C only so far.
 
 ## Diagnostics against the original
 

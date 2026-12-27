@@ -39,6 +39,35 @@ inline void __ftl_tls_run() noexcept {
 }
 extern "C" int __ftl_gettid(void);
 extern "C" int getpid(void);
+
+// Destructors of static objects: in a list of their own, so that a program without atexit() needs no memory for them.
+// Each knows how many functions of atexit() were there before it.
+struct __ftl_drop { void (*f)(); __ftl_drop* next; int before; };
+extern "C" struct __ftl_exit_rec { void (*f)(void); long seq; };
+extern "C" __ftl_exit_rec* __ftl_atexit_recs;
+extern "C" int __ftl_atexit_n;
+extern "C" int __ftl_threaded;
+extern "C" void (*__ftl_statics_hook)(void);
+extern "C" void __ftl_mutex_lock(int*);
+extern "C" void __ftl_mutex_unlock(int*);
+inline __ftl_drop* __ftl_drops;
+inline int __ftl_drops_mu;
+inline void __ftl_run_drops() {
+  for (;;) {
+    __ftl_drop* d = __ftl_drops;
+    if (__ftl_atexit_n && (!d || __ftl_atexit_n > d->before)) { __ftl_atexit_recs[--__ftl_atexit_n].f(); continue; }
+    if (!d) return;
+    __ftl_drops = d->next;
+    d->f();
+  }
+}
+inline void __ftl_drop_at_exit(__ftl_drop* d, void (*f)()) noexcept {
+  bool locked = __builtin_ftl_threads_used() && __ftl_threaded;
+  if (locked) __ftl_mutex_lock(&__ftl_drops_mu);
+  d->f = f, d->before = __ftl_atexit_n, d->next = __ftl_drops, __ftl_drops = d;
+  __ftl_statics_hook = __ftl_run_drops;
+  if (locked) __ftl_mutex_unlock(&__ftl_drops_mu);
+}
 inline void __ftl_tls_atexit(void (*f)()) noexcept {
   __ftl_tls_node* n = (__ftl_tls_node*)malloc(sizeof(__ftl_tls_node));
   n->f = f, n->next = __ftl_tls_list, __ftl_tls_list = n;

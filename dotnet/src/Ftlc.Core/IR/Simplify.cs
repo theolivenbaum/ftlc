@@ -8,7 +8,7 @@ namespace Ftlc.IR;
 public sealed class Simplify(Function f)
 {
     private readonly Function _f = f;
-    private List<Inst> _out = [];
+    private readonly List<Inst> _out = [];
     private Block _b = null!;
     private bool _changed;
 
@@ -49,7 +49,7 @@ public sealed class Simplify(Function f)
         foreach (Block b in _f.Blocks)
         {
             _b = b;
-            _out = new List<Inst>(b.Insts.Count + 4);
+            _out.Clear();
             foreach (Inst i in b.Insts)
             {
                 i.ResolveOps();
@@ -62,7 +62,8 @@ public sealed class Simplify(Function f)
                 if (r != i) { i.Fwd = r; _changed = true; }
                 else _out.Add(i);
             }
-            b.Insts = _out;
+            b.Insts.Clear();
+            b.Insts.AddRange(_out);
         }
         if (_changed)
         {
@@ -514,6 +515,8 @@ public sealed class Simplify(Function f)
         }
         long c = b.Imm;
         bool eq = i.Op is Op.Eq or Op.Ne;
+        // No object is at address zero.
+        if (eq && c == 0 && a is { Op: Op.GlobalAddr, Sym: { Defined: true, Weak: false } v } && a.Imm >= 0 && a.Imm <= v.Ty.Size) return C(Ty.I32, i.Op == Op.Ne ? 1 : 0);
         if (eq && c == 0 && (a.IsCmp || a.Op is Op.FEq or Op.FNe))
             return i.Op == Op.Ne ? a : Become(i, Invert(a.Op), a.A, a.B);
         if (i.Op == Op.Ne && c == 0 && a.IsFCmp) return a;
