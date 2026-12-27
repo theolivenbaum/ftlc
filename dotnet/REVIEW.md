@@ -12,8 +12,10 @@ State: C, x86-64 Linux, against GCC 13, Clang and the original FTLC 0.4.25.
 | GCC `gcc.c-torture/execute` | about 1,700 programs | the test's own `abort` |
 | GCC `gcc.dg` and `c-c++-common`, tests that run | 2,981 programs | the test's own `abort` |
 
-The last three are not in this repository (GCC's tests are GPL). Of the 2,981 the port compiles about half and rejects
-the rest with an error; mostly vector types, attributes and inline asm, which are not ported.
+The last three are not in this repository (GCC's tests are GPL). Of the 4,178 run tests of GCC that the original passes at `-O0` and
+`-O2`, the port passes all but 4 at each of `-O0`, `-O2` and `-O3` (5 different ones): those have undefined behaviour, expect an
+optimization, or are passed by a mistake of the original. Of GCC's run tests for x86 intrinsics (without AVX-512) that the original
+passes, all but 5 of about 1,520: two need AVX-512.
 
 Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next to GCC's.
 
@@ -40,6 +42,11 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | A value that a loop reads again and again was read as a byte at a wrong address by the vector loop | fuzzer | `vec_uniform_load` |
 | `abs` of -32768 from an `i16` array was negative when a vector loop used it as an int | fuzzer, WebAssembly | `vec_abs_widens` |
 | `_mm_insert_ps` took the first element when its operand was read from memory | GCC tests | `x86_insertps_memory` |
+| A store of the old value was dropped, or moved, although a store of another type had changed the memory in between | GCC tests | `store_changes_type` |
+| Constants stored just before a gather or a masked load were stored after it | GCC tests | `gather_after_stores` |
+| `rint` was moved across a change of the rounding mode under `-frounding-math` | GCC tests | `rint_rounding_mode` |
+| A branch between two vectors became a select that no back end has | GCC tests | `vector_of_two_arms` |
+| Bit-fields of `_BitInt` types beyond 64 bits were laid out as if aligned to their size | random structs | `bitint_field_layout` |
 | A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
 | The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
 
@@ -78,6 +85,12 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 9. `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
 10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
     the low 32 bits of a shift count, and misses `3 << 31` as a constant.
+
+11. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
+    `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
+12. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
+13. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in
+    `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
