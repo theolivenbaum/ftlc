@@ -109,15 +109,19 @@ The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`),
 
 | Directory | Port / original | Directory | Port / original |
 | --- | --- | --- | --- |
-| 17_intro, 18_support, 19_diagnostics | 70 / 71 | 26_numerics | 224 / 225 |
-| 20_util | 352 / 360 | 27_io | 169 / 170 |
-| 21_strings, 22_locale | 178 / 182 | 28_regex, 29_atomics | 73 / 75 |
-| 23_containers | 384 / 387 | 30_threads | 212 / 212 |
-| 24_iterators, 25_algorithms | 176 / 180 | std, experimental, special_functions | 48 / 61 |
+| 17_intro, 18_support, 19_diagnostics | 71 / 71 | 26_numerics | 225 / 225 |
+| 20_util | 357 / 360 | 27_io | 169 / 170 |
+| 21_strings, 22_locale | 180 / 182 | 28_regex, 29_atomics | 75 / 75 |
+| 23_containers | 387 / 387 | 30_threads | 212 / 212 |
+| 24_iterators, 25_algorithms | 179 / 180 | std, experimental, special_functions | 60 / 61 |
 
 `tests/corpus/cxx/lib-names.cpp` names all 1816 names of the library that GCC 14 and the original both have.
 
-@TIMES@
+Compile time (CPU, AOT build) at -O2, port and original: `<iostream>` hello world 25 to 30 ms and 6 ms (an empty C file: 9 ms, of
+which 3 ms are the start of the process), `println("hello")` 21 ms and 4 ms, `lib-format.cpp` 0.67 s and 0.36 s, `lib-ranges.cpp`
+0.63 s and 0.2 s, `lib-iostreams.cpp` 0.52 s and 0.27 s, `lib-algorithms.cpp` 0.43 s and 0.13 s, `src/unity.cpp` about 47 s and 12 s
+(at 3.4 to 3.8 GB). Size: hello world 3.2 KB and 3.2 KB, `println("hello")` 1.5 KB and 1.7 KB, `println("{} and {}", 42, "x")` 2.1 KB
+and 10.6 KB, `src/unity.cpp` 27.7 MB and 26.0 MB.
 
 **The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (at `-O1`, `-O2` and `-O3`) writes, for the C and C++
 corpus and for `src/unity.cpp`, the same bytes as the original. To repeat it (delete the old binaries first, and look at the exit
@@ -136,8 +140,8 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
   `X{} < X{}`) is not an error; `ranges::less` of such a class counts as valid.
 - `std::pair<const int&, int>` from a pair, tuple or array of `long`, which would dangle, is constructible (also in the original);
   the result of `views::as_const` has no `base()`.
-- `source_location::current()` in a member's initializer gives the constructor's name for the column of an implicit constructor or
-  `new E`: name and line agree with GCC, the column does not.
+- `source_location::current()` in a member's initializer: function and line are GCC's, the column of an implicit constructor or
+  `new E` is not.
 - Modules other than `import std;` and `import std.compat;`. Contracts: GCC 13's syntax (`[[pre: x]]`) is an error; that two
   source files give one function different contracts is not noticed.
 - Coroutines: `alloca` in one (an error; the original accepts it); `g++.dg/coroutines` that only compile: pr100772-b (`<cxxabi.h>` has
