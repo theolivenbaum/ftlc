@@ -138,7 +138,7 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
     and as a `+r` operand it set the stack pointer to 0.
 17. (Fixed: "arm64 Linux: += on an _Atomic long double is atomic") On ARM64 Linux, `+=`, `++` and `--` on an
     `_Atomic long double` (a double in 16 bytes there) were a plain read and write: threads lost updates.
-18. `(c ? plain() : make()).f()` with `A plain(); const A make();` calls the non-const `f` when `A` has its own copy or move
+18. (Fixed: "The conditional operator on A and const A gives const A") `(c ? plain() : make()).f()` with `A plain(); const A make();` calls the non-const `f` when `A` has its own copy or move
     constructor (`cxx/const_prvalues`).
 19. In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
     captures by reference (`cxx/constants_captured`); other lambdas are right.
