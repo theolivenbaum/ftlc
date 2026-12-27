@@ -8,6 +8,8 @@ public sealed class Program
     public List<Func> Funcs = [];
     public List<Var> Globals = [];
     public Func? Main;
+    /// <summary>may_alias was seen: no accesses are told apart by their types.</summary>
+    public bool AnyAlias;
     /// <summary>The runtime's functions by name, for calls that lowering makes itself.</summary>
     public Dictionary<string, Func> Runtime = [];
 }

@@ -167,6 +167,8 @@ public sealed class Var
     public List<Reloc> Relocs = [];
     public int GlobalIndex = -1;    // in the module
     public IR.Inst? Slot;           // a local's
+    public bool Hidden;             // no pointer to it exists: all accesses name it (found by the optimizer)
+    public bool ReadOnly;           // never written
     public Var? Fallback;           // the runtime's variable that a declaration without a definition means
     public Var Resolved => !Defined && Fallback != null ? Fallback : this;
 }
@@ -188,6 +190,8 @@ public sealed class Func
     public int LazyStart = -1;      // the token of the body's '{', until it is parsed
     public int[] ParamNames = [];
     public Var? VaPtr;              // the hidden parameter of a variadic function: its arguments' slots
+    public IR.Summary? Sum;         // what its callers may assume (found by the optimizer)
+    public bool Allocates;          // returns memory that nothing else points to
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
     public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means

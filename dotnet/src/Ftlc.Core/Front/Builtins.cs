@@ -468,12 +468,13 @@ public sealed partial class Parser
         var (sd, vd) = Once(d);
         Expr D() => VarRef(vd, pos);
         int kind = nand ? AsmKind.Nand : op switch { ExprKind.Add or ExprKind.Sub => AsmKind.Xadd, ExprKind.BitAnd => AsmKind.And, ExprKind.BitOr => AsmKind.Or, _ => AsmKind.Xor };
-        Expr arg = op == ExprKind.Sub ? Binary(ExprKind.Sub, IntLit(0, pos, CType.Long), D(), pos) : D();
+        Expr arg = op == ExprKind.Sub ? Binary(ExprKind.Sub, IntLit(0, pos, CType.ULong), Cast(D(), CType.ULong), pos) : D();
         Expr old = Asm(kind, t.Size, pos, null, p, arg);
         if (newValue)
         {
-            old = Binary(op, old, D(), pos);
-            if (nand) old = new Expr(ExprKind.BitNot, CType.Long, pos) { A = old };
+            // Atomic arithmetic wraps.
+            old = Binary(op, Cast(old, CType.ULong), Cast(D(), CType.ULong), pos);
+            if (nand) old = new Expr(ExprKind.BitNot, CType.ULong, pos) { A = old };
         }
         return Then(sd, Cast(old, t));
     }

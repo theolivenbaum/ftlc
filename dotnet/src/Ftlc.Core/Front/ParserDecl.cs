@@ -106,6 +106,7 @@ public sealed partial class Parser
             case "noinline": a.NoInline = true; break;
             case "always_inline": a.AlwaysInline = true; break;
             case "noreturn": a.NoReturn = true; break;
+            case "may_alias": _prog.AnyAlias = true; break;
             case "vector_size": throw Unsupported(pos, "vector types yet (C# port)");
             case "cleanup": case "mode": case "weak": case "alias": case "naked": case "constructor": case "destructor": case "ifunc":
             case "scalar_storage_order": case "transparent_union": case "ms_struct": case "ms_abi":

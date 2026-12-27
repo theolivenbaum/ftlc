@@ -14,6 +14,9 @@ public sealed class Lower
     private Function _f = null!;
     private Func _src = null!;
     private Block _b = null!;
+    /// <summary>-fwrapv; -fno-strict-aliasing.</summary>
+    public bool Wrapv, AnyAlias;
+    private bool _wraps;            // now: atomic arithmetic wraps too
     private Inst? _sret;
     private Inst? _allocaMark;
     private int _allocas;
@@ -82,17 +85,18 @@ public sealed class Lower
 
     private Inst Offset(Inst a, long off) => off == 0 ? a : Emit(Op.Add, Ty.I64, a, I64(off));
 
-    private Inst Load(Inst addr, CType t, long off = 0)
+    private Inst Load(Inst addr, CType t, long off = 0, byte tag = 0)
     {
         if (t.IsMemory) return Offset(addr, off);
         Inst i = Emit(Op.Load, TyOf(t), addr, imm: off);
         i.Mem = MemOf(t);
         i.Signed = t.IsInteger && !t.IsUnsigned;
         i.Volatile = t.Volatile;
+        i.Tag = tag;
         return i;
     }
 
-    private void Store(Inst addr, Inst v, CType t, long off = 0)
+    private void Store(Inst addr, Inst v, CType t, long off = 0, byte tag = 0)
     {
         if (t.IsMemory)
         {
@@ -102,6 +106,7 @@ public sealed class Lower
         Inst i = Emit(Op.Store, Ty.None, addr, v, imm: off);
         i.Mem = MemOf(t);
         i.Volatile = t.Volatile;
+        i.Tag = tag;
     }
 
     private void Copy(Inst to, Inst from, long size)
@@ -111,6 +116,53 @@ public sealed class Lower
         else Emit(Op.MemCopy, Ty.None, to, from, imm: size);
     }
 
+    /// <summary>The class of types that an access goes through, for alias analysis; 0: may be anything. Two different ones never
+    /// touch the same object. A union on the way, or a cast in the expression itself, is respected.</summary>
+    private byte TagOf(Expr e)
+    {
+        CType t = e.Ty;
+        if (AnyAlias || _src.Runtime || t.Q is not (Quals.None or Quals.Const or Quals.Restrict or Quals.Const | Quals.Restrict)) return 0;
+        byte tag = TagOf(t);
+        for (Expr x = e; tag != 0;)
+        {
+            if (x.Kind == ExprKind.Member)
+            {
+                if (x.A!.Ty.Struct is not { IsUnion: false } s || Anonymous(s, x.Fld!)) return 0;
+                x = x.A;
+                continue;
+            }
+            if (x.Kind != ExprKind.Deref) break;
+            Expr p = x.A!;
+            for (;;)
+            {
+                if (p.Kind is ExprKind.Add or ExprKind.Sub) p = p.A!.Ty.IsPtr ? p.A : p.B!;
+                else if (p.Kind == ExprKind.Cast && p.Ty.IsPtr)
+                {
+                    if (!p.A!.Ty.IsPtr || TagOf(p.A.Ty.Base!) != TagOf(p.Ty.Base!)) return 0;
+                    p = p.A;
+                }
+                else break;
+            }
+            if (p.Kind is not (ExprKind.Decay or ExprKind.AddrOf)) break;
+            x = p.A!;
+        }
+        return tag;
+    }
+
+    // A member of an anonymous union is found in the struct around it.
+    private static bool Anonymous(StructDef s, Field f)
+    {
+        foreach (Field g in s.Fields) if (ReferenceEquals(f, g)) return false;
+        return true;
+    }
+
+    private static byte TagOf(CType t) => t.Kind switch
+    {
+        TypeKind.Short or TypeKind.UShort => 1, TypeKind.Int or TypeKind.UInt => 2,
+        TypeKind.Long or TypeKind.ULong or TypeKind.LLong or TypeKind.ULLong => 3,
+        TypeKind.Float => 4, TypeKind.Double => 5, TypeKind.Ptr => 6, _ => 0,
+    };
+
     private Inst Temp(CType t) => Alloca(t.Size, t.Align);
 
     // ---- functions ----
@@ -118,6 +170,7 @@ public sealed class Lower
     public Function Run(Func src)
     {
         _src = src;
+        _wraps = Wrapv;
         CType ret = src.Ty.Base!;
         _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count] };
         _scopes.Clear();
@@ -589,11 +642,11 @@ public sealed class Lower
             case ExprKind.Decay or ExprKind.AddrOf: return Addr(e.A!);
             case ExprKind.LabelAddr:
                 return Emit(Op.LabelAddr, Ty.I64, imm: e.Label!.AddrId);
-            case ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit: return Load(Addr(e), t);
+            case ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit: return Load(Addr(e), t, 0, TagOf(e));
             case ExprKind.Member:
             {
                 if (e.Fld!.BitWidth > 0) return LoadBits(Addr(e.A!), e.Fld, t);
-                return Load(Addr(e.A!), t, e.Fld.Offset);
+                return Load(Addr(e.A!), t, e.Fld.Offset, TagOf(e));
             }
             case ExprKind.Comma: Discard(e.A!); return Value(e.B!);
             case ExprKind.StmtExpr:
@@ -687,7 +740,9 @@ public sealed class Lower
             ExprKind.Lt => u ? Op.Ult : Op.Slt, ExprKind.Le => u ? Op.Ule : Op.Sle, ExprKind.Gt => u ? Op.Ugt : Op.Sgt,
             ExprKind.Ge => u ? Op.Uge : Op.Sge, _ => throw new InvalidOperationException(k.ToString()),
         };
-        return Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
+        Inst i = Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
+        i.Nsw = op is Op.Add or Op.Sub or Op.Mul && !u && !_wraps;
+        return i;
     }
 
     // ---- conversions ----
@@ -970,7 +1025,7 @@ public sealed class Lower
         Inst v = Value(e.B!);
         Inst a = Addr(l);
         if (IsAtomic(t)) Xchg(a, v, t);
-        else Store(a, v, t);
+        else Store(a, v, t, 0, TagOf(l));
         return v;
     }
 
@@ -1011,8 +1066,9 @@ public sealed class Lower
         }
         Inst a = Addr(l);
         if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
-        Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
-        Store(a, v, t);
+        byte tag = TagOf(l);
+        Inst v = Step(Load(a, t, 0, tag), t, calc, e.Op, r, e);
+        Store(a, v, t, 0, tag);
         return v;
     }
 
@@ -1027,7 +1083,9 @@ public sealed class Lower
         Go(loop);
         Start(loop);
         Inst old = Load(slot, plain);
+        _wraps = true;
         Inst n = step(old);
+        _wraps = Wrapv;
         Inst want = AsLong(old);
         Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | t.Size << 8);
         // Of the value found only the low bytes count.
@@ -1082,9 +1140,10 @@ public sealed class Lower
             Copy(a, n, t.Size);
             return post ? before : a;
         }
-        Inst v = Load(a, t);
+        byte tag = TagOf(l);
+        Inst v = Load(a, t, 0, tag);
         Inst w = Next(v);
-        Store(a, w, t);
+        Store(a, w, t, 0, tag);
         return post ? v : w;
     }
 

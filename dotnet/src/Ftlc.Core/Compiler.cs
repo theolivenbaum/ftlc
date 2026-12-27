@@ -19,6 +19,9 @@ public sealed record CompileOptions
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
     public bool OldC { get; init; }
+    /// <summary>-fwrapv: signed overflow wraps; -fno-strict-aliasing: accesses through different types may alias.</summary>
+    public bool Wrapv { get; init; }
+    public bool AnyAlias { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -76,7 +79,7 @@ public sealed class Compiler
         ReachVar("environ");
         ReachVar("__ftl_envp");
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction);
+        var lower = new Lower(_map, RuntimeFunction) { Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {

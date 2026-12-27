@@ -181,7 +181,7 @@ public static class Optimizer
         {
             bool any = Promote.Run(f); Verify(f, "promote");
             any |= Simplify.Run(f); Verify(f, "simplify");
-            any |= Passes.Gvn(f); Verify(f, "gvn");
+            any |= Gvn.Run(f); Verify(f, "gvn");
             any |= Passes.Dce(f); Verify(f, "dce");
             any |= Passes.Cfg(f); Verify(f, "cfg");
             if (!any) break;
@@ -196,11 +196,13 @@ public static class Optimizer
 
     public static void Late(Function f)
     {
-        if (Passes.Licm(f)) { Verify(f, "licm"); Passes.Gvn(f); Verify(f, "gvn"); }
+        if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
+        if (Widen.Run(f)) { Verify(f, "widen"); Simplify.Run(f); Verify(f, "simplify"); Gvn.Run(f); Verify(f, "gvn"); Passes.Dce(f); }
+        if (Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
         Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Passes.Gvn(f); Verify(f, "gvn");
-        Passes.Licm(f); Verify(f, "licm");
+        Gvn.Run(f); Verify(f, "gvn");
+        LoopPasses.Licm(f); Verify(f, "licm");
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Passes.Dce(f); Verify(f, "dce");
         Passes.Cfg(f); Verify(f, "cfg");

@@ -14,6 +14,8 @@ const string Usage = """
       -j N               threads
       --emit-ir[=NAME]   print the IR before code generation
       --target=NAME      x64-linux (default), a64-linux, a64-macos, x64-windows, wasm64-wasi, wasm32-wasi
+      -fwrapv            signed overflow wraps
+      -fno-strict-aliasing   accesses through different types may alias
       --old-c            accept C89: implicit int and functions, parameters without types
       --whole-runtime    include all of the C library, used or not
       --time             print how long it took
@@ -46,7 +48,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
     string? output = null, emit = null;
     string[]? run = null;
     int level = 2, threads = Environment.ProcessorCount;
-    bool symbols = false, time = false, whole = false, oldC = false;
+    bool symbols = false, time = false, whole = false, oldC = false, wrapv = false, anyAlias = false;
     for (int k = 0; k < args.Length; k++)
     {
         string a = args[k];
@@ -64,6 +66,8 @@ static async Task<int> Main(string[] args, CancellationToken ct)
         else if (a == "--old-c") oldC = true;
         else if (a.StartsWith("--target=", StringComparison.Ordinal)) Target.Select(a[9..]);
         else if (a == "--time") time = true;
+        else if (a is "-fwrapv" or "-fno-strict-overflow") wrapv = true;
+        else if (a == "-fno-strict-aliasing") anyAlias = true;
         else if (a.StartsWith("--emit-ir", StringComparison.Ordinal)) emit = a.Length > 10 ? a[10..] : "";
         else if (a.StartsWith("-W", StringComparison.Ordinal) || a.StartsWith("-std=", StringComparison.Ordinal) || a is "-lm" or "-w" or "-static") { }
         else if (a.StartsWith('-') && a != "-") throw new CompileError($"error: unknown option {a}");
@@ -78,7 +82,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
     await runtime;
     byte[] image = Compiler.Compile(sources, new CompileOptions
     {
-        Level = level, IncludeDirs = include, Defines = defines, Symbols = symbols, Threads = threads, WholeRuntime = whole, OldC = oldC,
+        Level = level, IncludeDirs = include, Defines = defines, Symbols = symbols, Threads = threads, WholeRuntime = whole, OldC = oldC, Wrapv = wrapv, AnyAlias = anyAlias,
         Dump = emit == null ? null : f => { if (emit.Length == 0 || f.Name == emit) Console.WriteLine(f); },
     });
     if (time) await Console.Error.WriteLineAsync($"{Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {image.Length} bytes");

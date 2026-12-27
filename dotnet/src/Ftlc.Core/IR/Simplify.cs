@@ -91,9 +91,9 @@ public sealed class Simplify(Function f)
         return i;
     }
 
-    private Inst Become(Inst i, Op op, Inst? a, Inst? b = null, long imm = 0)
+    private Inst Become(Inst i, Op op, Inst? a, Inst? b = null, long imm = 0, bool nsw = false)
     {
-        (i.Op, i.A, i.B, i.C, i.Imm) = (op, a, b, null, imm);
+        (i.Op, i.A, i.B, i.C, i.Imm, i.Nsw) = (op, a, b, null, imm, nsw);
         _changed = true;
         return Visit(i);
     }
@@ -102,7 +102,7 @@ public sealed class Simplify(Function f)
 
     private static bool Commutes(Op o) => o is Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.Eq or Op.Ne or Op.MulHS or Op.MulHU;
 
-    private static Op Mirror(Op o) => o switch
+    public static Op Mirror(Op o) => o switch
     {
         Op.Slt => Op.Sgt, Op.Sle => Op.Sge, Op.Sgt => Op.Slt, Op.Sge => Op.Sle, Op.Ult => Op.Ugt, Op.Ule => Op.Uge, Op.Ugt => Op.Ult, Op.Uge => Op.Ule, _ => o,
     };
@@ -114,7 +114,7 @@ public sealed class Simplify(Function f)
     };
 
     /// <summary>An upper bound of an I32 value read as unsigned, from how it was made.</summary>
-    private static uint Max(Inst i, int depth = 0) => i.Op switch
+    public static uint Max(Inst i, int depth = 0) => i.Op switch
     {
         Op.Const when i.Ty == Ty.I32 => (uint)i.Imm,
         Op.ZExt8 => 0xFF,
@@ -200,7 +200,7 @@ public sealed class Simplify(Function f)
         {
             case Op.Add: return Add(i, a!, b!);
             case Op.Sub:
-                if (b!.IsConst) return Become(i, Op.Add, a, C(t, unchecked(-b.Imm)));
+                if (b!.IsConst) return Become(i, Op.Add, a, C(t, unchecked(-b.Imm)), 0, i.Nsw && b.Imm != (t == Ty.I64 ? long.MinValue : int.MinValue));
                 if (a == b) return C(t, 0);
                 if (a is { IsConst: true, Imm: 0 }) return Become(i, Op.Neg, b);
                 if (a!.Op == Op.Add && a.A == b) return a.B!;
@@ -215,9 +215,9 @@ public sealed class Simplify(Function f)
                     if (b.Imm == 1) return a!;
                     if (b.Imm == -1) return Become(i, Op.Neg, a);
                     ulong m = t == Ty.I32 ? (uint)b.Imm : (ulong)b.Imm;
-                    if (BitOperations.IsPow2(m)) return Become(i, Op.Shl, a, C(Ty.I32, BitOperations.Log2(m)));
-                    if (a is { Op: Op.Mul, B.IsConst: true }) return Become(i, Op.Mul, a.A, C(t, a.B!.Imm * b.Imm));
-                    if (a is { Op: Op.Shl, B.IsConst: true } && a.B!.Imm is >= 0 and < 32) return Become(i, Op.Mul, a.A, C(t, b.Imm << (int)a.B.Imm));
+                    if (BitOperations.IsPow2(m)) return Become(i, Op.Shl, a, C(Ty.I32, BitOperations.Log2(m)), 0, i.Nsw && b.Imm > 0);
+                    if (a is { Op: Op.Mul, B.IsConst: true }) return Become(i, Op.Mul, a.A, C(t, a.B!.Imm * b.Imm), 0, i.Nsw && a.Nsw && In(t, (Int128)a.B.Imm * b.Imm));
+                    if (a is { Op: Op.Shl, B.IsConst: true } && a.B!.Imm is >= 0 and < 32) return Become(i, Op.Mul, a.A, C(t, b.Imm << (int)a.B.Imm), 0, i.Nsw && a.Nsw && In(t, (Int128)b.Imm << (int)a.B.Imm));
                 }
                 return i;
             case Op.And:
@@ -408,6 +408,8 @@ public sealed class Simplify(Function f)
         return i;
     }
 
+    private static bool In(Ty t, Int128 v) => t == Ty.I32 ? v >= int.MinValue && v <= int.MaxValue : v >= long.MinValue && v <= long.MaxValue;
+
     private static bool Fits(long v) => v is >= int.MinValue / 2 and <= int.MaxValue / 2;
 
     private Inst Add(Inst i, Inst a, Inst b)
@@ -416,7 +418,7 @@ public sealed class Simplify(Function f)
         if (b.IsConst)
         {
             if (b.Imm == 0) return a;
-            if (a is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, a.A, C(t, a.B!.Imm + b.Imm));
+            if (a is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, a.A, C(t, a.B!.Imm + b.Imm), 0, i.Nsw && a.Nsw && In(t, (Int128)a.B.Imm + b.Imm));
             if (a.Op == Op.GlobalAddr && Fits(a.Imm + b.Imm) && a.Imm + b.Imm >= 0 && a.Imm + b.Imm <= a.Sym!.Ty.Size)
             {
                 (i.Op, i.A, i.B, i.Imm, i.Sym) = (Op.GlobalAddr, null, null, a.Imm + b.Imm, a.Sym);
@@ -426,8 +428,9 @@ public sealed class Simplify(Function f)
             return i;
         }
         // Constants move outward, where addresses take them.
-        if (a is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, New(Op.Add, t, a.A, b), a.B);
-        if (b is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, New(Op.Add, t, a, b.A), b.B);
+        // Not in signed int arithmetic, which would lose that it does not overflow.
+        if (a is { Op: Op.Add, B.IsConst: true } && !(t == Ty.I32 && i.Nsw && a.Nsw)) return Become(i, Op.Add, New(Op.Add, t, a.A, b), a.B);
+        if (b is { Op: Op.Add, B.IsConst: true } && !(t == Ty.I32 && i.Nsw && b.Nsw)) return Become(i, Op.Add, New(Op.Add, t, a, b.A), b.B);
         if (b.Op == Op.Neg) return Become(i, Op.Sub, a, b.A);
         if (a.Op == Op.Neg) return Become(i, Op.Sub, b, a.A);
         if (a.Op == Op.Sub && a.B == b) return a.A!;
@@ -480,6 +483,8 @@ public sealed class Simplify(Function f)
         if (eq && c == 0 && a.Op is Op.Sub or Op.Xor) return Become(i, i.Op, a.A, a.B);
         if (eq && a is { Op: Op.Xor, B.IsConst: true }) return Become(i, i.Op, a.A, C(a.Ty, c ^ a.B!.Imm));
         if (eq && c == 0 && a.Op is Op.Neg) return Become(i, i.Op, a.A, b);
+        if (a is { Op: Op.Add, Nsw: true, B.IsConst: true } && a.A!.Op != Op.Phi && i.Op is >= Op.Slt and <= Op.Sge && In(a.Ty, (Int128)c - a.B!.Imm))
+            return Become(i, i.Op, a.A, C(a.Ty, c - a.B.Imm));
         long min = a.Ty == Ty.I64 ? long.MinValue : int.MinValue, max = a.Ty == Ty.I64 ? long.MaxValue : int.MaxValue;
         switch (i.Op)
         {
