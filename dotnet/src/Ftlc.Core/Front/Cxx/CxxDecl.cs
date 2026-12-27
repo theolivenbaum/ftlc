@@ -63,7 +63,7 @@ public sealed partial class Parser
         {
             Kw k = Keywords.Canonical(t.Sym);
             if (k == Kw.Extension) return XStartsType(at + 1, declaration);
-            if (k == Kw.Decltype) return true;
+            if (k is Kw.Decltype or Kw.Attribute) return true;
             if (IsTypeKeyword(k)) return true;
             return declaration && k is Kw.Static or Kw.Extern or Kw.Inline or Kw.Constexpr or Kw.Consteval or Kw.Constinit or Kw.Typedef or Kw.Register or Kw.ThreadLocal
                 or Kw.Mutable or Kw.Virtual or Kw.Explicit or Kw.Friend or Kw.Alignas or Kw.Attribute;
@@ -78,7 +78,7 @@ public sealed partial class Parser
 
     private int _nua;
 
-    private XSpec XSpecifiers(bool typeOnly = false, bool member = false)
+    private XSpec XSpecifiers(bool typeOnly = false, bool member = false, bool onlyAlign = false)
     {
         var s = new XSpec();
         Quals q = Quals.None;
@@ -155,7 +155,7 @@ public sealed partial class Parser
                 case Kw.Char16T: ty = CType.Char16; break;
                 case Kw.Char32T: ty = CType.Char32; break;
                 case Kw.BitInt: throw Unsupported(P, "_BitInt yet (C# port)");
-                case Kw.Float128: throw Unsupported(P, "__float128 yet (C# port)");
+                case Kw.Float128: ty = CType.Float128; break;
                 case Kw.AutoType: ty = AutoTy; s.Auto = true; break;
                 case Kw.Auto:
                 {
@@ -222,10 +222,11 @@ public sealed partial class Parser
             Advance();
         }
     done:
+        if (onlyAlign) return s;
         if (ty == null)
         {
-            if (cplx) ty = flt ? CType.Float.Complex : longs > 0 ? CType.LDouble.Complex : CType.Double.Complex;
-            else if (flt) ty = CType.Float;
+            if (cplx && !flt && !dbl && !isInt && !chr && !shrt && !uns && !sgn && !i128 && longs == 0) dbl = true;
+            if (flt) ty = CType.Float;
             else if (dbl) ty = longs > 0 ? CType.LDouble : CType.Double;
             else if (i128) ty = uns ? CType.UInt128 : CType.Int128;
             else if (chr) ty = uns ? CType.UChar : sgn ? CType.SChar : CType.Char;
@@ -236,7 +237,8 @@ public sealed partial class Parser
             else if (s.NoType || (!typeOnly && (K == Tok.Tilde || XKw == Kw.Operator || IsConversionName()))) { s.NoType = true; ty = CType.Void; }
             else throw Err(pos, $"unknown type name {Shown()}");
         }
-        s.Ty = AddQ(ty, q);
+        if (cplx) ty = ty.Complex;
+        s.Ty = AddQ(Attributed(ty, ref s.A, pos), q);
         return s;
     }
 
@@ -762,6 +764,7 @@ public sealed partial class Parser
         CType t = XDeclarator(s.Ty, d);
         _scope = at;
         Attributes(ref d.A);
+        t = Attributed(t, ref d.A, p.Pos);
         if (t.Kind == TypeKind.Void) throw Err(p.Pos, "a parameter of type void");
         if (t.Kind == TypeKind.Array) t = t.Base!.Ptr;
         else if (t.Kind == TypeKind.Func) t = t.Ptr;
@@ -1354,6 +1357,7 @@ public sealed partial class Parser
             Expect(Tok.Assign);
             CType t = TypeId();
             Attributes(ref a);
+            t = Attributed(t, ref a, pos);
             Typedef(name, t, pos);
             Expect(Tok.Semi);
             return;
@@ -1379,6 +1383,7 @@ public sealed partial class Parser
         {
             if (o.Kind == SK.Type && o.Ty is { } ot && !SameType(ot, t) && _scope.Kind != ScopeKind.Class) throw Err(pos, $"conflicting declaration of '{_names.Name(name)}': '{TypeText(t)}' after '{TypeText(ot)}'");
             if (o.Kind == SK.Tag && SameType(o.Ty!, t)) return;
+            if (_lib && o.User) return;
         }
         // An unnamed class takes the name of its typedef.
         if (IsClass(t) && t.Q == 0 && Info(t).Name == 0 && t.Struct!.Name.StartsWith('<')) { t.Struct.Name = _names.Name(name); }
@@ -1461,11 +1466,14 @@ public sealed partial class Parser
             var d = new XDecl { A = s.A };
             if (IsAbbreviated(s)) { AbbreviatedTemplate(s, at); _scope = at; return; }
             CType t = XDeclarator(s.Ty, d);
+            int tpos = P;
             if (late != null) { _late = late; LateAccess(d); }
             FlushVlaTo(into);
             if (d.Name == 0 && d.Id == null) throw Err($"expected a name in the declaration before {Shown()}");
             Attributes(ref d.A);
             if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); Attributes(ref d.A); }
+            t = Attributed(t, ref d.A, tpos);
+            while (XKw == Kw.Alignas) { XSpec al = XSpecifiers(typeOnly: true, onlyAlign: true); d.A.Align = Math.Max(d.A.Align, al.A.Align); }
             if (s.Typedef) { _scope = at; Typedef(d.Name, t, d.Pos); }
             else if (t.Kind == TypeKind.Func)
             {

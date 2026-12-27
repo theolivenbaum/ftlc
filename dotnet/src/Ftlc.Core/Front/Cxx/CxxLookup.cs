@@ -130,11 +130,14 @@ public sealed partial class Parser
         return r;
     }
 
+    /// <summary>Two declarations of one function of C, in different namespaces.</summary>
+    private static bool OneInC(Func a, Func b) => a.X is { CLinkage: true, Cls: null } x && b.X is { CLinkage: true, Cls: null } y && x.Name == y.Name && SameSig(a.Ty, b.Ty, false);
+
     private static Sym Merge(Sym a, Sym b)
     {
         if (ReferenceEquals(a, b) || a.Kind != SK.Func || b.Kind != SK.Func) return a;
         var m = new Sym { Kind = SK.Func, Name = a.Name, Owner = a.Owner, Access = a.Access, Tag = a.Tag ?? b.Tag, User = a.User || b.User };
-        if (a.Fns != null || b.Fns != null) m.Fns = [.. (a.Fns ?? []).Union(b.Fns ?? [])];
+        if (a.Fns != null || b.Fns != null) m.Fns = [.. a.Fns ?? [], .. (b.Fns ?? []).Where(g => a.Fns?.Exists(f => f == g || OneInC(f, g)) != true)];
         if (a.Tmpls != null || b.Tmpls != null) m.Tmpls = [.. (a.Tmpls ?? []).Union(b.Tmpls ?? [])];
         return m;
     }

@@ -59,6 +59,13 @@ public sealed partial class Parser
             var (set, v) = Once(c);
             return Before(set, XCond(Truthy(VarRef(v, pos), pos), VarRef(v, pos), XAssignment(), pos));
         }
+        if (c.Kind is not (ExprKind.Ovl or ExprKind.List) && c.Ty.IsVector)
+        {
+            Expr x = XRvalue(XExpression());
+            Expect(Tok.Colon);
+            _noGt = nogt;
+            return VectorSelect(XRvalue(c), x, XRvalue(XAssignment()), pos);
+        }
         c = Truthy(c, pos);
         // What a constant condition rules out needs nothing that it names.
         bool dead = c.Kind == ExprKind.Int;
@@ -159,7 +166,7 @@ public sealed partial class Parser
             case "<=>": return Spaceship(a, b, pos);
         }
         ExprKind k = OpKind(op);
-        if (k is ExprKind.LogAnd or ExprKind.LogOr)
+        if (k is ExprKind.LogAnd or ExprKind.LogOr && !a.Ty.IsVector && !b.Ty.IsVector)
         {
             a = Truthy(a, pos);
             b = Truthy(b, pos);
@@ -182,12 +189,13 @@ public sealed partial class Parser
         b = XRvalue(b);
         CType x = a.Ty.Unq, y = b.Ty.Unq;
         CompileError Bad() => Err(pos, $"invalid operands of types '{TypeText(a.Ty)}' and '{TypeText(b.Ty)}' to binary 'operator{OpText(op)}'");
+        if (IsMany(x) || IsMany(y)) return ManyBinary(op, a, b, pos);
         if (cmp)
         {
             if (x.Kind == TypeKind.MemPtr || y.Kind == TypeKind.MemPtr)
             {
                 if (op is not (ExprKind.Eq or ExprKind.Ne)) throw Bad();
-                CType t = x.Kind != TypeKind.MemPtr ? y : y.Kind != TypeKind.MemPtr ? x : StdConv(a, y) != null ? y : x;
+                CType t = x.Kind != TypeKind.MemPtr ? y : y.Kind != TypeKind.MemPtr ? x : StdConv(a, y) != null ? y : StdConv(b, x) != null ? x : MemPtrTo(DerivedFrom(x.X!.Class!, y.X!.Class!) ? x.X!.Class! : y.X!.Class!, x.Base!.With(CvOf(x.Base!) | CvOf(y.Base!)));
                 a = ImplicitTo(a, t, pos);
                 b = ImplicitTo(b, t, pos);
                 if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int) return IntLit(a.I == b.I == (op == ExprKind.Eq) ? 1 : 0, pos, CType.Bool);
@@ -218,7 +226,7 @@ public sealed partial class Parser
             i = Promo(i);
             return x.IsPtr ? Binary(op, a, i, pos) : Binary(op, i, b, pos);
         }
-        if (!x.IsArith || !y.IsArith) { if (x.Kind == TypeKind.Complex || y.Kind == TypeKind.Complex) throw Unsupported(pos, "_Complex arithmetic yet (C# port)"); throw Bad(); }
+        if (!x.IsArith || !y.IsArith) throw Bad();
         Expr r = Binary(op, Promo(a), Promo(b), pos);
         if (cmp) r.Ty = CType.Bool;
         return r;
@@ -261,6 +269,7 @@ public sealed partial class Parser
     private Expr XNot(Expr e, int pos)
     {
         if (UserOp("!", [e], pos) is { } u) return u;
+        if (e.Kind is not (ExprKind.Ovl or ExprKind.List) && e.Ty.IsVector) return Binary(ExprKind.Eq, XRvalue(e), Splat(IntLit(0, pos), e.Ty.Unq, pos), pos);
         e = Truthy(e, pos);
         return e.Kind == ExprKind.Int ? IntLit(e.I ^ 1, pos, CType.Bool) : new Expr(ExprKind.LogNot, CType.Bool, pos) { A = e };
     }
@@ -370,6 +379,7 @@ public sealed partial class Parser
         if (r.Kind == ExprKind.List) r = r.Args.Length == 1 ? r.Args[0] : throw Err(pos, "a braced list as an operand");
         if (IsClass(r.Ty)) r = ScalarOperand(r, op + "=", pos, l.Ty);
         r = XRvalue(r);
+        if (IsMany(l.Ty) || IsMany(r.Ty)) return MakeAssignOp(OpKind(op), l, r, pos);
         if (l.Ty.Enum != null) throw Err(pos, $"invalid conversion from 'int' to '{TypeText(l.Ty)}'");
         if (r.Ty.Enum is { Scoped: true } || !r.Ty.IsArith) throw Err(pos, $"invalid operands of types '{TypeText(l.Ty)}' and '{TypeText(r.Ty)}' to binary 'operator{op}'");
         if (l.Ty.Kind is TypeKind.WChar or TypeKind.Char32) return XAssign(l, XCast(Arith(OpKind(op), CopyLvalue(HasEffects(l) ? throw Unsupported(pos, "this compound assignment to a wide character yet (C# port)") : l, pos), r, pos), l.Ty, pos), pos);
@@ -387,6 +397,7 @@ public sealed partial class Parser
         if (l.Ty.Kind == TypeKind.Bool || l.Ty.Enum != null) throw Err(pos, $"use of an operand of type '{TypeText(l.Ty)}' in 'operator{op}' is forbidden");
         if (l.Ty.IsPtr && IsClass(l.Ty.Base!)) Complete(l.Ty.Base!);
         Expr e = IncDec(l, step, post, pos);
+        if (IsMany(l.Ty)) return e;
         return post || IsBits(l) ? e : AsLv(e, l.Ty);
     }
 
@@ -458,6 +469,7 @@ public sealed partial class Parser
         else if (x.IsArith && y.IsArith && x.Enum is not { Scoped: true } && y.Enum is not { Scoped: true }) r = Common(Promo(a), Promo(b));
         else if (x.IsPtr || y.IsPtr) r = Composite(a, b) ?? throw Err(pos, $"operands to '?:' have different types '{TypeText(x)}' and '{TypeText(y)}'");
         else if (x.Kind == TypeKind.MemPtr || y.Kind == TypeKind.MemPtr) r = x.Kind != TypeKind.MemPtr || StdConv(a, y) != null ? y : x;
+        else if ((x.IsComplex || x.IsArith) && (y.IsComplex || y.IsArith)) r = CommonOf(x.IsComplex ? x.Base! : Promoted(a), y.IsComplex ? y.Base! : Promoted(b)).Complex;
         else throw Err(pos, $"operands to '?:' have different types '{TypeText(x)}' and '{TypeText(y)}'");
         a = ParamValue(ImplicitTo(a, r, pos), r);
         b = ParamValue(ImplicitTo(b, r, pos), r);
@@ -584,6 +596,7 @@ public sealed partial class Parser
                 if (e.Kind == ExprKind.Ovl) e = Single(e);
                 e = XRvalue(IsClass(e.Ty) ? ScalarOperand(e, op, pos) : e);
                 if (k == Tok.Plus && e.Ty.IsPtr) return AsValueOf(e);
+                if (IsMany(e.Ty)) return k == Tok.Plus ? AsValueOf(e) : k == Tok.Minus ? Negated(e, pos) : Complemented(e, pos);
                 if (e.Ty.Enum is { Scoped: true } || !e.Ty.IsArith || (k == Tok.Tilde && !e.Ty.IsInteger)) throw Err(pos, $"wrong type argument '{TypeText(e.Ty)}' to unary '{op}'");
                 e = Promo(e);
                 if (k == Tok.Plus) return AsValueOf(e);
@@ -600,6 +613,13 @@ public sealed partial class Parser
         switch (XKw)
         {
             case Kw.Extension: Advance(); return XCastExpr();
+            case Kw.Real or Kw.Imag:
+            {
+                bool imag = XKw == Kw.Imag;
+                Advance();
+                Expr e = XCastExpr();
+                return RealOrImag(e.Ty.IsComplex && IsLv(e) ? Lvalued(e) : XRvalue(e), imag, pos);
+            }
             case Kw.Sizeof or Kw.Alignof: return SizeofExpr();
             case Kw.New: return NewExpr(false);
             case Kw.Delete: return DeleteExpr(false);
@@ -654,6 +674,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl)
         {
             if (e.B != null) throw Err(pos, "invalid use of a pointer to member");
+            if (e.X!.Obj != null && !e.X.Implicit && e.X.Fns?.Exists(f => f.X!.Static) == true) { Expr s = new(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = e.X.Fns.FindAll(f => f.X!.Static), Targs = e.X.Targs, Name = e.X.Name, NoAdl = true, Addressed = true } }; return s.X!.Fns!.Count == 1 ? Then2(Discarded(e.X.Obj), XRvalue(Single(s))) : s; }
             if (e.X!.Obj != null && !e.X.Implicit) throw Err(pos, "ISO C++ forbids taking the address of a bound member function");
             if (e.X.Named != null && !paren && SingleMember(e) is { } m) return m;
             if (e.X.Fns is { Count: 1 } && e.X.Tmpls is null or [] && e.X.Targs == null) return XRvalue(Single(e));
@@ -781,6 +802,7 @@ public sealed partial class Parser
             if (i.Count == 1 && i[0].Kind is not (ExprKind.List or ExprKind.Ovl) && IsClass(i[0].Ty)) i[0] = ScalarOperand(i[0], "[]", pos, CType.Long);
         }
         if (i.Count != 1) throw Err(pos, "a built-in subscript takes one operand");
+        if (e.Ty.IsVector) return VectorElement(IsLv(e) ? Lvalued(e) : XRvalue(e), XRvalue(i[0]), pos);
         bool xv = e.Ty.Kind == TypeKind.Array && !IsLv(e);
         if (xv) e = Materialize(e);
         Expr a = XRvalue(e), b = XRvalue(i[0]);

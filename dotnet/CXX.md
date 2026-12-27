@@ -76,12 +76,12 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 ./u1 -std=c++23 -O3 -w -I../src -I$GEN ../src/unity.cpp -static -o a; $REF (same options) -o b; cmp a b
 ```
 
-### Two areas that other agents can take now
+### Two areas that other agents have taken (cxxco: A, then recovery, `-g` and warnings; cxxlib: B)
 
 **A. Coroutines, then contracts, then `import std`.**
 Files: `Front/Cxx/CxxCoroutine.cs` (now a stub), new `IR/Coroutines.cs`, `CxxContract.cs`, `CxxModule.cs`. Reference:
 `src/front/sema_coroutines.cpp`, `src/ir/coroutines.cpp`, `src/front/sema_contracts.cpp`, modules: `grep module src/front/*.cpp`,
-`prelude/coroutine.hpp`. Hooks: `XItem` in `CxxStmt.cs` reports the keywords (the range should be `CoAwait..CoReturn`);
+`prelude/coroutine.hpp`. Hooks: `XItem` in `CxxStmt.cs` reports the keywords;
 `ReadBody` in `CxxStmt.cs` is where a function body becomes known. Measure: `g++.dg/coroutines` (127 tests, none passes),
 `g++.dg/contracts`, `std::generator`.
 

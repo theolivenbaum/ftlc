@@ -301,6 +301,7 @@ public sealed partial class Parser
                 if (IsAbbreviated(s)) { AbbreviatedTemplate(s, at); _scope = at; _declStart = declStart; return; }
                 CType t = XDeclarator(s.Ty, d);
                 Attributes(ref d.A);
+                t = Attributed(t, ref d.A, d.Pos);
                 if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
                 if (s.Typedef) { _scope = at; Typedef(d.Name, t, d.Pos); }
                 else if (t.Kind == TypeKind.Func)

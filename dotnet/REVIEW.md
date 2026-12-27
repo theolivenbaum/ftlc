@@ -101,6 +101,13 @@ GCC accepts: `ifunc`, constants computed by calls of the math library, overflow 
 
 ## Differences that are not bugs of FTLC
 
+**Order of arguments.** The language leaves it open. On x86-64 the original, GCC and the port evaluate the arguments of a call
+from right to left when at least two of them have effects (or one has and another reads memory; the port only if no argument builds an
+object, otherwise it goes from left to right); Clang goes from left to right,
+and so does FTLC for ARM64. Operators, constructors' braces and `this` keep the order that C++ prescribes. The port went from
+left to right at first, which was no error but made the FTLC it compiles differ from the original's output by 173 bytes.
+`cxx/argument-order` and `cxx/eval-order` hold what must stay in the prescribed order.
+
 GCC 13 folds `0.0 - (double)u` to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and
 Clang needs minutes for a `long double` constant with 11,000 digits.

@@ -411,7 +411,8 @@ public sealed partial class Parser
         switch (a.Kind)
         {
             case TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Expand: return SameType(a.Base!, b.Base!);
-            case TypeKind.Complex: return a.Base!.Kind == b.Base!.Kind;
+            case TypeKind.Complex: return SameType(a.Base!, b.Base!);
+            case TypeKind.Vector: return a.Count == b.Count && SameType(a.Base!, b.Base!);
             case TypeKind.Array: return a.Count == b.Count && SameType(a.Base!, b.Base!) && a.VlaCount == b.VlaCount
                 && (a.X?.Class == null) == (b.X?.Class == null) && (a.X?.Class == null || SameType(a.X.Class, b.X!.Class!));
             case TypeKind.Struct: return a.Struct == b.Struct;
@@ -421,7 +422,7 @@ public sealed partial class Parser
             case TypeKind.TInst: return a.X!.Tmpl == b.X!.Tmpl && TArgs.Same(a.X.Args, b.X.Args);
             case TypeKind.Dep: return a.X!.Key == b.X!.Key;
             case TypeKind.Auto: return a.X!.Decltype == b.X!.Decltype;
-            default: return true;
+            default: return a.Bits == b.Bits && a.Variant == b.Variant;
         }
     }
 

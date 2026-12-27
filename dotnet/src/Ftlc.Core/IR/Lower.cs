@@ -509,8 +509,13 @@ public sealed partial class Lower
     {
         Scope? scope = null;
         if (e.Body!.HasVla) _scopes.Push(scope = new Scope { Vla = e.Body });
+        Clean? due = _due;
+        Stmt? around = _block;
+        _block = e.Body;
         foreach (Stmt x in CollectionsMarshal.AsSpan(e.Body.Items)) Statement(x);
         Inst v = e.A == null ? I32(0) : Value(e.A);
+        RunDown(due);
+        _block = around;
         if (scope == null) return v;
         if (e.A != null && e.Ty.IsMemory)
         {
@@ -941,7 +946,7 @@ public sealed partial class Lower
             if (from.IsLd80) return CallRuntime("__ftl_ld_to_u128", v)!;
             if (from.IsFloat)
             {
-                if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
+                if (v.Ty == Ty.F32) v = Emit(Op.FExt, Ty.F64, v);
                 return CallRuntime("__ftl_u128_from_f64", v, I32(to.IsUnsigned ? 0 : 1))!;
             }
             Inst lo = v.Ty == Ty.I64 ? v : Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
@@ -960,7 +965,7 @@ public sealed partial class Lower
         }
         if (to.Kind == TypeKind.LDouble)
         {
-            if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
+            if (v.Ty == Ty.F32) v = Emit(Op.FExt, Ty.F64, v);
             if (from.IsFloat) return CallRuntime("__ftl_ld_from_f64", v)!;
             if (v.Ty == Ty.I32) v = Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
             return CallRuntime(from.IsUnsigned && from.Size == 8 ? "__ftl_ld_from_u64" : "__ftl_ld_from_i64", v)!;

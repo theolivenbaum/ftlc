@@ -550,6 +550,6 @@ public sealed partial class Parser
             }
         }
         finally { Restore(p); }
-        if (any && ns.Find(name) is { } s) { s.Soft = !named; if (!shown) s.Hidden = true; }
+        if (any && ns.Find(name) is { User: false } s) { s.Soft = !named; if (!shown) s.Hidden = true; }
     }
 }

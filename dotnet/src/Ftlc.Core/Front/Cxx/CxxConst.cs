@@ -126,7 +126,7 @@ public sealed partial class Parser
         _why = "";
         if (code.Kind is not (ExprKind.Init or ExprKind.Guard) && Hopeless(code)) { _why = "it depends on what is known only when the program runs"; return false; }
         CType t = v.Ty;
-        long size = IsRef(t) ? 8 : t.Size;
+        long size = Math.Max(IsRef(t) ? 8 : t.Size, v.Data?.Length ?? 0);
         if (size > 64 << 20) return code.Kind == ExprKind.Init && code.Items!.Count == 0;
         var o = new CObj { B = new byte[size], V = v };
         CObj? was = v.X?.CVal;
@@ -343,8 +343,8 @@ public sealed partial class Parser
         {
             case TypeKind.Float or TypeKind.Double: Read(b, t, ref c); return c;
             case TypeKind.LDouble: c.L = new Ld80(BinaryPrimitives.ReadUInt64LittleEndian(b), BinaryPrimitives.ReadUInt16LittleEndian(b[8..])); return c;
-            case TypeKind.Int128 or TypeKind.UInt128: c.I = BinaryPrimitives.ReadInt64LittleEndian(b); c.Hi = BinaryPrimitives.ReadInt64LittleEndian(b[8..]); return c;
-            case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex: throw new NotConstant("a value of that type");
+            case TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Float128: c.I = BinaryPrimitives.ReadInt64LittleEndian(b); c.Hi = BinaryPrimitives.ReadInt64LittleEndian(b[8..]); return c;
+            case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector: throw new NotConstant("a value of that type");
         }
         Read(b, IsRef(t) ? CType.ULong : t, ref c);
         if (n == 8 && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; }
@@ -361,6 +361,7 @@ public sealed partial class Parser
         {
             case TypeKind.Float: BinaryPrimitives.WriteSingleLittleEndian(b, (float)v.F); return;
             case TypeKind.Double: BinaryPrimitives.WriteDoubleLittleEndian(b, v.F); return;
+            case TypeKind.Float16 or TypeKind.BFloat16 or TypeKind.Float128: WriteScalar(b, t, v); return;
             case TypeKind.LDouble: BinaryPrimitives.WriteUInt64LittleEndian(b, v.L.M); BinaryPrimitives.WriteUInt16LittleEndian(b[8..], v.L.Se); return;
             case TypeKind.Int128 or TypeKind.UInt128: BinaryPrimitives.WriteInt64LittleEndian(b, v.I); BinaryPrimitives.WriteInt64LittleEndian(b[8..], v.Hi); return;
         }
@@ -434,24 +435,26 @@ public sealed partial class Parser
             case ExprKind.Full: { int d = _frame!.Due.Count; Const c = Lv(e.A!); RunDue(d); return c; }
             case ExprKind.Cond: return Lv(Ev(e.A!).I != 0 ? e.B! : e.C!);
             case ExprKind.Live: { Const c = Lv(e.A!); if (!e.Post) _frame!.Due.Add(e.B!); return c; }
-            case ExprKind.Call or ExprKind.StmtExpr when e.Ty.Kind is TypeKind.Struct or TypeKind.Complex:
+            case ExprKind.Cast when Aggregates(e.Ty) && Aggregates(e.A!.Ty) && e.Ty.Size == e.A.Ty.Size: return Lv(e.A);
+            case ExprKind.Make or ExprKind.Call or ExprKind.StmtExpr when e.Ty.Kind is TypeKind.Struct or TypeKind.Complex or TypeKind.Vector:
             {
                 Const c = new() { O = NewObj(e.Ty.Size) };
                 Into(e, c);
                 return c;
             }
-            case ExprKind.Assign when e.Ty.Kind is TypeKind.Struct or TypeKind.Complex or TypeKind.Array: { Const c = Lv(e.A!); Into(e.B!, c); return c; }
+            case ExprKind.Assign when Aggregates(e.Ty): { Const c = Lv(e.A!); Into(e.B!, c); return c; }
         }
         throw new NotConstant("an expression that is not known at compile time");
     }
 
-    private static bool Aggregates(CType t) => t.Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Complex;
+    private static bool Aggregates(CType t) => t.Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector;
 
     /// <summary>The value of an aggregate, into an object.</summary>
     private void Into(Expr e, in Const to)
     {
         switch (e.Kind)
         {
+            case ExprKind.Make: { var v = new Const[e.Items!.Count]; for (int k = 0; k < v.Length; k++) v[k] = Ev(e.Items[k].Value); for (int k = 0; k < v.Length; k++) { Const at = to; at.I += e.Items[k].Offset; Store(at, e.Items[k].Ty.Unq, v[k]); } return; }
             case ExprKind.Call: Call(e, to); return;
             case ExprKind.StmtExpr: RunStmtExpr(e, to); return;
             case ExprKind.Comma: Run(e.A!); Into(e.B!, to); return;

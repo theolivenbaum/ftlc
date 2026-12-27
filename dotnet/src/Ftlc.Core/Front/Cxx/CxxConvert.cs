@@ -125,7 +125,7 @@ public sealed partial class Parser
             return null;
         }
         if (t.Kind == TypeKind.NullPtr) return IsNullLit(e) ? r : null;
-        if (t.Kind == TypeKind.Complex) { if (f.IsArith) { r.Rank = 2; return r; } if (f.Kind == TypeKind.Complex) { r.Rank = f.Base!.Kind < t.Base!.Kind ? 1 : 2; return r; } }
+        if (t.Kind == TypeKind.Complex) { if (f.IsArith) { r.Rank = 3; return r; } if (f.Kind == TypeKind.Complex) { r.Rank = f.Base!.Kind < t.Base!.Kind ? 1 : 2; return r; } }
         return null;
     }
 
@@ -344,7 +344,7 @@ public sealed partial class Parser
         if (a.ToInitList != b.ToInitList) return a.ToInitList ? -1 : 1;
         if (a.ArrayList && b.ArrayList && a.Rank == b.Rank && a.Elems != b.Elems) return a.Elems < b.Elems ? -1 : 1;
         if (a.Rank != b.Rank) return a.Rank < b.Rank ? -1 : 1;
-        if (a.Rank == 4) return 0;
+        if (a.Rank == 4 || (a.Rank == 3 && (a.User == null || b.User == null))) return a.User == b.User ? 0 : a.User == null ? -1 : 1;
         if (a.Rank == 3)
         {
             if (a.Ambiguous || b.Ambiguous || a.User != b.User || a.ByCtor != b.ByCtor) return 0;
@@ -512,7 +512,7 @@ public sealed partial class Parser
     {
         t = t.Unq;
         if (SameType(e.Ty.Unq, t) && !IsBits(e)) return e;
-        if (e.Ty.Kind == t.Kind && !IsBits(e) && !t.IsPtr)
+        if (e.Ty.Kind == t.Kind && !IsBits(e) && !t.IsPtr && !IsMany(t) && e.Ty.Bits == t.Bits && e.Ty.Variant == t.Variant)
         {
             if (e.Kind == ExprKind.Int) return new Expr(ExprKind.Int, t, pos) { I = e.I, Hi = e.Hi, Post = e.Post };
             return new Expr(ExprKind.Cast, t, pos) { A = e };
@@ -532,7 +532,7 @@ public sealed partial class Parser
         if (e.Ty.Kind == TypeKind.MemPtr) return e.Kind == ExprKind.Int ? IntLit(e.I != 0 ? 1 : 0, pos, CType.Bool) : new Expr(ExprKind.Ne, CType.Bool, pos) { A = e, B = new Expr(ExprKind.Int, e.Ty.Unq, pos) };
         if (e.Ty.Enum is { Scoped: true }) throw Err(pos, $"could not convert '{TypeText(e.Ty)}' to 'bool'");
         if (e.Ty.Kind == TypeKind.Bool && !IsBits(e)) return e;
-        if (!e.Ty.IsScalar) throw Err(pos, $"could not convert '{TypeText(e.Ty)}' to 'bool'");
+        if (!e.Ty.IsScalar && !e.Ty.IsComplex) throw Err(pos, $"could not convert '{TypeText(e.Ty)}' to 'bool'");
         Expr r = Truth(e);
         return r.Kind == ExprKind.Int ? IntLit(r.I, pos, CType.Bool) : r.Ty.Kind == TypeKind.Bool ? r : new Expr(ExprKind.Cast, CType.Bool, pos) { A = r };
     }

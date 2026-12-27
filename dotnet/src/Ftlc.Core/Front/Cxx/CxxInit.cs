@@ -209,6 +209,7 @@ public sealed partial class Parser
         t = t.Unq;
         if (!IsClass(t))
         {
+            if (IsMany(t)) return ManyInit(t, l, pos);
             if (l.Args.Length == 0) return ZeroOf(t, pos);
             if (l.Args.Length > 1 || l.X?.Desig != null) throw Err(pos, $"scalar object requires one element in initializer of type '{TypeText(t)}'");
             Expr one = l.Args[0];
@@ -321,12 +322,17 @@ public sealed partial class Parser
         items.Add(new InitItem(off, s.Ty, null, s));
     }
 
+    private bool _flexible;
+    private long _flexEnd;
+
     private void Fill(CType t, Cursor c, Expr to, long off, List<InitItem> items, int pos)
     {
         if (t.Kind == TypeKind.Array)
         {
             CType el = t.Base!;
-            long n = t.Count < 0 ? throw Err(pos, "an array of unknown size") : t.Count, k = 0;
+            // A flexible array member takes what there is.
+            long n = t.Count >= 0 ? t.Count : _flexible ? c.L.Args.Length - c.I : throw Err(pos, "an array of unknown size"), k = 0;
+            if (t.Count < 0) _flexEnd = Math.Max(_flexEnd, off + n * el.Size);
             for (; k < n && c.I < c.L.Args.Length; k++) FillOne(el, c, ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
             Rest(el, to, k, n, off, items, pos);
             return;
@@ -661,6 +667,12 @@ public sealed partial class Parser
         if (!IsRef(t)) { CType e = t; while (e.Kind == TypeKind.Array) e = e.Base!; if (IsClass(e)) Complete(e); if (!t.IsComplete) throw Err(pos, $"'{TypeText(t)} {name}' has incomplete type"); }
         if (g.None && !IsRef(t) && (CvOf(t) & Quals.Const) != 0 && !IsClass(ElementOf(t))) throw Err(pos, $"uninitialized 'const {name}'");
         AddLocal(v, g, into, pos, lives, s.Constexpr);
+        if (d.A.Cleanup is { } cf && into.Items![^1] is { Kind: StmtKind.Decl } st)
+        {
+            // The attribute's function, and then the destructor.
+            Expr c = ToVoid(BuildCall(cf, null, [XRvalue(AddrOf(new Expr(ExprKind.Var, t, pos) { V = v }, pos))], pos), pos);
+            st.Drop = st.Drop == null ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = c, B = st.Drop };
+        }
     }
 
     private static CType ElementOf(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }
@@ -934,7 +946,11 @@ public sealed partial class Parser
             if (g.None && (CvOf(t) & Quals.Const) != 0 && !IsClass(e) && !x.Inline && x.Cls == null) throw Err(pos, $"uninitialized 'const {v.Name}'");
         }
         else x.Declared = t;
-        Expr? code = InitCode(t, new Expr(ExprKind.Var, t, pos) { V = v }, g, pos, v.Name);
+        (_flexible, _flexEnd) = (true, 0);
+        Expr? code;
+        try { code = InitCode(t, new Expr(ExprKind.Var, t, pos) { V = v }, g, pos, v.Name); }
+        finally { _flexible = false; }
+        if (_flexEnd > t.Size) v.Data = new byte[_flexEnd];
         Expr? drop = IsRef(t) ? null : Destroy(new Expr(ExprKind.Var, t.Unq, pos) { V = v }, pos);
         var before = new Stmt(StmtKind.Block, pos) { Items = [] };
         if (code != null)
@@ -1114,6 +1130,12 @@ public sealed partial class Parser
         {
             extra = Count((int)c.Count);
             for (int k = 0; k < c.Count; k++) parts.Add(Part(ElementAt(E(), c.Base!, k, pos), c.Base!));
+        }
+        else if (IsMany(c))
+        {
+            int n = c.IsComplex ? 2 : (int)c.Count;
+            extra = Count(n);
+            for (int k = 0; k < n; k++) parts.Add(Part(new Expr(ExprKind.Member, c.Base!.With(CvOf(c)), pos) { A = E(), Fld = new Field { Ty = c.Base!, Offset = k * c.Base!.Size } }, c.Base!));
         }
         else if (!IsClass(c)) throw Err(pos, $"cannot decompose non-class, non-array type '{TypeText(c)}'");
         else if (TupleSize(c, pos) is >= 0 and var n)

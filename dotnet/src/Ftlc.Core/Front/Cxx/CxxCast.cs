@@ -93,6 +93,7 @@ public sealed partial class Parser
         if (s.Kind == TypeKind.Void) throw Err(pos, $"invalid cast from type 'void' to type '{TypeText(t)}'");
         if (SameType(s, t)) return AsValueOf(v);
         if ((s.IsArith || s.Enum != null) && (t.IsArith || t.Enum != null)) return t.Kind == TypeKind.Bool ? AsValueOf(Truthy(v, pos)) : XCast(v, t, pos);
+        if (IsMany(s) || IsMany(t)) return AsValueOf(XCast(v, t, pos));
         if (t.Kind == TypeKind.Bool) return AsValueOf(Truthy(v, pos));
         if (!null0 && s.IsPtr && t.IsPtr && s.Base!.Kind == TypeKind.Struct && t.Base!.Kind == TypeKind.Struct && s.Base.Struct != t.Base.Struct)
         {
@@ -100,7 +101,7 @@ public sealed partial class Parser
             Complete(from, soft: true);
             Complete(to, soft: true);
             if (!CvAtLeast(CvOf(to), CvOf(from)) && !cStyle) throw Err(pos, $"invalid 'static_cast' from type '{TypeText(s)}' to type '{TypeText(t)}'");
-            if (DerivedFrom(from, to)) return UpPtr(v, to, pos, true, !cStyle);
+            if (DerivedFrom(from, to)) return CastTo(UpPtr(v, to, pos, true, !cStyle), t, pos);
             if (DerivedFrom(to, from)) return DownPtr(v, to, pos, !IsThis(v));
             if (!cStyle) throw Err(pos, $"invalid 'static_cast' from type '{TypeText(s)}' to type '{TypeText(t)}'");
             return CastTo(v, t, pos);
@@ -110,7 +111,7 @@ public sealed partial class Parser
         if (s.Kind == TypeKind.MemPtr && t.Kind == TypeKind.MemPtr)
         {
             CType c = s.X!.Class!, d = t.X!.Class!;
-            if (c.Struct == d.Struct || DerivedFrom(c, d) || DerivedFrom(d, c)) { if (cStyle || Similar(s.Base!, t.Base!)) return MemPtrCast(v, t, pos); }
+            if (c.Struct == d.Struct || DerivedFrom(c, d) || DerivedFrom(d, c)) { if (cStyle || SameUnq(s.Base!, t.Base!) && CvAtLeast(CvOf(t.Base!), CvOf(s.Base!)) || Similar(s.Base!, t.Base!)) return MemPtrCast(v, t, pos); }
         }
         if (cStyle) return Reinterpret(e, t, pos);
         throw Err(pos, $"invalid 'static_cast' from type '{TypeText(e.Ty)}' to type '{TypeText(t)}'");
@@ -429,7 +430,7 @@ public sealed partial class Parser
             if (f.Ty.Params.Length != alloc.Ty.Params.Length) continue;
             bool same = true;
             for (int k = 1; k < f.Ty.Params.Length; k++) same &= SameType(f.Ty.Params[k].Unq, alloc.Ty.Params[k].Unq);
-            if (same && place.TrueForAll(IsSimple)) return p => BuildCall(f, null, [p, .. place.Select(x => CopyLvalue(x, pos))], pos);
+            if (same && place.TrueForAll(IsSimple)) return p => BuildCall(f, null, f.Ty.Params.Length == place.Count + 2 ? [p, new Expr(ExprKind.Int, AlignVal(pos), pos) { I = ElementOf(t).Align }, .. place.Select(x => CopyLvalue(x, pos))] : [p, .. place.Select(x => CopyLvalue(x, pos))], pos);
         }
         return null;
     }

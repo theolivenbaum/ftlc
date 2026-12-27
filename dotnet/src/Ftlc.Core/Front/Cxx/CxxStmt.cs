@@ -118,6 +118,7 @@ public sealed partial class Parser
         var d = new XDecl { A = spec.A };
         CType ty = XDeclarator(spec.Ty, d);
         Attributes(ref d.A);
+        ty = Attributed(ty, ref d.A, d.Pos);
         if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
         if (ty.Kind != TypeKind.Func) return false;
         if (check && !SameSig(ty, f.Ty, false) && !x.Dtor) return false;

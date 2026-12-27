@@ -306,6 +306,7 @@ public sealed partial class Parser
             r.ConvTy = c;
             return N("operator conversion");
         }
+        else if (t.Kind == Tok.Arrow && Peek() == Tok.Star) { Advance(); Advance(); s = "->*"; }
         else { s = System.Text.Encoding.UTF8.GetString(Lexer.Spelling(t.Kind)); Advance(); }
         return N("operator" + s);
     }

@@ -10,6 +10,7 @@ public sealed partial class Parser
         public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn, Weak, Transparent, GnuInline;
         public int Align;
         public long VectorSize;
+        public bool VectorOfPattern;
         public string? Mode, Alias, Section;
         public Func? Cleanup;
         public int Ctor, Dtor;      // the priority + 1; 0: none
@@ -92,6 +93,7 @@ public sealed partial class Parser
                     if (!Accept(Tok.Comma) && ConstInt() is >= 1 and <= 63 and var at) a.Nonnull |= 1UL << (int)at - 1;
                 return;
             case "vector_size" when has:
+                if (_pat) { SkipBalanced(); a.VectorOfPattern = true; return; }
                 a.VectorSize = ParenInt();
                 if (a.VectorSize <= 0) throw Err(pos, "the size of a vector must be positive");
                 return;
@@ -112,8 +114,8 @@ public sealed partial class Parser
             {
                 Advance();
                 int at = P;
-                if (Lookup(Ident()) is not { Kind: SymKind.Func } f) throw Err(at, "the argument of 'cleanup' must be a function");
-                a.Cleanup = f.F;
+                if (FunctionNamed(Ident()) is not { } f) throw Err(at, "the argument of 'cleanup' must be a function");
+                a.Cleanup = f;
                 Expect(Tok.RParen);
                 return;
             }
@@ -139,7 +141,7 @@ public sealed partial class Parser
     private long ParenInt()
     {
         Expect(Tok.LParen);
-        long v = StartsType() ? TypeName().Align : ConstInt();
+        long v = _cxx ? XStartsType() ? Aligned(TypeId()) : XConstInt() : StartsType() ? TypeName().Align : ConstInt();
         Expect(Tok.RParen);
         return v;
     }
@@ -188,7 +190,9 @@ public sealed partial class Parser
         switch (t.Kind)
         {
             case TypeKind.Ptr: return Inside(t.Base!, f).Ptr.With(t.Q);
+            case TypeKind.Ref or TypeKind.RRef: return RefTo(Inside(t.Base!, f), t.Kind == TypeKind.RRef);
             case TypeKind.Array: return new CType(TypeKind.Array) { Base = Inside(t.Base!, f), Count = t.Count, VlaCount = t.VlaCount };
+            case TypeKind.Func when t.X != null: return FnType(Inside(t.Base!, f), t.Params, t.Variadic, t.X.FnQ, t.X.FnRef, t.X.NoThrow);
             case TypeKind.Func: return CType.Function(Inside(t.Base!, f), t.Params, t.Variadic, t.NoProto);
             default: return f(t);
         }

@@ -680,6 +680,7 @@ public sealed partial class Parser
         ty = XDeclarator(s.Ty, d);
         _autoAt = -1;
         Attributes(ref d.A);
+        ty = Attributed(ty, ref d.A, d.Pos);
         if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
         _scope = pattern;
         if (ty.Kind == TypeKind.Func && d.Params != null)
@@ -1152,6 +1153,7 @@ public sealed partial class Parser
             CType ty = XDeclarator(s.Ty, d);
             _autoAt = -1;
             Attributes(ref d.A);
+            ty = Attributed(ty, ref d.A, d.Pos);
             if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
             _scope = at;
             CType? cls = t.Friend ? null : t.Owner;
