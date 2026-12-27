@@ -85,11 +85,11 @@ sanitizers, OpenMP, modules), at `-O2`:
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | @OLD@ |
-| g++.dg | 1452 | 1314 | @DG@ |
-| of it g++.dg/coroutines | 127 | 127 | @CO@ |
+| g++.old-deja | 862 | 795 | 817 |
+| g++.dg | 1452 | 1314 | 1304 |
+| of it g++.dg/coroutines | 127 | 127 | 127 |
 
-Hello world with `<iostream>` at `-O2`, AOT build on the busy shared machine: @HW@ and @SZ@ (the original: 0.01 s, 3.2 KB).
+Hello world with `<iostream>` at `-O2`, AOT build on the busy shared machine: 0.23–0.25 s (0.10 s of it user time) and 17 KB (the original: 0.01 s, 3.2 KB).
 
 **The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (at `-O1`, `-O2` and `-O3`) writes, for the C and C++
 corpus and for `src/unity.cpp`, the same bytes as the original. To repeat it (delete the old binaries first, and look at the exit
@@ -123,6 +123,9 @@ fault found there goes into the list below with a small program. Nor `src/`, nor
   decided), and those that only soften an error or name a deprecated conversion: `-Wnarrowing`, `-Wdeprecated-enum-enum-conversion`,
   `-Wdeprecated-enum-float-conversion` and rarer ones.
 - `c ? "abc" : "def"` to `char*` is an error, as in GCC and Clang (the original accepts it).
+- `std::views::keys(m).front()` on a map (also `values`): `tuple_element` of a reference in a member whose constraint does not hold
+  (`cxxlib`'s work has a way to skip such members).
+- Iterators of `vector<bool>` give `bool&`: `auto b = *it` copies. So does the original.
 - `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
 - Deducing a class's arguments through a constructor with a pack (`std::scoped_lock l(m)`), and the library's guides for
   `std::array{1, 2}`: with the library's work (area B).
@@ -132,5 +135,8 @@ fault found there goes into the list below with a small program. Nor `src/`, nor
 - Destructors of the main thread's thread-local objects run through `atexit`, not before all those of statics.
 - A variadic virtual function of a second base; VLAs of class type.
 - A destructor that throws while a function returns leaks the object already returned; one that throws in an aggregate.
-- Tests in `g++.dg` that the original passes and the port does not: `regparm1`, `ucnid-2/3`, a program's own `std::source_location` (`srcloc15/16`), `bindings1`, `implicit2`, `vla4`,
-  `eh/return1`, `temp-extend1`, `thunk1`, `aggr7-eh`, `pr19650`, `pr23478`, `cv1`, `builtins3/6/7/8`.
+- Tests that the original passes and the port does not (30). Wrong results of valid programs: `qualttp16` (partial
+  specialization on a template template argument), `cv1` (`typeid` of a volatile array), `aggr7-eh/2/3` and `eh/return1` (above),
+  `temp-extend1`, `ucnid-2/3`, `bindings1`. Rejected: `regparm1`, `srcloc15/16` (a program's own `std::source_location`),
+  `implicit2`, `vla4`, `thunk1`, `thunk3`, `pr19650`, `builtins3/6/7/8`, `contracts3/6/7/22` (old syntax). Undefined behaviour or
+  options the port lacks: `pr48695`, `pr70147-2`, `return-8b`, `vptr-9`.

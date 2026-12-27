@@ -59,6 +59,10 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: `std::cout << 0` was ambiguous (0 as `nullptr_t` counted as an exact match) | whole programs | `cxx/inline_namespace_defined_outside` |
 | C++: templates of a namespace, and functions of its inline namespaces, defined outside it were taken for others | whole programs | `cxx/template_defined_outside`, `cxx/inline_namespace_defined_outside` |
 | C++: `f(A auto)` and `f(B auto)` were one template; `using B::B` with a parameter or alias `B` was an error | whole programs | `cxx/abbreviated_by_concept`, `cxx/inherit_by_parameter` |
+| C++: functions of the library whose overloads a template was the first to use were not visible in it | whole programs | `cxx/library_first_used_in_template` |
+| C++: `T m{x}` in an implicit constructor or an aggregate did not find explicit constructors | whole programs | `cxx/member_braces_explicit` |
+| C++: `auto x = v[i]` of a `vector<bool>` was a copy, not a proxy; a first fix broke insertion, which only the self-build showed | whole programs, self-build | `cxx/vector_bool_reference`, `cxx/vector_bool_insert` |
+| C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 
 ## Bugs found in the original (`src/`, not fixed)
