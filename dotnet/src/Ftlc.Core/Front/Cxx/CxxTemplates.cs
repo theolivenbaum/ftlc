@@ -976,6 +976,14 @@ public sealed partial class Parser
 
     private Scope Bind(Template t, TArg[] args) => BindFirst(t, args, t.Params.Length);
 
+    /// <summary>Not a type (0), a value (1) or a template (2), as the parameter wants; <see cref="Fix"/> has the errors.</summary>
+    private bool WrongKind(Template t, int kind, TArg a) => kind switch
+    {
+        0 => a.Ty == null && !(a.T != null && _based != null && Info(_based).Tmpl is { } own && (own == a.T || own.Def == a.T || a.T.Def == own)),
+        2 => a.T == null && a.Ty is not { Kind: TypeKind.Dep or TypeKind.Expand },
+        _ => a.Pat == null && a.VTy == null && a.Ty is not ({ Kind: TypeKind.Dep } or { Kind: TypeKind.Expand }),
+    };
+
     private TArg Fix(Template t, int k, TArg a, int pos, ref Scope? bound, TArg[] r, bool pattern)
     {
         TParam p = t.Params[k];

@@ -267,6 +267,13 @@ public sealed partial class Parser
             TParam[] ps = _t.Params;
             int at = 0;
             Scope? bound = null;
+            // The usual reason (of std::get<0> and std::get<T>, one never fits): said without an exception, which takes as long as reading a function.
+            for (int k = 0; k < given.Length && (k < ps.Length || ps.Length > 0 && ps[^1].Pack); k++)
+            {
+                int p = Math.Min(k, ps.Length - 1);
+                if (_p.WrongKind(_t, ps[p].Kind, given[k])) return false;
+                if (ps[p].Pack) break;
+            }
             for (int k = 0; k < ps.Length && at < given.Length; k++)
             {
                 try
