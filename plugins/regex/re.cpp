@@ -691,7 +691,6 @@ struct Dfa {
     Array<u8, 256> rep{};
     Kind kind;
     bool too_big = false;
-    bool any_bol = false;
     bool memo = false;
     bool one_pass = false;
     String literal;
@@ -738,9 +737,17 @@ struct Dfa {
         }
         return leaves;
     }
+    bool ends_at(u32 eol, bool bol) const {
+        for (u32 l : closure({nfa.insts[eol].a}, bol, true))
+            if (nfa.insts[l].op == OpMatch) return true;
+        return false;
+    }
     i32 state(Vec<u32> leaves, bool bol) {
-        bol &= any_bol;
         if (leaves.empty()) return -1;
+        // The start of a text only matters in what ends there too, as $^ does.
+        bol = bol && std::ranges::any_of(leaves, [&](u32 pc) {
+            return nfa.insts[pc].op == OpEol && ends_at(pc, true) && !ends_at(pc, false);
+        });
         if (kind != Kind::First) {
             std::sort(leaves.begin(), leaves.end());
             leaves.erase(std::unique(leaves.begin(), leaves.end()), leaves.end());
@@ -757,10 +764,7 @@ struct Dfa {
         State st{leaves, bol};
         for (u32 pc : leaves) {
             if (nfa.insts[pc].op == OpMatch) st.accept = st.accept_end = true;
-            if (nfa.insts[pc].op == OpEol) {
-                for (u32 l : closure({nfa.insts[pc].a}, bol, true))
-                    if (nfa.insts[l].op == OpMatch) st.accept_end = true;
-            }
+            if (nfa.insts[pc].op == OpEol && ends_at(pc, bol)) st.accept_end = true;
         }
         states.push_back(st);
         return id;
@@ -837,9 +841,7 @@ struct Dfa {
         for (u32 pc : states[k].leaves) {
             u32 op = nfa.insts[pc].op;
             if (op == OpEol) {
-                bool ends = false;
-                for (u32 l : closure({nfa.insts[pc].a}, states[k].bol, true)) ends |= nfa.insts[l].op == OpMatch;
-                if (!ends) continue;
+                if (!ends_at(pc, states[k].bol)) continue;
             } else if (op != OpMatch) continue;
             return std::find(old[k].begin(), old[k].end(), pc) != old[k].end() ? "b" : "p";
         }
