@@ -184,16 +184,18 @@ public class Folding
         for (int k = l.Count - 1; k >= 0; k--)
         {
             Inst u = l[k];
-            if (_folded[u.Id] && !(u.IsCmp || u.IsFCmp)) continue;
-            Inst? x = Candidate(u);
-            if (x == null) continue;
+            if (_folded[u.Id] && !(u.IsCmp || u.IsFCmp || u.Op == Op.And)) continue;
+            Inst? x = u.Op == Op.And && _folded[u.Id] ? null : Candidate(u);
+            if (x == null && u.Op != Op.And) continue;
+            // A comparison happens at its user, and the test that is its operand too.
             int end = k;
-            if (_folded[u.Id])
+            for (Inst v = u; end < l.Count && _folded[v.Id]; v = l[end])
             {
-                // The comparison happens at its user.
-                do end++; while (end < l.Count && l[end].A != u);
-                if (end == l.Count) continue;
+                do end++; while (end < l.Count && l[end].A != v);
+                if (end == l.Count) break;
+                if (v.Op == Op.And) x = l[end].IsCmp ? Tested(v, l[end].Op is Op.Eq or Op.Ne) : null;
             }
+            if (end == l.Count || x == null) continue;
             bool ok = false;
             for (int j = end - 1; j >= 0; j--)
             {
@@ -202,6 +204,24 @@ public class Folding
             }
             if (ok) _folded[x.Id] = true;
         }
+    }
+
+    /// <summary>The operand of a test that can stay in memory: of a narrow one the low byte is looked at.</summary>
+    private static Inst? Tested(Inst t, bool equal)
+    {
+        static bool Can(Inst? x, Inst t) => x is { Op: Op.Load, Uses: 1, Volatile: false } && x.Block == t.Block;
+        if (t.B!.IsConst) return Can(t.A, t) && (t.A!.Mem == Vec.MemOf(t.Ty) ? Fits32(t.B) : Narrow(t.A) && equal && t.B.Imm is >= 0 and <= 255) ? t.A : null;
+        return Can(t.A, t) && t.A!.Mem == Vec.MemOf(t.Ty) ? t.A : Can(t.B, t) && t.B.Mem == Vec.MemOf(t.Ty) ? t.B : null;
+    }
+
+    public static bool Narrow(Inst x) => x is { Op: Op.Load, Mem: Mem.I8 or Mem.I16, Ty: Ty.I32 or Ty.I64 };
+
+    /// <summary>Whether a comparison of a byte or two in memory says the same as that of the extended value.</summary>
+    private static bool Narrow(Inst u, Inst a, Inst b)
+    {
+        if (!Narrow(a) || a is not { Uses: 1, Volatile: false } || a.Block != u.Block) return false;
+        if (b.IsConst) return a.Signed ? b.Imm is >= -128 and <= 127 : b.Imm is >= 0 && b.Imm <= (a.Mem == Mem.I8 ? 255 : 127);
+        return b.Op == Op.Load && b != a && b.Mem == a.Mem && b.Signed == a.Signed;
     }
 
     private Inst? Candidate(Inst u)
@@ -215,6 +235,11 @@ public class Folding
                 if (Can(u.A, u.Ty) && !_folded[u.B!.Id]) { (u.A, u.B) = (u.B, u.A); return u.B; }
                 return null;
             case Op.Sub or Op.FSub or Op.FDiv: return Can(u.B, u.Ty) ? u.B : null;
+            case Op.CondBr: return Narrow(u.A!) && u.A is { Uses: 1, Volatile: false } && u.A.Block == u.Block || Can(u.A, u.A!.Ty) ? u.A : null;
+            case >= Op.Eq and <= Op.Uge when Narrow(u, u.A!, u.B!): return u.A;
+            case >= Op.Eq and <= Op.Uge when Narrow(u, u.B!, u.A!):
+                (u.A, u.B, u.Op) = (u.B, u.A, Simplify.Mirror(u.Op));
+                return u.A;
             case >= Op.Eq and <= Op.Uge when Can(u.A, u.A!.Ty) && !Can(u.B, u.B!.Ty) && !_folded[u.B!.Id] && Value(u.B) == u.B:
                 (u.A, u.B, u.Op) = (u.B, u.A, Simplify.Mirror(u.Op));
                 return u.B;

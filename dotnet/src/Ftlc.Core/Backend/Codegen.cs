@@ -744,8 +744,15 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     {
         if (_fold.IsFolded(c) && (c.IsCmp || c.IsFCmp)) return CompareNow(c);
         if (Held(c) is >= 0 and var held) return TestZero(held, c.Ty == Ty.I64, 5);
+        if (_fold.IsFolded(c) && Folding.Narrow(c)) { CompareNarrow(MemF(c), c.Mem, 0); return 5; }
         if (InMemory(c)) { _a.AluMI(7, MemF(c), 0, c.Ty == Ty.I64); return 5; }
         return TestZero(Use(c, S0), c.Ty == Ty.I64, 5);
+    }
+
+    private void CompareNarrow(in MemRef m, Mem size, int c)
+    {
+        _a.RM(size == Mem.I8 ? 0x80 : 0x83, 7, m, false, prefix: size == Mem.I16 ? 0x66 : 0);
+        _a.Byte(c);
     }
 
     private int CompareNow(Inst c)
@@ -767,6 +774,14 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
         bool w = x.Ty == Ty.I64;
         int cc = Cc(c.Op);
+        if (_fold.IsFolded(x) && Folding.Narrow(x))
+        {
+            MemRef m = MemF(x);
+            if (y.IsConst) CompareNarrow(m, x.Mem, (int)y.Imm);
+            else _a.RM(x.Mem == Mem.I8 ? 0x38 : 0x39, Use(y, S1), m, false, byteReg: x.Mem == Mem.I8, prefix: x.Mem == Mem.I16 ? 0x66 : 0);
+            // What has zeros above is never negative: the order is that of the unsigned ones.
+            return x.Signed ? cc : cc switch { 0xC => 2, 0xD => 3, 0xE => 6, 0xF => 7, _ => cc };
+        }
         if (x.Op == Op.And && _fold.IsFolded(x))
         {
             Inst p = x.A!, q = x.B!;
