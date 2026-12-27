@@ -505,7 +505,7 @@ public sealed partial class Parser
 
     private static bool IsThrow(Expr e) => e.Ty.Kind == TypeKind.Void && e.X is { IsThrow: true };
 
-    private static Expr ZeroOf(CType t, int pos) => t.Kind == TypeKind.LDouble ? new Expr(ExprKind.LdConst, t, pos) : t.IsFloat ? FloatLit(0, t, pos) : new Expr(ExprKind.Int, t, pos);
+    private static Expr ZeroOf(CType t, int pos) => t.IsX87 ? new Expr(ExprKind.LdConst, t, pos) : t.IsFloat ? FloatLit(0, t, pos) : new Expr(ExprKind.Int, t, pos);
 
     private Expr CondLv(Expr c, Expr a, Expr b, CType t, int pos)
     {
@@ -1338,7 +1338,7 @@ public sealed partial class Parser
             if (Literals.ParseNumber(Encoding.ASCII.GetBytes(s)) is { } plain) { _i--; Expr e = Primary(); return e; }
             throw Err(pos, $"unable to find numeric literal operator 'operator\"\"{suf}'");
         }
-        Expr? v = parsed is not { } n ? null : flt ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = Exactly(num) } : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
+        Expr? v = parsed is not { } n ? null : flt ? Literal(Exactly(num), CType.LDouble, pos) : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
         foreach (bool raw in (ReadOnlySpan<bool>)[false, true])
             foreach (Func f in y.Fns ?? [])
                 if (f.Ty.Params is [{ } p])
@@ -1354,7 +1354,7 @@ public sealed partial class Parser
         throw Err(pos, $"unable to find numeric literal operator 'operator\"\"{suf}'");
     }
 
-    private static Ld80 Exactly(string num) => Literals.ParseNumber(Encoding.ASCII.GetBytes((num.Contains('.') || num.Contains('e') || num.Contains('E') || num.Contains('p') ? num : num + ".") + "L")) is { } n ? n.Value.L : default;
+    private static Const Exactly(string num) => Literals.ParseNumber(Encoding.ASCII.GetBytes((num.Contains('.') || num.Contains('e') || num.Contains('E') || num.Contains('p') ? num : num + ".") + "L")) is { } n ? n.Value : default;
 
     private Expr Udl(string suffix, List<Expr> args, int pos)
     {

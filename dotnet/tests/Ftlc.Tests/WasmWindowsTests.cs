@@ -42,7 +42,7 @@ public sealed class WasmWindowsTests
         string[] sources = CompilerTests.Files(source);
         string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N") + ".exe");
         Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-            [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, .. options, .. CompilerTests.Rounds(await File.ReadAllTextAsync(source, TestContext.Current.CancellationToken)) ? (string[])["-frounding-math"] : [], .. sources, "-o", exe], 60, TestContext.Current.CancellationToken);
+            [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, .. options, .. CompilerTests.Rounds(await File.ReadAllTextAsync(sources[0], TestContext.Current.CancellationToken)) ? (string[])["-frounding-math"] : [], .. sources, "-o", exe], 60, TestContext.Current.CancellationToken);
         if (!c.Ok) File.Delete(exe);
         Assert.True(c.Ok, c.Text);
         return exe;

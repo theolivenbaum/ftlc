@@ -373,6 +373,7 @@ public sealed partial class Parser
         switch (t.Kind)
         {
             case TypeKind.Float or TypeKind.Double: Read(b, t, ref c); return c;
+            case TypeKind.LDouble when !t.IsX87: c.F = BinaryPrimitives.ReadDoubleLittleEndian(b); return c;      // as in WriteScalar
             case TypeKind.LDouble: c.L = new Ld80(BinaryPrimitives.ReadUInt64LittleEndian(b), BinaryPrimitives.ReadUInt16LittleEndian(b[8..])); return c;
             case TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Float128: c.I = BinaryPrimitives.ReadInt64LittleEndian(b); c.Hi = BinaryPrimitives.ReadInt64LittleEndian(b[8..]); return c;
             case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector: throw new NotConstant("a value of that type");
@@ -393,6 +394,7 @@ public sealed partial class Parser
             case TypeKind.Float: BinaryPrimitives.WriteSingleLittleEndian(b, (float)v.F); return;
             case TypeKind.Double: BinaryPrimitives.WriteDoubleLittleEndian(b, v.F); return;
             case TypeKind.Float16 or TypeKind.BFloat16 or TypeKind.Float128: WriteScalar(b, t, v); return;
+            case TypeKind.LDouble when !t.IsX87: BinaryPrimitives.WriteDoubleLittleEndian(b, v.F); return;
             case TypeKind.LDouble: BinaryPrimitives.WriteUInt64LittleEndian(b, v.L.M); BinaryPrimitives.WriteUInt16LittleEndian(b[8..], v.L.Se); return;
             case TypeKind.Int128 or TypeKind.UInt128: BinaryPrimitives.WriteInt64LittleEndian(b, v.I); BinaryPrimitives.WriteInt64LittleEndian(b[8..], v.Hi); return;
         }
@@ -606,7 +608,7 @@ public sealed partial class Parser
             case ExprKind.Neg:
                 c = Ev(e.A!);
                 if (c.IsAddress) break;
-                if (t.Kind == TypeKind.LDouble) c.L = c.L.Negate();
+                if (t.IsX87) c.L = c.L.Negate();
                 else if (t.IsFloat) c.F = -c.F;
                 else { if (!t.IsUnsigned && !t.Is128 && c.I == (t.Size == 4 ? int.MinValue : long.MinValue)) throw new NotConstant("overflow in constant expression"); Set(ref c, -Get(c), t); }
                 return c;
@@ -673,7 +675,7 @@ public sealed partial class Parser
     {
         if (x.O != null && y.O != null && x.O != y.O && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
         if (x.IsAddress && y.IsAddress && (x.Fn != y.Fn) && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
-        if (t.IsFloat && t.Kind != TypeKind.LDouble && op == ExprKind.Div && y.F == 0) throw new NotConstant("division by zero is not a constant expression");
+        if (t.IsFloat && !t.IsX87 && op == ExprKind.Div && y.F == 0) throw new NotConstant("division by zero is not a constant expression");
         if (t.IsInteger && !t.IsUnsigned && !t.Is128 && op is ExprKind.Add or ExprKind.Sub or ExprKind.Mul && !x.IsAddress && !y.IsAddress)
         {
             Int128 r = op == ExprKind.Add ? (Int128)x.I + y.I : op == ExprKind.Sub ? (Int128)x.I - y.I : (Int128)x.I * y.I;

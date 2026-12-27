@@ -62,6 +62,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: functions of the library whose overloads a template was the first to use were not visible in it | whole programs | `cxx/library_first_used_in_template` |
 | C++: `T m{x}` in an implicit constructor or an aggregate did not find explicit constructors | whole programs | `cxx/member_braces_explicit` |
 | C++: `auto x = v[i]` of a `vector<bool>` was a copy, not a proxy; a first fix broke insertion, which only the self-build showed | whole programs, self-build | `cxx/vector_bool_reference`, `cxx/vector_bool_insert` |
+| C++, ARM64 and WebAssembly: `long double` in constant evaluation, literal operators and template arguments was 0 (x87 bytes on every target) | corpus on other targets | `cxx/constexpr_long_double` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 

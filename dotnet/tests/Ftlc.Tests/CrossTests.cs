@@ -14,7 +14,7 @@ public sealed class CrossTests
     internal static readonly string[] OnlyX87 = ["bug_long_constants", "float_ops", "float_formats", "long_double_math"];
 
     /// <summary>They have x86-64 instructions.</summary>
-    internal static readonly string[] OnlyX64 = ["inline_asm", "file_scope_asm", "naked_functions"];
+    internal static readonly string[] OnlyX64 = ["inline_asm", "file_scope_asm", "naked_functions", "cxx/intrinsics"];
 
     /// <summary>They call functions of libSystem that the loader does not have.</summary>
     private static readonly string[] NotInLoader = ["cxx/lib-io", "cxx/lib-misc", "cxx/lib-regressions"];

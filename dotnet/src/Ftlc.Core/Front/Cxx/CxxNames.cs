@@ -85,7 +85,7 @@ public sealed partial class Parser
             return new Expr(ExprKind.Cast, t.Unq, pos) { A = new Expr(ExprKind.AddrOf, v.Ty.Ptr, pos) { A = e } };
         }
         CType u = t.Unq;
-        if (u.Kind == TypeKind.LDouble) return new Expr(ExprKind.LdConst, u, pos) { L = a.C.L };
+        if (u.Kind == TypeKind.LDouble) return Literal(a.C, u, pos);
         if (u.IsFloat) return FloatLit(a.C.F, u, pos);
         return u.Is128 ? new Expr(ExprKind.Int, u, pos) { I = a.C.I, Hi = a.C.Hi, Post = true } : IntLit(a.C.I, pos, u);
     }
