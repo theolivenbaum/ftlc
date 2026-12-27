@@ -7,7 +7,7 @@ State: C, x86-64 Linux, against GCC 13, Clang and the original FTLC 0.4.25.
 | Source of programs | Size | Judge |
 | --- | --- | --- |
 | `tests/corpus` | 25 programs at `-O0` to `-O3`, run by `dotnet test` | expected output on which GCC and Clang agree at `-O0` and `-O2` |
-| `tools/Ftlc.Fuzz` | random programs without undefined behaviour | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
+| `tools/Ftlc.Fuzz` | random programs without undefined behaviour; `--loops`: loops to vectorize; `--types`: unions, linked structs, `goto`, `long double`, GNU vectors, `_BitInt` | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
 | Csmith | several thousand programs | GCC |
 | GCC `gcc.c-torture/execute` | about 1,700 programs | the test's own `abort` |
 | GCC `gcc.dg` and `c-c++-common`, tests that run | 2,981 programs | the test's own `abort` |
@@ -146,7 +146,10 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 uses of the runtime is parsed and compiled. A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
 
 Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.75 times, `-O3` 0.78, original 0.80, GCC
-without vectorizing 1.5, Clang 0.97. Slower than the original: `interp`, `trees`, `nqueens`, `divide`, `strings`.
+without vectorizing 1.5, Clang 0.97. @@BENCH@@
+What closed the gaps to the original: wide constants in registers where a loop uses them, one multiplication for 32-bit divisions, signs
+known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
+read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
 
 Size of the executables at `-O2`, 63 programs of `tests/corpus`: 1.05 times the original's (it was 3.6 times on 34 of them, `-O0` and `-O2`); hello world has 2.1 KB.
 What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and

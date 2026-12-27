@@ -11,8 +11,10 @@
 - [x] Scalar optimizer: alias classes, load and store forwarding, dead and merged stores, ranges, jump threading, unrolling,
   unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
   a function after every pass
-- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`,
-  `reassoc`, `narrow`, math functions of constants, profiles, alignment of loops
+- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`, `reassoc`,
+  `narrow`, math functions of constants, profiles, alignment of loops. Against the original, `nqueens` lacks values that are saved
+  only around the inner loops (the allocator reloads, it does not move spills outwards)
+- [x] Sums and products of recursive calls as loops, constants of loops in registers, ranges of counters from the exit test
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
 - [x] SIMD intrinsics (`<immintrin.h>` and the like, without MMX and AVX-512); `-march=`: AVX2, FMA, BMI2, LZCNT are required
@@ -62,10 +64,10 @@
 ## 4. Correctness (see `dotnet/REVIEW.md`)
 
 - [x] Corpus of C programs, expected output agreed on by GCC and Clang
-- [x] Fuzzer: random programs, N-way comparison, assembly side by side, reduction
+- [x] Fuzzer: random programs (`--loops`, `--types`), N-way comparison, assembly side by side, reduction
 - [x] GCC's own execution tests and Csmith, by hand (GPL: not in this repository)
 - [ ] Fix the bugs found in the original, in `src/`
-- [ ] Fuzzer: unions, pointers between structs, `goto` in and out of loops, `long double` library calls
+- [x] Fuzzer: unions, pointers between structs, `goto` in and out of loops, `long double` library calls, `_BitInt`, GNU vectors
 
 ## 5. Measurements
 
