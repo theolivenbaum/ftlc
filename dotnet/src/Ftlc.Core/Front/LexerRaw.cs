@@ -82,7 +82,7 @@ public static partial class Lexer
             if (s[at] != '\\' || at + 1 >= s.Length || s[at + 1] is not ((byte)'u' or (byte)'U')) break;
             ReadOnlySpan<byte> t = s[at..];
             uint c = Literals.Escape(ref t, out _);
-            if (!Rune.IsValid(c) || c < 0x80) break;
+            if (!Rune.IsValid(c) || (c < 0x80 && c != '$')) break;
             int n = new Rune(c).EncodeToUtf8(u);
             foreach (byte b in u[..n]) name.Add(b);
             at = s.Length - t.Length;

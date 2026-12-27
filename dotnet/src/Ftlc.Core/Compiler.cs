@@ -139,7 +139,6 @@ public sealed partial class Compiler
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
         var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, StdC = u.StdC };
         if (_engine != null) _engine.Macros = pp;
-        if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
         foreach (string d in (IEnumerable<string>)[.. _o.Defines, .. u.Defines])
             if (d.StartsWith('-')) pp.Undefine(d[1..]);

@@ -22,6 +22,33 @@ public sealed partial class Preprocessor
         return all;
     });
 
+    /// <summary>The headers of programs without a C library define what the standard says and nothing else: such programs have
+    /// their own EOF or EINVAL. Any other header brings the macros of all.</summary>
+    private bool SmallHeader(string header)
+    {
+        Func<string, bool>? own = header switch
+        {
+            "stdarg.h" => n => n.StartsWith("va_"),
+            "stddef.h" => n => n is "NULL" or "offsetof",
+            "string.h" => n => n == "NULL",
+            "assert.h" => n => n == "assert",
+            "stdbool.h" => n => n == "__bool_true_false_are_defined",
+            "limits.h" => n => (n.EndsWith("_MIN") || n.EndsWith("_MAX") || n.EndsWith("_WIDTH") || n.EndsWith("_BIT"))
+                && !StdintName(n) && !FloatName(n) && n[0] != '_' && n is not ("FILENAME_MAX" or "RAND_MAX" or "FOPEN_MAX" or "TMP_MAX" or "MQ_PRIO_MAX" or "RLIM_SAVED_MAX"),
+            "stdint.h" => StdintName,
+            "float.h" => FloatName,
+            "iso646.h" or "stdalign.h" or "stdnoreturn.h" => _ => false,
+            _ => null,
+        };
+        if (own == null || _headerMacros) return false;
+        DefineAll([.. HeaderLines.Value.Where(l => own(l[..Math.Max(1, l.AsSpan().IndexOfAny(" ("))]))], keep: true);
+        return true;
+
+        static bool FloatName(string n) => n.StartsWith("FLT") || n.StartsWith("DBL_") || n.StartsWith("LDBL_") || n is "DECIMAL_DIG" or "INFINITY" or "NAN";
+        static bool StdintName(string n) => n.StartsWith("PTRDIFF_") || n.StartsWith("SIG_ATOMIC_") || n.StartsWith("SIZE_") || n.StartsWith("WCHAR_") || n.StartsWith("WINT_")
+            || (n.StartsWith("INT") || n.StartsWith("UINT")) && n is not ("INT_MAX" or "INT_MIN" or "INT_WIDTH" or "UINT_MAX" or "UINT_WIDTH");
+    }
+
     /// <summary>What must stay an ordinary name unless this very header is included.</summary>
     private void OwnMacros(string header)
     {

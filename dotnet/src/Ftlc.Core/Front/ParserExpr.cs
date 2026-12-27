@@ -154,7 +154,8 @@ public sealed partial class Parser
                     one.V!.Tls = spec.Tls;
                     return Postfix(one);
                 }
-                if (sizes != null) throw Unsupported(pos, "a compound literal of variably modified type (C# port)");
+                if (sizes != null && t.IsVla) throw Err(pos, "a compound literal of variable-length array type");
+                if (sizes != null) return Postfix(MakeDeref(After(sizes, MakeAddr(CompoundLiteral(t, pos), pos)), pos));
                 return Postfix(CompoundLiteral(t, pos));
             }
             Expr e = Rvalue(CastExpr());
@@ -199,6 +200,7 @@ public sealed partial class Parser
         int pos = P;
         switch (K)
         {
+            case Tok.LParen when StartsType(1): return CastExpr();   // a compound literal
             case Tok.PlusPlus: Advance(); return Prefix(IncDec(Unary(), 1, false, pos));
             case Tok.MinusMinus: Advance(); return Prefix(IncDec(Unary(), -1, false, pos));
             case Tok.Amp: Advance(); return Prefix(MakeAddr(CastExpr(), pos));

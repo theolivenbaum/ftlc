@@ -359,7 +359,7 @@ public sealed partial class Preprocessor
         {
             if (Verbatim) _out.Add(new Token { Kind = Tok.Other, Flags = TokFlags.LineStart, Pos = pos, Sym = _names.Intern($"#include <{name}>") });
             _builtinRead.Add(name);
-            DefineHeaderMacros();
+            if (!SmallHeader(name)) DefineHeaderMacros();
             OwnMacros(name);
             if (name == "assert.h") RedefineAssert();
             return;
@@ -579,7 +579,9 @@ public sealed partial class Preprocessor
                     arg.Add(x);
                 }
                 if (m.Special == Special.Pragma) { PragmaOperator(arg, t.Pos); return true; }
+                // A macro may give the name of an attribute.
                 Token[] a = [.. arg];
+                if (m.Special is Special.HasAttribute or Special.HasStdAttribute) a = [.. ExpandList(a)];
                 text = Query(m.Special, a, t.Pos).ToString();
                 break;
             }
