@@ -207,6 +207,11 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     public void ParseReferenced(ReadOnlySpan<string> roots)
     {
         foreach (string r in roots) if (_prog.Runtime.TryGetValue(r, out Func? f)) Refer(f);
+        do ParseReferenced(); while (_root != null! && _bodies.Count > 0 && ReadBodies());
+    }
+
+    private void ParseReferenced()
+    {
         _runtime = true;
         while (_lazy.TryDequeue(out Func? f))
         {
@@ -226,6 +231,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         f.Referenced = true;
         if (f.AliasTo is { } to) Refer(to);
         else if (f.LazyStart >= 0) _lazy.Enqueue(f);
+        else if (f.X != null && f.Body == null) _bodies.Enqueue(f);
         return f;
     }
 

@@ -29,6 +29,7 @@ public sealed partial class Parser
 
     private Expr Expression()
     {
+        if (_cxx) return XExpression();
         Expr e = Assignment();
         while (K == Tok.Comma)
         {
@@ -42,6 +43,7 @@ public sealed partial class Parser
 
     private Expr Assignment()
     {
+        if (_cxx) return XRvalue(XAssignment());
         int l0 = _i;
         Expr l = Conditional();
         int pos = P, at = _i;
@@ -75,6 +77,7 @@ public sealed partial class Parser
 
     private Expr Conditional()
     {
+        if (_cxx) return XConditional();
         Expr c = BinaryExpr(1);
         if (K != Tok.Question) return c;
         int pos = P;
@@ -372,7 +375,7 @@ public sealed partial class Parser
         if (callee.Kind == ExprKind.FuncRef && callee.Fn!.Name is "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" && _fn != null) _fn.CallsSetjmp = true;
         // An instruction; the runtime's own definition of sqrt relies on that.
         if (callee.Kind == ExprKind.FuncRef && callee.Fn is { Runtime: true, Name: "sqrt" }) return new Expr(ExprKind.Builtin, r, pos) { Name = "sqrt", Args = [.. args] };
-        return new Expr(ExprKind.Call, r, pos) { A = callee, Args = [.. args] };
+        return new Expr(ExprKind.Call, r, pos) { A = callee, Args = [.. args], Post = !_runtime };
     }
 
     private Expr ConvertArgument(Expr a, CType to)

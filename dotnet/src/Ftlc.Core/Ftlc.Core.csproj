@@ -8,6 +8,8 @@
     <EmbeddedResource Include="../../../src/rt/runtime/*.c;../../../src/rt/runtime/order.txt" LogicalName="rt/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../../src/rt/os/*.c;../../../src/rt/os/*.h" LogicalName="os/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../../src/rt/arch/*.c" LogicalName="arch/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../src/rt/prelude/*.hpp;../../../src/rt/prelude/order.txt" Exclude="../../../src/rt/prelude/intrinsics.hpp" LogicalName="prelude/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Front/Cxx/*.hpp" LogicalName="cxx/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../../src/rt/prelude/intrinsics.hpp" LogicalName="hdr/x86intrin" />
     <EmbeddedResource Include="Runtime/*.c" LogicalName="port/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Front/Headers/*.txt" LogicalName="hdr/%(Filename)" />

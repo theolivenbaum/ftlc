@@ -88,13 +88,14 @@ public sealed partial class Preprocessor
         if (!Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
         DefineAll(TargetMacros.Headers, keep: true);
         DefineAll(Resource.Lines(Target.Current.Arch == Arch.A64 ? "hdr/arch-a64" : "hdr/arch-x64"), keep: true);
+        if (Cxx) { NotInCxx(); return; }
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
 
     private void DefineAll(string[] lines, bool keep = false)
     {
         SourceFile f = _map.Add("<built-in>", Encoding.UTF8.GetBytes(string.Join('\n', lines)));
-        Token[] t = Lexer.Lex(f, _names, _map);
+        Token[] t = Lexer.Lex(f, _names, _map, Cxx);
         for (int i = 0; t[i].Kind != Tok.Eof;) Define(t, ref i, keep);
     }
 
@@ -108,8 +109,9 @@ public sealed partial class Preprocessor
     public Token[] Run(params ReadOnlySpan<SourceFile> files)
     {
         _out.Clear();
+        if (Cxx) CxxMacros();
         foreach (SourceFile f in files) ProcessFile(f);
-        if (!Verbatim) Demote(_out);
+        if (!Verbatim && !Cxx) Demote(_out);
         _out.Add(new Token { Kind = Tok.Eof, Flags = TokFlags.LineStart, Pos = files[^1].Base + files[^1].Text.Length });
         return [.. _out];
     }
@@ -120,7 +122,7 @@ public sealed partial class Preprocessor
     {
         if (++_includeDepth > 200) throw _map.Error(f.IncludedAt, "#include nested too deeply");
         int bottom = _depth;
-        Push(new Source { Tokens = Lexer.Lex(f, _names, _map), IsFile = true, Barrier = true });
+        Push(new Source { Tokens = Lexer.Lex(f, _names, _map, Cxx), IsFile = true, Barrier = true });
         _stack[_depth - 1].End = _stack[_depth - 1].Tokens.Length - 1;
         var conds = new Stack<Cond>();
         int opened = _opened.Count;
@@ -338,7 +340,7 @@ public sealed partial class Preprocessor
             Followed?.Add((pos, path));
             if (_once.Contains(path)) return;
             byte[] text = _files.Read(path)!;
-            SourceFile f = _map.Add(path, text);
+            SourceFile f = _map.Add(path, text, cxx: Cxx);
             (f.IncludedAt, f.Dir) = (pos, dir);
             f.System = dir >= SystemFrom || _map.Find(pos) is { System: true };
             NoteHeader(path, f.System);
@@ -367,6 +369,7 @@ public sealed partial class Preprocessor
             DefineAll(Resource.Lines("hdr/cpuid"));
             return;
         }
+        if (Cxx && CxxHeader(name)) return;
         if (IsBuiltinHeader(name))
         {
             if (Verbatim) _out.Add(new Token { Kind = Tok.Other, Flags = TokFlags.LineStart, Pos = pos, Sym = _names.Intern($"#include <{name}>") });
@@ -387,6 +390,7 @@ public sealed partial class Preprocessor
         int ndebug = _names.Intern("NDEBUG");
         DefineAll([_macros.ContainsKey(ndebug)
             ? "assert(...) ((void)0)"
+            : Cxx ? "assert(...) ((__VA_ARGS__) ? (void)0 : (void)__ftl_assert_fail(#__VA_ARGS__, __FILE__, __LINE__))"
             : TargetMacros.Headers.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 
@@ -610,7 +614,7 @@ public sealed partial class Preprocessor
         var text = new byte[x.Length + y.Length];
         x.CopyTo(text);
         y.CopyTo(text.AsSpan(x.Length));
-        Token[] r = Lexer.Lex(new SourceFile("<paste>", text, pos), _names, _map);
+        Token[] r = Lexer.Lex(new SourceFile("<paste>", text, pos), _names, _map, Cxx);
         if (r.Length != 2)
             throw _map.Error(pos, $"pasting \"{Encoding.UTF8.GetString(x)}\" and \"{Encoding.UTF8.GetString(y)}\" does not give a valid token");
         r[0].Pos = pos;
@@ -696,7 +700,7 @@ public sealed partial class Preprocessor
         if (a.Length == 0) return false;
         bool angled = a[0].Kind == Tok.Lt;
         string name = angled ? Spell(a.AsSpan(1, a.Length - 2)).Replace(" ", "") : _names.Name(a[0].Sym).Trim('"');
-        return Resolve(name, angled, pos, false, out _) != null || IsBuiltinHeader(name);
+        return Resolve(name, angled, pos, false, out _) != null || IsBuiltinHeader(name) || (Cxx && CxxNames.Contains(name));
     }
 
     // ---- #if ----
