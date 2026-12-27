@@ -8,7 +8,7 @@ public static class R
         R13 = 13, R14 = 14, R15 = 15, None = -1;
 }
 
-public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs }
+public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs, TypeIndex, HeapBase }
 
 /// <summary>A place in the code that the linker fills with 32 bits.</summary>
 public struct CodeReloc

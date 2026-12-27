@@ -148,11 +148,11 @@ public sealed class Linker
     }
 
     private static long Align(long v, long a) => (v + a - 1) / a * a;
-    private static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
-    private static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
-    private static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
+    internal static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
+    internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
+    internal static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
 
-    private static bool ReadOnly(Var v)
+    internal static bool ReadOnly(Var v)
     {
         if (v.Tls) return false;
         if (v.IsString) return true;

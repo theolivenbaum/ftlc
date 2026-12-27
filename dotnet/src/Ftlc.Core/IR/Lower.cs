@@ -1248,6 +1248,11 @@ public sealed class Lower
             case "sqrt": return Emit(Op.FSqrt, ty, Value(x[0]));
             case "copysign": { Inst a = Value(x[0]); return Emit(Op.FCopysign, ty, a, Value(x[1])); }
             case "round": return Emit(Op.FRound, ty, Value(x[0]), imm: e.I);
+            case "fma" when !Ftlc.Target.Current.FusedMultiply:
+            {
+                Inst a = Value(x[0]), b = Value(x[1]);
+                return CallRuntime(ty == Ty.F64 ? "__ftl_fma_soft" : "fmaf", a, b, Value(x[2]))!;
+            }
             case "fma": { Inst a = Value(x[0]), b = Value(x[1]); return Emit(Op.Fma, ty, a, b, Value(x[2])); }
             case "bits": return Emit(Op.FBits, ty, Value(x[0]));
             case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));

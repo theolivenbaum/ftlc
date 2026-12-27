@@ -649,7 +649,8 @@ public sealed partial class Parser
                 Func f = DeclareFunction(d, s, t);
                 if (K == Tok.LBrace)
                 {
-                    if (f.HasBody) throw Err(d.Pos, $"redefinition of '{f.Name}'");
+                    // A system's own file replaces functions of the common runtime.
+                    if (f.HasBody && !_runtime) throw Err(d.Pos, $"redefinition of '{f.Name}'");
                     // The definition's own parameters, whatever declarations came before.
                     f.Ty = t;
                     f.Params = d.Params ?? [];

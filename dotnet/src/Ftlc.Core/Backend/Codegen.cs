@@ -7,7 +7,7 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>The machine code of one function. Addresses in it are relocations.</summary>
-public sealed class FuncCode
+public class FuncCode
 {
     public required string Name;
     public Func? Fn;
