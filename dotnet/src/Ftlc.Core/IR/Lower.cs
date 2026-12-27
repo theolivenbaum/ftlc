@@ -1295,14 +1295,7 @@ public sealed partial class Lower
                 else i.Args = [.. a];
                 return _b.Add(i);
             }
-            case "vop":
-            {
-                Inst d = Value(x[0]), a = Value(x[1]), b = x.Length > 2 ? Value(x[2]) : a;
-                return Emit(Op.VOp, Ty.None, d, a, b, e.I);
-            }
-            case "vtoint": return Emit(Op.VToInt, Ty.I64, Value(x[0]), imm: e.I);
-            case "vsplat": { Inst d = Value(x[0]); return Emit(Op.VSplat, Ty.None, d, Value(x[1]), imm: e.I); }
-            case "vmov" or "ymov": { Inst d = Value(x[0]); return Emit(Op.VMov, Ty.None, d, Value(x[1]), imm: e.Name == "vmov" ? 16 : 32); }
+            case "vop" or "vop3" or "vopk" or "vtoint" or "vtof" or "vsplat" or "vsplatf" or "vgop" or "vmaskload" or "vmaskstore" or "vmload" or "vmstore" or "vmov" or "ymov" or "zmov" or "vstr" or "vbad" or "asm_unknown": return VectorBuiltin(e);
             default: throw Unsupported(e.Pos, "the builtin " + e.Name);
         }
         Inst Wide(Inst v) => v.Ty == Ty.I64 ? v : Emit(Op.ZExt, Ty.I64, v);

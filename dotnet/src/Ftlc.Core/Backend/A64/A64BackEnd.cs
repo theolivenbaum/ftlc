@@ -8,7 +8,7 @@ namespace Ftlc.Backend;
 
 public sealed class A64BackEnd(Os os) : BackEnd
 {
-    public override ICodeGen NewGenerator() => new A64Codegen();
+    public override ICodeGen NewGenerator(VectorPool constants) => new A64Codegen(constants);
     public override bool Provides(Func f) => A64MachineCode.Is(f, os);
     public override string[] Callees(Func f) => A64MachineCode.Callees(f, os);
     public override FuncCode? Make(Func f, Func<string, Func> runtime) => A64MachineCode.Make(f, os, runtime);

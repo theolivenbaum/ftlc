@@ -52,6 +52,7 @@ public sealed class Compiler
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
     {
+        Isa.Check();
         try { return new Compiler(options).Run(sources); }
         catch (AggregateException e) when (e.InnerExceptions.OfType<CompileError>().FirstOrDefault() is { } first) { throw first; }
     }
@@ -98,7 +99,7 @@ public sealed class Compiler
             Each(functions, Optimizer.Early);
             if (_o.Level > 1) new Inliner(functions, _o.Level).Run();
             functions = Live(functions, main, exit);
-            Each(functions, Optimizer.Late);
+            Each(functions, f => Optimizer.Late(f, _o.Level));
         }
         foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);
@@ -106,7 +107,8 @@ public sealed class Compiler
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        Parallel.For(0, functions.Count, Parallelism, back.NewGenerator, (k, _, gen) =>
+        var vectors = new VectorPool();
+        Parallel.For(0, functions.Count, Parallelism, () => back.NewGenerator(vectors), (k, _, gen) =>
         {
             code[k] = gen.Run(functions[k], _o.Level > 0);
             return gen;

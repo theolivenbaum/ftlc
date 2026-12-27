@@ -29,7 +29,8 @@ public abstract class BackEnd
         _ => t.Os switch { Os.Linux => new X64LinuxBackEnd(), Os.Windows => new Windows.WindowsBackEnd(), _ => null },
     };
 
-    public abstract ICodeGen NewGenerator();
+    /// <summary><paramref name="constants"/> is shared by the threads of one compilation.</summary>
+    public abstract ICodeGen NewGenerator(VectorPool constants);
 
     /// <summary>A function without C code to compile: written in machine code here (its C body, if any, is ignored), or an
     /// import from the system.</summary>
@@ -53,7 +54,7 @@ public abstract class BackEnd
 
 public sealed class X64LinuxBackEnd : BackEnd
 {
-    public override ICodeGen NewGenerator() => new Codegen();
+    public override ICodeGen NewGenerator(VectorPool constants) => new Codegen(constants);
     public override bool Provides(Func f) => MachineCode.Is(f);
     public override string[] Callees(Func f) => MachineCode.Callee(f) is { } c ? [c] : [];
     public override FuncCode Make(Func f, Func<string, Func> runtime) => MachineCode.Make(f, MachineCode.Callee(f) is { } c ? runtime(c) : null);

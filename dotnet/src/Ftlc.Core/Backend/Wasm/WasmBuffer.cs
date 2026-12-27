@@ -20,8 +20,8 @@ public static class Wop
         Prefix = 0xFC, Empty = 0x40;
     public const int MemoryCopy = 10, MemoryFill = 11;
 
-    public static byte TypeOf(char t) => t switch { 'i' => 0x7F, 'l' => 0x7E, 'f' => 0x7D, _ => 0x7C };
-    public static char Char(Ty t) => t switch { Ty.I32 => 'i', Ty.F32 => 'f', Ty.F64 => 'd', _ => 'l' };
+    public static byte TypeOf(char t) => t switch { 'i' => 0x7F, 'l' => 0x7E, 'f' => 0x7D, 'v' => 0x7B, _ => 0x7C };
+    public static char Char(Ty t) => t switch { Ty.I32 => 'i', Ty.F32 => 'f', Ty.F64 => 'd', Ty.V128 => 'v', _ => 'l' };
 }
 
 /// <summary>A growing array of bytes with the encodings that WebAssembly uses.</summary>

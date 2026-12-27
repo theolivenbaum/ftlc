@@ -36,6 +36,11 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Reads of `_Atomic` objects were plain loads (ARM64 may reorder them; the optimizer may drop them) | reading | `bug_atomic_objects` |
 | A handler set with `SA_SIGINFO` was installed as `SIG_IGN` | by hand | `bug_signal_info_handler` |
 | A zero-width bit-field at the end of a struct did not count in its size | random structs | `bug_bitfield_zero_width_tail` |
+| A value that a loop reads again and again was read as a byte at a wrong address by the vector loop | fuzzer | `vec_uniform_load` |
+| `abs` of -32768 from an `i16` array was negative when a vector loop used it as an int | fuzzer, WebAssembly | `vec_abs_widens` |
+| `_mm_insert_ps` took the first element when its operand was read from memory | GCC tests | `x86_insertps_memory` |
+| A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
+| The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
 
 ## Bugs found in the original (`src/`, not fixed)
 
@@ -89,7 +94,20 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 | GCC, process | 26 | 28 | 241 |
 | Clang, process | 48 | 51 | 126 |
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 1.89 times, original `-O2` 0.80, GCC
-without vectorizing 1.47, Clang 0.97. The port has no vectorizer.
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 1.02 times, original `-O2` 0.80, GCC
+without vectorizing 1.47, Clang 0.97. Before the port had a vectorizer it was 1.88.
+
+## Vectors
+
+`IR/Vectorize*.cs` (loops), `VectorSearch.cs` (loops that end at what they read), `Slp.cs` (straight code) and `SinkStores.cs`
+are written anew: the original recognizes patterns, these work on any loop whose operations have vector forms. Sums of
+floating-point numbers keep their order, as in the original. ARM64 (NEON) and WebAssembly (`simd128`) use the same passes with 16
+bytes; `Target` says which operations a back end has not. Checked by `tests/corpus/vec_*` and `x86_*` (every length,
+start and overlap; 1,375 calls of intrinsics; also with a single vector register for everything, so that all else is spilled), `ftlc-fuzz --loops`, GCC's `gcc.dg/vect` (807 tests pass, none gives a wrong result,
+the rest is rejected for GNU vector types or complex numbers) and GCC's run tests of the intrinsics.
+
+Still scalar where GCC has vectors: groups of 3 or 4 (`rgba`, points), minimum and maximum of floating-point numbers as a
+reduction, counters of 8 or 16 bits. Not there: `_m_*` of MMX (nor in the
+original), AVX-512, processors without AVX2, FMA, BMI2 and LZCNT (`-march=x86-64` is refused).
 
 NativeAOT works without warnings: one file of 4.9 MB with the runtime sources inside.

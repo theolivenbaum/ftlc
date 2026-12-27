@@ -37,4 +37,11 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
         // macOS and Windows replace the system calls and keep the rest of Linux's part.
         .. Os is Os.MacOS or Os.Windows ? ["os/linux.c"] : (ReadOnlySpan<string>)[], $"os/{OsName}.c"];
     private string OsName => Os.ToString().ToLowerInvariant();
+
+    /// <summary>The bytes of the widest vectors to compute with; 0: the back end has none.</summary>
+    public int VectorBytes => Arch == Arch.X64 ? 32 : 16;
+    /// <summary>Whether VShlV, VShrV and VSarV exist.</summary>
+    public bool LaneShifts => Arch != Arch.Wasm;
+    /// <summary>Whether VMaskLoad and VMaskStore exist.</summary>
+    public bool MaskedMemory => Arch == Arch.X64;
 }

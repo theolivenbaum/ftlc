@@ -1,3 +1,4 @@
+using Ftlc.IR;
 using System.Buffers.Binary;
 using Ftlc.Front;
 using Ftlc.Support;
@@ -397,7 +398,7 @@ public sealed class WasmBackEnd : BackEnd
     public static readonly string[] MainArguments = ["__ftl_argc", "__ftl_argv", "environ"];
     private static readonly string[] Intrinsics = ["__ftl_wasm_memory_size", "__ftl_wasm_memory_grow", "__ftl_wasm_heap_base", "__ftl_wasm_trap", "__ftl_wasm_longjmp"];
 
-    public override ICodeGen NewGenerator() => new WasmCodegen();
+    public override ICodeGen NewGenerator(VectorPool constants) => new WasmCodegen();
     public override bool Provides(Func f) => IsBulk(f) || (!f.HasBody && (WasmSig.Import(f) != null || (f.Runtime && (Array.IndexOf(Intrinsics, f.Name) >= 0 || IsSetjmp(f)))));
     public override string[] Roots => ["__ftl_wasi_init"];
     public override string[] RootVars => MainArguments;

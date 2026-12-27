@@ -339,6 +339,7 @@ public sealed partial class A64Codegen
             case Op.MemCopy: Copy(i.A!, i.B!, i.Imm); break;
             case Op.MemZero: Copy(i.A!, null, i.Imm); break;
             case Op.Trap: _a.Put(Udf | 1000 << 5); break;
+            case var _ when i.IsVecOp: Vector(i); break;
             default: throw new CompileError($"error: FTLC does not support {i.Op} on ARM64 yet (C# port; in '{_f.Name}')");
         }
     }
