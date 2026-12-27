@@ -4203,6 +4203,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         Type* t = type_name();
         expect(Tok::RParen);
         if (t->kind == TypeKind::Void) fatal(loc, "second argument to 'va_arg' is of incomplete type 'void'");
+        Expr* sizes = type_name_effects(t, loc);
         bool two = (is_sf(t) && t->size == 16) || is_i128(t);
         i64 step = two ? 16 : 8;
         if (!cxx() && t->is_struct() && t->size > 8) step = (t->size + 7) / 8 * 8;
@@ -4221,7 +4222,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         }
         if (cxx() && t->is_class() && !(t->is_struct() && t->size <= 8))
             return deref(deref(cast(p, ptr(ptr(t))), loc), loc);
-        return pun(deref(cast(p, ptr(t)), loc));
+        return comma(sizes, pun(deref(cast(p, ptr(t)), loc)));
     }
     if (name == "__builtin_bit_cast" && peek(1).kind == Tok::LParen) {
         next();

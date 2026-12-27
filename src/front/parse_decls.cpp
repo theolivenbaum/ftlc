@@ -845,13 +845,7 @@ DeclSpec Parser::decl_spec_impl(Type* base) {
                             base = visible_func_type(e->fn);
                         if (e->kind == ExprKind::Var && !vla_types_.empty())
                             if (auto it = vla_types_.find(e->var); it != vla_types_.end()) base = it->second;
-                        if (!cxx() && base->kind == TypeKind::Array && base->vla && has_effects(e)) {
-                            Type* c = arena().make<Type>();
-                            *c = *base;
-                            c->ptr_cache = c->quals = nullptr;
-                            c->vla = comma(e, base->vla);
-                            base = c;
-                        }
+                        if (!cxx() && has_effects(e)) base = evaluated_with_size(base, e);
                     }
                     expect(Tok::RParen);
                     continue;
@@ -6696,6 +6690,19 @@ void Parser::declare_params(Func* f, const Vec<Var*>& params, const Var* lambda_
     declare_packs(f->pack_syms);
 }
 
+// The operand of a typeof is evaluated if its type has a size computed at run time: together with the first such size.
+Type* Parser::evaluated_with_size(Type* t, Expr* e) {
+    if (!t->is_ptr() && t->kind != TypeKind::Array) return t;
+    Type* base = t->kind == TypeKind::Array && t->vla ? t->base : evaluated_with_size(t->base, e);
+    if (base == t->base && !(t->kind == TypeKind::Array && t->vla)) return t;
+    Type* c = arena().make<Type>();
+    *c = *t;
+    c->ptr_cache = c->quals = nullptr;
+    c->base = base;
+    if (t->vla && t->kind == TypeKind::Array) c->vla = comma(e, t->vla);
+    return c;
+}
+
 void Parser::function_body(Func* f, Vec<Var*>& params) {
     if (!f->def_loc.line) f->def_loc = peek().loc();
     if (f->runtime && !in_runtime()) f->user_def = true;
@@ -6706,18 +6713,20 @@ void Parser::function_body(Func* f, Vec<Var*>& params) {
     this_var_ = nullptr;
     Func* saved_label_fn = enter_body(f, params);
     declare_params(f, params);
-    if (wall_ && cxx() && !f->lazy && !in_runtime() && warn_on(Warn::UseAfterMove)) body_at_[f] = pos_;
-    f->body = f->attrs & FnAttr::Naked ? naked_body(f) : function_block(depth());
-    if (!param_size_effects_.empty()) {
-        Vec<Stmt*> pre;
-        for (Var* p : params)
+    Vec<Stmt*> pre;
+    if (!cxx())
+        for (Var* p : params) {
             if (auto it = param_size_effects_.find(p); it != param_size_effects_.end()) {
                 pre.push_back(expr_stmt(cast(it->second, void_type), it->second->loc));
                 param_size_effects_.erase(it);
             }
-        if (!pre.empty() && f->body->kind == StmtKind::Block)
-            f->body->list().insert(f->body->list().begin(), pre.begin(), pre.end());
-    }
+            if (Expr* sizes = p->ty->is_ptr() ? freeze_vla_bounds(p->ty, f->def_loc) : nullptr)
+                pre.push_back(expr_stmt(sizes, f->def_loc));
+        }
+    if (wall_ && cxx() && !f->lazy && !in_runtime() && warn_on(Warn::UseAfterMove)) body_at_[f] = pos_;
+    f->body = f->attrs & FnAttr::Naked ? naked_body(f) : function_block(depth());
+    if (!pre.empty() && f->body->kind == StmtKind::Block)
+        f->body->list().insert(f->body->list().begin(), pre.begin(), pre.end());
     if (f->ty->base == auto_ret_ || f->ty->base == auto_ref_ret_ || f->ty->base == decltype_auto_ret_)
         f->ty->base = void_type;
     pop_scope();

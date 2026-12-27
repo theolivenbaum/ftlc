@@ -1732,9 +1732,13 @@ Expr* Parser::unary_full() {
                         return postfix(finish_class_cast(t, list->args(), list, false, loc));
                     }
                     bool clit_const = type_name_const_ && !cxx();
-                    return postfix(finish_compound_literal(t, initializer(), {loc, clit_const, clit_static}));
+                    Expr* sizes = type_name_effects(t, loc);
+                    Expr* lit = finish_compound_literal(t, initializer(), {loc, clit_const, clit_static});
+                    if (sizes && lit->kind == ExprKind::Comma) lit->a = comma(sizes, lit->a);
+                    return postfix(lit);
                 }
-                return finish_cast(t, unary(), loc);
+                Expr* sizes = type_name_effects(t, loc);
+                return comma(sizes, finish_cast(t, unary(), loc));
             }
             break;
         case Tok::Ident:

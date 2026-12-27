@@ -1671,10 +1671,10 @@ Expr* Parser::sb_array_copy(Var* hidden, Expr* init, bool copy_init, SrcLoc loc)
     return seq;
 }
 
-Expr* Parser::freeze_vla_bounds(Type* ty, SrcLoc loc) {
+Expr* Parser::freeze_vla_bounds(Type* ty, SrcLoc loc, bool effects_only) {
     Expr* pre = nullptr;
     for (Type* t = ty; t->is_ptr() || t->kind == TypeKind::Array; t = t->base)
-        if (t->kind == TypeKind::Array && t->vla && t->vla->kind != ExprKind::Int
+        if (t->kind == TypeKind::Array && t->vla && t->vla->kind != ExprKind::Int && (!effects_only || has_effects(t->vla))
             && !(t->vla->kind == ExprKind::Var && t->vla->var->is_temp)) {
             Var* b = new_temp(long_type, loc);
             pre = comma(pre, assign(var_ref(b, loc), cast(t->vla, long_type)));

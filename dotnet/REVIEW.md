@@ -77,27 +77,27 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 
 Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names the subject of the commit.
 
-1. Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once". Wrong value: a plain value for an element or member that has members itself drops what was set in it before. No range is
+1. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Wrong value: a plain value for an element or member that has members itself drops what was set in it before. No range is
    needed: `int m[2][2] = { [1][1] = 5, [1] = 7 };` gives `{7,0}` for `m[1]`, where GCC and Clang give `{7,5}`.
 
    ```c
    int a[3][2][2] = { [0 ... 2][0 ... 1][1] = 1, [1] = 2 };   // a[1] is {2,1,0,1}; FTLC: {2,0,0,0}
    ```
 
-2. Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once". Wrong value: a range evaluates its value once for each element. GCC documents that it is evaluated once.
+2. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Wrong value: a range evaluates its value once for each element. GCC documents that it is evaluated once.
 
    ```c
    struct X m[2] = { [0 ... 1] = { f(), 4 } };                // FTLC calls f twice
    ```
 
-3. Lost side effect: the size in a cast to a variably modified type is not evaluated.
+3. (Fixed: "The sizes in a type name are evaluated once") Lost side effect: the size in a cast to a variably modified type is not evaluated.
 
    ```c
    int i = 1; int (*p)[2] = (int (*)[++i])0;                  // i is 2; FTLC: 1
    ```
 
 4. `__attribute__((aligned(256)))` on a function and `ms_struct` are ignored without a word.
-5. Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once". Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
+5. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
 6. On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
    ABI, as Clang has it for `arm64-apple-macos`, does not do that: `struct { char a; int : 5; }` has size 2 there, not 4.
 7. `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
@@ -117,7 +117,7 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
     `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
 13. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
-14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in
+14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
     `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
 15. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
     itself for types without an overload of their own. `using std::ranges::blah;` with an unknown name is accepted.

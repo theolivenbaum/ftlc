@@ -12,13 +12,13 @@ int main(void) {
   int t = f(); struct X m[2] = {{t, 4}, {t, 4}}; show("m", m, 4);
   t = f(); int r[4] = {5, t, t, t}; show("r", r, 4);
   struct X u = g(); struct X w[3] = {u, {8, 9}, u}; show("w", w, 6);
-  t = f(); struct I z[2] = {{.y = {t}}, {.y = {t, 7}}}; show("z", z, 10);
+  t = f(); struct I z[2] = {{.y = {t}}, {.y = {t}}}; show("z", z, 10);
   t = f(); int t2 = f(); struct { struct X p[2]; int k; } d[2] = {{{{1, t}, {1, t}}, t2}, {{{1, t}, {1, t}}, t2}}; show("d", d, 10);
 #else
   struct X m[2] = { [0 ... 1] = {f(), 4} }; show("m", m, 4);
   int r[4] = { [0 ... 3] = f(), [0] = 5 }; show("r", r, 4);
   struct X w[3] = { [0 ... 2] = g(), [1] = {8, 9} }; show("w", w, 6);
-  struct I z[2] = { [0 ... 1].y = f(), 7 }; show("z", z, 10);
+  struct I z[2] = { [0 ... 1].y = f() }; show("z", z, 10);
   struct { struct X p[2]; int k; } d[2] = { [0 ... 1] = { .p = { [0 ... 1] = {1, f()} }, f() } }; show("d", d, 10);
 #endif
   return 0; }

@@ -4375,7 +4375,9 @@ class Parser {
     Expr* fold_max0(Expr* v, SrcLoc loc);
     Expr* ub_index(Expr* base, Expr* idx, SrcLoc loc);
     static bool has_vla(Type* t) { return t->kind == TypeKind::Array && (t->vla || has_vla(t->base)); }
-    Expr* freeze_vla_bounds(Type* ty, SrcLoc loc);
+    Expr* freeze_vla_bounds(Type* ty, SrcLoc loc, bool effects_only = false);
+    Expr* type_name_effects(Type* ty, SrcLoc loc) { return cxx() || !fn_ ? nullptr : freeze_vla_bounds(ty, loc, true); }
+    Type* evaluated_with_size(Type* t, Expr* e);
     Expr* size_expr(Type* t);
     static Expr* unchecked(Expr* e);
     Expr* ptr_offset(ExprKind op, Expr* p, Expr* idx);
