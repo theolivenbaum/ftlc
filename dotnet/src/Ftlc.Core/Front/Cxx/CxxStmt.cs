@@ -368,7 +368,7 @@ public sealed partial class Parser
             while (_t[i].Kind == Tok.LParen && Matching(i) == e - 1) { i++; e--; }
             if (IsMemberPointerAt(i)) return true;
             bool star = false;
-            while (_t[i].Kind is Tok.Star or Tok.Amp or Tok.AndAnd || KwAt(i) is Kw.Const) { star = true; i++; }
+            while (_t[i].Kind is Tok.Star or Tok.Amp or Tok.AndAnd || KwAt(i) is Kw.Const or Kw.Volatile or Kw.Restrict) { star = true; i++; }
             if (i >= e) return false;
             if (_t[i].Kind != Tok.Ident || _t[i].Sym < (int)Kw.CxxCount) return false;
             if (star) return after is Tok.LParen or Tok.LBracket or Tok.Semi or Tok.Assign or Tok.Comma && (i + 1 == e || _t[i + 1].Kind is Tok.LBracket or Tok.LParen) && !(after is Tok.Semi && Find(_t[i].Sym) is { Kind: SK.Var });

@@ -606,11 +606,11 @@ public sealed partial class Parser
         }
     }
 
-    private static bool SameHidden(Template a, Template b)
+    private bool SameHidden(Template a, Template b)
     {
         if (!SameInner(a.Params, b.Params) || a.ParamPats.Length != b.ParamPats.Length || a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
         for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
-        return true;
+        return a.HeadReq.Has == b.HeadReq.Has && a.TrailReq.Has == b.TrailReq.Has && Constraints(a) == Constraints(b);
     }
 
     private static bool SameInner(TParam[]? a, TParam[]? b)

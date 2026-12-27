@@ -360,6 +360,6 @@ public sealed partial class Parser
             if (first >= 0 && _next < args.Count && !lacked) Say(new Diagnostic(_lit.Pos, "too many arguments for format"));
         }
 
-        private static bool Chars(CType t, bool wide) => Pointee(t) is { } q && (wide ? q.Kind == TypeKind.Int : q.Kind is TypeKind.Char or TypeKind.SChar or TypeKind.UChar);
+        private static bool Chars(CType t, bool wide) => Pointee(t) is { } q && (wide ? q.Kind is TypeKind.Int or TypeKind.WChar : q.Kind is TypeKind.Char or TypeKind.SChar or TypeKind.UChar);
     }
 }

@@ -1,0 +1,9 @@
+ctor 4 A::A(int)
+aggregate 12 int main()
+default 13 int main()
+temporary 14 int main()
+braces 15 int main()
+argument 16 int main()
+in a function 18 int main()
+new 19 int main()
+17

@@ -641,7 +641,7 @@ public sealed partial class Parser
             Sym? y = x.Scope.Find(r.Name);
             if (y is not { Kind: SK.Func }) y = x.Scope.Put(r.Name, new Sym { Kind = SK.Func, User = true, Using = true });
             foreach (Func f in s.Fns ?? []) if (!(y.Fns ??= []).Exists(o => o == f || (SameSig(o.Ty, f.Ty, false) && !(o.X!.ReqAt.Has || f.X!.ReqAt.Has)))) { y.Fns.Add(f); if (_access < f.X!.Access) (x.Opened ??= []).Add(f); }
-            foreach (Template t in s.Tmpls ?? []) if (!(y.Tmpls ??= []).Contains(t)) { y.Tmpls.Add(t); if (_access < t.Access) (x.Opened ??= []).Add(t); }
+            foreach (Template t in s.Tmpls ?? []) if (!(y.Tmpls ??= []).Exists(o => o == t || (o.Owner?.Struct == x.Ty.Struct && SameHidden(o, t)))) { y.Tmpls.Add(t); if (_access < t.Access) (x.Opened ??= []).Add(t); }
             return;
         }
         x.Scope.Put(r.Name, new Sym { Kind = s.Kind, V = s.V, Ty = s.Ty, Val = s.Val, T = s.T, Fld = s.Fld, InClass = s.InClass ?? from, Access = _access, User = true, Using = true });
