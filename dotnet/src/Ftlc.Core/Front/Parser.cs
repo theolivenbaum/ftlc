@@ -8,6 +8,7 @@ public sealed class Program
     public List<Func> Funcs = [];
     public List<Var> Globals = [];
     public Func? Main;
+    public List<Func> Constructors = [], Destructors = [];
     /// <summary>The runtime's functions by name, for calls that lowering makes itself.</summary>
     public Dictionary<string, Func> Runtime = [];
 }
@@ -163,22 +164,23 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     {
         _runtime = true;
         _runtimeTokens = tokens;
-        // Opaque: declarations with it are fine, arithmetic on it is an error where it is used.
-        foreach (var (n, size) in new[] { ("_Float128", 16), ("_Float16", 2), ("__bf16", 2) })
+        foreach (var (n, t) in new[]
         {
-            var t = new CType(TypeKind.Struct) { Struct = new StructDef { Name = n + " (not supported by the C# port)", Complete = true, Size = size, Align = size } };
-            t.Struct.Fields.Add(new Field { Name = _names.Intern(".bits"), Ty = CType.ArrayOf(CType.UShort, size / 2) });
+            ("_Float16", CType.Float16), ("__bf16", CType.BFloat16), ("_Float32", CType.Float32), ("_Float64", CType.Float64), ("_Float32x", CType.Float32x),
+            ("_Float64x", CType.Float64x), ("_Float128", CType.Float128),
+        })
             Bind(_names.Intern(n), new Symbol { Kind = SymKind.Typedef, Ty = t });
-        }
         Bind(_names.Intern("__int128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.Int128 });
         Bind(_names.Intern("__uint128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.UInt128 });
         ParseUnit(tokens);
+        UseWideFunctions();
         _runtime = false;
     }
 
     /// <summary>One source file of the user, in a scope of its own inside the runtime's.</summary>
     public void ParseUser(Token[] tokens)
     {
+        _unit++;
         Enter();
         ParseUnit(tokens);
         Leave();
@@ -205,15 +207,17 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     {
         if (f.Referenced) return f;
         f.Referenced = true;
-        if (f.LazyStart >= 0) _lazy.Enqueue(f);
+        if (f.AliasTo is { } to) Refer(to);
+        else if (f.LazyStart >= 0) _lazy.Enqueue(f);
         return f;
     }
 
     /// <summary>After all files: binds declarations without a definition to the runtime.</summary>
     public void ResolveFallbacks()
     {
+        ResolveAliases();
         foreach (Func f in _prog.Funcs)
-            if (f.Referenced && !f.HasBody && f.Fallback is { } r) Refer(r);
+            if (f.Referenced && !f.HasBody && f.AliasTo == null && f.Fallback is { } r) Refer(r);
     }
 
     private void ParseUnit(Token[] tokens)

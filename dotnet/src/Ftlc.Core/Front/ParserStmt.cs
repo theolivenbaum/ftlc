@@ -43,16 +43,21 @@ public sealed partial class Parser
         _fn = null;
     }
 
+    private Stmt? _block;       // the innermost, while it is parsed
+
     private Stmt Block()
     {
         var b = new Stmt(StmtKind.Block, P) { Items = [] };
         Expect(Tok.LBrace);
         Enter();
+        Stmt? outer = _block;
+        _block = b;
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
             BlockItem(b);
         }
+        _block = outer;
         Leave();
         Advance();
         return b;
@@ -101,10 +106,12 @@ public sealed partial class Parser
             CType t = Declarator(s.Ty, ref d);
             FlushVla(b);
             if (d.Name == 0) throw Err("expected a name in the declaration");
-            if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
+            AsmLabel(ref d);
             Attributes(ref d.A);
+            t = TypeAttributes(t, ref d.A, d.Pos);
+            FlushVla(b);
             string name = _names.Name(d.Name);
-            if (s.Typedef) { AlignedTypedef(d, t); Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t }); continue; }
+            if (s.Typedef) { DeclareTypedef(ref d, t); continue; }
             if (t.Kind == TypeKind.Func)
             {
                 if (K == Tok.LBrace) throw Unsupported(d.Pos, "nested functions (C# port)");
@@ -115,10 +122,10 @@ public sealed partial class Parser
             {
                 Symbol? old = Lookup(d.Name);
                 Var? g = old is { Kind: SymKind.Var, V.Global: true } ? old.V : null;
-                if (g == null && !_externVars.TryGetValue(name, out g))
+                if (g == null && !_externVars.TryGetValue(d.Label ?? name, out g))
                 {
-                    g = AddGlobal(new Var { Name = name, Ty = t, Pos = d.Pos, Global = true, Tls = s.Tls, Runtime = _runtime });
-                    if (!_runtime) _externVars[name] = g;
+                    g = AddGlobal(new Var { Name = name, Ty = t, Pos = d.Pos, Global = true, Tls = s.Tls, Runtime = _runtime, Label = d.Label, Weak = d.A.Weak, Unit = _unit });
+                    if (!_runtime) _externVars[d.Label ?? name] = g;
                 }
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = g });
                 continue;
@@ -146,13 +153,16 @@ public sealed partial class Parser
                 v = new Var { Name = name, Ty = e.Ty.Unq.With(s.Ty.Q), Pos = d.Pos, Align = d.A.Align };
                 _fn!.Locals.Add(v);
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
-                b.Items!.Add(new Stmt(StmtKind.Decl, d.Pos) { V = v, E = Rvalue(e) });
+                var ds = new Stmt(StmtKind.Decl, d.Pos) { V = v, E = Rvalue(e) };
+                if (d.A.Cleanup is { } ac) AddCleanup(b, ds, ac);
+                b.Items!.Add(ds);
                 continue;
             }
-            v = new Var { Name = name, Ty = t, Pos = d.Pos, Align = d.A.Align };
+            v = new Var { Name = name, Ty = t, Pos = d.Pos, Align = d.A.Align, Label = d.Label };
             _fn!.Locals.Add(v);
             Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
             var st = new Stmt(StmtKind.Decl, d.Pos) { V = v };
+            if (d.A.Cleanup is { } cf) AddCleanup(b, st, cf);
             if (t.IsVla)
             {
                 b.HasVla = true;
@@ -167,7 +177,7 @@ public sealed partial class Parser
             }
             else if (Accept(Tok.Assign))
             {
-                if (t.Kind is TypeKind.Array or TypeKind.Struct)
+                if (t.Kind is TypeKind.Array or TypeKind.Struct || (t.IsVector && K == Tok.LBrace))
                 {
                     var items = new List<InitItem>();
                     long n = Initializer(t, items);
@@ -190,17 +200,27 @@ public sealed partial class Parser
         Expect(Tok.Semi);
     }
 
+    /// <summary>f(&amp;v) when the block is left, however it is.</summary>
+    private void AddCleanup(Stmt block, Stmt decl, Func f)
+    {
+        decl.Cleanup = MakeCall(FuncPtr(f, decl.Pos), [Rvalue(MakeAddr(VarRef(decl.V!, decl.Pos), decl.Pos))], decl.Pos);
+        block.HasVla = true;
+        _fn!.UsesVla = _fn.HasCleanup = true;
+    }
+
     private void LocalFunction(in Declared d, in Spec s, CType t)
     {
         string name = _names.Name(d.Name);
         if (Lookup(d.Name) is { Kind: SymKind.Func } o) { Bind(d.Name, new Symbol { Kind = SymKind.Func, F = o.F }); return; }
-        if (!_externFuncs.TryGetValue(name, out Func? f))
+        string link = d.Label ?? name;
+        if (!_externFuncs.TryGetValue(link, out Func? f))
         {
-            f = new Func { Name = name, Ty = t, Pos = d.Pos, Runtime = _runtime };
+            f = new Func { Name = name, Ty = t, Pos = d.Pos, Runtime = _runtime, Label = d.Label, Unit = _unit };
             _prog.Funcs.Add(f);
-            _externFuncs[name] = f;
-            if (_prog.Runtime.TryGetValue(name, out Func? r)) f.Fallback = r;
+            _externFuncs[link] = f;
+            if (RuntimeNamed(link) is { } r) UseFallback(f, r);
         }
+        FunctionAttributes(f, d);
         Bind(d.Name, new Symbol { Kind = SymKind.Func, F = f });
     }
 
@@ -396,6 +416,8 @@ public sealed partial class Parser
         {
             var b = new Stmt(StmtKind.Block, P) { Items = [] };
             LocalDecl(b);
+            // It declares for the block around it.
+            if (b.HasVla && _block != null) { _block.HasVla = true; b.HasVla = false; }
             return b;
         }
         return Statement();

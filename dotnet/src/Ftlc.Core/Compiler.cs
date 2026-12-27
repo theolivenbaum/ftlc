@@ -64,6 +64,7 @@ public sealed class Compiler
             foreach (string d in _o.Defines) pp.Define(d);
             _parser.ParseUser(pp.Run(_map.Add(s.Path, Lexer.JoinLines(s.Text))));
         }
+        _parser.WrapMain();
         if (_prog.Main is not { } main) throw new CompileError("error: undefined function 'main'");
         _parser.ParseReferenced(["__ftl_exit"]);
         _parser.ResolveFallbacks();
@@ -135,15 +136,14 @@ public sealed class Compiler
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
             if (!f.HasBody) continue;
-            // Quad precision is outside the port.
-            try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (e.Message.Contains("_Float128")) { }
+            Reach(RuntimeFunction(f.Name));
         }
     }
 
     private void Reach(Func f)
     {
         f = f.Resolved;
+        if (f.Weak && !f.HasBody) return;
         if (_seen.Add(f)) _order.Add(f);
     }
 
@@ -155,6 +155,7 @@ public sealed class Compiler
     private void ReachVar(Var v)
     {
         v = v.Resolved;
+        if (v is { Weak: true, Defined: false }) return;
         if (!_vars.Add(v)) return;
         foreach (Reloc r in v.Relocs)
         {
