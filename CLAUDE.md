@@ -25,7 +25,8 @@ assembly and compiled by the port together with the user's program, as FTLC does
 | `dotnet/src/Ftlc` | `src/driver` (the command line; NativeAOT) |
 | `dotnet/tools/Ftlc.Fuzz` | new: random programs, N-way comparison, reduction |
 | `dotnet/tools/Ftlc.Bench` | new: warmed-up benchmarks |
-| `dotnet/tests` | new: `corpus/*.c` and the xunit runner |
+| `dotnet/tests` | new: `corpus/*.c` and the xunit runner; `expect.sh FILE.c` writes the expected output |
+| `dotnet/REVIEW.md` | new: bugs found in the port and in the original, measurements |
 
 ## Commands (from `dotnet/`)
 
