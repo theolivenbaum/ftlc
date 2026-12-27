@@ -8,7 +8,10 @@ public static class R
         R13 = 13, R14 = 14, R15 = 15, None = -1;
 }
 
-public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs }
+public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs,
+    // ARM64: a call; the page of an address; the rest of it in an addition or a load or store; the two halves of an
+    // offset from the thread pointer.
+    Branch26, Page, Low, LowScaled, TlsLow, TlsHigh }
 
 /// <summary>A place in the code that the linker fills with 32 bits.</summary>
 public struct CodeReloc

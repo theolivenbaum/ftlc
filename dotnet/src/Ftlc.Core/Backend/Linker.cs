@@ -6,9 +6,12 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>Lays out code and data at fixed addresses, resolves every relocation, and writes a static ELF file.</summary>
-public sealed class Linker
+public class Linker
 {
-    private const long Base = 0x400000, Page = 4096;
+    private const long Base = 0x400000;
+
+    protected virtual long Page => 4096;
+    protected virtual int Machine => 62;
 
     private readonly Dictionary<Var, long> _at = [];
     private readonly Dictionary<Func, FuncCode> _code = [];
@@ -99,6 +102,7 @@ public sealed class Linker
             {
                 long v = r.Kind switch
                 {
+                    >= RelocKind.Branch26 => Relocate(o, r, r.Fn != null ? AddressOf(r.Fn) : r.Sym == null ? _tcb : _at[r.Sym.Resolved], c.Address + r.At, _tcb),
                     RelocKind.Call => AddressOf(r.Fn!) - (c.Address + r.At + 4),
                     RelocKind.FuncAbs => AddressOf(r.Fn!) + r.Addend,
                     RelocKind.VarAbs => r.Sym == null ? _tcb : _at[r.Sym.Resolved] + r.Addend,
@@ -107,6 +111,7 @@ public sealed class Linker
                     RelocKind.TableAbs => tables[(c, (int)r.Addend)],
                     _ => c.Address + c.Labels[(int)r.Addend],
                 };
+                if (r.Kind >= RelocKind.Branch26) continue;
                 if (v is < int.MinValue or > int.MaxValue) throw new CompileError($"error: an address in '{c.Name}' is out of range");
                 BinaryPrimitives.WriteInt32LittleEndian(o[r.At..], (int)v);
             }
@@ -171,7 +176,7 @@ public sealed class Linker
     private long AddressOf(Func f) => _code.TryGetValue(f.Resolved, out FuncCode? c) ? c.Address : throw new CompileError($"error: undefined function '{f.Name}'");
 
     /// <summary>The program's entry: sets the thread pointer, finds the arguments, calls main, exits.</summary>
-    private static FuncCode Start(Func main, Func exit, List<Var> globals)
+    protected virtual FuncCode Start(Func main, Func exit, List<Var> globals)
     {
         var a = new Assembler();
         a.MovRI(R.Rdi, 0x1002);
@@ -192,11 +197,14 @@ public sealed class Linker
         return new FuncCode { Name = "_start", Code = a.Code.AsSpan(0, a.Pos).ToArray(), Relocs = [.. a.Relocs] };
     }
 
-    private static void Headers(Span<byte> f, long entry, ReadOnlySpan<(uint Type, uint Flags, long Off, long Addr, long File, long Mem, long Align)> segments)
+    /// <summary>Fills in a relocation of another machine; the result does not matter.</summary>
+    protected virtual long Relocate(Span<byte> code, in CodeReloc r, long target, long place, long tcb) => throw new InvalidOperationException(r.Kind.ToString());
+
+    private void Headers(Span<byte> f, long entry, ReadOnlySpan<(uint Type, uint Flags, long Off, long Addr, long File, long Mem, long Align)> segments)
     {
         ((ReadOnlySpan<byte>)[0x7F, (byte)'E', (byte)'L', (byte)'F', 2, 1, 1]).CopyTo(f);
         BinaryPrimitives.WriteUInt16LittleEndian(f[16..], 2);
-        BinaryPrimitives.WriteUInt16LittleEndian(f[18..], 62);
+        BinaryPrimitives.WriteUInt16LittleEndian(f[18..], (ushort)Machine);
         BinaryPrimitives.WriteUInt32LittleEndian(f[20..], 1);
         BinaryPrimitives.WriteInt64LittleEndian(f[24..], entry);
         BinaryPrimitives.WriteInt64LittleEndian(f[32..], 64);
