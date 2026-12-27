@@ -448,7 +448,7 @@ public sealed partial class Parser
                 Expect(Tok.LParen);
                 Expr e = Expression();
                 Expect(Tok.RParen);
-                (part == 0 ? outs : ins).Add(part == 0 || cons[^1] == "m" ? e : Rvalue(e));
+                (part == 0 ? outs : ins).Add(part == 0 || (cons[^1] == "m" && text.Length > 0) ? e : Rvalue(e));
             } while (Accept(Tok.Comma));
         }
         Expect(Tok.RParen);
@@ -474,6 +474,7 @@ public sealed partial class Parser
         }
         Expr? Out(string c) => cons.FindIndex(0, outs.Count, x => x == c) is var k and >= 0 ? outs[k] : null;
         Expr Raw(int kind, Expr a, Expr b, Expr c) => new(ExprKind.Builtin, CType.Long, pos) { Name = "asm_op", I = kind, Args = [a, b, c] };
+        Expr FloatState(int op, Expr p) => Raw(AsmKind.Fenv | op << 8, IntLit(0, pos, CType.Long), p, IntLit(0, pos, CType.Long));
         var body = new Stmt(StmtKind.Block, pos) { Items = [] };
         void Do(Expr e) => body.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = e });
         void Set(Expr? to, Expr v) { if (to != null) Do(MakeAssign(to, Cast(v, to.Ty.Unq), pos)); }
@@ -510,13 +511,10 @@ public sealed partial class Parser
                 Set(Out("=a"), VarRef(x, pos)); Set(Out("=d"), Hi(x));
                 break;
             }
-            case "stmxcsr %0" or "ldmxcsr %0":
-            {
-                Expr at = text[0] == 's' ? outs[0] : ins[0];
-                if (!at.IsLvalue) throw Unsupported(pos, "this inline asm (C# port)");
-                Do(Raw(AsmKind.Fenv | (text[0] == 's' ? 0 : 1) << 8, IntLit(0, pos, CType.Long), Cast(MakeAddr(at, pos), CType.Long), IntLit(0, pos, CType.Long)));
+            case "fninit": Do(FloatState(8, IntLit(0, pos, CType.Long))); break;
+            case "stmxcsr %0" or "ldmxcsr %0" or "fnstcw %0" or "fldcw %0" when outs.Count + ins.Count == 1 && cons[0].EndsWith('m'):
+                Do(FloatState(text[0] == 's' ? 0 : text[0] == 'l' ? 1 : text[1] == 'n' ? 2 : 3, Cast(MakeAddr(outs.Count > 0 ? outs[0] : ins[0], pos), CType.Long)));
                 break;
-            }
             case "pcmpistri %3, %2, %1" or "pcmpistrm %3, %2, %1" or "pcmpestri %5, %4, %3" or "pcmpestrm %5, %4, %3":
             {
                 bool lengths = text[4] == 'e';

@@ -160,6 +160,7 @@ public sealed class Function
     public List<Block> Blocks = [];     // the first is the entry
     public Ty Ret;
     public Ty[] Params = [];
+    public bool TailCalls;              // -O3: a call before a return need not come back
     public bool NoPromote;              // calls setjmp: locals stay in memory
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];

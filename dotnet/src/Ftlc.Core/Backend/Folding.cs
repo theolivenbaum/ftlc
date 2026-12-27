@@ -135,7 +135,7 @@ public class Folding
                 // Two operands of a floating-point minimum are not equal.
                 if (Can(u.A, u.A!.Ty) && !Remat(u.B) && !(u.Op is Op.VMin or Op.VMax && Vec.IsFloat(u.Mem))) { (u.A, u.B) = (u.B, u.A); return u.B; }
                 return null;
-            case Op.VSub or Op.VDiv or Op.VMulHi or Op.VMulAdd or Op.VConcat or Op.VAndNot or Op.VX86 when u.C == null:
+            case Op.VSub or Op.VDiv or Op.VMulHi or Op.VMulAdd or Op.VConcat or Op.VAndNot or Op.VX86 when u.C == null && !(u.Op == Op.VX86 && X86Vector.PicksFromRegister(u.Imm)):
                 return u.B != null && Can(u.B, u.B.Ty) ? u.B : null;
             case Op.VLt or Op.VLe when Vec.IsFloat(u.Mem): return Can(u.B, u.B!.Ty) ? u.B : null;
             case Op.VFma or Op.VSelect: return Can(u.B, u.B!.Ty) ? u.B : null;

@@ -21,6 +21,8 @@ public sealed record CompileOptions
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
     public bool OldC { get; init; }
+    /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
+    public long MaxMemory { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -76,7 +78,7 @@ public sealed class Compiler
         Func exit = _prog.Runtime["__ftl_exit"];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction);
+        var lower = new Lower(_map, RuntimeFunction) { MissingAborts = _o.WholeRuntime };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -99,6 +101,7 @@ public sealed class Compiler
             functions = Live(functions, main, exit);
             Each(functions, f => Optimizer.Late(f, _o.Level));
         }
+        foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);
 
@@ -114,7 +117,7 @@ public sealed class Compiler
         foreach (Func f in _order)
             if (back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name))];
-        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols, _o.OutputName));
+        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols, _o.OutputName, _o.MaxMemory));
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };

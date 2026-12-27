@@ -516,8 +516,8 @@ public sealed partial class Codegen
         else if (RegOf(c) == 0) _a.RR(op, F1, UseF(b, F0), false);
         else
         {
-            // xmm0 waits below the stack pointer.
-            var park = new MemRef(R.Rsp, -32);
+            // xmm0 waits in the frame.
+            var park = new MemRef(R.Rsp, _parkAt);
             _a.VexRM(M0F, 0, 0x11, 0, 0, park);
             int y = UseF(b, F0);
             if (y == 0) { _a.VexRR(M0F, 0, 0x28, F0, 0, 0); y = F0; }
@@ -536,7 +536,7 @@ public sealed partial class Codegen
         MemRef p = new(Use(i.A!, S0), 0) { Scale = X86Vector.ImmOf(e) };
         // Mask, result and index have to be three registers, and the mask is lost.
         int x = RegOf(index) is >= 0 and var r ? r : 0;
-        var park = new MemRef(R.Rsp, -32);
+        var park = new MemRef(R.Rsp, _parkAt);
         if (RegOf(index) < 0) _a.VexRM(M0F, 0, 0x11, 0, 0, park, l: true);
         IntoF(F0, i.B!);
         IntoF(F1, i.Args![0]);
@@ -547,13 +547,13 @@ public sealed partial class Codegen
         DoneF(i, F1);
     }
 
-    /// <summary>These have their lengths in eax and edx, and their result in ecx, xmm0 or the flags: what those hold waits below
-    /// the stack pointer.</summary>
+    /// <summary>These have their lengths in eax and edx, and their result in ecx, xmm0 or the flags: what those hold waits in
+    /// the frame.</summary>
     private void StringCompare(Inst i)
     {
         int want = (int)(i.Imm >> 8 & 255);
         bool mask = want == 1, lengths = i.C != null;
-        MemRef x0 = new(R.Rsp, -32), ax = new(R.Rsp, -40), dx = new(R.Rsp, -48), cx = new(R.Rsp, -56);
+        MemRef x0 = new(R.Rsp, _parkAt), ax = new(R.Rsp, _parkAt + 16), dx = new(R.Rsp, _parkAt + 24), cx = new(R.Rsp, _parkAt + 32);
         IntoF(F1, i.A!);
         int y = UseF(i.B!, F0);
         if (lengths)

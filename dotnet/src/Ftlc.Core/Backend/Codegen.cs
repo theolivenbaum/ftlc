@@ -7,7 +7,7 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>The machine code of one function. Addresses in it are relocations.</summary>
-public sealed class FuncCode
+public class FuncCode
 {
     public required string Name;
     public Func? Fn;
@@ -78,6 +78,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 if (i.Op == Op.Call) outgoing = Math.Max(outgoing, StackArgs(i.Args!));
         _slotBase = outgoing;
         size = outgoing + 8L * _ra.Slots;
+        if (_f.Blocks.Exists(b => b.Insts.Exists(i => i.Op is Op.VX86 or Op.VGather or Op.VStr))) { _parkAt = (int)size; size += 64; }
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
                 if (i.Op == Op.Alloca && i.Uses > 0)
@@ -101,6 +102,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     }
 
     private int _align;
+    private int _parkAt;        // where the registers wait that an instruction with fixed ones takes
     private readonly Dictionary<Inst, long> _allocaAt = [];
 
     private static int StackArgs(Inst[] args)
@@ -125,11 +127,11 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         if (_realign)
         {
             _a.MovRR(S1, R.Rsp);
-            _a.AluRI(5, R.Rsp, _frame, true);
+            Windows.Win64.Grow(_a, _frame);
             _a.AluRI(4, R.Rsp, -_align, true);
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
-        else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
+        else if (_frame > 0) Windows.Win64.Grow(_a, _frame);
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
         foreach (Inst i in _f.Entry.Insts)
@@ -207,7 +209,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             case Op.LabelAddr: _a.MovRAddr(r, RelocKind.LabelAbs, null, null, v.Imm); break;
             case Op.Alloca: _a.Lea(r, new MemRef(R.Rsp, _allocaAt[v])); break;
             case Op.TlsAddr:
-                _a.RM(0x8B, r, new MemRef(R.None) { Tls = true }, true);
+                _a.RM(0x8B, r, Windows.Win64.ThreadPointer, true);
                 _a.Lea(r, new MemRef(r) { HasReloc = true, Kind = RelocKind.TlsOff, Sym = v.Sym, Disp = v.Imm });
                 break;
             case Op.Load: Load(v, r); break;
@@ -288,7 +290,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                         (m.HasReloc, m.Kind, m.Sym) = (true, RelocKind.VarAbs, x.Sym);
                         m.Disp += x.Imm;
                         return;
-                    case Op.TlsAddr when !m.HasReloc && x == p:
+                    case Op.TlsAddr when !m.HasReloc && x == p && Target.Current.Os != Os.Windows:
                         (m.HasReloc, m.Kind, m.Sym, m.Tls) = (true, RelocKind.TlsOff, x.Sym, true);
                         m.Disp += x.Imm;
                         return;

@@ -9,9 +9,10 @@
 - [x] IR and lowering, verifier (`FTLC_VERIFY=1`)
 - [x] Passes: SROA and mem2reg, simplify, GVN, DCE, CFG clean-up, LICM, inlining, tail recursion, switch lowering
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
-- [ ] Vectorizers (the largest gap in speed against the original)
+- [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
+- [x] SIMD intrinsics (`<immintrin.h>` and the like, without MMX and AVX-512); `-march=`: AVX2, FMA, BMI2, LZCNT are required
 - [ ] `_Complex` arithmetic, `_BitInt`, decimal floats, `_Float16` and `_Float128` arithmetic
-- [ ] `vector_size` types and SIMD intrinsics, general inline asm, nested functions
+- [ ] `vector_size` types, general inline asm, nested functions
 - [ ] Attributes that change the meaning: `alias`, `weak`, `mode`, `ms_abi`, `scalar_storage_order`
 - [ ] A typedef with an alignment of its own, variable-length arrays in structs, `__int128` bit-fields
 - [ ] `<fenv.h>` constants, signaling NaN constants, `__builtin_*_overflow_p`, storage classes in compound literals
@@ -24,11 +25,12 @@
       qemu. Never run on a Mac
 - [ ] ARM64: vector instructions (the vector operations of the IR give an error there)
 - [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
+- [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; no `simd128`, no `import_module`/`export_name` attributes
+- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`, `-mwindows`
 
 ## 3. Not started
 
 - [ ] C++ front end
-- [ ] WebAssembly, Windows
 - [ ] Plugins, lints, language server, objects and archives of other compilers
 
 ## 4. Correctness (see `dotnet/REVIEW.md`)

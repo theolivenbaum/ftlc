@@ -13,4 +13,7 @@ public static class X86Vector
     public static int Prefix(long e) => (int)(e >> 10 & 3) switch { 0 => 1, 1 => 3, 2 => 2, _ => 0 };
     public static int ImmOf(long e) => (int)(e >> 16 & 255);
     public static int GroupOf(long e) => (int)(e >> 24 & 7);
+
+    /// <summary>insertps chooses an element of its second operand only when that is a register; from memory it reads one float.</summary>
+    public static bool PicksFromRegister(long e) => Map(e) == 3 && (e & 255) == 0x21;
 }
