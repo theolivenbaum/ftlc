@@ -39,7 +39,7 @@ public sealed class CType
         TypeKind.Array => Count < 0 ? 0 : Count * Base!.Size,
         _ => _size,
     };
-    public int Align => OwnAlign != 0 ? OwnAlign : Kind switch
+    public int Align => OwnAlign != 0 ? OwnAlign : (Q & Quals.Atomic) != 0 && Size is 2 or 4 or 8 or 16 ? Math.Max((int)Size, Unq.Align) : Kind switch
     {
         TypeKind.Struct => Struct!.Align,
         TypeKind.Array => Base!.Align,

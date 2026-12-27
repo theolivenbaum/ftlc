@@ -71,6 +71,7 @@ public sealed partial class Parser
     private Expr Rvalue(Expr e)
     {
         if (e.Ty.Kind == TypeKind.Array) return new Expr(ExprKind.Decay, e.Ty.Base!.Ptr, e.Pos) { A = e };
+        if (e.Ty.Q != 0 && IsLockedAtomic(e)) return AtomicRead(e);
         if (e is { Kind: ExprKind.CompoundLit, Ty: { IsVector: true } or { IsComplex: true } }) return ConstantLiteral(e) ?? e;
         if (e.Ty.Kind == TypeKind.Func) return e.Kind == ExprKind.Deref ? e.A! : FuncPtr(e.Fn!, e.Pos);
         return e;
@@ -365,13 +366,18 @@ public sealed partial class Parser
         throw Err(pos, $"cannot convert '{e.Ty}' to '{to}'");
     }
 
-    private Expr MakeAssign(Expr l, Expr r, int pos) =>
+    private Expr MakeAssign(Expr l, Expr r, int pos) => l.Ty.Q != 0 && IsLockedAtomic(l) ? AtomicWrite(l, r, pos) :
         new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = ConvertAssign(r, l.Ty, pos) };
 
     private Expr MakeAssignOp(ExprKind op, Expr l, Expr r, int pos)
     {
         CheckAssignable(l);
         r = Rvalue(r);
+        if (l.Ty.Q != 0 && IsLockedAtomic(l))
+        {
+            var (set, v) = Once(r);
+            return Then(set, AtomicUpdate(l, old => Binary(op, old, VarRef(v, pos), pos), false, pos));
+        }
         if (l.Ty.IsPtr)
         {
             if (op is not (ExprKind.Add or ExprKind.Sub) || !r.Ty.IsInteger) throw Err(pos, $"invalid operands '{l.Ty}' and '{r.Ty}' to binary '{Spelling(op)}'");
@@ -392,6 +398,7 @@ public sealed partial class Parser
     private Expr IncDec(Expr l, int step, bool post, int pos)
     {
         CheckAssignable(l, step > 0 ? "increment" : "decrement");
+        if (l.Ty.Q != 0 && IsLockedAtomic(l)) return AtomicUpdate(l, old => Binary(step > 0 ? ExprKind.Add : ExprKind.Sub, old, IntLit(1, pos), pos), post, pos);
         if (l.Ty.IsVector || l.Ty.IsComplex) return IncDecThrough(l, step, post, pos);
         if (!l.Ty.IsScalar) throw Err(pos, $"invalid operand '{l.Ty}'");
         if (l.Ty.IsPtr)
