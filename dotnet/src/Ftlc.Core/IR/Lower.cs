@@ -427,7 +427,8 @@ public sealed class Lower
         {
             Inst size = Value(s.E!);
             // Not at the start of the block: a goto may enter it before the first of its arrays.
-            foreach (Scope c in _scopes) if (c.Vla != null) { c.Marks.Add(CallRuntime("__ftl_alloca_mark")!); break; }
+            // Neither where there is an alloca: what it gave lives until the function returns.
+            if (!_f.Source.UsesAlloca) foreach (Scope c in _scopes) if (c.Vla != null) { c.Marks.Add(CallRuntime("__ftl_alloca_mark")!); break; }
             Inst p = CallRuntime("__ftl_alloca", size, I64(Math.Max(16, Math.Max(v.Align, v.Ty.Align))))!;
             Emit(Op.Store, Ty.None, SlotOf(v), p).Mem = Mem.I64;
             if (s.Lo != 0) CallRuntime("memset", p, I32(0), size);

@@ -133,12 +133,12 @@ public static class Literals
         BigInteger num = m, den = 1;
         if (hex)
         {
-            int e2 = exp + 4 * scale;
-            if (e2 >= 0) num <<= Math.Min(e2, 40000); else den <<= Math.Min(-e2, 40000);
+            int e2 = Exponent(exp + 4L * scale, m.GetBitLength(), 17000);
+            if (e2 >= 0) num <<= e2; else den <<= -e2;
         }
         else
         {
-            int e10 = Math.Clamp(exp + scale, -12000, 12000);
+            int e10 = Exponent((long)exp + scale, (long)(m.GetBitLength() * 0.30103), 5200);
             if (e10 >= 0) num *= BigInteger.Pow(10, e10); else den = BigInteger.Pow(10, -e10);
         }
         if (ld)
@@ -153,6 +153,10 @@ public static class Literals
         double r = dm == 0 ? 0 : de > max ? double.PositiveInfinity : Math.ScaleB((double)dm, de - (p - 1));
         return new Number(0, r, default, true, single, false, false, 0, !hex);
     }
+
+    /// <summary>The exponent, limited only where the value is far outside every format: one with 20,000 digits can be
+    /// near 1 with an exponent of -20,000.</summary>
+    private static int Exponent(long e, long size, int far) => (int)Math.Clamp(e, -size - far, Math.Max(far - size, 0));
 
     /// <summary>num/den to <paramref name="bits"/> bits, ties to even: m * 2^(e - bits + 1), where e is at least the
     /// format's least exponent (a denormal has fewer bits).</summary>

@@ -212,8 +212,8 @@ public sealed partial class Parser
                         _unevaluated++;
                         ty = Expression().Ty;
                         _unevaluated--;
-                        // An operand of variable-length type is evaluated.
-                        if (ty.IsVla && _unevaluated == 0)
+                        // An operand of variably modified type is evaluated.
+                        if (ty.IsVariable && _unevaluated == 0)
                         {
                             _i = at;
                             Expr e = Expression();

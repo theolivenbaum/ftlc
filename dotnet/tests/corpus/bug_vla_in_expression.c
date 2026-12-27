@@ -4,7 +4,13 @@
 int i; static int id(int x) { return x; }
 static int va(int n, ...) { va_list a; va_start(a, n); int (*p)[n] = va_arg(a, int (*)[n]); va_end(a); return (*p)[n - 1] + (int)sizeof *p; }
 static long two(int n, int m, double a[n][m], int k) { return (long)sizeof(a[0]) * 1000 + (long)((double (*)[m + 1])a + k - (double (*)[m + 1])a) + (long)((char*)((short (*)[n * m])a + 1) - (char*)a); }
+static void* vp;
+static void order(void) {
+  int i = 0, j = -1, k = -1; (j = ++i), (void)(typeof((int (*)[(k = ++i)])vp))vp; printf("%d %d %d\n", i, j, k);
+  i = 0; (j = ++i), (void)((typeof(1 + (int (*)[(k = ++i)])vp))vp); printf("%d %d %d\n", i, j, k);
+  int (*t)[k] = 0; typeof(t + (i++, 0)) c = 0; typeof(i + (i++, 0)) d = 0; printf("%d %d\n", i, d); (void)c; }
 int main(void) {
+  order();
   __auto_type p = (int (*)[++i])0; printf("%d\n", i); (void)p;
   for (int k = 0; k < 3; k++) (void)(int (*)[++i])0; printf("%d\n", i);
   int c = 0; if (c && (int (*)[++i])0) c = 1; printf("%d\n", i);

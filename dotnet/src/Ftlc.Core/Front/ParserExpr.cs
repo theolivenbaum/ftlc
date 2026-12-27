@@ -247,7 +247,7 @@ public sealed partial class Parser
                     t = e.Ty;
                     return e.Kind == ExprKind.Var ? SizeOf(t, pos) : Then(Cast(Rvalue(e), CType.Void), SizeOf(t, pos));
                 }
-                if (size) return After(sizes, SizeOf(t, pos));
+                if (size) return t.IsVla ? After(sizes, SizeOf(t, pos)) : SizeOf(t, pos);
                 int al = t.Kind is TypeKind.Void or TypeKind.Func ? 1 : t.Align;
                 if (e is { Fn: { } fa } && t.Kind == TypeKind.Func) al = Math.Max(al, fa.Align);
                 if (e is { Kind: ExprKind.Var }) al = Math.Max(al, e.V!.Align);

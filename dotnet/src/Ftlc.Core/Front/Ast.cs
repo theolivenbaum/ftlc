@@ -52,6 +52,8 @@ public sealed class CType
     public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.LDouble or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex;
     public bool IsUnsigned => Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
         or TypeKind.ULLong or TypeKind.UInt128 or TypeKind.Ptr;
+    /// <summary>A variable size anywhere in the type, such as behind a pointer.</summary>
+    public bool IsVariable => IsVla || (Kind is TypeKind.Ptr or TypeKind.Array or TypeKind.Func && Base!.IsVariable);
     public bool IsVla => Kind == TypeKind.Array && (VlaCount != null || Base!.IsVla);
     public bool IsComplete => Kind switch
     {
