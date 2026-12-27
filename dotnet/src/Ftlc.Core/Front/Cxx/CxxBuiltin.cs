@@ -314,6 +314,7 @@ public sealed partial class Parser
                 return Then(set, r);
             }
             case "unwind": Advance(); Advance(); Expect(Tok.RParen); return new Expr(ExprKind.Unwind, CType.Void, pos) { X = new ExprInfo { IsThrow = true } };
+            case "co_size" or "co_actor" or "co_initial" or "co_final" or "co_body": return CoBuiltin(n, pos);
             case "exceptions": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);
             case "cxx26" or "optimizing" or "gfni" or "avx2" or "isa": Advance(); Advance(); Expect(Tok.RParen); return n == "cxx26" ? BoolLit(false, pos) : IntLit(0, pos, CType.Long);
             case "x87_ld": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);

@@ -1524,6 +1524,7 @@ public sealed partial class Lower
             case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));
             case "alloca": return CallRuntime("__ftl_alloca", Value(x[0]), I64(Math.Max(16, e.I)))!;
             case "frame_address": return Alloca(16, 16);
+            case "co_size" or "co_suspend": return CoBuiltin(e);
             case "syscall":
             {
                 Inst call = new(Op.Syscall, Ty.I64) { Args = [.. x.Select(Value)] };

@@ -169,6 +169,7 @@ public sealed partial class Lower
         _due = null;
         if (_rootPad == null) return;
         Start(_rootPad);
+        if (_src.X is { Actor: true }) EndDestroy();
         Release();
         Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
     }
@@ -195,6 +196,7 @@ public sealed partial class Lower
         Block end = NewBlock();
         Go(end);
         Start(c.Pad);
+        if (_src.X is { Actor: true }) PassDestroy(PadOf(was));
         Statement(s.Else!);
         Go(end);
         Start(end);

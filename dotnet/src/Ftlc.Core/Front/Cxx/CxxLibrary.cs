@@ -57,11 +57,12 @@ public sealed class Library
         Own("overlay.hpp");
         Own("traits.hpp");
         Own("builtins.hpp");
+        Own("coroutine.hpp");
         foreach (string f in Resource.Lines("prelude/order.txt"))
         {
             string[] w = f.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (w.Length == 0 || w[0].StartsWith('#') || (w.Length > 1 && w[1] != "linux")) continue;
-            if (w[0] == "intrinsics.hpp") continue;
+            if (w[0] is "intrinsics.hpp" or "coroutine.hpp") continue;
             parts.Add((w[0], Encoding.UTF8.GetString(Resource.Bytes("prelude/" + w[0]))));
         }
         Own("vector.hpp");

@@ -263,6 +263,7 @@ public sealed partial class Compiler
             Refs(ir);
         }
 
+        Coroutines.Split(functions, _o.Level);
         Lower.PruneChecks(functions);
         UndefinedVars(lower);
         if (_o.Level > 0)

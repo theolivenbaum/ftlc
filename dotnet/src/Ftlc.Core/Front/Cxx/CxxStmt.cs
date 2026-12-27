@@ -16,7 +16,8 @@ public sealed partial class Parser
         public readonly List<(Stmt S, Var? V)> Returns = [];
         public bool Deduced;                                // 'auto' has been given a type
         public Stmt? TopBlock;
-        public int Consteval;
+        public int Consteval, Handlers;                     // inside those
+        public CoState? Co;
     }
 
     private FnState? _state;
@@ -172,7 +173,7 @@ public sealed partial class Parser
         if (x.Ctor) CtorParts(f, x, body.Items!);
         else if (x.Dtor) DtorParts(x, body.Items!);
         if (K != Tok.LBrace) throw Err($"expected a function body before {Shown()}");
-        if (coro) { CoroutineBody(f, body); to.Add(body); return; }
+        if (coro) { CoroutineBody(f, f.Body, tried); return; }
         body.Items!.Add(XBlock(true));
         if (tried)
         {
@@ -1488,7 +1489,9 @@ public sealed partial class Parser
                 }
             }
             Expect(Tok.RParen);
+            _state!.Handlers++;
             b.Items.Add(XBlock());
+            _state.Handlers--;
             if (rethrow) b.Items.Add(new Stmt(StmtKind.Expr, at) { E = Rethrow(at) });
             _scope = outer;
             var one = new Stmt(StmtKind.If, at) { E = Truth(LibCall("__ftl_catch", at, ti, AddrOfVar(p, at))), Body = b };
