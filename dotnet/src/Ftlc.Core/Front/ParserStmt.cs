@@ -448,7 +448,7 @@ public sealed partial class Parser
                 Expect(Tok.LParen);
                 Expr e = Expression();
                 Expect(Tok.RParen);
-                (part == 0 ? outs : ins).Add(part == 0 ? e : Rvalue(e));
+                (part == 0 ? outs : ins).Add(part == 0 || cons[^1] == "m" ? e : Rvalue(e));
             } while (Accept(Tok.Comma));
         }
         Expect(Tok.RParen);
@@ -510,7 +510,28 @@ public sealed partial class Parser
                 Set(Out("=a"), VarRef(x, pos)); Set(Out("=d"), Hi(x));
                 break;
             }
-            default: throw Unsupported(pos, "inline asm with instructions (C# port)");
+            case "stmxcsr %0" or "ldmxcsr %0":
+            {
+                Expr at = text[0] == 's' ? outs[0] : ins[0];
+                if (!at.IsLvalue) throw Unsupported(pos, "this inline asm (C# port)");
+                Do(Raw(AsmKind.Fenv | (text[0] == 's' ? 0 : 1) << 8, IntLit(0, pos, CType.Long), Cast(MakeAddr(at, pos), CType.Long), IntLit(0, pos, CType.Long)));
+                break;
+            }
+            case "pcmpistri %3, %2, %1" or "pcmpistrm %3, %2, %1" or "pcmpestri %5, %4, %3" or "pcmpestrm %5, %4, %3":
+            {
+                bool lengths = text[4] == 'e';
+                int k = lengths ? 2 : 0;
+                if (ins.Count != k + 3 || !TryConstInt(ins[k + 2], out long imm)) throw Unsupported(pos, "a string compare whose control is not an integer constant");
+                int want = cons[0] switch { "=c" => 0, "=Yz" => 1, "=@cca" => 0x97, "=@ccc" => 0x92, "=@cco" => 0x90, "=@ccs" => 0x98, "=@ccz" => 0x94, _ => throw Unsupported(pos, "this inline asm (C# port)") };
+                Var r = NewTemp(want == 1 ? outs[0].Ty.Unq : CType.Int, pos);
+                Expr At(Expr e) => e.IsLvalue ? MakeAddr(e, pos) : throw Unsupported(pos, "this inline asm (C# port)");
+                Do(new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "vstr", I = imm & 255 | (long)(uint)want << 8,
+                    Args = [MakeAddr(VarRef(r, pos), pos), At(ins[k]), At(ins[k + 1]), .. lengths ? (Expr[])[Cast(ins[0], CType.Int), Cast(ins[1], CType.Int)] : []] });
+                Do(MakeAssign(outs[0], Cast(VarRef(r, pos), outs[0].Ty.Unq), pos));
+                break;
+            }
+            // An error where it is reached: headers have functions with such asm that nobody calls.
+            default: Do(new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "asm_unknown", Args = [] }); break;
         }
         return body;
     }

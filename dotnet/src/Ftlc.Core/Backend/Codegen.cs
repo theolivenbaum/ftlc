@@ -868,7 +868,9 @@ public sealed partial class Codegen(VectorPool vectors)
             case Op.AsmOp: Asm(i); break;
             case Op.MemCopy: Copy(i.A!, i.B!, i.Imm); break;
             case Op.MemZero: Copy(i.A!, null, i.Imm); break;
-            case >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore: Vector(i); break;
+            case >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore or Op.VGather or Op.VStr: Vector(i); break;
+            case Op.Trap when i.Sym != null: throw new CompileError(i.Sym.Name);
+            case Op.X86Int: X86Integer(i, w); break;
             case Op.Trap: _a.Byte(0x0F); _a.Byte(0x0B); break;
             default: throw new InvalidOperationException($"{_f.Name}: no code for {i}");
         }

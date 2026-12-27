@@ -144,6 +144,8 @@ public sealed partial class Codegen
                 break;
             }
             case Op.VX86: X86(i); break;
+            case Op.VGather: Gather(i); break;
+            case Op.VStr: StringCompare(i); break;
             case Op.VMaskLoad:
             {
                 MemRef p = Address(a, i.Imm);
@@ -471,14 +473,140 @@ public sealed partial class Codegen
     private void X86(Inst i)
     {
         long e = i.Imm;
-        if ((e & (X86Vector.Evex | X86Vector.Is4 | X86Vector.Xmm0 | X86Vector.SseOnly | X86Vector.Reversed | X86Vector.DestSource)) != 0)
-            throw new CompileError($"error: FTLC does not support the vector instruction {e:x} yet (C# port)");
-        int map = X86Vector.Map(e), pp = X86Vector.Prefix(e), op = (int)(e & 255), d = DstF(i);
+        Inst a = i.A!, b = i.B!, c = i.C!;
+        int map = X86Vector.Map(e), pp = X86Vector.Prefix(e), op = (int)(e & 255), imm = X86Vector.ImmOf(e);
         bool l = (e & X86Vector.L256) != 0, w = (e & X86Vector.W) != 0;
-        if ((e & X86Vector.Group) != 0) _a.VexRR(map, pp, op, X86Vector.GroupOf(e), d, UseF(i.A!, F1), w, l);
-        else if (i.B == null) Rvm(map, pp, op, d, 0, i.A!, l, w);
-        else Rvm(map, pp, op, d, UseF(i.A!, F1), i.B, l, w);
-        if ((e & X86Vector.HasImm) != 0) _a.Byte(X86Vector.ImmOf(e));
+        if (!i.IsVec)
+        {
+            int r = Dst(i);
+            _a.VexRR(map, pp, op, r, 0, UseF(a, F1), i.Ty == Ty.I64);
+            Done(i, r);
+            return;
+        }
+        if ((e & X86Vector.SseOnly) != 0) { Legacy(i, map, op, (e & X86Vector.HasImm) != 0 ? imm : -1); return; }
+        int d = DstF(i);
+        if ((e & X86Vector.DestSource) != 0)
+        {
+            if (RegOf(b) == d || RegOf(c) == d) d = F1;
+            IntoF(d, a);
+            Rvm(map, pp, op, d, UseF(b, F0), c, l, w, -1);
+        }
+        else if ((e & X86Vector.Is4) != 0)
+        {
+            int s = UseF(c, F0);
+            Rvm(map, pp, op, d, UseF(a, F1), b, l, w, -1);
+            imm = s << 4;
+            e |= X86Vector.HasImm;
+        }
+        else if ((e & X86Vector.Group) != 0) _a.VexRR(map, pp, op, X86Vector.GroupOf(e), d, UseF(a, F1), w, l);
+        else if ((e & X86Vector.Reversed) != 0) _a.VexRR(map, pp, op, UseF(a, F1), 0, d, w, l);
+        else if (b == null) Rvm(map, pp, op, d, 0, a, l, w);
+        else Rvm(map, pp, op, d, UseF(a, F1), b, l, w);
+        if ((e & X86Vector.HasImm) != 0) _a.Byte(imm);
         DoneF(i, d);
+    }
+
+    /// <summary>Instructions without a VEX form (SHA): the destination is the first operand, and the third may have to be in xmm0.</summary>
+    private void Legacy(Inst i, int map, int op, int imm)
+    {
+        Inst a = i.A!, b = i.B!, c = i.C!;
+        IntoF(F1, a);
+        op |= map == M38 ? 0x0F3800 : map == M3A ? 0x0F3A00 : 0x0F00;
+        if (c == null) _a.RR(op, F1, UseF(b, F0), false);
+        else if (RegOf(c) == 0) _a.RR(op, F1, UseF(b, F0), false);
+        else
+        {
+            // xmm0 waits below the stack pointer.
+            var park = new MemRef(R.Rsp, -32);
+            _a.VexRM(M0F, 0, 0x11, 0, 0, park);
+            int y = UseF(b, F0);
+            if (y == 0) { _a.VexRR(M0F, 0, 0x28, F0, 0, 0); y = F0; }
+            IntoF(0, c);
+            _a.RR(op, F1, y, false);
+            _a.VexRM(M0F, 0, 0x10, 0, 0, park);
+        }
+        if (imm >= 0) _a.Byte(imm);
+        DoneF(i, F1);
+    }
+
+    private void Gather(Inst i)
+    {
+        long e = i.Imm;
+        Inst index = i.C!;
+        MemRef p = new(Use(i.A!, S0), 0) { Scale = X86Vector.ImmOf(e) };
+        // Mask, result and index have to be three registers, and the mask is lost.
+        int x = RegOf(index) is >= 0 and var r ? r : 0;
+        var park = new MemRef(R.Rsp, -32);
+        if (RegOf(index) < 0) _a.VexRM(M0F, 0, 0x11, 0, 0, park, l: true);
+        IntoF(F0, i.B!);
+        IntoF(F1, i.Args![0]);
+        if (RegOf(index) < 0) IntoF(0, index);
+        p.Index = x;
+        _a.VexRM(M38, P66, (int)(e & 255), F1, F0, p, (e & X86Vector.W) != 0, (e & X86Vector.L256) != 0);
+        if (RegOf(index) < 0) _a.VexRM(M0F, 0, 0x10, 0, 0, park, l: true);
+        DoneF(i, F1);
+    }
+
+    /// <summary>These have their lengths in eax and edx, and their result in ecx, xmm0 or the flags: what those hold waits below
+    /// the stack pointer.</summary>
+    private void StringCompare(Inst i)
+    {
+        int want = (int)(i.Imm >> 8 & 255);
+        bool mask = want == 1, lengths = i.C != null;
+        MemRef x0 = new(R.Rsp, -32), ax = new(R.Rsp, -40), dx = new(R.Rsp, -48), cx = new(R.Rsp, -56);
+        IntoF(F1, i.A!);
+        int y = UseF(i.B!, F0);
+        if (lengths)
+        {
+            int la = Use(i.C!, S0), lb = Use(i.Args![0], S1);
+            if (la != S0) _a.MovRR(S0, la);
+            if (lb != S1) _a.MovRR(S1, lb);
+            _a.RM(0x89, R.Rax, ax, true);
+            _a.RM(0x89, R.Rdx, dx, true);
+            _a.MovRR(R.Rax, S0);
+            _a.MovRR(R.Rdx, S1);
+        }
+        if (mask) _a.VexRM(M0F, 0, 0x11, 0, 0, x0);
+        else _a.RM(0x89, R.Rcx, cx, true);
+        _a.VexRR(M3A, P66, (lengths ? 0x60 : 0x62) | (mask ? 0 : 1), F1, 0, y);
+        _a.Byte((int)(i.Imm & 255));
+        if (mask)
+        {
+            _a.VexRR(M0F, 0, 0x28, F1, 0, 0);
+            _a.VexRM(M0F, 0, 0x10, 0, 0, x0);
+        }
+        else
+        {
+            if (want == 0) _a.MovRR(S0, R.Rcx);
+            else _a.RR(0x0F00 | want, 0, S0, false, true);
+            _a.RM(0x8B, R.Rcx, cx, true);
+        }
+        if (lengths)
+        {
+            _a.RM(0x8B, R.Rax, ax, true);
+            _a.RM(0x8B, R.Rdx, dx, true);
+        }
+        if (mask) { DoneF(i, F1); return; }
+        if (want != 0) _a.RR(0x0FB6, S0, S0, false, true);
+        Done(i, S0);
+    }
+
+    private void X86Integer(Inst i, bool w)
+    {
+        int kind = (int)(i.Imm & 15), bytes = (int)(i.Imm >> 4), d;
+        int x = Use(i.A!, S0), y = kind == 5 ? 0 : Use(i.B!, S1);
+        switch (kind)
+        {
+            case 0:
+                if (x != S0) _a.MovRR(S0, x);
+                if (bytes == 2) _a.Byte(0x66);
+                _a.RR(bytes == 1 ? 0x0F38F0 : 0x0F38F1, S0, y, w, bytes == 1, 0xF2);
+                Done(i, S0);
+                return;
+            case 5: d = Dst(i); _a.RR(0x0FBD, d, x, w, prefix: 0xF3); break;
+            case 3 or 4: d = Dst(i); _a.VexRR(M38, 0, kind == 3 ? 0xF5 : 0xF7, d, y, x, w); break;
+            default: d = Dst(i); _a.VexRR(M38, kind == 1 ? PF2 : PF3, 0xF5, d, x, y, w); break;
+        }
+        Done(i, d);
     }
 }

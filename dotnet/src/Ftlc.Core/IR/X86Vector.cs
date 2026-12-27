@@ -5,7 +5,8 @@ namespace Ftlc.IR;
 public static class X86Vector
 {
     public const long HasImm = 1 << 12, Group = 1 << 13, Unary = 1 << 14, L256 = 1 << 15, W = 1 << 28, D256 = 1 << 29, X256 = 1L << 30, Y256 = 1L << 31,
-        Reversed = 1L << 32, Is4 = 1L << 34, Xmm0 = 1L << 35, SseOnly = 1L << 36, Evex = 1L << 37, KDest = 1L << 44, KSource = 1L << 45, DestSource = 1L << 46;
+        Reversed = 1L << 32, Is4 = 1L << 34, Xmm0 = 1L << 35, SseOnly = 1L << 36, Evex = 1L << 37, KDest = 1L << 44, KSource = 1L << 45, DestSource = 1L << 46,
+        Avx512 = Evex | KDest | KSource | 1L << 38 | 1L << 39 | 1L << 40 | 1L << 41 | 1L << 42 | 1L << 43;
 
     public static int Map(long e) => (int)(e >> 8 & 3) + 1;
     /// <summary>In VEX numbers: 0 none, 1 66, 2 F3, 3 F2.</summary>

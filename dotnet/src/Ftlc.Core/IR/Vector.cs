@@ -43,7 +43,10 @@ namespace Ftlc.IR;
    VX86     a, b, c       what the x86 intrinsics ask for: Imm is the encoding (see X86Vector)
 
    VMaskLoad  p, mask     loads the lanes at p + Imm where the mask is set, 0 elsewhere; touches no other memory
-   VMaskStore p, v, mask  stores these lanes only. Both for lanes of 32 and 64 bits, where Target.MaskedMemory */
+   VMaskStore p, v, mask  stores these lanes only. Both for lanes of 32 and 64 bits, where Target.MaskedMemory
+   VGather p, mask, index, (src)   x86's vpgather: Imm is the encoding, with the scale as its immediate
+   VStr a, b, la, (lb)             x86's pcmpistri family; without la and lb the strings end at a zero. Imm: the
+                                   immediate | what is wanted << 8 (0 the index, 1 the mask, or 0x90 | condition) */
 
 /// <summary>The value of a vector constant.</summary>
 public sealed record VecBits(long A, long B, long C, long D)

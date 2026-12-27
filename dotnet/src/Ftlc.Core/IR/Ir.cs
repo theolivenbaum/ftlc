@@ -21,6 +21,7 @@ public enum Op : byte
     FAdd, FSub, FMul, FDiv, FNeg, FAbs, FSqrt, FCopysign, FRound, Fma, FMin, FMax,
     FEq, FNe, FLt, FLe,
     SIToF, UIToF, FToSI, FToUI, FExt, FTrunc, FBits, BitsF,
+    X86Int,                     // Imm: which one (0 crc32, 1 pdep, 2 pext, 3 bzhi, 4 bextr, 5 lzcnt), and the operand's bytes << 4
     // ---- vectors: see Vector.cs ----
     VConst, VSplat, VScalar, VInsert, VExtract,
     VAdd, VSub, VMul, VDiv, VMin, VMax, VAbs, VSqrt, VRound, VFma, VMulHi, VMulWide, VMulAdd, VSad, VAvg,
@@ -29,7 +30,7 @@ public enum Op : byte
     VWiden, VNarrow, VCvt, VLow, VHigh, VConcat, VReverse, VSplice, VZip, VUnzip,
     VX86,
     Select, Phi,
-    VMaskLoad, VMaskStore,
+    VMaskLoad, VMaskStore, VGather, VStr,
     Call, Syscall, AsmOp, MemCopy, MemZero, Trap,
     // terminators
     Br, CondBr, Switch, JumpTable, IndirectBr, Ret, Unreachable,
@@ -68,7 +69,7 @@ public sealed class Inst(Op op, Ty ty)
     public bool IsFCmp => Op is >= Op.FEq and <= Op.FLe;
     public bool Is64 => Ty is Ty.I64 or Ty.F64;
     public bool IsVec => Ty >= Ty.V128;
-    public bool IsVecOp => Op is >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore;
+    public bool IsVecOp => Op is >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore or Op.VGather or Op.VStr;
 
     public int OpCount => (A != null ? 1 : 0) + (B != null ? 1 : 0) + (C != null ? 1 : 0) + (Args?.Length ?? 0);
 
