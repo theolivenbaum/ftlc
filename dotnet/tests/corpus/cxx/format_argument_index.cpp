@@ -17,14 +17,14 @@ int main() {
   int a = 1, b = 2;
   auto s = std::make_format_args(a, b);
   std::format_args args = s;
-  for (size_t i : {size_t(0), size_t(1), size_t(2), size_t(-1), size_t(1) << 63, (size_t(1) << 63) + 1}) std::printf("%d", bool(args.get(i)));
+  for (size_t i : {size_t(0), size_t(1), size_t(2), size_t(-1), ~size_t(0) / 2 + 1, ~size_t(0) / 2 + 2}) std::printf("%d", bool(args.get(i)));
   P p{-1}, q{0};
   std::printf(" %s %s\n", std::vformat("{}{}", std::make_format_args(p, a)).c_str(), std::vformat("{}{}", std::make_format_args(q, a)).c_str());
   for (const char* f : {"{18446744073709551617}", "{9223372036854775808}", "{4294967297}", "{:{18446744073709551617}}", "{0:{4294967297}}", "{2}", "{1}"})
     t([&] { std::puts(std::vformat(f, args).c_str()); });
   t([] { std::vector<int> v; v.reserve(size_t(-1)); });
   t([] { std::vector<int> v; v.resize(size_t(-1)); });
-  t([] { std::vector<char> v(3); v.reserve(size_t(1) << 63); });
+  t([] { std::vector<char> v(3); v.reserve(~size_t(0) / 2 + 1); });
   t([] { std::string v; v.reserve(size_t(-1)); });
   t([] { std::string v; v.resize(size_t(-1)); });
   t([] { std::string v("abc"); v.insert(size_t(-1), "x"); });
