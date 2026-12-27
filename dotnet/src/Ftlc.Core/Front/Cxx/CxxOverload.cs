@@ -120,7 +120,9 @@ public sealed partial class Parser
         {
             if (k + skip >= ps.Length) { c.Convs[at++] = Ellipsis; continue; }
             _cCall = f.Runtime;
-            Ics? s = Implicit(args[k], ps[k + skip], !o.NoUser);
+            // X x{{...}}: no conversions by the program's functions for a copy of X.
+            bool copy = o.ListCtor && n == 1 && args[0].Kind == ExprKind.List && x.Ctor && NoRef(ps[0]).Struct is { } ps0 && ps0 == o.Class!.Struct;
+            Ics? s = Implicit(args[k], ps[k + skip], !o.NoUser && !copy);
             if (s == null && f.Runtime) s = CConv(args[k], ps[k + skip]);
             _cCall = cc;
             if (s == null) return null;
@@ -168,7 +170,7 @@ public sealed partial class Parser
         if (l.Count == 0) return null;
         Cand b = l[0];
         for (int k = 1; k < l.Count; k++) if (Better(l[k], b) > 0) b = l[k];
-        foreach (Cand c in l) if (c != b && c.F != b.F && Better(b, c) <= 0) { ambiguous = true; return null; }
+        foreach (Cand c in l) if (c != b && c.F != b.F && Better(b, c) <= 0) { if (WhyOn) { _whying = true; foreach (Cand a in l) Why("viable " + Pretty(a.F) + $" at {_map.Describe(a.F.Pos)}"); _whying = false; } ambiguous = true; return null; }
         return b;
     }
 
@@ -204,11 +206,18 @@ public sealed partial class Parser
             if (ab != ba) return ab ? 1 : -1;
         }
         FuncInfo p = a.F.X!, q = b.F.X!;
-        if (p.Ctor && q.Ctor && p.Cls != q.Cls && p.Synth == Synth.InheritCtor != (q.Synth == Synth.InheritCtor)) return p.Synth == Synth.InheritCtor ? -1 : 1;
+        if (p.Ctor && q.Ctor && p.Synth == Synth.InheritCtor != (q.Synth == Synth.InheritCtor) && SameParams(a.F, b.F, a.Convs.Count(c => c is not { Object: true }))) return p.Synth == Synth.InheritCtor ? -1 : 1;
         if (a.Rewritten != b.Rewritten) return a.Rewritten ? -1 : 1;
         if (a.Reversed != b.Reversed) return a.Reversed ? -1 : 1;
         if (a.Order != b.Order) return a.Order < b.Order ? 1 : -1;
         return 0;
+    }
+
+    /// <summary>Whether the parameters for the first arguments have the same types.</summary>
+    private static bool SameParams(Func f, Func g, int count)
+    {
+        for (int k = 0; k < Math.Min(count, Math.Min(f.Ty.Params.Length, g.Ty.Params.Length)); k++) if (!SameType(f.Ty.Params[k], g.Ty.Params[k])) return false;
+        return true;
     }
 
     private bool ReqOk(Func f)
@@ -243,7 +252,7 @@ public sealed partial class Parser
 
     // ---- calls ----
 
-    private static CType CallTyOf(Func f)
+    public static CType CallTyOf(Func f)
     {
         FuncInfo x = f.X!;
         if (x.CallTy != null) return x.CallTy;
@@ -290,8 +299,8 @@ public sealed partial class Parser
         if (a.Kind == ExprKind.List) throw Err(a.Pos, "a braced list as a variable argument");
         if (IsClass(a.Ty))
         {
-            if (!TrivialToPass(a.Ty)) throw Err(a.Pos, $"cannot pass an object of non-trivially-copyable type '{TypeText(a.Ty)}' through '...'");
-            return a;
+            // One that is not trivial goes as the address of a copy.
+            return _unevaluated > 0 || TrivialToPass(a.Ty) ? a : PtrValue(AddrOf(Materialize(Coerce(a, a.Ty.Unq, a.Pos)), a.Pos), a.Pos);
         }
         a = XRvalue(a);
         if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
@@ -364,7 +373,7 @@ public sealed partial class Parser
     {
         Expr? c = r;
         while (c != null && c.Kind != ExprKind.Call) c = c.Kind is ExprKind.Comma ? c.B : c.Kind is ExprKind.Deref or ExprKind.Obj ? c.A : null;
-        if (c is { A: { Kind: ExprKind.FuncRef, Fn.X: { } x }, Args.Length: > 1 }) (c.Post, c.I) = (true, x.This != null ? 1 : 0);
+        if (c is { A: { Kind: ExprKind.FuncRef, Fn: { } f }, Args.Length: > 1 }) (c.Post, c.I) = (true, f.X?.This != null ? 1 : 0);
         return r;
     }
 
@@ -401,7 +410,7 @@ public sealed partial class Parser
 
     private Expr Called(Expr callee, List<Expr> a, CType ret, int pos, bool throws)
     {
-        if (ret.Kind != TypeKind.Void && !IsRef(ret)) { if (IsClass(ret)) Complete(ret); else if (!ret.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{TypeText(ret)}'"); }
+        if (ret.Kind != TypeKind.Void && !IsRef(ret)) { if (IsClass(ret)) { if (_unevaluated == 0) Complete(ret); } else if (!ret.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{TypeText(ret)}'"); }
         if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" } } && _fn != null) _fn.CallsSetjmp = true;
         if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: "sqrt" } }) return new Expr(ExprKind.Builtin, ret.Unq, pos) { Name = "sqrt", Args = [.. a] };
         if (IsRef(ret))
@@ -411,7 +420,7 @@ public sealed partial class Parser
             return new Expr(ExprKind.Deref, t, pos) { A = c, XVal = ret.Kind == TypeKind.RRef && t.Kind != TypeKind.Func, X = new ExprInfo { RefTy = ret } };
         }
         if (IsClass(ret))
-            return MakeObj(ret.Unq, pos, to => new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws, C = to });
+            return MakeObj(ret, pos, to => new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws, C = to });
         return new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws };
     }
 
@@ -434,7 +443,8 @@ public sealed partial class Parser
         if (x.Synth is Synth.CopyCtor or Synth.MoveCtor && args.Count == 1 && Trivially(x.Cls!, x.Synth) && to.Ty.Struct == x.Cls!.Struct)
         {
             Expr s = args[0];
-            if (s.Ty.Struct != x.Cls.Struct) s = IsClass(s.Ty) && DerivedFrom(s.Ty, x.Cls) ? AsBase(s, x.Cls, pos) : ToClass(s, x.Cls, pos, false);
+            if (s.Ty.Struct != x.Cls.Struct && !DerivedFrom(s.Ty, x.Cls)) return ToVoid(BuildInto(Coerce(s, x.Cls, pos), to, pos), pos);
+            if (s.Ty.Struct != x.Cls.Struct) s = AsBase(s, x.Cls, pos);
             return CopyObj(to, s, pos);
         }
         if (x.Synth == Synth.DefaultCtor && Info(x.Cls!).TrivialDefault) return new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
@@ -502,7 +512,7 @@ public sealed partial class Parser
         Complete(t);
         ClassInfo x = Info(t);
         // A prvalue of the same type is the object.
-        if (args.Count == 1 && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) return args[0];
+        if (args.Count == 1 && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) { args[0].Ty = t; return args[0]; }
         if (x.Abstract && _noAbstract == 0) throw Err(pos, $"cannot create an object of the abstract type '{TypeText(t)}'");
         if (args.Count == 0 && ZeroesFirst(x))
         {
@@ -519,8 +529,8 @@ public sealed partial class Parser
     {
         ClassInfo x = Info(t);
         Expr zero = new(ExprKind.Init, CType.Void, pos) { A = to, Items = [] };
-        if (!complete && x.NvSize < t.Size && x.NvSize > 0) zero.A = DerefOf(new Expr(ExprKind.Cast, CType.ArrayOf(CType.Char, x.NvSize).Ptr, pos) { A = AddrOf(to, pos) }, pos);     // its tail is someone else's
-        if (!complete && x.VBases.Count > 0) zero = ZeroBase(t, to, pos);
+        if (!complete && x.VBases.Count > 0) zero = ZeroMembers(t, to, pos);          // the pointers to the virtual bases stay
+        else if (!complete && x.NvSize < t.Size && x.NvSize > 0) zero.A = DerefOf(new Expr(ExprKind.Cast, CType.ArrayOf(CType.Char, x.NvSize).Ptr, pos) { A = AddrOf(to, pos) }, pos);     // its tail is someone else's
         Func? d = DefaultCtor(t);
         if (d == null) { if (x.Aggregate) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos), pos); throw Err(pos, $"no matching function for call to '{TypeText(t)}::{x.Name}()'"); }
         if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
@@ -529,20 +539,17 @@ public sealed partial class Parser
         return x.Empty || d.X.Synth == Synth.None ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = zero, B = c };
     }
 
-    /// <summary>Zeroes a base without what the derived class has written: where its virtual bases are.</summary>
-    private Expr ZeroBase(CType t, Expr to, int pos)
+    private Expr ZeroMembers(CType t, Expr to, int pos)
     {
-        var keep = new SortedSet<long>();
-        foreach (var (s, off) in Subobjects(t)) foreach (BaseInfo b in Info(s).Bases) if (b.Virtual && b.Ptr != null) keep.Add(off + b.Ptr.Offset);
-        keep.Add(Info(t).NvSize);
-        Expr all = new(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
-        long at = 0;
-        foreach (long k in keep)
+        Expr r = new(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
+        void Add(Expr e) => r = new Expr(ExprKind.Comma, CType.Void, pos) { A = r, B = e };
+        foreach (BaseInfo b in Info(t).Bases) if (!b.Virtual) Add(ZeroMembers(b.Ty, AsBase(CopyLvalue(to, pos), b.Ty, pos, false), pos));
+        foreach (Field f in Members(t))
         {
-            if (k > at) all = new Expr(ExprKind.Comma, CType.Void, pos) { A = all, B = new Expr(ExprKind.Init, CType.Void, pos) { A = DerefOf(PtrAdd(AddrOf(to, pos), at, CType.ArrayOf(CType.Char, k - at).Ptr, pos), pos), Items = [] } };
-            at = k + 8;
+            Expr m = new(ExprKind.Member, f.Ty, pos) { A = CopyLvalue(to, pos), Fld = f };
+            Add(f.BitWidth != 0 ? ToVoid(new Expr(ExprKind.Assign, f.Ty.Unq, pos) { A = m, B = new Expr(ExprKind.Int, f.Ty.Unq, pos) }, pos) : new Expr(ExprKind.Init, CType.Void, pos) { A = m, Items = [] });
         }
-        return all;
+        return r;
     }
 
     /// <summary>Runs the constructor that the arguments choose on an object. <paramref name="complete"/>: not as a base.</summary>
@@ -600,7 +607,8 @@ public sealed partial class Parser
         var a = new List<Expr>();
         if (self != null) a.Add(self);
         for (int k = 0; k < args.Count; k++) a.Add(k < ft.Params.Length ? ParamValue(Coerce(args[k], ft.Params[k], args[k].Pos), ft.Params[k]) : VarArg(args[k]));
-        return Called(callee, a, ft.Base!, pos, !(ft.X?.NoThrow ?? false));
+        Expr r = Called(callee, a, ft.Base!, pos, !(ft.X?.NoThrow ?? false));
+        return self == null && callee.Kind == ExprKind.FuncRef ? FromRight(r) : r;
     }
 
     private Expr CallThroughMember(Expr obj, Expr pm, List<Expr> args, int pos)
@@ -643,6 +651,8 @@ public sealed partial class Parser
             fns = [.. fns];
             tmpls = [.. tmpls];
             Adl(x.Name, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(args), fns, tmpls);
+            // Iterators are pointers here, which name no namespace: find(v.begin(), v.end(), x) means std's.
+            if (fns.Count == 0 && tmpls.Count == 0 && _sfinae == 0 && !_lib && args.Exists(a => a.Ty.IsPtr) && InSpace(_std, x.Name) is { Kind: SK.Func } s) { fns.AddRange(s.Fns ?? []); tmpls.AddRange(s.Tmpls ?? []); }
         }
         Expr? obj = x.Obj;
         Format(x, ref args, pos);
@@ -772,6 +782,7 @@ public sealed partial class Parser
             else if (op is "<" or ">" or "<=" or ">=") { GatherOp(l, N("operator<=>"), args, pos, 2, false); GatherOp(l, N("operator<=>"), args, pos, 2, true); }
             else if (op == "<=>") GatherOp(l, N("operator<=>"), args, pos, 0, true);
         }
+        if (l.Count == 0 && WhyOn && !_whying && _sfinae == 0) { _whying = true; GatherOp(l, N("operator" + op), args, pos, 0, false); _whying = false; }
         if (l.Count == 0) return null;
         Cand? c = BestOf(l, out bool amb);
         if (amb) { if (!cls) return null; if (WhyOn && _sfinae == 0) foreach (Cand k in l) Console.Error.WriteLine($"candidate {Pretty(k.F)} at {_map.Describe(k.F.Pos)}"); throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }
@@ -785,7 +796,7 @@ public sealed partial class Parser
         Expr r;
         if (f.X!.Cls != null && !f.X.Static)
         {
-            CheckAccess(f.X.Cls, f.X.Access, pos, "operator" + op);
+            CheckAccess(f.X!.Cls!, f.X.Access, pos, f, args[0].Ty);
             r = BuildCall(f, args[0], [.. args.Skip(1)], pos);
         }
         else if (f.X.Cls != null) r = BuildCall(f, args[0], [.. args.Skip(1)], pos);
@@ -857,10 +868,15 @@ public sealed partial class Parser
             CType t = Decayed(NoRef(f.Ty.Base!));
             if (!t.IsScalar || ObjectConv(e, f) == null) continue;
             int s = like != null && SameType(t, Decayed(like)) ? 3 : like != null && t.IsArith && like.IsArith ? 1 : like is { IsPtr: true } == t.IsPtr ? 1 : 0;
-            if (one != null && s == score && !SameType(NoRef(one.Ty.Base!).Unq, NoRef(f.Ty.Base!).Unq)) amb = true;
-            else if (s == score && one != null) { if (CompareIcs(ObjectConv(e, f)!, ObjectConv(e, one)!) < 0) one = f; }
+            if (s == score && one != null)
+            {
+                int c = CompareIcs(ObjectConv(e, f)!, ObjectConv(e, one)!);
+                if (c < 0) (one, amb) = (f, false);
+                else if (c == 0 && !SameType(NoRef(one.Ty.Base!).Unq, NoRef(f.Ty.Base!).Unq)) amb = true;
+            }
             if (s > score) { (one, score, amb) = (f, s, false); }
         }
+        if (one == null && like is { Kind: TypeKind.Ptr or TypeKind.MemPtr or TypeKind.Array }) one = ConversionTo(e.Ty, Decayed(like), pos);
         if (one == null || amb) throw Err(pos, $"no match for 'operator{op}' (operand type '{TypeText(e.Ty)}')");
         return CallMethod(one, e, [], pos);
     }

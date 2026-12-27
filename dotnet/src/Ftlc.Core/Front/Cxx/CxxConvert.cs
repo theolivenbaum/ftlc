@@ -33,6 +33,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.List) throw Err(e.Pos, "a braced list where a value is needed");
         if (e.Kind == ExprKind.Pseudo) throw Err(e.Pos, "invalid use of a pseudo-destructor");
         if (e.Ty.Kind == TypeKind.Func && e.Fn != null && e.Kind == ExprKind.Deref) return e.A!;
+        if (e.X?.Value is { Kind: ExprKind.Int } cv && !e.Ty.Volatile && SameType(cv.Ty, e.Ty.Unq)) return CopyLvalue(cv, e.Pos);
         if (e is { Kind: ExprKind.Var, V.X: { Const: { } k, RefConst: false } } && k.Kind is ExprKind.Int && !e.Ty.Volatile && SameType(k.Ty, e.Ty.Unq)) return CopyLvalue(k, e.Pos);
         return Rvalue(e);
     }
@@ -126,8 +127,8 @@ public sealed partial class Parser
             if (IsClass(f.X.Class!) && IsClass(t.X.Class!) && DerivedFrom(t.X.Class!, f.X.Class!) && QualConv(f.Base!, t.Base!)) { r.Rank = 2; return r; }
             return null;
         }
-        if (t.Kind == TypeKind.NullPtr) return IsNullLit(e) ? r : null;
-        if (t.Kind == TypeKind.Complex) { if (f.IsArith) { r.Rank = 2; return r; } if (f.Kind == TypeKind.Complex) { r.Rank = f.Base!.Kind < t.Base!.Kind ? 1 : 2; return r; } }
+        if (t.Kind == TypeKind.NullPtr) { if (!IsNullLit(e)) return null; r.Rank = 2; return r; }
+        if (t.Kind == TypeKind.Complex) { if (f.IsArith) { r.Rank = 3; return r; } if (f.Kind == TypeKind.Complex) { r.Rank = f.Base!.Kind < t.Base!.Kind ? 1 : 2; return r; } }
         return null;
     }
 
@@ -323,7 +324,8 @@ public sealed partial class Parser
             if (best == null) { (best, second, self) = (f, s, o); continue; }
             int c = CompareIcs(o, self!);
             if (c == 0) c = CompareIcs(s, second!);
-            if (c == 0 && best.X!.Tmpl == null != (f.X.Tmpl == null)) c = f.X.Tmpl == null ? -1 : 1;
+            if (c == 0 && best.X!.Tmpl is { Conv: true } bt && f.X.Tmpl is { Conv: true } ft && bt != ft) c = MoreSpecialized(ft, bt, 0) ? -1 : MoreSpecialized(bt, ft, 0) ? 1 : 0;
+            else if (c == 0 && best.X!.Tmpl == null != (f.X.Tmpl == null)) c = f.X.Tmpl == null ? -1 : 1;
             if (c < 0) { (best, second, self) = (f, s, o); amb = false; }
             else if (c == 0) amb = true;
         }
@@ -348,7 +350,7 @@ public sealed partial class Parser
         if (a.ToInitList != b.ToInitList) return a.ToInitList ? -1 : 1;
         if (a.ArrayList && b.ArrayList && a.Rank == b.Rank && a.Elems != b.Elems) return a.Elems < b.Elems ? -1 : 1;
         if (a.Rank != b.Rank) return a.Rank < b.Rank ? -1 : 1;
-        if (a.Rank == 4) return 0;
+        if (a.Rank == 4 || (a.Rank == 3 && (a.User == null || b.User == null))) return a.User == b.User ? 0 : a.User == null ? -1 : 1;
         if (a.Rank == 3)
         {
             if (a.Ambiguous || b.Ambiguous || a.User != b.User || a.ByCtor != b.ByCtor) return 0;
@@ -372,7 +374,7 @@ public sealed partial class Parser
         if (!SameType(x, y))
         {
             if (a.Ref == b.Ref && BoundTie(x, y) is not 0 and var bound) return bound;
-            if (a.Ref && !a.IsFunc && SameUnq(x, y))
+            if (a.Ref && b.Ref && !a.IsFunc && SameUnq(x, y))
             {
                 Quals qx = CvOf(x), qy = CvOf(y);
                 if (qx != qy && CvAtLeast(qy, qx)) return -1;
@@ -384,7 +386,7 @@ public sealed partial class Parser
                 if (a.Ref && x.Kind == TypeKind.Array && y.IsPtr && !SameType(y.Base!, b.From.Base ?? y)) return -1;
                 if (b.Ref && y.Kind == TypeKind.Array && x.IsPtr && !SameType(x.Base!, a.From.Base ?? x)) return 1;
             }
-            if (x.IsPtr && y.IsPtr && a.Rank == b.Rank && Similar(x, y))
+            if (x.IsPtr && y.IsPtr && a.Rank == b.Rank && Similar(x, y) && !SameType(x.Unq, y.Unq))
             {
                 if (QualConv(x.Base!, y.Base!)) return -1;
                 if (QualConv(y.Base!, x.Base!)) return 1;
@@ -474,7 +476,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl)
         {
             Func g = Pick(e, t) ?? throw NoConv(e, to, pos);
-            return FuncValue(g, t, pos);
+            return e.X?.Drop is { } o ? Then2(Discarded(o), FuncValue(g, t, pos)) : FuncValue(g, t, pos);
         }
         if (IsClass(e.Ty))
         {
@@ -520,7 +522,7 @@ public sealed partial class Parser
     {
         t = t.Unq;
         if (SameType(e.Ty.Unq, t) && !IsBits(e)) return e;
-        if (e.Ty.Kind == t.Kind && !IsBits(e) && !t.IsPtr)
+        if (e.Ty.Kind == t.Kind && !IsBits(e) && !t.IsPtr && !IsMany(t) && e.Ty.Bits == t.Bits && e.Ty.Variant == t.Variant)
         {
             if (e.Kind == ExprKind.Int) return new Expr(ExprKind.Int, t, pos) { I = e.I, Hi = e.Hi, Post = e.Post };
             return new Expr(ExprKind.Cast, t, pos) { A = e };
@@ -540,7 +542,7 @@ public sealed partial class Parser
         if (e.Ty.Kind == TypeKind.MemPtr) return e.Kind == ExprKind.Int ? IntLit(e.I != 0 ? 1 : 0, pos, CType.Bool) : new Expr(ExprKind.Ne, CType.Bool, pos) { A = e, B = new Expr(ExprKind.Int, e.Ty.Unq, pos) };
         if (e.Ty.Enum is { Scoped: true }) throw Err(pos, $"could not convert '{TypeText(e.Ty)}' to 'bool'");
         if (e.Ty.Kind == TypeKind.Bool && !IsBits(e)) return e;
-        if (!e.Ty.IsScalar) throw Err(pos, $"could not convert '{TypeText(e.Ty)}' to 'bool'");
+        if (!e.Ty.IsScalar && !e.Ty.IsComplex) throw Err(pos, $"could not convert '{TypeText(e.Ty)}' to 'bool'");
         Expr r = Truth(e);
         return r.Kind == ExprKind.Int ? IntLit(r.I, pos, CType.Bool) : r.Ty.Kind == TypeKind.Bool ? r : new Expr(ExprKind.Cast, CType.Bool, pos) { A = r };
     }
@@ -553,7 +555,7 @@ public sealed partial class Parser
     {
         Var v = NewTemp(t.Unq, pos);
         v.Ty = t.Unq;
-        var o = new Expr(ExprKind.Obj, t.Unq, pos) { V = v, B = new Expr(ExprKind.Var, t.Unq, pos) { V = v } };
+        var o = new Expr(ExprKind.Obj, t, pos) { V = v, B = new Expr(ExprKind.Var, t.Unq, pos) { V = v } };
         o.A = build(new Expr(ExprKind.Var, t.Unq, pos) { V = v });
         return o;
     }

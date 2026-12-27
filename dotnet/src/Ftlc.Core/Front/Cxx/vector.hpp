@@ -1,6 +1,24 @@
 // std::vector. Its layout is the C runtime's struct __ftl_vec, whose functions do the work for elements that may
 // be moved as bytes; __ftl_vec_members, of the library, does the rest. In constant evaluation all goes by __splice.
 //@section *
+// What v[i] is: for vector<bool>, whose elements are bytes here, an object that assigns to the element it was made for.
+class __ftl_bool_ref {
+  bool* __b;
+
+ public:
+  constexpr explicit __ftl_bool_ref(bool& b) noexcept : __b(&b) {}
+  constexpr __ftl_bool_ref(const __ftl_bool_ref&) = default;
+  constexpr operator bool() const noexcept { return *__b; }
+  constexpr __ftl_bool_ref& operator=(bool v) noexcept { *__b = v; return *this; }
+  constexpr const __ftl_bool_ref& operator=(bool v) const noexcept { *__b = v; return *this; }
+  constexpr __ftl_bool_ref& operator=(const __ftl_bool_ref& o) noexcept { *__b = *o.__b; return *this; }
+  constexpr void flip() noexcept { *__b = !*__b; }
+  friend constexpr void swap(__ftl_bool_ref a, __ftl_bool_ref b) noexcept { bool t = a; a = bool(b); b = t; }
+  friend constexpr void swap(__ftl_bool_ref a, bool& b) noexcept { bool t = a; a = b; b = t; }
+  friend constexpr void swap(bool& a, __ftl_bool_ref b) noexcept { bool t = a; a = bool(b); b = t; }
+};
+template <class T> struct __ftl_elem { using ref = T&; using cref = const T&; };
+template <> struct __ftl_elem<bool> { using ref = __ftl_bool_ref; using cref = bool; };
 template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
   using A = allocator<T>;
   using __m = __ftl_vec_members<T>;
@@ -14,8 +32,8 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
   using allocator_type = A;
   using size_type = unsigned long;
   using difference_type = long;
-  using reference = T&;
-  using const_reference = const T&;
+  using reference = typename __ftl_elem<T>::ref;
+  using const_reference = typename __ftl_elem<T>::cref;
   using pointer = T*;
   using const_pointer = const T*;
   using iterator = T*;
@@ -195,20 +213,20 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
   constexpr size_type capacity() const noexcept { return (unsigned long)__cap; }
   constexpr T* data() noexcept { return __p; }
   constexpr const T* data() const noexcept { return __p; }
-  constexpr T& operator[](size_type i) noexcept { return __p[i]; }
-  constexpr const T& operator[](size_type i) const noexcept { return __p[i]; }
-  constexpr T& at(size_type i) {
+  constexpr reference operator[](size_type i) noexcept { return reference(__p[i]); }
+  constexpr const_reference operator[](size_type i) const noexcept { return const_reference(__p[i]); }
+  constexpr reference at(size_type i) {
     if (i >= size()) __ftl_sv_range("vector::_M_range_check: __n (which is %lu) >= this->size() (which is %lu)", i, size());
-    return __p[i];
+    return reference(__p[i]);
   }
-  constexpr const T& at(size_type i) const {
+  constexpr const_reference at(size_type i) const {
     if (i >= size()) __ftl_sv_range("vector::_M_range_check: __n (which is %lu) >= this->size() (which is %lu)", i, size());
-    return __p[i];
+    return const_reference(__p[i]);
   }
-  constexpr T& front() noexcept { return *__p; }
-  constexpr const T& front() const noexcept { return *__p; }
-  constexpr T& back() noexcept { return __p[__n - 1]; }
-  constexpr const T& back() const noexcept { return __p[__n - 1]; }
+  constexpr reference front() noexcept { return reference(*__p); }
+  constexpr const_reference front() const noexcept { return const_reference(*__p); }
+  constexpr reference back() noexcept { return reference(__p[__n - 1]); }
+  constexpr const_reference back() const noexcept { return const_reference(__p[__n - 1]); }
 
   constexpr void clear() noexcept {
     __kill(__p, __n);
@@ -218,16 +236,16 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
     --__n;
     __kill(__p + __n, 1);
   }
-  template <class... X> constexpr T& emplace_back(X&&... x) {
+  template <class... X> constexpr reference emplace_back(X&&... x) {
     if (__n < __cap) {
       T* s = ::new ((void*)(__p + __n)) T(static_cast<X&&>(x)...);
       ++__n;
-      return *s;
+      return reference(*s);
     }
     if consteval {
-      return *__splice(__n, 0, 1, [&](T* p, long) { ::new ((void*)p) T(static_cast<X&&>(x)...); });
+      return reference(*__splice(__n, 0, 1, [&](T* p, long) { ::new ((void*)p) T(static_cast<X&&>(x)...); }));
     } else {
-      return __m::emplace_back(static_cast<X&&>(x)...);
+      return reference(__m::emplace_back(static_cast<X&&>(x)...));
     }
   }
   constexpr void push_back(const T& x) { emplace_back(x); }
@@ -298,6 +316,8 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
     if consteval { for (auto&& x : r) emplace_back(static_cast<decltype(x)>(x)); }
     else { __m::append_range(static_cast<R&&>(r)); }
   }
+  constexpr void flip() noexcept requires is_same_v<T, bool> { for (long i = 0; i < __n; i++) __p[i] = !__p[i]; }
+  static constexpr void swap(reference a, reference b) noexcept requires is_same_v<T, bool> { bool t = a; a = bool(b); b = t; }
   constexpr void swap(vector& o) noexcept {
     T* p = __p;
     long n = __n, c = __cap;
@@ -305,4 +325,12 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
     o.__p = p, o.__n = n, o.__cap = c;
   }
   friend constexpr void swap(vector& a, vector& b) noexcept { a.swap(b); }
+};
+// The library's insertion builds what v[0] is: here a bool, not the proxy.
+template <class A, class X> void __ftl_vec_put(vector<bool, A>& v, X&& x) {
+  __ftl_vraw* r = (__ftl_vraw*)(void*)&v;
+  ((bool*)r->p)[r->n++] = static_cast<bool>(x);
+}
+template <class C> struct formatter<__ftl_bool_ref, C> : formatter<bool, C> {
+  template <class X> auto format(__ftl_bool_ref r, X& c) const { return formatter<bool, C>::format(bool(r), c); }
 };

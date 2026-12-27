@@ -35,13 +35,13 @@ public sealed partial class Lower
     private void PassDestroy(Block up)
     {
         Block next = NewBlock();
-        CondGo(Emit(Op.Eq, Ty.I32, Emit(Op.Load, Ty.I64, ExcAddr()).With(Mem.I64), I64(1)), up, next);
+        CondGo(Emit(Op.Eq, Ty.I32, LoadPtr(ExcAddr()), I64(1)), up, next);
         Start(next);
     }
 
     private void EndDestroy()
     {
-        Inst a = ExcAddr(), p = Emit(Op.Load, Ty.I64, a).With(Mem.I64);
-        Emit(Op.Store, Ty.None, a, Emit(Op.Select, Ty.I64, Emit(Op.Eq, Ty.I32, p, I64(1)), I64(0), p)).With(Mem.I64);
+        Inst a = ExcAddr(), p = LoadPtr(a);
+        Store(a, Emit(Op.Select, Ty.I64, Emit(Op.Eq, Ty.I32, p, I64(1)), I64(0), p), CType.Void.Ptr);
     }
 }

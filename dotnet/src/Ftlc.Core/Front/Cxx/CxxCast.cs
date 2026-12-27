@@ -52,7 +52,11 @@ public sealed partial class Parser
 
     private Expr Reinterpret(Expr e, CType t, int pos)
     {
-        if (e.Kind == ExprKind.Ovl) { if (Pick(e, t) is { } f) return FuncValue(f, t, pos); e = Single(e); }
+        if (e.Kind == ExprKind.Ovl)
+        {
+            if (Pick(e, t) is { } f) return FuncValue(f, t, pos);
+            e = Single(e);
+        }
         Expr v = XRvalue(e);
         CType s = v.Ty.Unq;
         if (_warn && (s.IsPtr || t.IsPtr)) AsBytes(v, t);
@@ -61,6 +65,8 @@ public sealed partial class Parser
         if (t.IsPtr && (s.IsPtr || s.IsInteger) || (s.IsPtr && t.IsInteger)) { if (t.IsInteger && t.Size < 8) throw Err(pos, $"cast from '{TypeText(s)}' to '{TypeText(t)}' loses precision"); return CastTo(v, t, pos); }
         if (s.Kind == TypeKind.NullPtr && (t.IsInteger || t.IsPtr)) return CastTo(v, t, pos);
         if (s.Kind == TypeKind.MemPtr && t.Kind == TypeKind.MemPtr) return CastTo(v, t, pos);
+        // GCC's extension: the function that &C::f stands for.
+        if (t is { Kind: TypeKind.Ptr, Base.Kind: TypeKind.Func } && s is { Kind: TypeKind.MemPtr, Base.Kind: TypeKind.Func } && v is { Kind: ExprKind.Cast, A: { } fp }) return CastTo(fp, t, pos);
         throw Bad();
     }
 
@@ -80,6 +86,7 @@ public sealed partial class Parser
             if (x.Aggregate && !x.UserCtor && !(IsClass(e.Ty) && e.Kind != ExprKind.Ovl && (e.Ty.Struct == t.Struct || DerivedFrom(e.Ty, t))) && Implicit(e, t) == null) return ConstructObj(t, [e], pos, true);
             return Coerce(e, t, pos, true);
         }
+        if (t.Kind == TypeKind.Array && !cStyle) return ArrayTemp(t.Count < 0 ? CType.ArrayOf(t.Base!, 1) : t, new Expr(ExprKind.List, ListTy, pos) { Args = [e], X = new ExprInfo { Paren = true } }, pos);
         if (t.Kind is TypeKind.Array or TypeKind.Func) throw Err(pos, $"invalid cast to type '{TypeText(t)}'");
         if (e.Kind == ExprKind.Ovl)
         {
@@ -94,6 +101,7 @@ public sealed partial class Parser
         if (s.Kind == TypeKind.Void) throw Err(pos, $"invalid cast from type 'void' to type '{TypeText(t)}'");
         if (SameType(s, t)) return AsValueOf(v);
         if ((s.IsArith || s.Enum != null) && (t.IsArith || t.Enum != null)) return t.Kind == TypeKind.Bool ? AsValueOf(Truthy(v, pos)) : XCast(v, t, pos);
+        if (IsMany(s) || IsMany(t)) return AsValueOf(XCast(v, t, pos));
         if (t.Kind == TypeKind.Bool) return AsValueOf(Truthy(v, pos));
         if (!null0 && s.IsPtr && t.IsPtr && s.Base!.Kind == TypeKind.Struct && t.Base!.Kind == TypeKind.Struct && s.Base.Struct != t.Base.Struct)
         {
@@ -112,7 +120,7 @@ public sealed partial class Parser
         if (s.Kind == TypeKind.MemPtr && t.Kind == TypeKind.MemPtr)
         {
             CType c = s.X!.Class!, d = t.X!.Class!;
-            if (c.Struct == d.Struct || DerivedFrom(c, d) || DerivedFrom(d, c)) { if (cStyle || Similar(s.Base!, t.Base!)) return MemPtrCast(v, t, pos); }
+            if (c.Struct == d.Struct || DerivedFrom(c, d) || DerivedFrom(d, c)) { if (cStyle || SameUnq(s.Base!, t.Base!) && CvAtLeast(CvOf(t.Base!), CvOf(s.Base!)) || Similar(s.Base!, t.Base!)) return MemPtrCast(v, t, pos); }
         }
         if (cStyle) return Reinterpret(e, t, pos);
         throw Err(pos, $"invalid 'static_cast' from type '{TypeText(e.Ty)}' to type '{TypeText(t)}'");
@@ -215,7 +223,7 @@ public sealed partial class Parser
             _i = at;
             e = Lvalued(Nested(XExpression));
             Expect(Tok.RParen);
-            bool check = e.Kind == ExprKind.Deref && e.X?.RefTy == null && !IsThis(e.A!) && !(e.A!.Kind == ExprKind.Comma);
+            bool check = e.Kind == ExprKind.Deref && e.X?.RefTy == null && !IsThis(e.A!);
             Expr p = AddrOf(e, pos);
             if (check)
             {
@@ -243,8 +251,11 @@ public sealed partial class Parser
     private bool HasCookie(CType el, Func? delete)
     {
         CType e = ElementOf(el);
-        return IsClass(e) && (!Info(e).TrivialDtor || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
+        return IsClass(e) && (!Info(e).TrivialDtor && (Info(e).Dtor?.X!.Deleted != true || MembersNeedDtor(e)) || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
     }
+
+    /// <summary>A deleted destructor still counts when a member or base has one that does something.</summary>
+    private static bool MembersNeedDtor(CType c) => c.Struct!.Fields.Exists(f => ElementOf(f.Ty) is { } t && IsClass(t) && !Info(t).TrivialDtor);
 
     /// <summary>A class's operator delete[] that wants the size, when there is none that does not.</summary>
     private Func? SizedDelete(CType el) => MemberOf(el, N("operator delete[]")) is { Fns: { } l } && !l.Exists(q => q.Ty.Params.Length == 1) ? l.Find(q => q.Ty.Params.Length == 2 && q.Ty.Params[1].IsInteger) : null;
@@ -432,7 +443,7 @@ public sealed partial class Parser
             if (f.Ty.Params.Length != alloc.Ty.Params.Length) continue;
             bool same = true;
             for (int k = 1; k < f.Ty.Params.Length; k++) same &= SameType(f.Ty.Params[k].Unq, alloc.Ty.Params[k].Unq);
-            if (same && place.TrueForAll(IsSimple)) return p => BuildCall(f, null, [p, .. place.Select(x => CopyLvalue(x, pos))], pos);
+            if (same && place.TrueForAll(IsSimple)) return p => BuildCall(f, null, f.Ty.Params.Length == place.Count + 2 ? [p, new Expr(ExprKind.Int, AlignVal(pos), pos) { I = ElementOf(t).Align }, .. place.Select(x => CopyLvalue(x, pos))] : [p, .. place.Select(x => CopyLvalue(x, pos))], pos);
         }
         return null;
     }

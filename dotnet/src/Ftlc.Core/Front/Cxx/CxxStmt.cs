@@ -27,7 +27,9 @@ public sealed partial class Parser
     private readonly Queue<Func> _bodies = new();
 
     /// <summary>The body is wanted some time: to be compiled, or only to be checked.</summary>
-    private void NeedBody(Func f) => _bodies.Enqueue(f);
+    private void NeedBody(Func f) { if (WhyOn) _neededBy.TryAdd(f, (_fn, P)); _bodies.Enqueue(f); }
+
+    private readonly Dictionary<Func, (Func? By, int Pos)> _neededBy = [];
 
     /// <summary>Whether there is, or will be, a body.</summary>
     private static bool WillHaveBody(Func f) => f.Body != null || f.LazyStart >= 0 || f.X is { } x && (x.Body.Has || x.Make != null);
@@ -51,6 +53,7 @@ public sealed partial class Parser
         FuncInfo x = f.X!;
         if (x.Parsing || f.Body != null || f.Runtime) return;
         if (!x.Body.Has && x.Make == null) { FindBody(f); if (!x.Body.Has) return; }
+        if (WhyOn) _neededBy.TryAdd(f, (_fn, P));
         Spot p = Save();
         int lives = _lives, sf = _sfinae, trial = _trial, noabs = _noAbstract, noacc = _noAccess;
         bool cxx = _cxx;
@@ -80,6 +83,7 @@ public sealed partial class Parser
             {
                 x.Body = default;
                 GoTo(body, x.ParamScope!);
+                _sees = SeesUpTo(f);
                 if (x.Cls != null && Info(x.Cls).Lambda) EnterLambda(f);
                 f.Body = new Stmt(StmtKind.Block, P) { Items = [] };
                 open = _i;
@@ -97,7 +101,7 @@ public sealed partial class Parser
             foreach (LabelDef l in _state.Labels.Values) if (!l.Defined && !(Engine is { Errors: > 0 })) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
             ok = true;
         }
-        catch (CompileError e) when (Instantiated(f, e)) { throw; }
+        catch (CompileError) when (WhyOn && WhyBody(f)) { throw; }
         finally
         {
             x.Parsing = false;
@@ -109,7 +113,11 @@ public sealed partial class Parser
         }
     }
 
-    private static bool Instantiated(Func f, CompileError e) => false && f != null && e != null;
+    private bool WhyBody(Func f)
+    {
+        for (Func? g = f; g != null && _neededBy.TryGetValue(g, out var by); g = by.By) Console.Error.WriteLine($"in {Pretty(g)}, needed at {_map.Describe(by.Pos)}");
+        return false;
+    }
 
     /// <summary>A member of a class template that is defined outside of it.</summary>
     private void FindBody(Func f)
@@ -120,7 +128,7 @@ public sealed partial class Parser
     }
 
     /// <summary>The body from another declaration of the template, whose parameters may be named otherwise.</summary>
-    private void BodyFrom(Func f, Template def, TArg[] args) => At(def.Decl, Bind(def, args), () => { TakeOutside(f, false); return 0; });
+    private void BodyFrom(Func f, Template def, TArg[] args) => At(def.Decl, Bind(def, args), () => { TakeOutside(f, false); f.X!.Sees = def.Seq; return 0; });
 
     /// <summary>At a declaration outside the class: its parameters' names and its body are the function's.</summary>
     private bool TakeOutside(Func f, bool check)
@@ -131,16 +139,31 @@ public sealed partial class Parser
         var d = new XDecl { A = spec.A };
         CType ty = XDeclarator(spec.Ty, d);
         Attributes(ref d.A);
+        ty = Attributed(ty, ref d.A, d.Pos);
         if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
         if (ty.Kind != TypeKind.Func) return false;
         if (check && !SameSig(ty, f.Ty, false) && !x.Dtor) return false;
-        if (check && x.ReqAt.Has != d.ReqAt.Has) return false;
-        if (check && x.ReqAt.Has && !SameReq(f, d)) return false;
+        Src req = x.Tmpl?.TrailReq ?? x.ReqAt;
+        if (check && (req.Has != d.ReqAt.Has || req.Has && ReqKey(req) != ReqKey(d.ReqAt))) return false;
         if (K == Tok.Assign) { Advance(); if (AcceptKwX(Kw.Default)) { SynthesizeDefault(f, f.Pos); return true; } return false; }
         if (K is not (Tok.LBrace or Tok.Colon) && !IsX(Kw.Try)) return false;
         TakeBody(f, d);
         return true;
     }
+
+    /// <summary>The text of a requires-clause, with the parameters by number: their names may be others.</summary>
+    private string HeadKey(Src req, TParam[] ps) => At(req, _scope, () =>
+    {
+        int from = _i--;
+        SkipConstraint();
+        var b = new System.Text.StringBuilder();
+        for (int k = from; k < _i; k++)
+        {
+            int n = _t[k].Kind == Tok.Ident ? Array.FindIndex(ps, p => p.Name == _t[k].Sym) : -1;
+            b.Append(n >= 0 ? "$" + n : Key(k, k + 1)).Append(' ');
+        }
+        return b.ToString();
+    });
 
     private void OutsideBody(Func g, Template? t)
     {
@@ -163,14 +186,15 @@ public sealed partial class Parser
                         if (!IsX(Kw.Template)) return false;
                         Advance();
                         TParam[] ps = TemplateHead(out Src req);
-                        if (ps.Length != t.Params.Length) return false;
+                        if (ps.Length != t.Params.Length || req.Has != t.HeadReq.Has || req.Has && HeadKey(req, ps) != HeadKey(t.HeadReq, t.Params)) return false;
+                        for (int k = 0; k < ps.Length; k++) if (ps[k].Kind != t.Params[k].Kind || ps[k].Pack != t.Params[k].Pack || ps[k].ConceptAt.Has != t.Params[k].ConceptAt.Has || ps[k].Kind == 1 && ps[k].TypeAt.Has && t.Params[k].TypeAt.Has && ValueTypeKey(ps, k) != ValueTypeKey(t.Params, k) && c.OutDefs.Count(q => q.Name == o.Name) > 1) return false;
                         var m = new Template { Kind = TK.Func, Name = t.Name, Params = ps, Scope = at };
                         _scope = Bind(m, g.X.Args!);
                         return TakeOutside(g, t.Params.Length > 0);
                     });
                 }
                 catch (CompileError e) when (!e.Fatal && c.OutDefs.Count(q => q.Name == o.Name) > 1) { ok = false; }
-                if (ok) return;
+                if (ok) { g.X.Sees = o.Seq; return; }
             }
             if (c == x.Tmpl) break;
         }
@@ -205,7 +229,7 @@ public sealed partial class Parser
         EndContracts(f);
         // The one variable that every 'return' names lives in the result's place.
         CType r = f.Ty.Base!;
-        if (!IsClass(r) || st.Returns.Count == 0) return;
+        if (!IsClass(r) || st.Returns.Count == 0 || st.Labels.Count > 0) return;
         Var? v = st.Returns[0].V;
         if (v == null || !st.Returns.TrueForAll(q => q.V == v) || v.Align > r.Align || !SameType(v.Ty.Unq, r.Unq)) return;
         Stmt? d = TopDecl(st, v);
@@ -268,6 +292,14 @@ public sealed partial class Parser
             Attributes(ref a);
             if (Accept(Tok.Semi)) return;
             if (IsDeclaration()) _i = at;
+        }
+        else if (IsX(Kw.Attribute))
+        {
+            var a = new Attrs();
+            int at = _i;
+            Attributes(ref a);
+            if (Accept(Tok.Semi)) return;
+            _i = at;
         }
         switch (XKw)
         {
@@ -342,6 +374,7 @@ public sealed partial class Parser
             if (star) return after is Tok.LParen or Tok.LBracket or Tok.Semi or Tok.Assign or Tok.Comma && (i + 1 == e || _t[i + 1].Kind is Tok.LBracket or Tok.LParen) && !(after is Tok.Semi && Find(_t[i].Sym) is { Kind: SK.Var });
             if (i + 1 != e) return false;
             if (after is Tok.Semi or Tok.Assign or Tok.LBracket or Tok.LBrace) return true;
+            if (after == Tok.LParen && _t[Matching(_i) + 1].Kind == Tok.LParen && Matching(Matching(_i) + 1) is var m2 && _t[m2 + 1].Kind is Tok.Semi or Tok.Assign && Find(_t[i].Sym) == null) return true;
             return after == Tok.Comma && false;
         }
         finally { _i = save; }
@@ -485,7 +518,7 @@ public sealed partial class Parser
     private Stmt XLabelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
-        if (!(IsName && Peek() == Tok.Colon) && AttributedDeclaration())
+        if (XKw is Kw.Using or Kw.Typedef or Kw.StaticAssert || (!(IsName && Peek() == Tok.Colon) && AttributedDeclaration()))
         {
             // Its scope is the block around, which reads it next.
             return new Stmt(StmtKind.Empty, P);
@@ -840,6 +873,9 @@ public sealed partial class Parser
             Scope at = _scope;
             CType t = XDeclarator(sp.Ty, d);
             _scope = at;
+            // The iterators of vector<bool> give bool&, where the standard has a proxy: auto b is one, not a copy.
+            if (sp.Auto && !IsRef(t) && elem.Ty.Kind == TypeKind.Bool && (CvOf(elem.Ty) & Quals.Const) == 0 && IsClass(rt) && Info(rt).Tmpl is { Lib: true } lib && _names.Name(lib.Name) == "vector")
+                elem = ConstructObj(LibSym("__ftl_bool_ref", pos).Ty!, [elem], pos, true);
             var g = new Given { Form = Tok.Assign, E = elem };
             var v = new Var { Name = _names.Name(d.Name), Pos = d.Pos, Ty = t, Align = d.A.Align, X = new VarInfo { Owner = _fn } };
             v.Ty = Settle(t, g, sp.Ctad, d.Pos);
@@ -1054,7 +1090,11 @@ public sealed partial class Parser
             Expr o = DerefOf(This(), pos);
             Expr call = MakeFullOf(() => complete == null ? InitCode(cls, o, g, pos, "")! : Delegate(cls, o, g, complete, pos));
             to.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(call, pos), lives) });
-            if (Destroy(o, pos) is { } d) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = d, Lo = 1 });
+            if (Destroy(o, pos) is { } d)
+            {
+                if (complete != null && d.Kind == ExprKind.Call && NeedsComplete(Info(cls).Dtor!)) d.Args[1] = VarRef(complete, pos);
+                to.Add(new Stmt(StmtKind.Cleanup, pos) { E = d, Lo = 1 });
+            }
             _i = body;
             return;
         }
@@ -1142,15 +1182,13 @@ public sealed partial class Parser
                 foreach (BaseInfo b in Info(s).Bases)
                     if (b.Virtual && b.Ptr != null)
                         v.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Assign, CType.Void.Ptr, pos) { A = new Expr(ExprKind.Deref, CType.Void.Ptr, pos) { A = PtrAdd(CopyLvalue(self, pos), off + b.Ptr.Offset, CType.Void.Ptr.Ptr, pos) }, B = PtrAdd(CopyLvalue(self, pos), VOffset(c, b.Ty), CType.Void.Ptr, pos) } });
-            foreach (BaseInfo b in c.VBases) Base(b, v.Items!, false);
             to.Add(new Stmt(StmtKind.If, pos) { E = IsWhole(complete!, pos), Body = v });
-            foreach (BaseInfo b in c.VBases)
+            // One at a time: when one throws, those before it are destroyed.
+            if (!c.Abstract) foreach (BaseInfo b in c.VBases)
             {
-                l.RemoveAll(q => q.Used && false);
-                _noAccess++;
-                Expr? drop = WithTables(Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false), cls, b, complete, pos);
-                _noAccess--;
-                if (drop != null) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = When(complete!, drop, pos), Lo = 1 });
+                var one = new Stmt(StmtKind.Block, pos) { Items = [] };
+                to.Add(new Stmt(StmtKind.If, pos) { E = IsWhole(complete!, pos), Body = one });
+                Base(b, one.Items!, true);
             }
         }
         foreach (BaseInfo b in c.Bases) if (!b.Virtual) Base(b, to, true);
@@ -1217,7 +1255,7 @@ public sealed partial class Parser
             Expr? code = null;
             if (i != null) code = MemberCode(m, place, GivenAt(i), pos);
             else if (m.Name == 0 && IsClass(m.Ty)) { AnonParts(m.Ty, place, l, to, pos); continue; }
-            else if (m.X!.Init.Has && !given) { Given g = At(m.X.Init, Info(u).Scope, ReadInit); code = MemberCode(m, place, g, pos); }
+            else if (m.X!.Init.Has && !given) { Given g = At(m.X.Init, Info(u).Scope, () => ReadInit(m.Ty)); code = MemberCode(m, place, g, pos); }
             else if (!u.Struct.IsUnion) code = DefaultInit(m.Ty.Unq, place, pos);
             if (code != null) to.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
         }
@@ -1257,7 +1295,7 @@ public sealed partial class Parser
     {
         if (IsRef(m.Ty)) return new Expr(ExprKind.Assign, place.Ty.Unq, pos) { A = place, B = new Expr(ExprKind.Cast, place.Ty.Unq, pos) { A = src.A } };
         if (m.Ty.Kind == TypeKind.Array) return CopyArray(place, src, pos, move);
-        if (IsClass(m.Ty)) { src.XVal = move; return CtorCall(SpecialFn(m.Ty, move ? Synth.MoveCtor : Synth.CopyCtor, (CvOf(src.Ty) & Quals.Const) != 0 || !move) ?? SpecialFn(m.Ty, Synth.CopyCtor, false) ?? throw Err(pos, $"no way to copy the member '{_names.Name(m.Name)}'"), place, [src], pos, true); }
+        if (IsClass(m.Ty)) { src.XVal = move; return CtorCall(SpecialFn(m.Ty, move && (CvOf(src.Ty) & Quals.Const) == 0 ? Synth.MoveCtor : Synth.CopyCtor, (CvOf(src.Ty) & Quals.Const) != 0 || !move) ?? SpecialFn(m.Ty, Synth.CopyCtor, false) ?? throw Err(pos, $"no way to copy the member '{_names.Name(m.Name)}'"), place, [src], pos, true); }
         return new Expr(ExprKind.Assign, place.Ty.Unq, pos) { A = place, B = src };
     }
 
@@ -1561,7 +1599,12 @@ public sealed partial class Parser
                 if (d.Name != 0 || IsClass(ct))
                 {
                     Expr obj = new(ExprKind.Deref, vt, at) { A = new Expr(ExprKind.Cast, vt.Ptr, at) { A = vt.IsPtr || vt.Kind is TypeKind.NullPtr or TypeKind.MemPtr && false ? AddrOfVar(p, at) : VarRef(p, at) } };
+                    // The exception still counts as uncaught while the program's code copies it.
+                    bool counts = IsClass(ct) && !Info(ct).TrivialCopy && !_lib;
+                    void Flying(int by) { if (counts) b.Items!.Add(new Stmt(StmtKind.Expr, at) { E = ToVoid(IncDec(VarRef(LibVar("__ftl_flying"), at), by, false, at), at) }); }
+                    Flying(1);
                     AddLocal(v, new Given { Form = Tok.Assign, E = obj }, b, at, _lives, false);
+                    Flying(-1);
                     if (d.Name != 0) _scope.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = true });
                 }
             }
@@ -1580,6 +1623,16 @@ public sealed partial class Parser
         tail!.Else = new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Unwind, CType.Void, pos) };
         t.Else = top;
         (t.Hi, t.Lo) = (all ? 1 : 0, cleans ? 1 : 0);
+    }
+
+    private Var LibVar(string name)
+    {
+        bool lib = _lib;
+        _lib = true;
+        Var v = InSpace(_std, N(name))?.V ?? throw new CompileError($"error: the library has no '{name}'");
+        _lib = lib;
+        UseVar(v);
+        return v;
     }
 
     private Expr Rethrow(int pos)

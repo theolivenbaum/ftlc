@@ -253,7 +253,7 @@ struct __ftl_fbox {
     __w[0] = o.__w[0], __w[1] = o.__w[1], __m = o.__m;
     o.__m = nullptr;
   }
-  template <class T> static constexpr bool __in = sizeof(T) <= 16 && alignof(T) <= 8 && is_trivially_copyable_v<T>;
+  template <class T> static constexpr bool __in = sizeof(T) <= 2 * sizeof(void*) && alignof(T) <= alignof(void*) && is_trivially_copyable_v<T>;
   template <class T> static T* __at(const __ftl_fbox* b) noexcept {
     if constexpr (__in<T>) return (T*)(void*)b;
     else return (T*)b->__w[0];

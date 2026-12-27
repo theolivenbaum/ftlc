@@ -17,13 +17,23 @@ public sealed class CompilerTests
         var d = new TheoryData<string, int>();
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
             for (int o = 0; o <= 3; o++) d.Add(Path.GetFileName(f), o);
-        foreach (string f in Directory.EnumerateFiles(Path.Combine(Corpus, "cxx"), "*.cpp").Order(StringComparer.Ordinal))
-            for (int o = 0; o <= 2; o += 2) d.Add("cxx/" + Path.GetFileName(f), o);
+        foreach (string n in CxxPrograms())
+            for (int o = 0; o <= 2; o += 2) d.Add(n + ".cpp", o);
         return d;
     }
 
+    /// <summary>cxx/NAME, without the further files of a program: a+*.cpp are of the program a.cpp.</summary>
+    internal static IEnumerable<string> CxxPrograms() => Directory.EnumerateFiles(Path.Combine(Corpus, "cxx"), "*.cpp").Select(f => "cxx/" + Path.GetFileNameWithoutExtension(f)).Where(n => !n.Contains('+')).Order(StringComparer.Ordinal);
+
+    /// <summary>The files of a program: a path of the corpus, perhaps without its extension.</summary>
+    internal static string[] Files(string path)
+    {
+        if (!Path.HasExtension(path)) path += File.Exists(path + ".cpp") ? ".cpp" : ".c";
+        return !path.EndsWith(".cpp", StringComparison.Ordinal) ? [path] : [path, .. Directory.EnumerateFiles(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "+*.c*").Order(StringComparer.Ordinal)];
+    }
+
     private static byte[] Compile(string path, string text, int level, int threads = 2, bool whole = false) =>
-        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)) { Unit = Unit(text) }], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole, Rounding = Rounds(text) });
+        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)) { Unit = Unit(text) }, .. path.Contains('/') ? Files(path)[1..].Select(f => new Source(f, File.ReadAllBytes(f))) : []], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole, Rounding = Rounds(text) });
 
     /// <summary>A first line '// flags: -frounding-math'. (The other flags there are for GCC and Clang.)</summary>
     internal static bool Rounds(string text) => text.StartsWith("// flags: -frounding-math", StringComparison.Ordinal);
@@ -51,6 +61,16 @@ public sealed class CompilerTests
         Outcome o = await RunAsync(Compile(path, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), level));
         Assert.True(o.Ok, o.Text);
         Assert.Equal(await File.ReadAllTextAsync(Path.ChangeExtension(path, ".expected"), System.Text.Encoding.Latin1, TestContext.Current.CancellationToken), o.Text);
+    }
+
+    /// <summary>Programs of C that are C++ as well: the header of the intrinsics, GNU vectors.</summary>
+    [Theory, InlineData("x86_intrinsics"), InlineData("x86_memory"), InlineData("x86_gnu_vectors"), InlineData("vec_reductions")]
+    public async Task CorpusOfCIsTheSameInCxx(string name)
+    {
+        string path = Path.Combine(Corpus, name);
+        Outcome o = await RunAsync(Compile(path + ".cpp", await File.ReadAllTextAsync(path + ".c", TestContext.Current.CancellationToken), 2));
+        Assert.True(o.Ok, o.Text);
+        Assert.Equal(await File.ReadAllTextAsync(path + ".expected", TestContext.Current.CancellationToken), o.Text);
     }
 
     /// <summary>Random programs print the same at every level. (The fuzzer itself also asks GCC and Clang.)</summary>

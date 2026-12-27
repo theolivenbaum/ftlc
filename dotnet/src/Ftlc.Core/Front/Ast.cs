@@ -241,6 +241,9 @@ public sealed class StructDef
     public int Align = 1;
     public int Unit;                // the file it is from
     public ClassInfo? X;            // C++
+
+    /// <summary>An empty class: where it stands as a base may be another member, so its initialization writes nothing.</summary>
+    public bool NoBytes => X is { Empty: true };
 }
 
 public sealed class EnumDef { public string Name = "<anonymous>"; public CType Under = CType.UInt; public bool Complete, Scoped, Fixed; public Scope? Members, Outer; public CType? Promo; public List<(string Name, long Value)> Values = []; }
@@ -307,6 +310,8 @@ public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Add
 
 public sealed class Func
 {
+    /// <summary>Set by lowering: how its parameters and its result are passed.</summary>
+    public (IR.Ty[] Params, IR.Ty Ret)? Passed;
     public required string Name;
     public required CType Ty;
     public int Pos;

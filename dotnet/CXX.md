@@ -37,11 +37,11 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
   and objects that only free memory are not in it.
 - **After lowering** the trees are let go (`Release.cs`), not with `-g` or `-Wunused-function`: `_parser` and `Func.Body` are null from then on.
 - **Order of evaluation**: f(a, b) with effects in both goes from right to left on x86-64, as with GCC and the original, but
-  not constructors, operators or braces (`FromRight` in `CxxOverload.cs` and `Lower.cs`).
+  not constructors, operators or braces, nor where more than one argument builds an object (`FromRight` in `CxxOverload.cs` and `Lower.cs`).
 - **Thread-local objects** are initialized at first use (`OfThread` in `CxxNames.cs`).
 - **Driver**: `UnitOptions.Cxx` (from `-x` or the extension) and `StdCxx`; the diagnostic engine shows the error.
 - **ABI**: a class parameter is the address of the caller's temporary; `this` first; a class result through a hidden pointer.
-  No mangling: functions are objects; `CxxUnit.LinkUnits` binds several source files by signature.
+  No mangling: functions are objects; `CxxLink.cs` binds several source files by signature.
 - **Coroutines**: `CxxCoroutine.cs` makes two functions: the one that is called (allocates the frame, copies the parameters,
   makes the promise and the result) and an actor (`F.resume`, `FuncInfo.Actor`) with the body, where a suspension is a
   builtin. `IR/Coroutines.cs` splits the actor before any pass runs: what lives across a suspension moves to the frame, and the
@@ -76,25 +76,27 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxConst, CxxLibrary | constant evaluation; the library |
 | CxxSlots, CxxAtExit, CxxNoexcept | tables of virtual functions; destructors at the end; what `noexcept` of a call is |
 | CxxContract, CxxModule | contracts; `import std;` |
+| CxxLink, CxxMemberTraits, CxxVector | binding several files by signature; `is_corresponding_member` and its like; GNU vectors and complex numbers |
 | CxxRecover, CxxDebug, CxxWarnings, CxxWarn* | going on after an error; names for `-g`; warnings |
 | IR/Coroutines, IR/LowerCoroutine | the split into states and a frame; lowering of suspensions |
 
 ## Working on it
 
 `FTLC_WHY=1` explains each rejected candidate of a failing call, `FTLC_WHY=2` prints every failed constraint, `FTLC_STACK=1`
-shows where in the compiler an error comes from. `--emit-ir=NAME` prints a function. `dotnet/tests/expect.sh 'cxx/*.cpp'` writes the
+shows where in the compiler an error comes from. `--emit-ir=NAME` prints a function. `ftlc-fuzz --cxx` compares random C++ programs with
+other compilers. `dotnet/tests/expect.sh 'cxx/*.cpp'` writes the
 expected output of the corpus; a first line `// library: libc++ 20` asks for a newer library than those of GCC 14 and Clang 18.
 
 ## State
 
 Measured on the execution tests of GCC 13's `g++.dg` and `g++.old-deja` (the ones the original can be asked: no plugins,
-sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original passes 2109.
+sanitizers, OpenMP, modules), at `-O2`:
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | 771 |
-| g++.dg | 1452 | 1314 | 1171 |
-| of it g++.dg/coroutines, -O0 to -O3 with `FTLC_VERIFY=1` | 127 | 127 | 127 |
+| g++.old-deja | 862 | 795 | 817 |
+| g++.dg | 1452 | 1314 | 1306 |
+| of it g++.dg/coroutines | 127 | 127 | 127 |
 
 The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`), of those that the original passes:
 
@@ -113,8 +115,9 @@ Compile time (CPU, AOT build) and size of the program at -O2, port and original:
 0.42 s, 147 KB and 0.15 s, 178 KB; `src/unity.cpp` 75 s, 31.5 MB and (at -O3) 12 s, 26.0 MB. Much of the time of a large source
 goes to the garbage collector: with `DOTNET_GCgen0size=60000000` (hexadecimal) it is a fifth less.
 
-**The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (`-O0`) writes, for the C and C++
-corpus and for `src/unity.cpp -O3`, the same bytes as the original. To repeat it (`GEN` has the generated headers, `REF` is
+**The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (at `-O1`, `-O2` and `-O3`) writes, for the C and C++
+corpus and for `src/unity.cpp`, the same bytes as the original. To repeat it (delete the old binaries first, and look at the exit
+code of each build; `GEN` has the generated headers, `REF` is
 the original):
 
 ```sh
@@ -138,12 +141,19 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
   decided), and those that only soften an error or name a deprecated conversion: `-Wnarrowing`, `-Wdeprecated-enum-enum-conversion`,
   `-Wdeprecated-enum-float-conversion` and rarer ones.
 - `c ? "abc" : "def"` to `char*` is an error, as in GCC and Clang (the original accepts it).
+- Iterators of `vector<bool>` give `bool&`: `auto b = *it; b = x;`, or a lambda's `auto` parameter in `for_each`, change a copy. So
+  does the original. (`v[i]` and `for (auto b : v)` are right.)
 - `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
 - The library's containers do not call a program's own global `operator new` (nor do the original's).
-- Constant evaluation: reads of uninitialized objects, the active member of a union, constants that own memory at run time.
-- Destructors of the main thread's thread-local objects run through `atexit`; their order among statics is approximate.
-- A variadic virtual function of a second base; bit-fields wider than their type; VLAs of class type.
-- `friend` operators declared `operator ->*`, specialized member functions defined after use as `template<> void S::f(T*)`,
-  template template parameters that differ in arity, `A<bool(1)>`, partial specialization on `-N`, a throwing destructor of a
-  returned object, an implicit `operator=` that overrides a virtual one.
-- Targets other than x86-64 Linux (an error).
+- Constant evaluation: a string longer than 22 characters or a vector that owns memory at run time is an error, as the
+  standard has it for `constexpr` variables; some reads of uninitialized objects are not noticed.
+- Destructors of the main thread's thread-local objects run through `atexit`, not before all those of statics.
+- `std::filesystem` on Windows and WebAssembly is checked only in part; the library's programs that need threads, files or random
+  devices do not run in the loader that stands in for macOS.
+- A variadic virtual function of a second base; VLAs of class type.
+- A destructor that throws while a function returns leaks the object already returned; one that throws in an aggregate.
+- Tests that the original passes and the port does not (29). Wrong results of valid programs: `qualttp16` (partial
+  specialization on a template template argument), `cv1` (`typeid` of a volatile array), `aggr7-eh/2/3` and `eh/return1` (above),
+  `temp-extend1`, `ucnid-2/3`, `bindings1`. Rejected: `regparm1`, `srcloc15/16` (a program's own `std::source_location`),
+  `implicit2`, `vla4`, `thunk1`, `thunk3`, `pr19650`, `builtins3/6/7/8`, `contracts3/6/7/22` (old syntax). Undefined behaviour or
+  options the port lacks: `pr48695`, `return-8b`, `vptr-9`.

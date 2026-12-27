@@ -11,6 +11,10 @@ struct __ftl_str_at {
 template <> class basic_string<char, char_traits<char>, allocator<char>> : public __ftl_str_members<char> {
   using __m = __ftl_str_members<char>;
   __ftl_string* __r() const { return (__ftl_string*)(void*)this; }
+  // With 32-bit addresses characters lie also between the pointer and the length.
+  constexpr void __gap(const basic_string& o) {
+    if constexpr (sizeof(char*) < 8) { if !consteval { ((int*)(void*)this)[1] = ((const int*)(const void*)&o)[1]; } }
+  }
   constexpr void __zero() { __p = nullptr, __n = 0, __cap = 0; }
   constexpr void __ce(unsigned long at, unsigned long cut, const char* p, unsigned long k, bool fill = false, char c = 0) {
     unsigned long n = size(), m = n - cut + k;
@@ -91,13 +95,13 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   constexpr basic_string(const basic_string& o) {
     if consteval { __zero(); __ce(0, 0, o.data(), o.size()); }
     else {
-      if (o.__cap >= 0) __p = o.__p, __n = o.__n, __cap = o.__cap;
+      if (o.__cap >= 0) __p = o.__p, __n = o.__n, __cap = o.__cap, __gap(o);
       else { __zero(); __ftl_str_set(__r(), o.__p, o.__n); }
     }
   }
   constexpr basic_string(const basic_string& o, const allocator<char>&) : basic_string(o) {}
   constexpr basic_string(basic_string&& o) noexcept {
-    __p = o.__p, __n = o.__n, __cap = o.__cap;
+    __p = o.__p, __n = o.__n, __cap = o.__cap, __gap(o);
     o.__zero();
   }
   constexpr basic_string(basic_string&& o, const allocator<char>&) noexcept : basic_string(static_cast<basic_string&&>(o)) {}
@@ -158,7 +162,7 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
     if (this == &o) return *this;
     if consteval { if (__cap < 0) ::operator delete(__p); }
     else { if (__cap < 0) free(__p); }
-    __p = o.__p, __n = o.__n, __cap = o.__cap;
+    __p = o.__p, __n = o.__n, __cap = o.__cap, __gap(o);
     o.__zero();
     return *this;
   }
@@ -176,7 +180,7 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   [[nodiscard]] constexpr bool empty() const noexcept { return size() == 0; }
   constexpr size_type capacity() const noexcept { return __cap < 0 ? ((unsigned long)__cap & 0x7fffffffffffffffUL) - 1 : 22; }
   constexpr char* data() noexcept {
-    if consteval { return __cap < 0 ? __p : const_cast<char*>(""); }
+    if consteval { return __cap < 0 ? __p : __cap ? (char*)(void*)this : const_cast<char*>(""); }
     else { return __cap < 0 ? __p : (char*)(void*)this; }
   }
   constexpr const char* data() const noexcept { return const_cast<basic_string*>(this)->data(); }
@@ -233,8 +237,11 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   constexpr void swap(basic_string& o) noexcept {
     char* p = __p;
     long n = __n, c = __cap;
-    __p = o.__p, __n = o.__n, __cap = o.__cap;
+    int g = 0;
+    if constexpr (sizeof(char*) < 8) { if !consteval { g = ((int*)(void*)this)[1]; } }
+    __p = o.__p, __n = o.__n, __cap = o.__cap, __gap(o);
     o.__p = p, o.__n = n, o.__cap = c;
+    if constexpr (sizeof(char*) < 8) { if !consteval { ((int*)(void*)&o)[1] = g; } }
   }
 
   constexpr basic_string& append(const char* s, size_type n) {

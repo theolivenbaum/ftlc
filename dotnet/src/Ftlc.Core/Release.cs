@@ -16,7 +16,11 @@ public sealed partial class Compiler
         _prog.Runtime.Load = null;
         foreach (Func f in _prog.Funcs)
         {
-            if (f.X != null) f.X = Nothing;
+            if (f.X != null)
+            {
+                if (f.X.Scope != null) f.Ty = Parser.CallTyOf(f);      // WebAssembly still asks for the type that calls use
+                f.X = Nothing;
+            }
             if (f.HasBody) (f.Body, f.LazyStart) = (null, 0);       // (It still has one.)
             (f.Locals, f.VaPtr, f.LazyTokens) = (NoVars, null, null);
             foreach (Var v in f.Params) (v.X, v.Slot) = (null, null);       // (The slot leads to the function as it is now.)
@@ -36,6 +40,6 @@ public sealed partial class Compiler
     private static readonly List<Var> NoVars = [];
     private static readonly FuncInfo Nothing = new();
     private static readonly VarInfo Dynamic = new() { DynInit = true }, Fixed = new();
-    private static readonly ClassInfo Class = new() { Ty = CType.Void };
+    private static readonly ClassInfo Class = new() { Ty = CType.Void, Empty = false };
     private static readonly FieldInfo Mutable = new() { Mutable = true }, Plain = new();
 }

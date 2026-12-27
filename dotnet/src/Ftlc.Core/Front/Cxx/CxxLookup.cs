@@ -21,8 +21,9 @@ public sealed partial class Parser
     private struct Spot
     {
         public Token[] T;
-        public int I, Unevaluated, Loops, PatDepth;
+        public int I, Unevaluated, Loops, PatDepth, Sees;
         public Scope Scope;
+        public byte Access;
         public bool Lib, Pat, Runtime;
         public Func? Fn;
         public FnState? State;
@@ -34,13 +35,13 @@ public sealed partial class Parser
     private Spot Save() => new()
     {
         T = _t, I = _i, Unevaluated = _unevaluated, Loops = _loops, Scope = _scope, Lib = _lib, Pat = _pat, Runtime = _runtime, Fn = _fn, State = _state,
-        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, C = _cLinkage, Block = _externBlock,
+        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, Sees = _sees, Access = _access, C = _cLinkage, Block = _externBlock,
     };
 
     private void Restore(in Spot p)
     {
         (_t, _i, _unevaluated, _loops, _scope, _lib, _pat, _runtime, _fn, _state) = (p.T, p.I, p.Unevaluated, p.Loops, p.Scope, p.Lib, p.Pat, p.Runtime, p.Fn, p.State);
-        (_this, _inFull, _flags, _noGt, _patDepth, _cLinkage, _externBlock) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.C, p.Block);
+        (_this, _inFull, _flags, _noGt, _patDepth, _sees, _access, _cLinkage, _externBlock) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.Sees, p.Access, p.C, p.Block);
     }
 
     private void GoTo(Src s, Scope scope)
@@ -49,6 +50,21 @@ public sealed partial class Parser
         _lib = ReferenceEquals(_t, _libTokens);         // (Also where synthesized code left it off.)
         _i = s.I;
         _scope = scope;
+        _sees = int.MaxValue;
+    }
+
+    // In an instance of a template: functions declared after this are found by their arguments only.
+    private int _sees = int.MaxValue;
+
+    private static int SeesUpTo(Func f)
+    {
+        FuncInfo x = f.X!;
+        if (x.Sees != 0) return x.Sees;
+        if (x.Tmpl != null) return x.Tmpl.Lib ? int.MaxValue : x.Tmpl.Seq;
+        if (x.Cls == null) return int.MaxValue;
+        ClassInfo c = Info(x.Cls);
+        if (c.Lambda) return c.LambdaIn != null ? SeesUpTo(c.LambdaIn) : int.MaxValue;
+        return c.Tmpl is { Lib: false } t ? (c.Spec ?? t).Seq : int.MaxValue;
     }
 
     private Src Here => new(_t, _i);
@@ -133,11 +149,14 @@ public sealed partial class Parser
         return r;
     }
 
+    /// <summary>Two declarations of one function of C, in different namespaces.</summary>
+    private static bool OneInC(Func a, Func b) => a.X is { CLinkage: true, Cls: null } x && b.X is { CLinkage: true, Cls: null } y && x.Name == y.Name && SameSig(a.Ty, b.Ty, false);
+
     private static Sym Merge(Sym a, Sym b)
     {
         if (ReferenceEquals(a, b) || a.Kind != SK.Func || b.Kind != SK.Func) return a;
         var m = new Sym { Kind = SK.Func, Name = a.Name, Owner = a.Owner, Access = a.Access, Tag = a.Tag ?? b.Tag, User = a.User || b.User };
-        if (a.Fns != null || b.Fns != null) m.Fns = [.. (a.Fns ?? []).Union(b.Fns ?? [])];
+        if (a.Fns != null || b.Fns != null) m.Fns = [.. a.Fns ?? [], .. (b.Fns ?? []).Where(g => a.Fns?.Exists(f => f == g || OneInC(f, g)) != true)];
         if (a.Tmpls != null || b.Tmpls != null) m.Tmpls = [.. (a.Tmpls ?? []).Union(b.Tmpls ?? [])];
         return m;
     }
@@ -170,7 +189,8 @@ public sealed partial class Parser
     {
         List<Scope>? used = null;
         Sym? inDep = null;
-        for (Scope? s = _scope; s != null; s = s.Parent)
+        // Out of what the program adds to std comes the program's global namespace, not the library's.
+        for (Scope? s = _scope; s != null; s = s.Parent == _root && s != _global && !_lib ? _global : s.Parent)
         {
             Sym? y;
             if (s.Kind == ScopeKind.Class) y = MemberOf(s.Cls!, name);
@@ -355,6 +375,7 @@ public sealed partial class Parser
                 CType c = s.Cls!;
                 if (c.Struct == owner.Struct || (access == 1 && DerivedFrom(c, owner))) return true;
                 if (Befriended(o, c)) return true;
+                if (_fn?.X is { } me && me.Cls?.Struct == c.Struct && o.Friends?.Contains(_fn) == true) return true;
                 if (via != null && access == 1 && IsClass(via) && Befriended(Info(via), c)) return true;
             }
             else if (s.Kind == ScopeKind.Params && s.Fn is { } f)
@@ -398,9 +419,18 @@ public sealed partial class Parser
         _scope = at;
     }
 
+    /// <summary>Whether a using-declaration in <paramref name="cls"/> or a base of it lets others use a base's member.</summary>
+    private static bool Opened(CType cls, Func f)
+    {
+        ClassInfo x = Info(cls);
+        if (x.Opened != null && (x.Opened.Contains(f) || f.X!.Tmpl is { } t && x.Opened.Contains(t))) return true;
+        foreach (BaseInfo b in x.Bases) if (Opened(b.Ty, f)) return true;
+        return false;
+    }
+
     private void CheckAccess(CType owner, byte access, int pos, Func f, CType? via = null)
     {
-        if (access != 0 && !_lib && !MayAccess(owner, access, via)) CheckAccess(owner, access, pos, Pretty(f), via);
+        if (access != 0 && !_lib && !MayAccess(owner, access, via) && !(via != null && IsClass(via) && Opened(via, f))) CheckAccess(owner, access, pos, Pretty(f), via);
     }
 
     private void CheckAccess(CType owner, byte access, int pos, string name, CType? via = null)

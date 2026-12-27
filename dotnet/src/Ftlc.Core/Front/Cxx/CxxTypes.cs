@@ -40,6 +40,7 @@ public sealed class Sym
     public Field? Fld;
     public CType? InClass;              // Field: the class that has it (anonymous unions inside included)
     public TArg[]? Elems;               // Pack of template arguments
+    public bool Types;                  // Pack: of types, also when it is empty
     public Var[]? VElems;               // Pack of function parameters
     public Sym[]? SElems;               // Pack: structured bindings, init-captures
     public int Cur = -1;                // Pack: the element an expansion is at
@@ -119,6 +120,8 @@ public sealed class FuncInfo
     public Stmt? BodyMaker;
     public Action<Func>? Make;          // builds the body of a synthesized function
     public Scope? DefaultScope;
+    public int Seq;                     // when it was declared, among templates and functions
+    public int Sees;                    // of an instance: up to when what its template can name was declared
     public Contracts? Contracts;
     public Stmt? Post;                  // postconditions: run at each return, with the result here
     public Var? Result;
@@ -130,10 +133,11 @@ public sealed class VarInfo
     public Expr? Alias;                 // the lvalue the name stands for: a reference's referent, a returned object, a capture
     public Expr? Const;                 // the value in constant expressions
     public int Priority;                // init_priority
-    public bool Constexpr, Inline, LazyInit, Initing, DynInit, Extern, NeedsInit;
+    public bool Constexpr, Inline, LazyInit, Initing, DynInit, Kept, Extern, NeedsInit;           // Kept: a temporary that lives as long as what refers to it
     public Src Init;
     public Scope? Scope;
     public CType? Cls;                  // a static data member
+    public Scope? Home;                 // the namespace it is a member of
     public Func? Owner;                 // a local's function
     public CObj? CVal;                  // what the constant evaluator holds
     public Var? Guard;
@@ -156,6 +160,8 @@ public sealed class FieldInfo
     public Src Init;
     public int Pos, Align;
     public bool IsVptr, Packed;
+    public long Wide;                  // of a bit-field wider than its type: its width
+    public string? Unnamed;             // the unnamed bit-fields before it
 }
 
 public sealed class BaseInfo
@@ -212,7 +218,7 @@ public sealed class ClassInfo
     public long EmptyTail;
     public Support.CompileError? Broken;
     public int Pos;
-    public List<Func>? Opened;          // using-declarations that gave more access
+    public HashSet<object>? Opened;          // using-declarations that gave more access
     public Can?[] Specials = new Can?[6];
     public Func? Deleting, CopyAssign, MoveAssign;
     public TArg[]? SpecArgs;            // of the specialization's own parameters
@@ -225,6 +231,9 @@ public sealed class ExprInfo
     public List<Func>? Fns;             // Ovl
     public List<Template>? Tmpls;
     public Expr? Obj;                   // Ovl: the object of a member
+    public Expr? Drop;                  // Ovl: the object before a static member, only evaluated
+    public Expr? Value;                 // of a captured constant: reading it is still constant
+    public (Expr C, Expr A, Expr B)? Bits;  // the value of ?: between bit-fields, which can also be assigned to
     public CType? Named;                // Ovl: the class it was found in
     public TArg[]? Targs;               // Ovl: explicit template arguments
     public bool Qualified, NoAdl, Implicit;
@@ -235,7 +244,7 @@ public sealed class ExprInfo
     public Var? Temp;                   // Obj: where it goes when nobody says otherwise
     public bool Dtor;                   // Obj: must be destroyed if it stays a temporary
     public CType? RefTy;                // the reference type an expression had (decltype)
-    public bool Paren, IdExpr, NullLit, StrLit, FromList;
+    public bool Paren, Direct, IdExpr, NullLit, StrLit, FromList;
     public bool Lv;                     // an assignment, ?: or comma whose result is the lvalue that Lvalued() makes of it
     public bool IsThrow, Addressed;
     public CType? MemberOf;             // C::m, which '&' makes a pointer to member of C
@@ -351,7 +360,7 @@ public static class TArgs
     {
         if (a.Pack != null) { int h = 17; foreach (TArg x in a.Pack) h = h * 31 + Hash(x); return h; }
         if (a.Ty != null) return Parser.TypeHash(a.Ty);
-        if (a.T != null) return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a.T);
+        if (a.T != null) return TmplHash(a.T);
         return a.Pat != null ? Parser.TypeHash(a.Pat) : HashCode.Combine(a.C.I, a.C.F);
     }
 
@@ -362,12 +371,17 @@ public static class TArgs
         return true;
     }
 
+    /// <summary>The same template; a template parameter is told by its place, as two declarations of one template have their own.</summary>
+    public static bool SameTmpl(Template? a, Template? b) => a == b || (a is { Kind: TK.Param, ParamType: { } x } && b is { Kind: TK.Param, ParamType: { } y } && x.X!.Index == y.X!.Index && x.X.Depth == y.X.Depth);
+
+    public static int TmplHash(Template t) => t is { Kind: TK.Param, ParamType: { } p } ? 7919 + p.X!.Index : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(t);
+
     public static bool Same(TArg a, TArg b)
     {
         if (ReferenceEquals(a, b)) return true;
         if (a.Pack != null || b.Pack != null) return a.Pack != null && b.Pack != null && Same(a.Pack, b.Pack);
         if (a.Ty != null || b.Ty != null) return a.Ty != null && b.Ty != null && Parser.SameType(a.Ty, b.Ty);
-        if (a.T != null || b.T != null) return a.T == b.T;
+        if (a.T != null || b.T != null) return SameTmpl(a.T, b.T);
         if (a.Pat != null || b.Pat != null) return a.Pat != null && b.Pat != null && Parser.SameType(a.Pat, b.Pat);
         return a.C.I == b.C.I && a.C.Hi == b.C.Hi && BitConverter.DoubleToInt64Bits(a.C.F) == BitConverter.DoubleToInt64Bits(b.C.F) && a.C.Base == b.C.Base && a.C.Fn == b.C.Fn
             && a.C.L == b.C.L && Parser.SameType(a.VTy!.Unq, b.VTy!.Unq);
@@ -419,17 +433,18 @@ public sealed partial class Parser
         switch (a.Kind)
         {
             case TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Expand: return SameType(a.Base!, b.Base!);
-            case TypeKind.Complex: return a.Base!.Kind == b.Base!.Kind;
+            case TypeKind.Complex: return SameType(a.Base!, b.Base!);
+            case TypeKind.Vector: return a.Count == b.Count && SameType(a.Base!, b.Base!);
             case TypeKind.Array: return a.Count == b.Count && SameType(a.Base!, b.Base!) && a.VlaCount == b.VlaCount
                 && (a.X?.Class == null) == (b.X?.Class == null) && (a.X?.Class == null || SameType(a.X.Class, b.X!.Class!));
             case TypeKind.Struct: return a.Struct == b.Struct;
             case TypeKind.Func: return SameSig(a, b) && (a.X?.NoThrow ?? false) == (b.X?.NoThrow ?? false);
             case TypeKind.MemPtr: return SameType(a.X!.Class!, b.X!.Class!) && SameType(a.Base!, b.Base!);
             case TypeKind.TParam: return a.X!.Index == b.X!.Index && a.X.Depth == b.X.Depth;
-            case TypeKind.TInst: return a.X!.Tmpl == b.X!.Tmpl && TArgs.Same(a.X.Args, b.X.Args);
+            case TypeKind.TInst: return TArgs.SameTmpl(a.X!.Tmpl, b.X!.Tmpl) && TArgs.Same(a.X.Args, b.X.Args);
             case TypeKind.Dep: return a.X!.Key == b.X!.Key;
             case TypeKind.Auto: return a.X!.Decltype == b.X!.Decltype;
-            default: return true;
+            default: return a.Bits == b.Bits && a.Variant == b.Variant;
         }
     }
 
@@ -508,23 +523,23 @@ public sealed partial class Parser
     {
         for (; s != null; s = s.Parent)
         {
-            if (s.Kind == ScopeKind.Namespace) return s.Root ? "" : s.Inline ? ScopeText(s.Parent) : ScopeText(s.Parent) + (s.Name.Length == 0 ? "{anonymous}" : s.Name) + "::";
+            if (s.Kind == ScopeKind.Namespace) return s.Root ? "" : s.Inline ? ScopeText(s.Parent) : ScopeText(s.Parent) + (s.Name.Length == 0 ? "{anonymous}" + LinkKeys.On?.Of(s) : s.Name) + "::";
             if (s.Kind == ScopeKind.Class) return ClassText(s.Cls!) + "::";
         }
         return "";
     }
 
-    private static string EnumText(EnumDef e) => ScopeText(e.Outer) + e.Name;
+    private static string EnumText(EnumDef e) => ScopeText(e.Outer) + e.Name + (LinkKeys.On is { } k && (e.Name.StartsWith('<') || e.Outer is { Kind: ScopeKind.Block or ScopeKind.Params }) ? k.Of(e) : "");
     private static string TemplateText(Template t) => ScopeText(t.Scope) + Shared!.Name(t.Name);
 
     private static string ClassText(CType t)
     {
         if (t.Struct!.X is not { } x) return t.Struct.Name;
-        if (x.Text != null) return x.Text;
-        string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name;
+        if (x.Text != null && LinkKeys.On == null) return x.Text;
+        string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name + LinkKeys.On?.Of(t, x);
         if (x.Tmpl == null) return s;
         s += ArgsText(x.Args);
-        if (x.Laid) x.Text = s;
+        if (x.Laid && LinkKeys.On == null) x.Text = s;
         return s;
     }
 

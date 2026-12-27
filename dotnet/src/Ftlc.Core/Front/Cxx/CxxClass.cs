@@ -75,9 +75,9 @@ public sealed partial class Parser
         t.Struct!.IsUnion = ci.Union = union;
         ci.Final = a.Final;
         defines = true;
-        if (_lib && !_pat && name != 0 && _fn == null && _scope.Kind == ScopeKind.Namespace && !s.Typedef)
+        if (!_pat && name != 0 && _fn == null && !s.Typedef && (_lib && _scope.Kind == ScopeKind.Namespace || _scope.Kind == ScopeKind.Class && Instantiated(_scope.Cls!)))
         {
-            // The library's classes are read when something needs more than their name.
+            // The library's classes, and those in an instance of a template, are read when something needs more than their name.
             int k = _i;
             while (_t[k].Kind != Tok.LBrace) k = _t[k].Kind == Tok.Lt ? SkipAngles(k) : _t[k].Kind == Tok.LParen ? Matching(k) + 1 : k + 1;
             k = Matching(k) + 1;
@@ -90,6 +90,13 @@ public sealed partial class Parser
         }
         DefineClass(t, isClass, a);
         return t;
+    }
+
+    /// <summary>A class template's instance, or a class in one.</summary>
+    private static bool Instantiated(CType? c)
+    {
+        for (; c != null; c = Info(c).Outer) if (Info(c).Tmpl != null) return true;
+        return false;
     }
 
     private CType DeclaredCtad(ref XSpec s, Template t) { s.Ctad = t; s.Auto = true; return new CType(TypeKind.Auto) { X = new CxxType { Tmpl = t } }; }
@@ -333,9 +340,10 @@ public sealed partial class Parser
                 if (IsAbbreviated(s)) { AbbreviatedTemplate(s, at); _scope = at; _declStart = declStart; return; }
                 CType t = XDeclarator(s.Ty, d);
                 Attributes(ref d.A);
+                t = Attributed(t, ref d.A, d.Pos);
                 if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
                 if (ContractMode != 0) ContractRules(d, t, s.Typedef);
-                if (s.Typedef) { _scope = at; Typedef(d.Name, t, d.Pos); }
+                if (s.Typedef) { _scope = at; Typedef(d.Name, d.A.Align != 0 ? t.WithAlign(d.A.Align) : t, d.Pos); }
                 else if (t.Kind == TypeKind.Func)
                 {
                     if (d.Params == null) { d.Params = [.. t.Params.Select(p => new XParam { Ty = p, Pos = d.Pos })]; d.ParamScope = new Scope(ScopeKind.Params, _scope); d.ThisQ = t.X?.FnQ ?? 0; d.ThisRef = t.X?.FnRef ?? 0; d.NoThrow = t.X?.NoThrow ?? false; }
@@ -398,7 +406,7 @@ public sealed partial class Parser
             long w = XConstInt();
             if (!t.IsInteger || w <= 0) throw Err(d.Pos, "an invalid bit-field");
             f.BitWidth = (int)Math.Min(w, t.Size * 8);
-            if (w > t.Size * 8) throw Unsupported(d.Pos, "a bit-field wider than its type yet (C# port)");
+            if (w > t.Size * 8) f.X!.Wide = w;
         }
         if (K is Tok.Assign or Tok.LBrace)
         {
@@ -554,7 +562,9 @@ public sealed partial class Parser
 
     private Func FriendFunction(in XSpec s, XDecl d, CType t, Scope at)
     {
-        ClassInfo x = Info(_scopeClass(d));
+        Scope own = at;
+        while (own.Kind != ScopeKind.Class) own = own.Parent ?? throw Err(d.Pos, "expected a class");
+        ClassInfo x = Info(own.Cls!);
         if (d.Id is { In: { Kind: ScopeKind.Class } h })
         {
             // A member of another class.
@@ -631,7 +641,7 @@ public sealed partial class Parser
             Sym? y = x.Scope.Find(r.Name);
             if (y is not { Kind: SK.Func }) y = x.Scope.Put(r.Name, new Sym { Kind = SK.Func, User = true, Using = true });
             foreach (Func f in s.Fns ?? []) if (!(y.Fns ??= []).Exists(o => o == f || SameSig(o.Ty, f.Ty, false))) { y.Fns.Add(f); if (_access < f.X!.Access) (x.Opened ??= []).Add(f); }
-            foreach (Template t in s.Tmpls ?? []) if (!(y.Tmpls ??= []).Contains(t)) y.Tmpls.Add(t);
+            foreach (Template t in s.Tmpls ?? []) if (!(y.Tmpls ??= []).Contains(t)) { y.Tmpls.Add(t); if (_access < t.Access) (x.Opened ??= []).Add(t); }
             return;
         }
         x.Scope.Put(r.Name, new Sym { Kind = s.Kind, V = s.V, Ty = s.Ty, Val = s.Val, T = s.T, Fld = s.Fld, InClass = s.InClass ?? from, Access = _access, User = true, Using = true });
@@ -664,9 +674,23 @@ public sealed partial class Parser
     }
 
     /// <summary>A member defined outside its class: void C::f() ...</summary>
+    /// <summary>The namespace that has the declaration which 'N::name' declares again: N, or one of its inline namespaces.</summary>
+    private Scope? HomeOf(Scope ns, int name, Func<Sym, bool> has)
+    {
+        if (ns.InlineKids == null) return ns;
+        ns.Lazy?.Load(this, ns, name);
+        if (ns.Find(name) is { } y && has(y)) return ns;
+        foreach (Scope k in ns.InlineKids) if (HomeOf(k, name, has) is { } h && (h != k || h.Find(name) is { } z && has(z))) return h;
+        return null;
+    }
+
     private Func OutOfClass(in XSpec s, XDecl d, CType t, Scope home)
     {
-        if (home.Kind != ScopeKind.Class) return DeclareIn(home, s, d, t, null);
+        if (home.Kind != ScopeKind.Class)
+        {
+            if (d.Id!.Args != null || _specializing) return SpecializeFunction(s, d, t, home);
+            return DeclareIn(HomeOf(home, d.Name, y => y.Fns?.Exists(f => SameSig(f.Ty, t, false) && SameReq(f, d)) == true) ?? home, s, d, t, null);
+        }
         CType cls = home.Cls!;
         ClassInfo x = Info(cls);
         NameRef id = d.Id!;
@@ -762,6 +786,17 @@ public sealed partial class Parser
                 long unit = ft.Size * 8;
                 if (f.BitWidth < 0) { bits = (bits + unit - 1) / unit * unit; continue; }
                 empty = false;
+                if (f.X is { Wide: > 0 and var wide })
+                {
+                    // Aligned as the largest integer that is not wider; the value is at the start and the rest is padding.
+                    int by = packed ? 1 : wide >= 128 ? 16 : wide >= 64 ? 8 : wide >= 32 ? 4 : wide >= 16 ? 2 : 1;
+                    if (pack > 0) by = Math.Min(by, pack);
+                    f.Offset = bits = (bits + by * 8 - 1) / (by * 8) * (by * 8);
+                    bits += wide;
+                    align = Math.Max(align, by);
+                    max = Math.Max(max, (bits + 7) / 8);
+                    continue;
+                }
                 if (!packed && pack == 0) { if (bits / unit != (bits + f.BitWidth - 1) / unit) bits = (bits + unit - 1) / unit * unit; }
                 f.Offset = bits;
                 bits += f.BitWidth;
@@ -818,6 +853,8 @@ public sealed partial class Parser
         size = Math.Max(size, x.EmptyTail);
         d.Size = (size + align - 1) / align * align;
         d.Align = align;
+        string? unnamed = null;
+        foreach (Field f in d.Fields) if (f.Name == 0 && f.BitWidth != 0) unnamed += f.BitWidth + ","; else if (unnamed != null) { (f.X ??= new FieldInfo()).Unnamed = unnamed; unnamed = null; }
         d.Fields.RemoveAll(f => f.BitWidth < 0);
         foreach (Field f in d.Fields)
         {
@@ -835,7 +872,38 @@ public sealed partial class Parser
             f.UnitSize = (int)unit;
         }
         d.Fields.RemoveAll(f => f.Name == 0 && f.BitWidth > 0);
+        x.StdLayout = IsStandard(cls, x);
         BuildSlots(cls, x);
+    }
+
+    private static bool IsStandard(CType cls, ClassInfo x)
+    {
+        if (x.Polymorphic || x.VBases.Count > 0) return false;
+        List<Field> own = Members(cls);
+        int holders = own.Count > 0 || cls.Struct!.Fields.Exists(f => f.X?.Unnamed != null) ? 1 : 0;
+        foreach (BaseInfo b in x.Bases)
+        {
+            if (!Info(b.Ty).StdLayout) return false;
+            if (Members(Holder(b.Ty)).Count > 0) holders++;
+            if (own.Count > 0 && HasFirst(own[0].Ty, b.Ty)) return false;
+        }
+        if (holders > 1) return false;
+        foreach (Field f in own)
+        {
+            CType e = ElementOf(f.Ty);
+            if (IsRef(f.Ty) || f.X?.Access != own[0].X?.Access || (IsClass(e) && !Info(e).StdLayout)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Whether an object of type t begins with one of the class b, at the same address.</summary>
+    private static bool HasFirst(CType t, CType b)
+    {
+        t = ElementOf(t);
+        if (!IsClass(t)) return false;
+        if (t.Struct == b.Struct) return true;
+        List<Field> m = Members(t);
+        return m.Count > 0 && (t.Struct!.IsUnion ? m.Exists(f => HasFirst(f.Ty, b)) : HasFirst(m[0].Ty, b));
     }
 
     private static bool Clashes(CType t, long at, HashSet<(StructDef, long)> set)

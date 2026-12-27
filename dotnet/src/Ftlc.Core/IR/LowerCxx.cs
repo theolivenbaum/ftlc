@@ -100,7 +100,7 @@ public sealed partial class Lower
         Clean? to = _due;
         // Only something to do or somebody to tell matters.
         if (always) { (_f.Checks ??= []).Add(new ExcCheck(call, call, Escapes(to), Seen(to))); Go(PadOf(to)); return; }
-        Inst p = Emit(Op.Load, Ty.I64, ExcAddr()).With(Mem.I64);
+        Inst p = LoadPtr(ExcAddr());
         Inst t = Emit(Op.Ne, Ty.I32, p, I64(0));
         (_f.Checks ??= []).Add(new ExcCheck(call, t, Escapes(to), Seen(to)));
         Block next = NewBlock();
@@ -192,12 +192,12 @@ public sealed partial class Lower
             }
             Inst a = ExcAddr();
             Inst slot = Alloca(8, 8);
-            Emit(Op.Store, Ty.None, slot, Emit(Op.Load, Ty.I64, a).With(Mem.I64)).Mem = Mem.I64;
-            Emit(Op.Store, Ty.None, ExcAddr(), I64(0)).Mem = Mem.I64;
+            Store(slot, LoadPtr(a), CType.Void.Ptr);
+            Store(ExcAddr(), I64(0), CType.Void.Ptr);
             _due = terminate;
             RunOne(c);
             if (_b.Closed) continue;
-            Emit(Op.Store, Ty.None, ExcAddr(), Emit(Op.Load, Ty.I64, slot).With(Mem.I64)).Mem = Mem.I64;
+            Store(ExcAddr(), LoadPtr(slot), CType.Void.Ptr);
             Go(PadOf(c.Up));
         }
         _due = null;
