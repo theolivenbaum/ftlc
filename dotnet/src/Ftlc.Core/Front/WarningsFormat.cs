@@ -69,7 +69,7 @@ public sealed partial class Parser
     {
         switch (e.Kind)
         {
-            case ExprKind.Var: return !(e.V!.Name.StartsWith("tmp", StringComparison.Ordinal) && !SourceIs(e.V.Pos, e.V.Name)) && !LineHas(e.V.Pos, "auto");
+            case ExprKind.Var: return !(e.V!.Name.StartsWith(".tmp", StringComparison.Ordinal) && !SourceIs(e.V.Pos, e.V.Name)) && !LineHas(e.V.Pos, "auto");
             case ExprKind.Int: return _map.Find(e.Pos) is { } f && (char.IsAsciiDigit((char)f.Text[f.Offset(e.Pos)]) || SourceIs(e.Pos, "sizeof"));
             case ExprKind.Cast: return true;
             case ExprKind.Call: return Callee(e) is { Runtime: false, Fallback: null };

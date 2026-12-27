@@ -38,6 +38,7 @@ public sealed class Coroutines
     private Coroutines(Function f, long size, bool optimize)
     {
         (_f, _size, _optimize) = (f, size, optimize);
+        f.Pos = f.Source.Pos;
         Block entry = f.Entry;
         _frame = entry.Insts.First(i => i.Op == Op.Arg);
         // What must hold after every way in goes to a block before the first.
@@ -55,7 +56,7 @@ public sealed class Coroutines
         bool[] cyclic = _optimize ? Cyclic() : [];
         PlaceLocals(cyclic);
         SpillValues();
-        _f.DebugVars?.RemoveAll(v => v.Slot.Block != _dispatch || !_dispatch.Insts.Contains(v.Slot));
+        DescribeFrame();
         if (Verifier.Enabled) Verifier.Check(_f, "splitting a coroutine");
         return Up(_size, FrameAlign);
     }
@@ -307,7 +308,27 @@ public sealed class Coroutines
                 }
             }
         }
+        if (_f.DebugVars != null) foreach (Local l in locals.Values) if (l.InFrame) _inFrame[l.Slot] = l.At;
         _dispatch.Insts.RemoveAll(i => i.Op == Op.Alloca && locals[i].InFrame);
+    }
+
+    private readonly Dictionary<Inst, long> _inFrame = [];
+
+    /// <summary>For a debugger: the frame's address stays in a variable of its own, from which it finds the others.</summary>
+    private void DescribeFrame()
+    {
+        if (_f.DebugVars is not { } vars) return;
+        var home = new Inst(Op.Alloca, Ty.I64) { Imm = 8, Align = 8 };
+        for (int k = vars.Count - 1; k >= 0; k--)
+        {
+            var (v, slot, through) = vars[k];
+            if (_inFrame.TryGetValue(slot, out long at) && through < 0 && slot.Align <= FrameAlign) vars[k] = (v, home, at);
+            else if (!_dispatch.Insts.Contains(slot)) vars.RemoveAt(k);
+        }
+        foreach (var (v, at) in _f.Source.X!.InFrame ?? []) vars.Add((v, home, at));
+        int from = _dispatch.Insts.FindIndex(i => i.Op is not (Op.Arg or Op.Alloca));
+        Put(_dispatch, ref from, home);
+        Put(_dispatch, ref from, new Inst(Op.Store, Ty.None) { A = home, B = _frame, Mem = Mem.I64 });
     }
 
     private static Inst Put(Block b, ref int at, Inst i)

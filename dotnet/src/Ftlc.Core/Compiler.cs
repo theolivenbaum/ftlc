@@ -159,6 +159,7 @@ public sealed partial class Compiler
     /// <summary>C++ by the file's name.</summary>
     public static bool IsCxx(string path) => Path.GetExtension(path) is ".cpp" or ".cc" or ".cxx" or ".c++" or ".C" or ".cp" or ".CPP" or ".ii" or ".hpp" or ".hh" or ".hxx" or ".cppm";
 
+
     private static bool IsCxx(Source s) => s.Unit?.Cxx ?? IsCxx(s.Path);
 
     private List<string> Names(bool defined)
@@ -213,6 +214,7 @@ public sealed partial class Compiler
         {
             _units.Add(s.Path);
             bool cxx = IsCxx(s);
+            _cxx |= cxx;
             if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
@@ -232,6 +234,7 @@ public sealed partial class Compiler
         _parser.WrapMain();
     }
 
+    private bool _cxx;              // one of the files is C++
     private string _input = "";
     private readonly List<string> _units = [];
 
@@ -297,7 +300,7 @@ public sealed partial class Compiler
         return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
             Gui = _o.WindowsGui,
-            Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
+            Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) { Names = _parser, Cxx = _cxx } : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
         });
     }
 

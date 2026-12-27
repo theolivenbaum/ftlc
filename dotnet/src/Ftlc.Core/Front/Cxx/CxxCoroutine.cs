@@ -130,6 +130,7 @@ public sealed partial class Parser
             X = new FuncInfo { Scope = x.Scope, NoThrowKnown = true, Name = x.Name, Actor = true, Of = f },
         };
         Expr InFrame(long off, CType t) => DerefOf(PtrAdd(new Expr(ExprKind.Var, head.Ptr, pos) { V = h }, off, t.Ptr, pos), pos);
+        actor.X.InFrame = [.. f.Params.Select((p, k) => (p, params_ + copies.Struct.Fields[k].Offset))];
         var clone = new Dictionary<Var, Var>();
         for (int k = 0; k < f.Params.Count; k++)
         {

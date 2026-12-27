@@ -1192,6 +1192,7 @@ public sealed partial class Parser
         {
             y.Ty = t;
             y.Val = IntLit(Wrap(y.Val!.I, e.Under), pos, t);
+            e.Values.Add((_names.Name(y.Name), y.Val.I));
             if (!e.Scoped)
             {
                 Sym z = home.Put(y.Name, new Sym { Kind = SK.Value, Ty = t, Val = y.Val, User = y.User, Access = _access });

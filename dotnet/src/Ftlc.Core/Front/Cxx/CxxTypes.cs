@@ -121,6 +121,7 @@ public sealed class FuncInfo
     public Contracts? Contracts;
     public Stmt? Post;                  // postconditions: run at each return, with the result here
     public Var? Result;
+    public List<(Var V, long At)>? InFrame;    // Actor: the parameters, for a debugger
 }
 
 public sealed class VarInfo
