@@ -966,8 +966,11 @@ public sealed partial class Parser
                 }
                 Field? fd = fields?[(int)idx];
                 CType et = fd?.Ty ?? ty.Base!;
-                if (K == Tok.LBrace && _pendingInit == null && off + (fd != null ? fd.Offset : idx * et.Size) < top) Forget(items, off + (fd != null ? fd.Offset : idx * et.Size), et.Size, null);
-                Element(et, off + (fd != null ? fd.Offset : idx * et.Size), items, fd is { BitWidth: > 0 } ? fd : null);
+                long eo = off + (fd != null ? fd.Offset : idx * et.Size);
+                if (K == Tok.LBrace && _pendingInit == null && eo < top) Forget(items, eo, et.Size, null);
+                Element(et, eo, items, fd is { BitWidth: > 0 } ? fd : null);
+                top = Math.Max(top, eo + et.Size);
+                member = (int)Math.Min(idx, int.MaxValue);
             }
         next:
             idx++;

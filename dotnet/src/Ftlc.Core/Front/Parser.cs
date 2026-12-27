@@ -170,6 +170,8 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
             t.Struct.Fields.Add(new Field { Name = _names.Intern(".bits"), Ty = CType.ArrayOf(CType.UShort, size / 2) });
             Bind(_names.Intern(n), new Symbol { Kind = SymKind.Typedef, Ty = t });
         }
+        Bind(_names.Intern("__int128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.Int128 });
+        Bind(_names.Intern("__uint128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.UInt128 });
         ParseUnit(tokens);
         _runtime = false;
     }

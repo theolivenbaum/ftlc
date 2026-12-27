@@ -62,6 +62,8 @@ public sealed partial class Parser
                 return Then(MakeAssign(t, v, pos), Then(Cast(a[1], CType.Void), VarRef(t.V!, pos)));
             }
             case "unpredictable" or "assume_aligned": return Args(1, pos, true)[0];
+            // Unlike setjmp and longjmp: another buffer, and locals keep their values.
+            case "setjmp" or "longjmp": throw Unsupported(pos, "__builtin_setjmp and __builtin_longjmp");
             case "unreachable": Args(0, pos); return Special("unreachable", CType.Void, pos);
             case "trap": Args(0, pos); return Special("trap", CType.Void, pos);
             case "prefetch":
