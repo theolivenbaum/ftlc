@@ -259,7 +259,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
         _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
+        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar, Movable = _parser.MayMove };
         PhaseTimer.Mark("prelower"); var functions = new List<Function>();
         bool keeps = Keeps;
         for (int k = 0; k < _order.Count; k++)

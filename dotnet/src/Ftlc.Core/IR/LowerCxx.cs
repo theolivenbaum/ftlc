@@ -58,14 +58,14 @@ public sealed partial class Lower
     private void Postconditions(Stmt post)
     {
         // The end of main returns 0.
-        if (!_b.Closed) ToPost(_f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+        if (!_b.Closed) ToPost(_result != null || _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
         if (_post == null) return;
         Start(_post);
         _post = null;
         Statement(post);
         if (_b.Closed) return;
         Release();
-        Emit(Op.Ret, Ty.None, _f.Ret == Ty.None || _src.X!.Result is not { } r ? null : Load(SlotOf(r), Held(r)));
+        Return(_f.Ret == Ty.None || _result != null || _src.X!.Result is not { } r ? null : Load(SlotOf(r), Held(r)));
         Dead();
     }
 
@@ -205,7 +205,7 @@ public sealed partial class Lower
         Start(_rootPad);
         if (_src.X is { Actor: true }) EndDestroy();
         Release();
-        Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+        Return(null);
     }
 
     private void CallCxx(string name)

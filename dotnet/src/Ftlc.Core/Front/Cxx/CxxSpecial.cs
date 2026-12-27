@@ -63,6 +63,20 @@ public sealed partial class Parser
     /// <summary>Copied by its bytes, and never destroyed: what '...' and registers may take.</summary>
     private bool TrivialToPass(CType t) => !IsClass(t) || Info(t) is { TrivialDtor: true } x && (x.TrivialCopy || x.TrivialMove);
 
+    /// <summary>For lowering: an object of the class may be passed as its members.</summary>
+    public bool MayMove(CType t)
+    {
+        if (Info(t) is not { TrivialDtor: true } x || x.Dtor is { X.Deleted: true }) return false;
+        bool any = false;
+        foreach (Synth k in (ReadOnlySpan<Synth>)[Synth.CopyCtor, Synth.MoveCtor])
+        {
+            if (!Ability(t.Unq, k).Ok) continue;
+            if (!Trivially(t.Unq, k)) return false;
+            any = true;
+        }
+        return any;
+    }
+
     private Func NewSpecial(CType cls, Synth k, CType fn)
     {
         ClassInfo x = Info(cls);
