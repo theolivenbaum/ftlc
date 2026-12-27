@@ -10,7 +10,7 @@ public sealed partial class Lower
 
     /// <summary>printf and its kin with a literal format: one call per piece, nothing to interpret at run time, and only the
     /// conversions that the program uses in the executable.</summary>
-    private Inst? Printf(Func f, Expr[] args)
+    private Inst? Printf(Func f, Expr[] args, bool fromRight)
     {
         if (_f.Source.Runtime || !f.Runtime || f.Name is not ("printf" or "fprintf" or "sprintf" or "snprintf")) return null;
         bool file = f.Name == "fprintf", std = f.Name == "printf", sink = !file && !std;
@@ -39,7 +39,8 @@ public sealed partial class Lower
         if (next != args.Length) return null;
 
         var v = new Inst[args.Length];
-        for (int k = 0; k < v.Length; k++) if (k != at) v[k] = Value(args[k]);
+        Inst[]? early = fromRight ? FromRight(args, 0) : null;
+        for (int k = 0; k < v.Length; k++) if (k != at) v[k] = early?[k] ?? Value(args[k]);
         next = at + 1;
         var text = new List<byte>();
         if (file && args.Length == 3 && pieces[0] is { Conv: 's', Flags: 0, Width: 0, Prec: < 0, PrecArg: false } && (pieces.Count == 1 || pieces.Count == 2 && s[2..].SequenceEqual("\n"u8)))

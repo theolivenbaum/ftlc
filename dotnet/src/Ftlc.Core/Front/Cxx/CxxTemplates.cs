@@ -961,9 +961,10 @@ public sealed partial class Parser
     private Scope BindFirst(Template t, TArg?[] r, int n, Scope? names = null)
     {
         var s = new Scope(ScopeKind.Template, (names ?? t.Scope).Kind == ScopeKind.Template && names != null ? names.Parent : t.Scope);
-        if (names?.Map != null) { foreach (var (name, y) in names.Map) if (y.Cur < n && r[y.Cur] is { } a) s.Put(name, ArgSym(a)); }
-        else for (int k = 0; k < n && k < t.Params.Length; k++) if (r[k] is { } a && t.Params[k].Name != 0) s.Put(t.Params[k].Name, ArgSym(a));
+        if (names?.Map != null) { foreach (var (name, y) in names.Map) if (y.Cur < n && r[y.Cur] is { } a) Bind(name, a, y.Cur); }
+        else for (int k = 0; k < n && k < t.Params.Length; k++) if (r[k] is { } a && t.Params[k].Name != 0) Bind(t.Params[k].Name, a, k);
         return s;
+        void Bind(int name, TArg a, int k) { Sym y = ArgSym(a); y.Types = y.Elems != null && t.Params[k].Kind == 0; s.Put(name, y); }
     }
 
     private Scope Bind(Template t, TArg[] args) => BindFirst(t, args, t.Params.Length);

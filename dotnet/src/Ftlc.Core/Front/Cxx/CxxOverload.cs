@@ -367,7 +367,7 @@ public sealed partial class Parser
     {
         Expr? c = r;
         while (c != null && c.Kind != ExprKind.Call) c = c.Kind is ExprKind.Comma ? c.B : c.Kind is ExprKind.Deref or ExprKind.Obj ? c.A : null;
-        if (c is { A: { Kind: ExprKind.FuncRef, Fn.X: { } x }, Args.Length: > 1 }) (c.Post, c.I) = (true, x.This != null ? 1 : 0);
+        if (c is { A: { Kind: ExprKind.FuncRef, Fn: { } f }, Args.Length: > 1 }) (c.Post, c.I) = (true, f.X?.This != null ? 1 : 0);
         return r;
     }
 
@@ -595,7 +595,8 @@ public sealed partial class Parser
         var a = new List<Expr>();
         if (self != null) a.Add(self);
         for (int k = 0; k < args.Count; k++) a.Add(k < ft.Params.Length ? ParamValue(Coerce(args[k], ft.Params[k], args[k].Pos), ft.Params[k]) : VarArg(args[k]));
-        return Called(callee, a, ft.Base!, pos, !(ft.X?.NoThrow ?? false));
+        Expr r = Called(callee, a, ft.Base!, pos, !(ft.X?.NoThrow ?? false));
+        return self == null && callee.Kind == ExprKind.FuncRef ? FromRight(r) : r;
     }
 
     private Expr CallThroughMember(Expr obj, Expr pm, List<Expr> args, int pos)

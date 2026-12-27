@@ -1358,7 +1358,7 @@ public sealed partial class Parser
         Cand? c = y.Fns != null ? Resolve(y.Fns, null, args, null, null, pos, default, out _) : null;
         if (c == null && args.Count == 2 && y.Tmpls != null)
             foreach (Template t in y.Tmpls)
-                if (t.Params is [{ Kind: 1 }, ..] && InstFunc(t, FixArgs(t, [new TArg { Raw = args[0] }], pos), pos) is { } f) return BuildCall(f, null, [], pos);
+                if (t.Params is [{ Kind: 1 }, ..] && InstFunc(t, FixArgs(t, [new TArg { Raw = args[0], VTy = args[0].Ty }], pos), pos) is { } f) return BuildCall(f, null, [], pos);
         if (c == null) throw Err(pos, $"unable to find literal operator 'operator\"\"{suffix}' with these arguments");
         return BuildCall(c.F, null, args, pos);
     }

@@ -823,6 +823,10 @@ public sealed partial class Parser
             }
             bool std = path.Count == 1 && path[0].Name == "std" && path[0].Kind == ScopeKind.Namespace;
             if (path.Count == 0) return Keep(full, () => args == null ? Lit(name) : Keep("t:" + name, () => Lit(name)) + Args(args));
+            if (std && args != null && name == "allocator") return Keep(full, () => "Sa" + Args(args));
+            // The classes that GCC's library has in std::__cxx11.
+            if (std && args != null && name is "basic_string" or "list" or "basic_stringbuf" or "basic_stringstream" or "basic_istringstream" or "basic_ostringstream" or "basic_regex" or "match_results" or "sub_match")
+                return Keep(full, () => "N" + Keep("t:std::" + name, () => Keep("p:std::__cxx11", static () => "St7__cxx11") + Lit(name)) + Args(args) + "E");
             if (std) return Keep(full, () => args == null ? "St" + Lit(name) : Keep("t:std::" + name, () => "St" + Lit(name)) + Args(args));
             return Keep(full, () =>
             {

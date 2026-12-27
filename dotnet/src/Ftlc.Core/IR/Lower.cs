@@ -1430,7 +1430,7 @@ public sealed partial class Lower
         if (e.A.Fn is { Runtime: true, HasBody: false, Fallback: null, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
         if (direct is { Weak: true, HasBody: false }) direct = null;
-        if (direct != null && Printf(direct, e.Args) is { } pieces) return pieces;
+        if (direct != null && Printf(direct, e.Args, e.Post) is { } pieces) return pieces;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();
         Inst? result = null;
@@ -1496,16 +1496,16 @@ public sealed partial class Lower
     private Inst[]? FromRight(Expr[] args, int first)
     {
         if (Ftlc.Target.Current.Arch == Arch.A64 || args.Length < first + 2) return null;
-        int effects = 0;
+        int effects = 0, objects = 0;
         bool loads = false, scalar = true;
         for (int k = first; k < args.Length; k++)
         {
             if (Any(args[k], static x => x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.AssignOp or ExprKind.IncDec or ExprKind.StmtExpr)) effects++;
             else loads |= Any(args[k], static x => x.Kind == ExprKind.Deref || x is { Kind: ExprKind.Var, V: { Global: true } or { AddrTaken: true } });
-            scalar &= !Any(args[k], static x => x.Kind is ExprKind.StmtExpr or ExprKind.Init or ExprKind.Obj or ExprKind.Live
-                || (x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.Cond && x.Ty.IsMemory));
+            if (Any(args[k], static x => x.Kind is ExprKind.StmtExpr or ExprKind.Init or ExprKind.Obj or ExprKind.Live
+                || (x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.Cond && x.Ty.IsMemory))) { objects++; scalar &= !args[k].Ty.IsMemory; }
         }
-        if (!scalar || effects < 1 || (effects < 2 && !loads)) return null;
+        if (objects > 1 || !scalar || effects < 1 || (effects < 2 && !loads)) return null;
         var v = new Inst[args.Length];
         for (int k = 0; k < first; k++) v[k] = Value(args[k]);
         for (int k = args.Length - 1; k >= first; k--) v[k] = Value(args[k]);

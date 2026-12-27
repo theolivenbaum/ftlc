@@ -1,0 +1,14 @@
++f -f! int1 got1
++f -f! got s
++f -f! got d
++f -f! got oor
++f -f! got lit
++f -f! got ...
++f -f! got 2 open: No such file or directory
++f -f r7 
++a +b M -b -a 
++a -a! ctor7 L7
+0:level2 1:level1 2:level0 3:deep 
++l -l +l -l +l -l +l -l 9 11
+nt i Pc 1D 
+term

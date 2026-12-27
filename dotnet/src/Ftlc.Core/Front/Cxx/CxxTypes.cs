@@ -40,6 +40,7 @@ public sealed class Sym
     public Field? Fld;
     public CType? InClass;              // Field: the class that has it (anonymous unions inside included)
     public TArg[]? Elems;               // Pack of template arguments
+    public bool Types;                  // Pack: of types, also when it is empty
     public Var[]? VElems;               // Pack of function parameters
     public Sym[]? SElems;               // Pack: structured bindings, init-captures
     public int Cur = -1;                // Pack: the element an expansion is at
