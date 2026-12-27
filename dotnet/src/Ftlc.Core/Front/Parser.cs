@@ -1,0 +1,239 @@
+using Ftlc.Support;
+
+namespace Ftlc.Front;
+
+/// <summary>What the front end hands to lowering: every function and variable, by order of declaration.</summary>
+public sealed class Program
+{
+    public List<Func> Funcs = [];
+    public List<Var> Globals = [];
+    public Func? Main;
+    /// <summary>The runtime's functions by name, for calls that lowering makes itself.</summary>
+    public Dictionary<string, Func> Runtime = [];
+}
+
+/// <summary>Tokens to typed trees, in one pass. Bodies of the runtime's functions are parsed only when something that
+/// is reachable refers to them.</summary>
+public sealed partial class Parser(Interner names, SourceMap map, Program program)
+{
+    private enum SymKind : byte { Var, Func, Typedef, EnumConst }
+
+    private sealed class Symbol
+    {
+        public SymKind Kind;
+        public Var? V;
+        public Func? F;
+        public CType? Ty;
+        public long Value;
+        public int Depth;
+        public Symbol? Outer;
+    }
+
+    private sealed class Tag { public CType Ty = null!; public int Depth; public Tag? Outer; }
+
+    private readonly Interner _names = names;
+    private readonly SourceMap _map = map;
+    private readonly Program _prog = program;
+    private Token[] _t = [];
+    private int _i;
+    private bool _runtime;
+    private Symbol?[] _syms = new Symbol?[4096];
+    private Tag?[] _tags = new Tag?[4096];
+    private readonly Stack<(int Sym, bool Tag)> _undo = new();
+    private readonly Stack<int> _marks = new();
+    private readonly Dictionary<string, Var> _externVars = [];
+    private readonly Dictionary<string, Func> _externFuncs = [];
+    private Token[] _runtimeTokens = [];
+    private readonly Queue<Func> _lazy = new();
+    private int _pack;
+    private readonly Stack<int> _packStack = new();
+    private int _anon;
+
+    // ---- the function being parsed ----
+    private Func? _fn;
+    private List<Stmt>? _pendingVla;
+    private int _unevaluated;
+
+    private int Depth => _marks.Count;
+    private int P => _t[_i].Pos;
+    private Tok K => _t[_i].Kind;
+    private Tok Peek(int n = 1) => _i + n < _t.Length ? _t[_i + n].Kind : Tok.Eof;
+
+    private CompileError Err(int pos, string m) => _map.Error(pos, m);
+    private CompileError Err(string m) => _map.Error(P, m);
+    private CompileError Unsupported(int pos, string feature) => _map.Error(pos, "FTLC does not support " + feature);
+
+    private void Advance()
+    {
+        _i++;
+        while (_t[_i].Kind == Tok.PragmaPack) ApplyPack(_t[_i++].Sym);
+    }
+
+    private void ApplyPack(int v)
+    {
+        int kind = v >> 8, n = v & 255;
+        if (kind == 2) _pack = _packStack.Count > 0 ? _packStack.Pop() : 0;
+        else
+        {
+            if (kind == 1) _packStack.Push(_pack);
+            if (kind == 0 || n != 0) _pack = n;
+        }
+    }
+
+    private bool Accept(Tok k)
+    {
+        if (K != k) return false;
+        Advance();
+        return true;
+    }
+
+    private void Expect(Tok k)
+    {
+        if (!Accept(k)) throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' before {Shown()}");
+    }
+
+    private string Shown() => K switch
+    {
+        Tok.Eof => "end of file",
+        Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other => $"'{_names.Name(_t[_i].Sym)}'",
+        _ => $"'{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(K))}'",
+    };
+
+    private bool IsKw(Kw k) => K == Tok.Ident && _t[_i].Sym < (int)Kw.Count && Keywords.Canonical(_t[_i].Sym) == k;
+
+    private bool AcceptKw(Kw k)
+    {
+        if (!IsKw(k)) return false;
+        Advance();
+        return true;
+    }
+
+    /// <summary>The keyword at hand, or <c>Kw.Count</c>.</summary>
+    private Kw CurKw => K == Tok.Ident && _t[_i].Sym < (int)Kw.Count ? Keywords.Canonical(_t[_i].Sym) : Kw.Count;
+
+    private int Ident()
+    {
+        if (K != Tok.Ident || _t[_i].Sym < (int)Kw.Count) throw Err($"expected a name before {Shown()}");
+        int s = _t[_i].Sym;
+        Advance();
+        return s;
+    }
+
+    // ---- scopes ----
+
+    private void Enter() => _marks.Push(_undo.Count);
+
+    private void Leave()
+    {
+        int to = _marks.Pop();
+        while (_undo.Count > to)
+        {
+            var (s, tag) = _undo.Pop();
+            if (tag) _tags[s] = _tags[s]!.Outer;
+            else _syms[s] = _syms[s]!.Outer;
+        }
+    }
+
+    private Symbol? Lookup(int s) => s < _syms.Length ? _syms[s] : null;
+    private Tag? LookupTag(int s) => s < _tags.Length ? _tags[s] : null;
+
+    private void Bind(int s, Symbol x)
+    {
+        if (s >= _syms.Length) Array.Resize(ref _syms, Math.Max(s + 1, _syms.Length * 2));
+        x.Depth = Depth;
+        x.Outer = _syms[s];
+        _syms[s] = x;
+        _undo.Push((s, false));
+    }
+
+    private void BindTag(int s, CType t)
+    {
+        if (s >= _tags.Length) Array.Resize(ref _tags, Math.Max(s + 1, _tags.Length * 2));
+        _tags[s] = new Tag { Ty = t, Depth = Depth, Outer = _tags[s] };
+        _undo.Push((s, true));
+    }
+
+    // ---- translation units ----
+
+    /// <summary>The runtime's declarations, in the outermost scope. Its function bodies are only marked.</summary>
+    public void ParseRuntime(Token[] tokens)
+    {
+        _runtime = true;
+        _runtimeTokens = tokens;
+        // Opaque: declarations with it are fine, arithmetic on it is an error where it is used.
+        foreach (var (n, size) in new[] { ("_Float128", 16), ("_Float16", 2), ("__bf16", 2) })
+        {
+            var t = new CType(TypeKind.Struct) { Struct = new StructDef { Name = n + " (not supported by the C# port)", Complete = true, Size = size, Align = size } };
+            t.Struct.Fields.Add(new Field { Name = _names.Intern(".bits"), Ty = CType.ArrayOf(CType.UShort, size / 2) });
+            Bind(_names.Intern(n), new Symbol { Kind = SymKind.Typedef, Ty = t });
+        }
+        ParseUnit(tokens);
+        _runtime = false;
+    }
+
+    /// <summary>One source file of the user, in a scope of its own inside the runtime's.</summary>
+    public void ParseUser(Token[] tokens)
+    {
+        Enter();
+        ParseUnit(tokens);
+        Leave();
+    }
+
+    /// <summary>Parses the bodies of the runtime functions that are referred to, and of those that they refer to.</summary>
+    public void ParseReferenced(ReadOnlySpan<string> roots)
+    {
+        foreach (string r in roots) if (_prog.Runtime.TryGetValue(r, out Func? f)) Refer(f);
+        _runtime = true;
+        while (_lazy.TryDequeue(out Func? f))
+        {
+            if (f.LazyStart < 0) continue;
+            _t = _runtimeTokens;
+            _i = f.LazyStart;
+            f.LazyStart = -1;
+            FunctionBody(f);
+        }
+        _runtime = false;
+    }
+
+    /// <summary>The function a use means: the definition, else the runtime's function of that name.</summary>
+    public Func Refer(Func f)
+    {
+        if (f.Referenced) return f;
+        f.Referenced = true;
+        if (f.LazyStart >= 0) _lazy.Enqueue(f);
+        return f;
+    }
+
+    /// <summary>After all files: binds declarations without a definition to the runtime.</summary>
+    public void ResolveFallbacks()
+    {
+        foreach (Func f in _prog.Funcs)
+            if (f.Referenced && !f.HasBody && f.Fallback is { } r) Refer(r);
+    }
+
+    private void ParseUnit(Token[] tokens)
+    {
+        _t = tokens;
+        _i = 0;
+        _pack = 0;
+        while (K == Tok.PragmaPack) ApplyPack(_t[_i++].Sym);
+        while (K != Tok.Eof)
+        {
+            if (Accept(Tok.Semi)) continue;
+            ExternalDecl();
+        }
+    }
+
+    // ---- static data ----
+
+    private Var NewStatic(string name, CType ty, int pos) => AddGlobal(new Var
+    {
+        Name = name, Ty = ty, Pos = pos, Global = true, Static = true, Defined = true, Runtime = _runtime,
+    });
+
+    private Var AddGlobal(Var v)
+    {
+        _prog.Globals.Add(v);
+        return v;
+    }
+}

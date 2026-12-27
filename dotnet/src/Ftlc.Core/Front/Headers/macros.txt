@@ -1,0 +1,114 @@
+NULL ((void*)0)
+offsetof(t,m) __builtin_offsetof(t,m)
+va_start(v,...) __builtin_va_start(v,0)
+va_end(v) ((void)0)
+va_arg(v,t) __builtin_va_arg(v,t)
+va_copy(d,s) ((d)=(s))
+assert(...) ((__VA_ARGS__) ? (void)0 : __ftl_assert_fail(#__VA_ARGS__, __FILE__, __LINE__))
+HUGE_VAL __builtin_inf()
+HUGE_VALF __builtin_inff()
+HUGE_VALL ((long double)__builtin_inf())
+INFINITY __builtin_inff()
+NAN __builtin_nanf("")
+DBL_MAX __DBL_MAX__
+DBL_MIN __DBL_MIN__
+DBL_EPSILON __DBL_EPSILON__
+DBL_TRUE_MIN __DBL_DENORM_MIN__
+FLT_MAX __FLT_MAX__
+FLT_MIN __FLT_MIN__
+FLT_EPSILON __FLT_EPSILON__
+FLT_TRUE_MIN __FLT_DENORM_MIN__
+LDBL_MAX __LDBL_MAX__
+LDBL_MIN __LDBL_MIN__
+LDBL_EPSILON __LDBL_EPSILON__
+LDBL_TRUE_MIN __LDBL_DENORM_MIN__
+MB_CUR_MAX ((unsigned long)1)
+SIG_DFL ((__sighandler_t)0)
+SIG_IGN ((__sighandler_t)1)
+SIG_ERR ((__sighandler_t)-1)
+MAP_FAILED ((void*)-1)
+FP_NAN 0
+FP_INFINITE 1
+FP_ZERO 2
+FP_SUBNORMAL 3
+FP_NORMAL 4
+M_E 2.7182818284590452354
+M_LOG2E 1.4426950408890961
+M_LOG10E 0.43429448190325182765
+M_LN2 0.69314718055994530942
+M_LN10 2.30258509299404568402
+M_PI 3.14159265358979323846
+M_PI_2 1.57079632679489661923
+M_PI_4 0.78539816339744830962
+M_1_PI 0.31830988618379067154
+M_2_PI 0.63661977236758134308
+M_2_SQRTPI 1.12837916709551257390
+M_SQRT2 1.41421356237309504880
+M_SQRT1_2 0.70710678118654752440
+atomic_init(p,v) __atomic_store_n(p, v, 5)
+atomic_load(p) __atomic_load_n(p, 5)
+atomic_store(p,v) __atomic_store_n(p, v, 5)
+atomic_exchange(p,v) __atomic_exchange_n(p, v, 5)
+atomic_fetch_add(p,v) __atomic_fetch_add(p, v, 5)
+atomic_fetch_sub(p,v) __atomic_fetch_sub(p, v, 5)
+atomic_fetch_and(p,v) __atomic_fetch_and(p, v, 5)
+atomic_fetch_or(p,v) __atomic_fetch_or(p, v, 5)
+atomic_fetch_xor(p,v) __atomic_fetch_xor(p, v, 5)
+PRId8 "d"
+PRId16 "d"
+PRId32 "d"
+PRId64 "ld"
+PRIi8 "i"
+PRIi16 "i"
+PRIi32 "i"
+PRIi64 "li"
+PRIu8 "u"
+PRIu16 "u"
+PRIu32 "u"
+PRIu64 "lu"
+PRIx8 "x"
+PRIx16 "x"
+PRIx32 "x"
+PRIx64 "lx"
+PRIX8 "X"
+PRIX16 "X"
+PRIX32 "X"
+PRIX64 "lX"
+PRIo8 "o"
+PRIo16 "o"
+PRIo32 "o"
+PRIo64 "lo"
+PRIdMAX "ld"
+PRIuMAX "lu"
+PRIxMAX "lx"
+PRIdPTR "ld"
+PRIuPTR "lu"
+PRIxPTR "lx"
+SCNd32 "d"
+SCNd64 "ld"
+SCNu32 "u"
+SCNu64 "lu"
+SCNx32 "x"
+SCNx64 "lx"
+atomic_fetch_add_explicit(p,v,o) __atomic_fetch_add(p, v, 5)
+atomic_fetch_sub_explicit(p,v,o) __atomic_fetch_sub(p, v, 5)
+atomic_fetch_and_explicit(p,v,o) __atomic_fetch_and(p, v, 5)
+atomic_fetch_or_explicit(p,v,o) __atomic_fetch_or(p, v, 5)
+atomic_fetch_xor_explicit(p,v,o) __atomic_fetch_xor(p, v, 5)
+atomic_load_explicit(p,o) __atomic_load_n(p, 5)
+atomic_store_explicit(p,v,o) __atomic_store_n(p, v, 5)
+atomic_exchange_explicit(p,v,o) __atomic_exchange_n(p, v, 5)
+atomic_compare_exchange_strong(p,e,d) __atomic_compare_exchange_n(p, e, d, 0, 5, 5)
+atomic_compare_exchange_weak(p,e,d) __atomic_compare_exchange_n(p, e, d, 1, 5, 5)
+atomic_compare_exchange_strong_explicit(p,e,d,s,f) __atomic_compare_exchange_n(p, e, d, 0, 5, 5)
+atomic_compare_exchange_weak_explicit(p,e,d,s,f) __atomic_compare_exchange_n(p, e, d, 1, 5, 5)
+atomic_flag_test_and_set(p) __atomic_test_and_set(p, 5)
+atomic_flag_test_and_set_explicit(p,o) __atomic_test_and_set(p, 5)
+atomic_flag_clear(p) __atomic_clear(p, 5)
+atomic_flag_clear_explicit(p,o) __atomic_clear(p, 5)
+atomic_thread_fence(o) __atomic_thread_fence(5)
+atomic_signal_fence(o) __atomic_signal_fence(5)
+atomic_is_lock_free(p) 1
+ATOMIC_FLAG_INIT 0
+ATOMIC_VAR_INIT(x) (x)
+kill_dependency(x) (x)

@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/Ftlc.Core/Ftlc.Core.csproj" />
+  <Project Path="src/Ftlc/Ftlc.csproj" />
+  <Project Path="tools/Ftlc.Fuzz/Ftlc.Fuzz.csproj" />
+  <Project Path="tools/Ftlc.Bench/Ftlc.Bench.csproj" />
+  <Project Path="tests/Ftlc.Tests/Ftlc.Tests.csproj" />
+</Solution>

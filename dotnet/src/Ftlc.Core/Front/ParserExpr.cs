@@ -1,0 +1,459 @@
+using Ftlc.Support;
+
+namespace Ftlc.Front;
+
+public sealed partial class Parser
+{
+    private Expr Expression()
+    {
+        Expr e = Assignment();
+        while (K == Tok.Comma)
+        {
+            int pos = P;
+            Advance();
+            Expr r = Rvalue(Assignment());
+            e = new Expr(ExprKind.Comma, r.Ty.Unq, pos) { A = Rvalue(e), B = r };
+        }
+        return e;
+    }
+
+    private Expr Assignment()
+    {
+        Expr l = Conditional();
+        int pos = P;
+        ExprKind op;
+        switch (K)
+        {
+            case Tok.Assign:
+                CheckAssignable(l, pos);
+                Advance();
+                return MakeAssign(l, Assignment(), pos);
+            case Tok.PlusEq: op = ExprKind.Add; break;
+            case Tok.MinusEq: op = ExprKind.Sub; break;
+            case Tok.StarEq: op = ExprKind.Mul; break;
+            case Tok.SlashEq: op = ExprKind.Div; break;
+            case Tok.PercentEq: op = ExprKind.Rem; break;
+            case Tok.AmpEq: op = ExprKind.BitAnd; break;
+            case Tok.PipeEq: op = ExprKind.BitOr; break;
+            case Tok.CaretEq: op = ExprKind.BitXor; break;
+            case Tok.ShlEq: op = ExprKind.Shl; break;
+            case Tok.ShrEq: op = ExprKind.Shr; break;
+            default: return l;
+        }
+        Advance();
+        return MakeAssignOp(op, l, Assignment(), pos);
+    }
+
+    private Expr Conditional()
+    {
+        Expr c = BinaryExpr(1);
+        if (K != Tok.Question) return c;
+        int pos = P;
+        Advance();
+        if (Accept(Tok.Colon))
+        {
+            // GNU's a ?: b evaluates a once.
+            c = Rvalue(c);
+            if (c.Kind == ExprKind.Int) return MakeCond(c, c, Conditional(), pos);
+            var (set, v) = Once(c);
+            Expr r = MakeCond(VarRef(v, pos), VarRef(v, pos), Conditional(), pos);
+            return new Expr(ExprKind.Comma, r.Ty.Unq, pos) { A = set, B = r };
+        }
+        c = Truth(c);
+        // The operand that is not taken is not evaluated: nothing in it is needed.
+        bool dead = c.Kind == ExprKind.Int;
+        if (dead && c.I == 0) _unevaluated++;
+        Expr a = Expression();
+        if (dead) _unevaluated += c.I == 0 ? -1 : 1;
+        Expect(Tok.Colon);
+        Expr b = Conditional();
+        if (dead && c.I != 0) _unevaluated--;
+        return MakeCond(c, a, b, pos);
+    }
+
+    /// <summary>An assignment of a value to a new temporary, and the temporary.</summary>
+    private (Expr Set, Var V) Once(Expr e)
+    {
+        e = Rvalue(e);
+        Var v = NewTemp(e.Ty, e.Pos);
+        return (new Expr(ExprKind.Assign, v.Ty, e.Pos) { A = VarRef(v, e.Pos), B = e }, v);
+    }
+
+    private static Expr Then(Expr first, Expr second) => new(ExprKind.Comma, second.Ty.Unq, second.Pos) { A = first, B = second };
+
+    private static int Precedence(Tok k, out ExprKind op)
+    {
+        (int p, op) = k switch
+        {
+            Tok.OrOr => (1, ExprKind.LogOr), Tok.AndAnd => (2, ExprKind.LogAnd), Tok.Pipe => (3, ExprKind.BitOr),
+            Tok.Caret => (4, ExprKind.BitXor), Tok.Amp => (5, ExprKind.BitAnd), Tok.EqEq => (6, ExprKind.Eq), Tok.Ne => (6, ExprKind.Ne),
+            Tok.Lt => (7, ExprKind.Lt), Tok.Le => (7, ExprKind.Le), Tok.Gt => (7, ExprKind.Gt), Tok.Ge => (7, ExprKind.Ge),
+            Tok.Shl => (8, ExprKind.Shl), Tok.Shr => (8, ExprKind.Shr), Tok.Plus => (9, ExprKind.Add), Tok.Minus => (9, ExprKind.Sub),
+            Tok.Star => (10, ExprKind.Mul), Tok.Slash => (10, ExprKind.Div), Tok.Percent => (10, ExprKind.Rem), _ => (0, ExprKind.Int),
+        };
+        return p;
+    }
+
+    private Expr BinaryExpr(int min)
+    {
+        Expr l = CastExpr();
+        while (Precedence(K, out ExprKind op) is var p && p >= min && p > 0)
+        {
+            int pos = P;
+            Advance();
+            bool dead = false;
+            if (op is ExprKind.LogAnd or ExprKind.LogOr)
+            {
+                l = Truth(l);
+                dead = l.Kind == ExprKind.Int && (l.I != 0) == (op == ExprKind.LogOr);
+            }
+            if (dead) _unevaluated++;
+            Expr r = BinaryExpr(p + 1);
+            if (dead) _unevaluated--;
+            l = Binary(op, l, r, pos);
+        }
+        return l;
+    }
+
+    private Expr CastExpr()
+    {
+        if (K == Tok.LParen && StartsType(1))
+        {
+            int pos = P;
+            Advance();
+            CType t = TypeName();
+            Expect(Tok.RParen);
+            if (K == Tok.LBrace) return Postfix(CompoundLiteral(t, pos));
+            Expr e = Rvalue(CastExpr());
+            if (t.Kind == TypeKind.Struct && t.Struct!.IsUnion && !CType.Same(t, e.Ty))
+            {
+                // GNU: a cast to a union initializes the member of that type.
+                foreach (Field f in t.Struct.Fields)
+                    if (CType.Same(f.Ty, e.Ty)) return MakeCompound(t, [new InitItem(f.Offset, f.Ty, null, e)], pos);
+            }
+            Expr r = Cast(e, t, true);
+            r.Pos = pos;
+            return r;
+        }
+        return Unary();
+    }
+
+    private Expr CompoundLiteral(CType t, int pos)
+    {
+        var items = new List<InitItem>();
+        long n = Initializer(t, items);
+        if (t.Kind == TypeKind.Array && t.Count < 0) t = CType.ArrayOf(t.Base!, n);
+        return MakeCompound(t, items, pos);
+    }
+
+    private Expr MakeCompound(CType t, List<InitItem> items, int pos)
+    {
+        if (_fn == null)
+        {
+            Var g = NewStatic("compound", t, pos);
+            StaticInit(g, items);
+            UseVar(g);
+            return new Expr(ExprKind.CompoundLit, t, pos) { V = g };
+        }
+        Var v = NewTemp(t, pos);
+        v.Ty = t;
+        return new Expr(ExprKind.CompoundLit, t, pos) { V = v, Items = items };
+    }
+
+    private Expr Unary()
+    {
+        int pos = P;
+        switch (K)
+        {
+            case Tok.PlusPlus: Advance(); return IncDec(Unary(), 1, false, pos);
+            case Tok.MinusMinus: Advance(); return IncDec(Unary(), -1, false, pos);
+            case Tok.Amp: Advance(); return MakeAddr(CastExpr(), pos);
+            case Tok.AndAnd:
+            {
+                Advance();
+                LabelDef l = LabelNamed(Ident(), pos);
+                _fn!.HasLabelAddr = true;
+                if (l.AddrId < 0) l.AddrId = _labelAddrs++;
+                return new Expr(ExprKind.LabelAddr, CType.Void.Ptr, pos) { Label = l };
+            }
+            case Tok.Star: Advance(); return MakeDeref(CastExpr(), pos);
+            case Tok.Plus:
+            {
+                Advance();
+                Expr e = Promote(Rvalue(CastExpr()));
+                if (!e.Ty.IsArith) throw Err(pos, $"invalid operand '{e.Ty}'");
+                return e.IsLvalue ? new Expr(ExprKind.Cast, e.Ty.Unq, pos) { A = e } : e;
+            }
+            case Tok.Minus:
+            {
+                Advance();
+                Expr e = Promote(Rvalue(CastExpr()));
+                if (!e.Ty.IsArith) throw Err(pos, $"invalid operand '{e.Ty}'");
+                if (e.Kind == ExprKind.Int) return IntLit(Wrap(-e.I, e.Ty), pos, e.Ty);
+                if (e.Kind == ExprKind.Float) return FloatLit(-e.F, e.Ty.Unq, pos);
+                if (e.Kind == ExprKind.LdConst) return new Expr(ExprKind.LdConst, e.Ty, pos) { L = e.L.Negate() };
+                return new Expr(ExprKind.Neg, e.Ty.Unq, pos) { A = e };
+            }
+            case Tok.Tilde:
+            {
+                Advance();
+                Expr e = Promote(Rvalue(CastExpr()));
+                if (!e.Ty.IsInteger) throw Err(pos, $"invalid operand '{e.Ty}'");
+                if (e.Kind == ExprKind.Int) return IntLit(Wrap(~e.I, e.Ty), pos, e.Ty);
+                return new Expr(ExprKind.BitNot, e.Ty.Unq, pos) { A = e };
+            }
+            case Tok.Bang: Advance(); return Not(CastExpr());
+        }
+        switch (CurKw)
+        {
+            case Kw.Extension: Advance(); return CastExpr();
+            case Kw.Sizeof or Kw.Alignof:
+            {
+                bool size = IsKw(Kw.Sizeof);
+                Advance();
+                CType t;
+                Expr? e = null;
+                if (K == Tok.LParen && StartsType(1))
+                {
+                    Advance();
+                    t = TypeName();
+                    Expect(Tok.RParen);
+                    if (K == Tok.LBrace)
+                    {
+                        _unevaluated++;
+                        t = Postfix(CompoundLiteral(t, pos)).Ty;
+                        _unevaluated--;
+                    }
+                }
+                else
+                {
+                    _unevaluated++;
+                    e = Unary();
+                    _unevaluated--;
+                    t = e.Ty;
+                    if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 }) throw Err(pos, "sizeof a bit-field");
+                }
+                if (size) return SizeOf(t, pos);
+                int al = t.Kind is TypeKind.Void or TypeKind.Func ? 1 : t.Align;
+                if (e is { Kind: ExprKind.Var }) al = Math.Max(al, e.V!.Align);
+                return IntLit(al, pos, CType.ULong);
+            }
+        }
+        return Postfix(Primary());
+    }
+
+    private Expr Postfix(Expr e)
+    {
+        while (true)
+        {
+            int pos = P;
+            switch (K)
+            {
+                case Tok.LBracket:
+                {
+                    Advance();
+                    Expr i = Expression();
+                    Expect(Tok.RBracket);
+                    e = Rvalue(e);
+                    i = Rvalue(i);
+                    if (!e.Ty.IsPtr && !i.Ty.IsPtr) throw Err(pos, "subscript of what is neither array nor pointer");
+                    e = MakeDeref(Binary(ExprKind.Add, e, i, pos), pos);
+                    break;
+                }
+                case Tok.LParen: e = CallExpr(e, pos); break;
+                case Tok.Dot: Advance(); e = MakeMember(e, IdentAny(), pos); break;
+                case Tok.Arrow: Advance(); e = MakeMember(MakeDeref(e, pos), IdentAny(), pos); break;
+                case Tok.PlusPlus: Advance(); e = IncDec(e, 1, true, pos); break;
+                case Tok.MinusMinus: Advance(); e = IncDec(e, -1, true, pos); break;
+                default: return e;
+            }
+        }
+    }
+
+    private int IdentAny() => Ident();
+
+    private Expr CallExpr(Expr callee, int pos)
+    {
+        Expect(Tok.LParen);
+        var args = new List<Expr>();
+        if (K != Tok.RParen)
+            do args.Add(Rvalue(Assignment())); while (Accept(Tok.Comma));
+        Expect(Tok.RParen);
+        return MakeCall(callee, args, pos);
+    }
+
+    private Expr MakeCall(Expr callee, List<Expr> args, int pos)
+    {
+        callee = Rvalue(callee);
+        if (!callee.Ty.IsPtr || callee.Ty.Base!.Kind != TypeKind.Func) throw Err(pos, $"a '{callee.Ty}' is not a function");
+        CType ft = callee.Ty.Base!;
+        if (!ft.NoProto && (args.Count < ft.Params.Length || (args.Count > ft.Params.Length && !ft.Variadic)))
+            throw Err(pos, $"{(args.Count < ft.Params.Length ? "too few" : "too many")} arguments to '{ft}'");
+        for (int k = 0; k < args.Count; k++)
+        {
+            Expr a = args[k];
+            if (k < ft.Params.Length) args[k] = ConvertAssign(a, ft.Params[k], a.Pos);
+            else
+            {
+                if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
+                args[k] = a.Ty.Kind == TypeKind.Float ? Cast(a, CType.Double) : Promote(a);
+            }
+        }
+        CType r = ft.Base!.Unq;
+        if (r.Kind != TypeKind.Void && !r.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{r}'");
+        if (callee.Kind == ExprKind.FuncRef && callee.Fn!.Name is "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" && _fn != null) _fn.CallsSetjmp = true;
+        return new Expr(ExprKind.Call, r, pos) { A = callee, Args = [.. args] };
+    }
+
+    private Expr RuntimeCall(string name, int pos, params ReadOnlySpan<Expr> args)
+    {
+        if (!_prog.Runtime.TryGetValue(name, out Func? f)) throw Err(pos, $"FTLC does not support '{name}' yet (C# port)");
+        return MakeCall(FuncPtr(f, pos), [.. args], pos);
+    }
+
+    private Expr StringLiteral()
+    {
+        int pos = P, i = _i;
+        char prefix = '\0';
+        for (; _t[i].Kind == Tok.Str; i++)
+            if (Literals.StringPrefix(_names.Bytes(_t[i].Sym)) is var p && p != '\0') prefix = p;
+        int width = prefix switch { 'L' or 'U' => 4, 'u' => 2, _ => 1 };
+        var bytes = new List<byte>();
+        for (; K == Tok.Str; Advance()) Literals.DecodeString(_names.Bytes(_t[_i].Sym), width, bytes);
+        for (int k = 0; k < width; k++) bytes.Add(0);
+        CType e = prefix switch { 'L' => CType.Int, 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Char };
+        return MakeString([.. bytes], e, pos);
+    }
+
+    private Expr MakeString(byte[] data, CType elem, int pos)
+    {
+        CType t = CType.ArrayOf(elem, data.Length / elem.Size);
+        // Not in the list of globals until something takes its address: lowering finds it by reference.
+        var v = new Var { Name = ".str", Ty = t, Pos = pos, Global = true, Static = true, Defined = true, Data = data, IsString = true, Runtime = _runtime };
+        return new Expr(ExprKind.Str, t, pos) { V = v };
+    }
+
+    private Expr Primary()
+    {
+        int pos = P;
+        Token t = _t[_i];
+        switch (K)
+        {
+            case Tok.Num:
+            {
+                Advance();
+                if (Literals.ParseNumber(_names.Bytes(t.Sym)) is not { } n) throw Err(pos, $"invalid number '{_names.Name(t.Sym)}'");
+                if (n.IsFloat)
+                    return n.Long80 ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = n.L } : FloatLit(n.F, n.Single ? CType.Float : CType.Double, pos);
+                if (n.Int > ulong.MaxValue) throw Err(pos, "integer constant is too large for its type");
+                ulong v = (ulong)n.Int;
+                CType ty;
+                if (n.Unsigned) ty = n.Longs == 0 && v <= uint.MaxValue ? CType.UInt : n.Longs == 2 ? CType.ULLong : CType.ULong;
+                else if (n.Longs == 0 && v <= int.MaxValue) ty = CType.Int;
+                else if (n.Longs == 0 && !n.Decimal && v <= uint.MaxValue) ty = CType.UInt;
+                else if (v <= long.MaxValue) ty = n.Longs == 2 ? CType.LLong : CType.Long;
+                else if (n.Decimal) return new Expr(ExprKind.Cast, CType.Int128, pos) { A = IntLit((long)v, pos, CType.ULong) };
+                else ty = n.Longs == 2 ? CType.ULLong : CType.ULong;
+                return IntLit((long)v, pos, ty);
+            }
+            case Tok.Char:
+            {
+                Advance();
+                int v = Literals.CharValue(_names.Bytes(t.Sym), out char prefix);
+                CType ty = prefix switch { 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Int };
+                return IntLit(Wrap(v, ty), pos, ty);
+            }
+            case Tok.Str: return StringLiteral();
+            case Tok.LParen:
+            {
+                Advance();
+                Expr e;
+                if (K == Tok.LBrace) e = StatementExpr(pos);
+                else e = Expression();
+                Expect(Tok.RParen);
+                return e;
+            }
+            case Tok.Ident: break;
+            default: throw Err(pos, $"expected an expression before {Shown()}");
+        }
+        switch (CurKw)
+        {
+            case Kw.Count: break;
+            case Kw.True: Advance(); return IntLit(1, pos, CType.Bool);
+            case Kw.False: Advance(); return IntLit(0, pos, CType.Bool);
+            case Kw.Nullptr: Advance(); return IntLit(0, pos, CType.Void.Ptr);
+            case Kw.Generic: return GenericSelection();
+            default: throw Err(pos, $"expected an expression before {Shown()}");
+        }
+        string name = _names.Name(t.Sym);
+        if (name.StartsWith("__", StringComparison.Ordinal) || name is "alloca")
+        {
+            if (name is "__func__" or "__FUNCTION__" or "__PRETTY_FUNCTION__" && _fn != null)
+            {
+                Advance();
+                Expr s = MakeString([.. System.Text.Encoding.UTF8.GetBytes(_fn.Name), 0], CType.Char.With(Quals.Const), pos);
+                return s;
+            }
+            if (Peek() == Tok.LParen && TryBuiltin(name, pos) is { } b) return b;
+        }
+        Advance();
+        Symbol? y = Lookup(t.Sym);
+        if (y == null && name.StartsWith("__builtin_", StringComparison.Ordinal) && _prog.Runtime.TryGetValue(name[10..], out Func? rf))
+            return new Expr(ExprKind.FuncRef, rf.Ty, pos) { Fn = rf };
+        if (y == null) throw Err(pos, K == Tok.LParen ? $"call to undeclared function '{name}'" : $"'{name}' undeclared");
+        return y.Kind switch
+        {
+            SymKind.EnumConst => IntLit(y.Value, pos, Plain(y.Ty!)),
+            SymKind.Var => VarRef(y.V!, pos),
+            SymKind.Func => new Expr(ExprKind.FuncRef, y.F!.Ty, pos) { Fn = y.F },
+            _ => throw Err(pos, $"unexpected type name '{name}'"),
+        };
+    }
+
+    private Expr GenericSelection()
+    {
+        int pos = P;
+        Advance();
+        Expect(Tok.LParen);
+        CType c;
+        if (StartsType()) c = TypeName();
+        else
+        {
+            _unevaluated++;
+            Expr e = Rvalue(Assignment());
+            _unevaluated--;
+            c = e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 } ? e.Ty.Unq : e.Ty.Unq;
+        }
+        if (c.Enum != null) c = Plain(c);
+        Expr? chosen = null, other = null;
+        while (Accept(Tok.Comma))
+        {
+            CType? t = null;
+            if (!AcceptKw(Kw.Default)) t = TypeName();
+            Expect(Tok.Colon);
+            bool match = t != null && chosen == null && CType.Same(t.Enum != null ? Plain(t.Unq).With(t.Q) : t, c, true);
+            // The chosen one's side effects on what is needed count; the others' do not.
+            if (!match && t != null) _unevaluated++;
+            Expr v = Assignment();
+            if (!match && t != null) _unevaluated--;
+            if (match) chosen = v;
+            else if (t == null) other = v;
+        }
+        Expect(Tok.RParen);
+        return chosen ?? other ?? throw Err(pos, $"_Generic has no association for '{c}'");
+    }
+
+    private Expr StatementExpr(int pos)
+    {
+        if (_fn == null) throw Err(pos, "a statement expression at file scope");
+        Stmt b = Block();
+        Expr? value = null;
+        if (b.Items is { Count: > 0 } l && l[^1] is { Kind: StmtKind.Expr } last)
+        {
+            value = last.E!;
+            l.RemoveAt(l.Count - 1);
+        }
+        CType t = value?.Ty.Unq ?? CType.Void;
+        return new Expr(ExprKind.StmtExpr, t, pos) { Body = b, A = value };
+    }
+}

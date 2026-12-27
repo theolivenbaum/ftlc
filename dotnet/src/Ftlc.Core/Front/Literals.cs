@@ -1,0 +1,268 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+namespace Ftlc.Front;
+
+/// <summary>The x87 80-bit format: a 64-bit significand with its explicit top bit, and sign and exponent.</summary>
+public readonly record struct Ld80(ulong M, ushort Se)
+{
+    public static Ld80 FromDouble(double d)
+    {
+        long b = BitConverter.DoubleToInt64Bits(d);
+        int e = (int)(b >> 52 & 0x7FF), sign = b < 0 ? 0x8000 : 0;
+        ulong f = (ulong)b & 0xFFFFFFFFFFFFF;
+        if (e == 0x7FF) return new Ld80(1UL << 63 | f << 11, (ushort)(sign | 0x7FFF));
+        if (e == 0)
+        {
+            if (f == 0) return new Ld80(0, (ushort)sign);
+            int z = BitOperations.LeadingZeroCount(f);
+            return new Ld80(f << z, (ushort)(sign | (16383 - 1022 - (z - 11))));
+        }
+        return new Ld80(1UL << 63 | f << 11, (ushort)(sign | (e - 1023 + 16383)));
+    }
+
+    public Ld80 Negate() => new(M, (ushort)(Se ^ 0x8000));
+
+    public void Write(Span<byte> to)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(to, M);
+        BinaryPrimitives.WriteUInt64LittleEndian(to[8..], Se);
+    }
+}
+
+public readonly record struct Number(UInt128 Int, double F, Ld80 L, bool IsFloat, bool Single, bool Long80, bool Unsigned,
+    int Longs, bool Decimal);
+
+public static class Literals
+{
+    /// <summary>A pp-number's value, or null when it is not a valid constant.</summary>
+    public static Number? ParseNumber(ReadOnlySpan<byte> s)
+    {
+        Span<byte> buf = s.Length <= 128 ? stackalloc byte[s.Length] : new byte[s.Length];
+        int n = 0;
+        foreach (byte b in s) if (b != '\'') buf[n++] = b;
+        ReadOnlySpan<byte> t = buf[..n];
+        bool hex = t.Length > 2 && t[0] == '0' && (t[1] | 0x20) == 'x', bin = t.Length > 2 && t[0] == '0' && (t[1] | 0x20) == 'b';
+        bool isFloat = hex ? t.IndexOfAny((byte)'p', (byte)'P', (byte)'.') >= 0
+            : !bin && t.IndexOfAny((byte)'.', (byte)'e', (byte)'E') >= 0;
+        return isFloat ? ParseFloat(t, hex) : ParseInt(t, hex, bin);
+    }
+
+    private static Number? ParseInt(ReadOnlySpan<byte> t, bool hex, bool bin)
+    {
+        uint radix = hex ? 16u : bin ? 2u : t[0] == '0' ? 8u : 10u;
+        int i = hex || bin ? 2 : 0, start = i;
+        UInt128 v = 0;
+        for (; i < t.Length; i++)
+        {
+            int d = Digit(t[i]);
+            if (d < 0 || d >= radix) break;
+            if (v > (UInt128.MaxValue - (uint)d) / radix) return null;
+            v = v * radix + (uint)d;
+        }
+        if (i == start) return null;
+        bool u = false;
+        int longs = 0;
+        ReadOnlySpan<byte> suf = t[i..];
+        while (suf.Length > 0)
+        {
+            if ((suf[0] | 0x20) == 'u' && !u) { u = true; suf = suf[1..]; }
+            else if (longs == 0 && (suf.StartsWith("ll"u8) || suf.StartsWith("LL"u8))) { longs = 2; suf = suf[2..]; }
+            else if (longs == 0 && (suf[0] | 0x20) == 'l') { longs = 1; suf = suf[1..]; }
+            else return null;
+        }
+        return new Number(v, 0, default, false, false, false, u, longs, radix == 10);
+    }
+
+    private static int Digit(byte b) => b switch
+    {
+        >= (byte)'0' and <= (byte)'9' => b - '0',
+        >= (byte)'a' and <= (byte)'f' => b - 'a' + 10,
+        >= (byte)'A' and <= (byte)'F' => b - 'A' + 10,
+        _ => -1,
+    };
+
+    private static Number? ParseFloat(ReadOnlySpan<byte> t, bool hex)
+    {
+        int i = hex ? 2 : 0;
+        BigInteger m = 0;
+        int scale = 0, digits = 0;
+        bool dot = false;
+        for (; i < t.Length; i++)
+        {
+            if (t[i] == '.' && !dot) { dot = true; continue; }
+            int d = Digit(t[i]);
+            if (d < 0 || (!hex && d > 9)) break;
+            m = m * (hex ? 16 : 10) + d;
+            digits++;
+            if (dot) scale--;
+        }
+        if (digits == 0) return null;
+        int exp = 0;
+        if (i < t.Length && (t[i] | 0x20) == (hex ? 'p' : 'e'))
+        {
+            int j = ++i;
+            if (j < t.Length && t[j] is (byte)'+' or (byte)'-') j++;
+            int first = j;
+            while (j < t.Length && t[j] is >= (byte)'0' and <= (byte)'9') j++;
+            if (j == first) return null;
+            if (!int.TryParse(t[i..j], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp))
+                exp = t[i] == '-' ? -100000 : 100000;
+            i = j;
+        }
+        else if (hex) return null;
+        int end = i;
+        bool single = false, ld = false;
+        ReadOnlySpan<byte> suf = t[i..];
+        if (suf.Length > 0)
+        {
+            if (suf.Length == 1 && (suf[0] | 0x20) == 'f' || suf.SequenceEqual("F32"u8) || suf.SequenceEqual("f32"u8)) single = true;
+            else if (suf.Length == 1 && (suf[0] | 0x20) == 'l') ld = true;
+            else if (!(suf.SequenceEqual("F64"u8) || suf.SequenceEqual("f64"u8) || suf.SequenceEqual("F32x"u8))) return null;
+        }
+        exp = Math.Clamp(exp, -100000, 100000);
+        if (!hex && !ld)
+        {
+            ReadOnlySpan<byte> text = t[..end];
+            double f = single ? float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
+                : double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+            return new Number(0, f, default, true, single, false, false, 0, true);
+        }
+        BigInteger num = m, den = 1;
+        if (hex)
+        {
+            int e2 = exp + 4 * scale;
+            if (e2 >= 0) num <<= Math.Min(e2, 40000); else den <<= Math.Min(-e2, 40000);
+        }
+        else
+        {
+            int e10 = Math.Clamp(exp + scale, -12000, 12000);
+            if (e10 >= 0) num *= BigInteger.Pow(10, e10); else den = BigInteger.Pow(10, -e10);
+        }
+        if (ld)
+        {
+            var (lm, le) = RoundTo(num, den, 64, -16445, 16383);
+            Ld80 v = lm == 0 ? default : le > 16383 ? new Ld80(1UL << 63, 0x7FFF)
+                : new Ld80((ulong)lm, (ushort)(lm >> 63 == 0 ? 0 : le + 16383));
+            return new Number(0, 0, v, true, false, true, false, 0, !hex);
+        }
+        var (dm, de) = single ? RoundTo(num, den, 24, -149, 127) : RoundTo(num, den, 53, -1074, 1023);
+        int p = single ? 24 : 53, max = single ? 127 : 1023;
+        double r = dm == 0 ? 0 : de > max ? double.PositiveInfinity : Math.ScaleB((double)dm, de - (p - 1));
+        return new Number(0, r, default, true, single, false, false, 0, !hex);
+    }
+
+    /// <summary>num/den to <paramref name="bits"/> bits, ties to even: m * 2^(e - bits + 1), where e is at least the
+    /// format's least exponent (a denormal has fewer bits).</summary>
+    private static (BigInteger M, int E) RoundTo(BigInteger num, BigInteger den, int bits, int minBit, int maxExp)
+    {
+        if (num.IsZero) return (0, 0);
+        int e = (int)(num.GetBitLength() - den.GetBitLength());
+        // 2^e <= num/den < 2^(e+1)
+        if (e >= 0 ? num < den << e : num << -e < den) e--;
+        int lsb = Math.Max(e - bits + 1, minBit);
+        if (lsb >= 0) den <<= lsb; else num <<= -lsb;
+        BigInteger q = BigInteger.DivRem(num, den, out BigInteger rem);
+        int cmp = (rem * 2).CompareTo(den);
+        if (cmp > 0 || (cmp == 0 && !q.IsEven)) q++;
+        if (q.GetBitLength() > bits) { q >>= 1; lsb++; }
+        return (q, lsb + bits - 1);
+    }
+
+    /// <summary>The value of a character constant, prefix and quotes included. Several characters make GCC's value.</summary>
+    public static int CharValue(ReadOnlySpan<byte> s, out char prefix)
+    {
+        prefix = s[0] == '\'' ? '\0' : s[0] == 'u' && s[1] == '8' ? '8' : (char)s[0];
+        ReadOnlySpan<byte> t = s[(s.IndexOf((byte)'\'') + 1)..];
+        if (t.Length > 0 && t[^1] == '\'') t = t[..^1];
+        int v = 0, count = 0;
+        while (t.Length > 0)
+        {
+            uint c;
+            if (t[0] == '\\') c = Escape(ref t, out _);
+            else if (prefix is 'L' or 'u' or 'U') c = Utf8(ref t);
+            else { c = t[0]; t = t[1..]; }
+            v = prefix is 'L' or 'u' or 'U' ? (int)c : count == 0 ? (sbyte)c : v << 8 | (byte)c;
+            count++;
+        }
+        return v;
+    }
+
+    private static uint Utf8(ref ReadOnlySpan<byte> t)
+    {
+        Rune.DecodeFromUtf8(t, out Rune r, out int n);
+        t = t[n..];
+        return (uint)r.Value;
+    }
+
+    private static uint Escape(ref ReadOnlySpan<byte> t, out bool codePoint)
+    {
+        codePoint = false;
+        byte c = t.Length > 1 ? t[1] : (byte)'\\';
+        t = t[Math.Min(2, t.Length)..];
+        switch (c)
+        {
+            case (byte)'n': return 10;
+            case (byte)'t': return 9;
+            case (byte)'r': return 13;
+            case (byte)'a': return 7;
+            case (byte)'b': return 8;
+            case (byte)'f': return 12;
+            case (byte)'v': return 11;
+            case (byte)'e' or (byte)'E': return 27;
+            case (byte)'x':
+            {
+                uint v = 0;
+                while (t.Length > 0 && Digit(t[0]) >= 0) { v = v << 4 | (uint)Digit(t[0]); t = t[1..]; }
+                return v;
+            }
+            case (byte)'u' or (byte)'U':
+            {
+                uint v = 0;
+                for (int k = c == 'u' ? 4 : 8; k > 0 && t.Length > 0 && Digit(t[0]) >= 0; k--) { v = v << 4 | (uint)Digit(t[0]); t = t[1..]; }
+                codePoint = true;
+                return v;
+            }
+            case >= (byte)'0' and <= (byte)'7':
+            {
+                uint v = (uint)(c - '0');
+                for (int k = 0; k < 2 && t.Length > 0 && t[0] is >= (byte)'0' and <= (byte)'7'; k++) { v = v << 3 | (uint)(t[0] - '0'); t = t[1..]; }
+                return v;
+            }
+            default: return c;
+        }
+    }
+
+    public static char StringPrefix(ReadOnlySpan<byte> s) => s[0] == '"' ? '\0' : s[0] == 'u' && s[1] == '8' ? '8' : (char)s[0];
+
+    /// <summary>Appends one string literal's units, each of <paramref name="width"/> bytes, without a terminator.</summary>
+    public static void DecodeString(ReadOnlySpan<byte> s, int width, List<byte> o)
+    {
+        ReadOnlySpan<byte> t = s[(s.IndexOf((byte)'"') + 1)..];
+        if (t.Length > 0 && t[^1] == '"') t = t[..^1];
+        Span<byte> u8 = stackalloc byte[4];
+        while (t.Length > 0)
+        {
+            bool code = false;
+            uint c;
+            if (t[0] == '\\') c = Escape(ref t, out code);
+            else if (width > 1) { c = Utf8(ref t); code = true; }
+            else { o.Add(t[0]); t = t[1..]; continue; }
+            if (width == 1)
+            {
+                if (!code || !Rune.IsValid(c)) { o.Add((byte)c); continue; }
+                int n = new Rune(c).EncodeToUtf8(u8);
+                foreach (byte b in u8[..n]) o.Add(b);
+            }
+            else if (width == 2)
+            {
+                if (c > 0xFFFF) { uint x = c - 0x10000; Unit(0xD800 | x >> 10); Unit(0xDC00 | x & 0x3FF); }
+                else Unit(c);
+            }
+            else { Unit(c); Unit(c >> 16); }
+        }
+        void Unit(uint v) { o.Add((byte)v); o.Add((byte)(v >> 8)); }
+    }
+}

@@ -1,0 +1,719 @@
+using System.Buffers.Binary;
+using Ftlc.Support;
+
+namespace Ftlc.Front;
+
+/// <summary>A constant's value: a number, or an address (a symbol plus <see cref="I"/>).</summary>
+public struct Const
+{
+    public long I, Hi;
+    public double F;
+    public Ld80 L;
+    public Var? Base;
+    public Func? Fn;
+    public readonly bool IsAddress => Base != null || Fn != null;
+}
+
+// Typed trees from operands: conversions, folding of integers and floats, checks.
+public sealed partial class Parser
+{
+    private static long Wrap(long v, CType t) => t.Kind switch
+    {
+        TypeKind.Bool => v != 0 ? 1 : 0,
+        TypeKind.Char or TypeKind.SChar => (sbyte)v,
+        TypeKind.UChar => (byte)v,
+        TypeKind.Short => (short)v,
+        TypeKind.UShort => (ushort)v,
+        TypeKind.Int => (int)v,
+        TypeKind.UInt => (uint)v,
+        _ => v,
+    };
+
+    private static Expr IntLit(long v, int pos, CType? t = null) => new(ExprKind.Int, t ?? CType.Int, pos) { I = v };
+
+    private static Expr FloatLit(double v, CType t, int pos) =>
+        t.Kind == TypeKind.LDouble ? new(ExprKind.LdConst, t, pos) { L = Ld80.FromDouble(v) } : new(ExprKind.Float, t, pos) { F = v };
+
+    private Expr VarRef(Var v, int pos)
+    {
+        if (v.Global) UseVar(v);
+        return new Expr(ExprKind.Var, v.Ty, pos) { V = v };
+    }
+
+    /// <summary>Marks what a variable's initializer refers to as needed.</summary>
+    private void UseVar(Var v)
+    {
+        if (v.Used || _unevaluated > 0 || (_runtime && _fn == null)) return;
+        v.Used = true;
+        foreach (Reloc r in v.Relocs)
+        {
+            if (r.Fn != null) Refer(r.Fn);
+            if (r.Target != null) UseVar(r.Target);
+        }
+        if (v.Fallback != null) UseVar(v.Fallback);
+    }
+
+    private Expr FuncPtr(Func f, int pos)
+    {
+        if (_unevaluated == 0 && !(_runtime && _fn == null)) Refer(f);
+        return new Expr(ExprKind.FuncRef, f.Ty.Ptr, pos) { Fn = f };
+    }
+
+    private Var NewTemp(CType t, int pos)
+    {
+        var v = new Var { Name = "tmp" + ++_anon, Ty = t.Unq, Pos = pos };
+        _fn?.Locals.Add(v);
+        return v;
+    }
+
+    /// <summary>Arrays and functions become pointers.</summary>
+    private Expr Rvalue(Expr e)
+    {
+        if (e.Ty.Kind == TypeKind.Array) return new Expr(ExprKind.Decay, e.Ty.Base!.Ptr, e.Pos) { A = e };
+        if (e.Ty.Kind == TypeKind.Func) return e.Kind == ExprKind.Deref ? e.A! : FuncPtr(e.Fn!, e.Pos);
+        return e;
+    }
+
+    private static CType Promoted(Expr e)
+    {
+        CType t = e.Ty.Unq;
+        if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 and var w })
+        {
+            if (w < 32) return CType.Int;
+            if (w == 32) return t.IsUnsigned ? CType.UInt : CType.Int;
+        }
+        return t.IsInteger && t.Size < 4 ? CType.Int : t.Enum != null ? Plain(t) : t;
+    }
+
+    private static CType Plain(CType t) => t.Kind switch
+    {
+        TypeKind.UInt => CType.UInt, TypeKind.Int => CType.Int, TypeKind.Long => CType.Long, TypeKind.ULong => CType.ULong, _ => t,
+    };
+
+    private Expr Promote(Expr e) => e.Ty.IsInteger ? Cast(e, Promoted(e)) : e;
+
+    private static int Rank(CType t) => t.Kind switch
+    {
+        TypeKind.Int128 or TypeKind.UInt128 => 4, TypeKind.LLong or TypeKind.ULLong => 3, TypeKind.Long or TypeKind.ULong => 2, _ => 1,
+    };
+
+    private static CType Common(Expr a, Expr b)
+    {
+        CType x = Promoted(a), y = Promoted(b);
+        if (x.Kind == TypeKind.LDouble || y.Kind == TypeKind.LDouble) return CType.LDouble;
+        if (x.Kind == TypeKind.Double || y.Kind == TypeKind.Double) return CType.Double;
+        if (x.Kind == TypeKind.Float || y.Kind == TypeKind.Float) return CType.Float;
+        if (x.Kind == y.Kind) return x;
+        int rx = Rank(x), ry = Rank(y);
+        if (x.IsUnsigned == y.IsUnsigned) return rx >= ry ? x : y;
+        var (u, s, ru, rs) = x.IsUnsigned ? (x, y, rx, ry) : (y, x, ry, rx);
+        if (ru >= rs) return u;
+        if (s.Size > u.Size) return s;
+        return s.Kind switch { TypeKind.LLong => CType.ULLong, TypeKind.Long => CType.ULong, _ => CType.UInt };
+    }
+
+    private Expr Cast(Expr e, CType to, bool explicitCast = false)
+    {
+        to = to.Unq;
+        CType from = e.Ty.Unq;
+        if (to.Kind == TypeKind.Void) return e.Ty.Kind == TypeKind.Void ? e : new Expr(ExprKind.Cast, to, e.Pos) { A = e };
+        if (from.Kind == TypeKind.Complex || to.Kind == TypeKind.Complex)
+        {
+            if (CType.Same(from, to)) return e;
+            throw Unsupported(e.Pos, "_Complex arithmetic yet (C# port)");
+        }
+        if (from.Kind == to.Kind && !from.IsPtr && from.Kind != TypeKind.Struct && !(e.Kind == ExprKind.Member && e.Fld!.BitWidth > 0))
+        {
+            if (ReferenceEquals(from, to) || !explicitCast) return e;
+        }
+        if (to.Kind == TypeKind.Struct || from.Kind == TypeKind.Struct)
+        {
+            if (CType.Same(from, to)) return e;
+            throw Err(e.Pos, $"cannot convert '{e.Ty}' to '{to}'");
+        }
+        if (!from.IsScalar || !to.IsScalar) throw Err(e.Pos, $"cannot convert '{e.Ty}' to '{to}'");
+        if ((from.IsPtr && to.IsFloat) || (to.IsPtr && from.IsFloat)) throw Err(e.Pos, $"cannot convert '{e.Ty}' to '{to}'");
+        if (e.Kind == ExprKind.Int && !from.Is128)
+        {
+            if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
+            if (to.Kind == TypeKind.Double) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
+            if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
+            if (to.Kind == TypeKind.LDouble) return new Expr(ExprKind.LdConst, to, e.Pos) { L = LdFrom(e.I, from.IsUnsigned) };
+        }
+        if (e.Kind == ExprKind.Float)
+        {
+            if (to.Kind is TypeKind.Double or TypeKind.LDouble) return FloatLit(e.F, to, e.Pos);
+            if (to.Kind == TypeKind.Float) return FloatLit((float)e.F, to, e.Pos);
+            if (to.Kind == TypeKind.Bool) return IntLit(e.F != 0 ? 1 : 0, e.Pos, to);
+            if (to.IsInteger && !to.Is128 && FloatFits(e.F, to)) return IntLit(to.IsUnsigned ? (long)(ulong)e.F : (long)e.F, e.Pos, to);
+        }
+        return new Expr(ExprKind.Cast, to, e.Pos) { A = e };
+    }
+
+    private static bool FloatFits(double d, CType t)
+    {
+        double lo = t.IsUnsigned ? -1 : -Math.ScaleB(1, (int)t.Size * 8 - 1) - (t.Size < 8 ? 1 : 0);
+        double hi = Math.ScaleB(1, (int)t.Size * 8 - (t.IsUnsigned ? 0 : 1));
+        return t.Size == 8 && !t.IsUnsigned ? d >= lo && d < hi : d > lo && d < hi;
+    }
+
+    private static Ld80 LdFrom(long v, bool unsigned)
+    {
+        if (v == 0) return default;
+        bool neg = !unsigned && v < 0;
+        ulong m = neg ? 0 - (ulong)v : (ulong)v;
+        int z = System.Numerics.BitOperations.LeadingZeroCount(m);
+        return new Ld80(m << z, (ushort)((neg ? 0x8000 : 0) | (16383 + 63 - z)));
+    }
+
+    /// <summary>A condition: an int that is 0 or 1.</summary>
+    private Expr Truth(Expr e)
+    {
+        e = Rvalue(e);
+        if (!e.Ty.IsScalar) throw Err(e.Pos, $"a '{e.Ty}' where a scalar is needed");
+        switch (e.Kind)
+        {
+            case ExprKind.Int: return IntLit(e.I != 0 ? 1 : 0, e.Pos);
+            case ExprKind.Float: return IntLit(e.F != 0 ? 1 : 0, e.Pos);
+            case ExprKind.LdConst: return IntLit(e.L.M != 0 ? 1 : 0, e.Pos);
+            case >= ExprKind.Eq and <= ExprKind.LogOr or ExprKind.LogNot: return e;
+            case ExprKind.FuncRef: return IntLit(1, e.Pos);
+        }
+        if (e.Ty.Is128) return new Expr(ExprKind.Ne, CType.Int, e.Pos) { A = e, B = Cast(IntLit(0, e.Pos), e.Ty) };
+        CType t = e.Ty.IsInteger ? Promoted(e) : e.Ty.Unq;
+        return new Expr(ExprKind.Ne, CType.Int, e.Pos) { A = Cast(e, t), B = Cast(IntLit(0, e.Pos), t) };
+    }
+
+    private Expr Not(Expr e)
+    {
+        e = Truth(e);
+        return e.Kind == ExprKind.Int ? IntLit(e.I ^ 1, e.Pos) : new Expr(ExprKind.LogNot, CType.Int, e.Pos) { A = e };
+    }
+
+    /// <summary>The size of a type as a value: a constant unless the type is variably modified.</summary>
+    private Expr SizeOf(CType t, int pos)
+    {
+        if (t.Kind is TypeKind.Void or TypeKind.Func) return IntLit(1, pos, CType.ULong);
+        if (!t.IsVla) return t.IsComplete ? IntLit(t.Size, pos, CType.ULong) : throw Err(pos, $"the size of incomplete type '{t}'");
+        Expr n = t.VlaCount != null ? Cast(VarRef(t.VlaCount, pos), CType.ULong) : IntLit(t.Count, pos, CType.ULong);
+        return Binary(ExprKind.Mul, n, SizeOf(t.Base!, pos), pos);
+    }
+
+    private Expr Scaled(Expr index, CType elem, int pos)
+    {
+        Expr i = Cast(Promote(index), CType.Long);
+        Expr s = Cast(SizeOf(elem, pos), CType.Long);
+        return s is { Kind: ExprKind.Int, I: 1 } ? i : Binary(ExprKind.Mul, i, s, pos);
+    }
+
+    private static bool IsNull(Expr e)
+    {
+        while (e is { Kind: ExprKind.Cast, Ty.Kind: TypeKind.Ptr }) e = e.A!;
+        return e is { Kind: ExprKind.Int, I: 0 } && (e.Ty.IsInteger || e.Ty.Base!.Kind == TypeKind.Void);
+    }
+
+    private Expr Binary(ExprKind op, Expr a, Expr b, int pos)
+    {
+        if (op is ExprKind.LogAnd or ExprKind.LogOr)
+        {
+            a = Truth(a);
+            b = Truth(b);
+            if (a.Kind == ExprKind.Int) return (a.I != 0) == (op == ExprKind.LogAnd) ? b : a;
+            return new Expr(op, CType.Int, pos) { A = a, B = b };
+        }
+        a = Rvalue(a);
+        b = Rvalue(b);
+        if (a.Ty.Kind == TypeKind.Complex || b.Ty.Kind == TypeKind.Complex) throw Unsupported(pos, "_Complex arithmetic yet (C# port)");
+        bool pa = a.Ty.IsPtr, pb = b.Ty.IsPtr, cmp = op is >= ExprKind.Eq and <= ExprKind.Ge;
+        if (!a.Ty.IsScalar || !b.Ty.IsScalar) throw Err(pos, $"invalid operands: '{a.Ty}' and '{b.Ty}'");
+        if (pa || pb)
+        {
+            if (cmp)
+            {
+                if (pa && pb)
+                {
+                    if (!_runtime && a.Ty.Base!.Kind != TypeKind.Void && b.Ty.Base!.Kind != TypeKind.Void && !CType.Same(a.Ty.Base.Unq, b.Ty.Base.Unq) && !IsNull(a) && !IsNull(b))
+                        throw Err(pos, $"comparison of distinct pointer types '{a.Ty}' and '{b.Ty}'");
+                }
+                else if (!_runtime && !IsNull(pa ? b : a)) throw Err(pos, "comparison between pointer and integer");
+                if (!pa) a = Cast(a, b.Ty);
+                if (!pb) b = Cast(b, a.Ty);
+                if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int) return IntLit(Compare(op, (ulong)a.I, (ulong)b.I) ? 1 : 0, pos);
+                return new Expr(op, CType.Int, pos) { A = a, B = b };
+            }
+            if (op == ExprKind.Add && pa != pb)
+            {
+                if (pb) (a, b) = (b, a);
+                if (!b.Ty.IsInteger) throw Err(pos, $"invalid operands: '{a.Ty}' and '{b.Ty}'");
+                Expr off = Scaled(b, a.Ty.Base!, pos);
+                if (off is { Kind: ExprKind.Int, I: 0 }) return a.IsLvalue ? new Expr(ExprKind.Cast, a.Ty.Unq, pos) { A = a } : a;
+                if (a.Kind == ExprKind.Int && off.Kind == ExprKind.Int) return IntLit(a.I + off.I, pos, a.Ty.Unq);
+                return new Expr(ExprKind.Add, a.Ty.Unq, pos) { A = a, B = off };
+            }
+            if (op == ExprKind.Sub && pa && !pb && b.Ty.IsInteger)
+            {
+                Expr off = Scaled(b, a.Ty.Base!, pos);
+                if (off.Kind == ExprKind.Int) return new Expr(ExprKind.Add, a.Ty.Unq, pos) { A = a, B = IntLit(unchecked(-off.I), pos, CType.Long) };
+                return new Expr(ExprKind.Sub, a.Ty.Unq, pos) { A = a, B = off };
+            }
+            if (op == ExprKind.Sub && pa && pb)
+            {
+                if (!_runtime && !CType.Same(a.Ty.Base!.Unq, b.Ty.Base!.Unq)) throw Err(pos, $"invalid operands: '{a.Ty}' and '{b.Ty}'");
+                Expr d = Binary(ExprKind.Sub, Cast(a, CType.Long), Cast(b, CType.Long), pos);
+                Expr s = Cast(SizeOf(a.Ty.Base!, pos), CType.Long);
+                return s is { Kind: ExprKind.Int, I: 1 } ? d : Binary(ExprKind.Div, d, s, pos);
+            }
+            throw Err(pos, $"invalid operands: '{a.Ty}' and '{b.Ty}'");
+        }
+        CType t;
+        bool shift = op is ExprKind.Shl or ExprKind.Shr;
+        if (op is ExprKind.Rem or ExprKind.BitAnd or ExprKind.BitOr or ExprKind.BitXor || shift)
+            if (!a.Ty.IsInteger || !b.Ty.IsInteger) throw Err(pos, $"invalid operands: '{a.Ty}' and '{b.Ty}'");
+        if (shift)
+        {
+            t = Promoted(a);
+            a = Cast(a, t);
+            b = Cast(Promote(b), CType.Int);
+        }
+        else
+        {
+            t = Common(a, b);
+            a = Cast(a, t);
+            b = Cast(b, t);
+        }
+        CType rt = cmp ? CType.Int : t;
+        if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int && FoldInt(op, a.I, b.I, t, out long v)) return IntLit(v, pos, rt);
+        if (a.Kind == ExprKind.Float && b.Kind == ExprKind.Float)
+        {
+            if (cmp) return IntLit(op switch
+            {
+                ExprKind.Eq => a.F == b.F, ExprKind.Ne => a.F != b.F, ExprKind.Lt => a.F < b.F, ExprKind.Le => a.F <= b.F,
+                ExprKind.Gt => a.F > b.F, _ => a.F >= b.F,
+            } ? 1 : 0, pos);
+            double r = op switch { ExprKind.Add => a.F + b.F, ExprKind.Sub => a.F - b.F, ExprKind.Mul => a.F * b.F, _ => a.F / b.F };
+            // An invalid operation keeps the machine's sign of the NaN.
+            if (!double.IsNaN(r)) return FloatLit(t.Kind == TypeKind.Float ? (float)r : r, t, pos);
+        }
+        return new Expr(op, rt, pos) { A = a, B = b };
+    }
+
+    private static bool Compare(ExprKind op, ulong a, ulong b) => op switch
+    {
+        ExprKind.Eq => a == b, ExprKind.Ne => a != b, ExprKind.Lt => a < b, ExprKind.Le => a <= b, ExprKind.Gt => a > b, _ => a >= b,
+    };
+
+    private static bool FoldInt(ExprKind op, long a, long b, CType t, out long v)
+    {
+        bool u = t.IsUnsigned, w = t.Size == 8;
+        v = 0;
+        if (t.Is128) return false;
+        switch (op)
+        {
+            case ExprKind.Add: v = a + b; break;
+            case ExprKind.Sub: v = a - b; break;
+            case ExprKind.Mul: v = a * b; break;
+            case ExprKind.Div:
+                if (b == 0 || (!u && b == -1 && a == (w ? long.MinValue : int.MinValue))) return false;
+                v = u ? (long)((ulong)a / (ulong)b) : a / b;
+                break;
+            case ExprKind.Rem:
+                if (b == 0 || (!u && b == -1 && a == (w ? long.MinValue : int.MinValue))) return false;
+                v = u ? (long)((ulong)a % (ulong)b) : a % b;
+                break;
+            case ExprKind.Shl:
+                if (b < 0 || b >= t.Size * 8) return false;
+                v = a << (int)b;
+                break;
+            case ExprKind.Shr:
+                if (b < 0 || b >= t.Size * 8) return false;
+                v = u ? (long)((ulong)a >> (int)b) : a >> (int)b;
+                break;
+            case ExprKind.BitAnd: v = a & b; break;
+            case ExprKind.BitOr: v = a | b; break;
+            case ExprKind.BitXor: v = a ^ b; break;
+            case ExprKind.Eq: v = a == b ? 1 : 0; return true;
+            case ExprKind.Ne: v = a != b ? 1 : 0; return true;
+            case ExprKind.Lt: v = (u ? (ulong)a < (ulong)b : a < b) ? 1 : 0; return true;
+            case ExprKind.Le: v = (u ? (ulong)a <= (ulong)b : a <= b) ? 1 : 0; return true;
+            case ExprKind.Gt: v = (u ? (ulong)a > (ulong)b : a > b) ? 1 : 0; return true;
+            case ExprKind.Ge: v = (u ? (ulong)a >= (ulong)b : a >= b) ? 1 : 0; return true;
+            default: return false;
+        }
+        v = Wrap(v, t);
+        return true;
+    }
+
+    private Expr ConvertAssign(Expr e, CType to, int pos)
+    {
+        e = Rvalue(e);
+        CType from = e.Ty.Unq, t = to.Unq;
+        if (t.IsArith && from.IsArith) return Cast(e, t);
+        if (t.Kind == TypeKind.Bool && from.IsPtr) return Cast(e, t);
+        if (t.IsPtr)
+        {
+            if (from.IsPtr)
+            {
+                CType a = t.Base!.Unq, b = from.Base!.Unq;
+                if (_runtime || a.Kind == TypeKind.Void || b.Kind == TypeKind.Void || CType.Same(a, b) || IsNull(e)
+                    || (a.IsInteger && b.IsInteger && a.Size == b.Size && Rank(a) == Rank(b))
+                    || (a.Kind == TypeKind.Array && b.Kind == TypeKind.Array && CType.Same(a.Base!.Unq, b.Base!.Unq))) return Cast(e, t);
+                throw Err(pos, $"incompatible pointer types: '{e.Ty}' to '{to}'");
+            }
+            if (from.IsInteger && (_runtime || IsNull(e))) return Cast(e, t);
+            throw Err(pos, $"'{e.Ty}' cannot initialize a '{to}' without a cast");
+        }
+        if (_runtime && from.IsPtr && t.IsInteger) return Cast(e, t);
+        if (t.Kind is TypeKind.Struct or TypeKind.Complex && CType.Same(t, from)) return e;
+        if (t.Kind == TypeKind.Complex) return Cast(e, t);
+        throw Err(pos, $"incompatible types: '{e.Ty}' to '{to}'");
+    }
+
+    private void CheckAssignable(Expr l, int pos)
+    {
+        if (!l.IsLvalue) throw Err(pos, "the left side of an assignment must be an lvalue");
+        if (l.Ty.Kind == TypeKind.Array) throw Err(pos, "an array cannot be assigned to");
+        if ((l.Ty.Q & Quals.Const) != 0 && !_runtime) throw Err(pos, "assignment to a const object");
+    }
+
+    private Expr MakeAssign(Expr l, Expr r, int pos) =>
+        new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = ConvertAssign(r, l.Ty, pos) };
+
+    private Expr MakeAssignOp(ExprKind op, Expr l, Expr r, int pos)
+    {
+        CheckAssignable(l, pos);
+        r = Rvalue(r);
+        if (l.Ty.IsPtr)
+        {
+            if (op is not (ExprKind.Add or ExprKind.Sub) || !r.Ty.IsInteger) throw Err(pos, "invalid operands");
+            return new Expr(ExprKind.AssignOp, l.Ty.Unq, pos) { Op = op, A = l, B = Scaled(r, l.Ty.Base!, pos), Calc = l.Ty.Unq };
+        }
+        if (!l.Ty.IsArith || !r.Ty.IsArith) throw Err(pos, $"invalid operands: '{l.Ty}' and '{r.Ty}'");
+        if (op is ExprKind.Rem or ExprKind.BitAnd or ExprKind.BitOr or ExprKind.BitXor or ExprKind.Shl or ExprKind.Shr
+            && (!l.Ty.IsInteger || !r.Ty.IsInteger)) throw Err(pos, $"invalid operands: '{l.Ty}' and '{r.Ty}'");
+        bool shift = op is ExprKind.Shl or ExprKind.Shr;
+        CType calc = shift ? Promoted(l) : Common(l, r);
+        return new Expr(ExprKind.AssignOp, l.Ty.Unq, pos)
+        {
+            Op = op, A = l, B = shift ? Cast(Promote(r), CType.Int) : Cast(r, calc), Calc = calc,
+        };
+    }
+
+    private Expr IncDec(Expr l, int step, bool post, int pos)
+    {
+        CheckAssignable(l, pos);
+        if (!l.Ty.IsScalar) throw Err(pos, $"invalid operand '{l.Ty}'");
+        if (l.Ty.IsPtr)
+        {
+            Expr s = SizeOf(l.Ty.Base!, pos);
+            if (s.Kind != ExprKind.Int) throw Unsupported(pos, "++ and -- on a pointer to a variable-length array yet (C# port)");
+            return new Expr(ExprKind.IncDec, l.Ty.Unq, pos) { A = l, I = step * s.I, Post = post, Calc = l.Ty.Unq };
+        }
+        return new Expr(ExprKind.IncDec, l.Ty.Unq, pos) { A = l, I = step, Post = post, Calc = Common(l, IntLit(0, pos)) };
+    }
+
+    private Expr MakeDeref(Expr p, int pos)
+    {
+        p = Rvalue(p);
+        if (!p.Ty.IsPtr) throw Err(pos, $"cannot dereference a '{p.Ty}'");
+        if (p.Kind == ExprKind.AddrOf && CType.Same(p.A!.Ty, p.Ty.Base!, true)) return p.A!;
+        return new Expr(ExprKind.Deref, p.Ty.Base!, pos) { A = p };
+    }
+
+    private Expr MakeAddr(Expr e, int pos)
+    {
+        if (e.Ty.Kind == TypeKind.Func) return Rvalue(e);
+        if (e.Kind == ExprKind.Deref) return e.A!.IsLvalue ? new Expr(ExprKind.Cast, e.Ty.Ptr, pos) { A = e.A } : e.A!;
+        if (!e.IsLvalue && e.Ty.Kind != TypeKind.Struct) throw Err(pos, "cannot take the address of a value");
+        if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 }) throw Err(pos, "cannot take the address of a bit-field");
+        for (Expr b = e; ; b = b.A!)
+        {
+            if (b.V != null) b.V.AddrTaken = true;
+            if (b.Kind != ExprKind.Member) break;
+        }
+        return new Expr(ExprKind.AddrOf, e.Ty.Ptr, pos) { A = e };
+    }
+
+    private Expr MakeMember(Expr s, int name, int pos)
+    {
+        if (s.Ty.Kind != TypeKind.Struct) throw Err(pos, $"member of a '{s.Ty}', which is no struct or union");
+        if (!s.Ty.Struct!.Complete) throw Err(pos, $"incomplete type '{s.Ty}'");
+        Field f = FindField(s.Ty, name) ?? throw Err(pos, $"no member '{_names.Name(name)}' in '{s.Ty}'");
+        return new Expr(ExprKind.Member, f.Ty.With(s.Ty.Q), pos) { A = s, Fld = f };
+    }
+
+    private Expr MakeCond(Expr c, Expr a, Expr b, int pos)
+    {
+        c = Truth(c);
+        a = Rvalue(a);
+        b = Rvalue(b);
+        CType t;
+        if (a.Ty.IsArith && b.Ty.IsArith) t = Common(a, b);
+        else if (a.Ty.Kind == TypeKind.Void || b.Ty.Kind == TypeKind.Void) t = CType.Void;
+        else if (a.Ty.IsPtr && b.Ty.IsPtr)
+        {
+            CType x = a.Ty.Base!, y = b.Ty.Base!;
+            Quals q = (x.Q | y.Q) & ~Quals.Restrict;
+            if (IsNull(a) && !IsNull(b)) t = b.Ty.Unq;
+            else if (IsNull(b)) t = a.Ty.Unq;
+            else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 ? y : x).With(q).Ptr;
+            else if (x.Kind == TypeKind.Void || y.Kind == TypeKind.Void || _runtime) t = CType.Void.With(q).Ptr;
+            else throw Err(pos, $"pointer type mismatch: '{a.Ty}' and '{b.Ty}'");
+        }
+        else if (a.Ty.IsPtr && (IsNull(b) || (_runtime && b.Ty.IsInteger))) t = a.Ty.Unq;
+        else if (b.Ty.IsPtr && (IsNull(a) || (_runtime && a.Ty.IsInteger))) t = b.Ty.Unq;
+        else if (CType.Same(a.Ty, b.Ty)) t = a.Ty.Unq;
+        else throw Err(pos, $"type mismatch: '{a.Ty}' and '{b.Ty}'");
+        a = Cast(a, t);
+        b = Cast(b, t);
+        if (c.Kind == ExprKind.Int)
+        {
+            Expr r = c.I != 0 ? a : b;
+            if (!r.IsLvalue || t.Kind == TypeKind.Struct) return r;
+        }
+        return new Expr(ExprKind.Cond, t, pos) { A = c, B = a, C = b };
+    }
+
+    // ---- constants ----
+
+    private long ConstInt() => ConstIntOf(Rvalue(Conditional()));
+
+    private long ConstIntOf(Expr e) => TryConstInt(e, out long v) ? v : throw Err(e.Pos, "an integer constant is needed here");
+
+    private bool TryConstInt(Expr e, out long v)
+    {
+        v = 0;
+        if (!e.Ty.IsInteger) return false;
+        if (e.Kind == ExprKind.Int) { v = e.I; return true; }
+        _strict = true;
+        bool ok = Eval(e, out Const c) && !c.IsAddress;
+        _strict = false;
+        v = c.I;
+        return ok;
+    }
+
+    private bool _strict;   // no values of const variables
+
+    /// <summary>The address an lvalue denotes, when it is a link-time constant.</summary>
+    private bool EvalAddr(Expr e, out Const c)
+    {
+        c = default;
+        switch (e.Kind)
+        {
+            case ExprKind.Var or ExprKind.Str or ExprKind.CompoundLit:
+                if (!e.V!.Global || e.V.Tls) return false;
+                c.Base = e.V;
+                return true;
+            case ExprKind.Member:
+                if (!EvalAddr(e.A!, out c)) return false;
+                c.I += e.Fld!.Offset;
+                return true;
+            case ExprKind.Deref: return Eval(e.A!, out c);
+            default: return false;
+        }
+    }
+
+    private bool Eval(Expr e, out Const c)
+    {
+        c = default;
+        CType t = e.Ty.Unq;
+        switch (e.Kind)
+        {
+            case ExprKind.Int: c.I = e.I; c.Hi = t.IsUnsigned ? 0 : e.I >> 63; return true;
+            case ExprKind.Float: c.F = e.F; return true;
+            case ExprKind.LdConst: c.L = e.L; return true;
+            case ExprKind.FuncRef: c.Fn = e.Fn; return true;
+            case ExprKind.Decay or ExprKind.AddrOf: return EvalAddr(e.A!, out c);
+            case ExprKind.Var:
+                return !_strict && e.V is { Global: true, Data: { } d, Relocs.Count: 0 } && (e.Ty.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && t.IsScalar
+                    && !t.IsMemory && Read(d, t, ref c);
+            case ExprKind.Member or ExprKind.Deref:
+            {
+                if (_strict || t.IsMemory || e.Fld is { BitWidth: > 0 } || !EvalAddr(e, out Const a) || a.Base is not { Data: { } b, Relocs.Count: 0 } g
+                    || !(g.Ty.Kind == TypeKind.Array ? g.Ty.Base! : g.Ty).Q.HasFlag(Quals.Const) || a.I < 0 || a.I + t.Size > b.Length) return false;
+                return Read(b.AsSpan((int)a.I), t, ref c);
+            }
+            case ExprKind.Cond:
+                return Eval(e.A!, out Const q) && !q.IsAddress && Eval(q.I != 0 ? e.B! : e.C!, out c);
+            case ExprKind.Comma: return false;
+            case ExprKind.Neg:
+                if (!Eval(e.A!, out c) || c.IsAddress) return false;
+                if (t.Kind == TypeKind.LDouble) c.L = c.L.Negate();
+                else if (t.IsFloat) c.F = -c.F;
+                else Set(ref c, -Get(c), t);
+                return true;
+            case ExprKind.BitNot:
+                if (!Eval(e.A!, out c) || c.IsAddress) return false;
+                Set(ref c, ~Get(c), t);
+                return true;
+            case ExprKind.LogNot:
+                if (!Eval(e.A!, out c) || c.IsAddress) return false;
+                c.I ^= 1;
+                return true;
+            case ExprKind.LogAnd or ExprKind.LogOr:
+            {
+                if (!Eval(e.A!, out c)) return false;
+                bool av = c.IsAddress || c.I != 0;
+                if (av == (e.Kind == ExprKind.LogOr)) { c = new Const { I = av ? 1 : 0 }; return true; }
+                return Eval(e.B!, out c);
+            }
+            case ExprKind.Cast: return EvalCast(e, t, out c);
+            case ExprKind.StmtExpr: return false;
+        }
+        if (e.Kind is < ExprKind.Add or > ExprKind.Ge) return false;
+        if (!Eval(e.A!, out Const x) || !Eval(e.B!, out Const y)) return false;
+        CType ot = e.A!.Ty.Unq;
+        if (x.IsAddress || y.IsAddress)
+        {
+            if (e.Kind == ExprKind.Add && !(x.IsAddress && y.IsAddress)) { c = x.IsAddress ? x : y; c.I = x.I + y.I; return true; }
+            if (e.Kind == ExprKind.Sub && !y.IsAddress) { c = x; c.I = x.I - y.I; return true; }
+            if (x.Base == y.Base && x.Fn == y.Fn)
+            {
+                if (e.Kind == ExprKind.Sub) { c.I = x.I - y.I; return true; }
+                if (e.Kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(e.Kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
+            }
+            if (e.Kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = e.Kind == ExprKind.Ne ? 1 : 0; return true; }
+            return false;
+        }
+        if (ot.Kind == TypeKind.LDouble)
+        {
+            // Exact where double is; anything else is left out.
+            return false;
+        }
+        if (ot.IsFloat)
+        {
+            double r = 0;
+            switch (e.Kind)
+            {
+                case ExprKind.Add: r = x.F + y.F; break;
+                case ExprKind.Sub: r = x.F - y.F; break;
+                case ExprKind.Mul: r = x.F * y.F; break;
+                case ExprKind.Div: r = x.F / y.F; break;
+                case ExprKind.Eq: c.I = x.F == y.F ? 1 : 0; return true;
+                case ExprKind.Ne: c.I = x.F != y.F ? 1 : 0; return true;
+                case ExprKind.Lt: c.I = x.F < y.F ? 1 : 0; return true;
+                case ExprKind.Le: c.I = x.F <= y.F ? 1 : 0; return true;
+                case ExprKind.Gt: c.I = x.F > y.F ? 1 : 0; return true;
+                case ExprKind.Ge: c.I = x.F >= y.F ? 1 : 0; return true;
+                default: return false;
+            }
+            c.F = ot.Kind == TypeKind.Float ? (float)r : r;
+            return true;
+        }
+        if (!ot.Is128)
+        {
+            if (!FoldInt(e.Kind, x.I, y.I, ot.IsPtr ? CType.ULong : ot, out long v)) return false;
+            c.I = v;
+            return true;
+        }
+        Int128 p = Get(x), s = Get(y);
+        bool u = ot.IsUnsigned;
+        switch (e.Kind)
+        {
+            case ExprKind.Add: Set(ref c, p + s, ot); return true;
+            case ExprKind.Sub: Set(ref c, p - s, ot); return true;
+            case ExprKind.Mul: Set(ref c, p * s, ot); return true;
+            case ExprKind.Div: if (s == 0) return false; Set(ref c, u ? (Int128)((UInt128)p / (UInt128)s) : p / s, ot); return true;
+            case ExprKind.Rem: if (s == 0) return false; Set(ref c, u ? (Int128)((UInt128)p % (UInt128)s) : p % s, ot); return true;
+            case ExprKind.Shl: Set(ref c, p << (int)y.I, ot); return true;
+            case ExprKind.Shr: Set(ref c, u ? (Int128)((UInt128)p >> (int)y.I) : p >> (int)y.I, ot); return true;
+            case ExprKind.BitAnd: Set(ref c, p & s, ot); return true;
+            case ExprKind.BitOr: Set(ref c, p | s, ot); return true;
+            case ExprKind.BitXor: Set(ref c, p ^ s, ot); return true;
+        }
+        int o = u ? ((UInt128)p).CompareTo((UInt128)s) : p.CompareTo(s);
+        c.I = e.Kind switch
+        {
+            ExprKind.Eq => o == 0, ExprKind.Ne => o != 0, ExprKind.Lt => o < 0, ExprKind.Le => o <= 0, ExprKind.Gt => o > 0, _ => o >= 0,
+        } ? 1 : 0;
+        return true;
+    }
+
+    private static Int128 Get(in Const c) => new((ulong)c.Hi, (ulong)c.I);
+
+    private static void Set(ref Const c, Int128 v, CType t)
+    {
+        c.I = Wrap((long)(ulong)(UInt128)v, t);
+        c.Hi = t.Is128 ? (long)(ulong)((UInt128)v >> 64) : t.IsUnsigned ? 0 : c.I >> 63;
+    }
+
+    private static bool Read(ReadOnlySpan<byte> d, CType t, ref Const c)
+    {
+        if (t.Kind == TypeKind.Float) c.F = BinaryPrimitives.ReadSingleLittleEndian(d);
+        else if (t.Kind == TypeKind.Double) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
+        else
+        {
+            Span<byte> b = stackalloc byte[8];
+            b.Clear();
+            d[..(int)t.Size].CopyTo(b);
+            c.I = Wrap(BinaryPrimitives.ReadInt64LittleEndian(b), t);
+            c.Hi = t.IsUnsigned ? 0 : c.I >> 63;
+        }
+        return true;
+    }
+
+    private bool EvalCast(Expr e, CType t, out Const c)
+    {
+        c = default;
+        if (!Eval(e.A!, out Const a)) return false;
+        CType f = e.A!.Ty.Unq;
+        if (a.IsAddress)
+        {
+            c = a;
+            if (t.Kind == TypeKind.Bool) { c = new Const { I = 1 }; return true; }
+            return t.IsPtr || (t.IsInteger && t.Size == 8);
+        }
+        if (f.Kind == TypeKind.LDouble)
+        {
+            if (t.Kind == TypeKind.LDouble) { c = a; return true; }
+            if (!LdToDouble(a.L, out double d)) return false;
+            a.F = d;
+            if (t.Kind == TypeKind.Float && (double)(float)d != d) return false;
+        }
+        if (f.IsFloat)
+        {
+            if (t.Kind == TypeKind.LDouble) c.L = Ld80.FromDouble(a.F);
+            else if (t.IsFloat) c.F = t.Kind == TypeKind.Float ? (float)a.F : a.F;
+            else if (t.Kind == TypeKind.Bool) c.I = a.F != 0 ? 1 : 0;
+            else if (t.Is128) Set(ref c, t.IsUnsigned ? (Int128)(UInt128)a.F : (Int128)a.F, t);
+            else if (!FloatFits(a.F, t)) return false;
+            else Set(ref c, t.IsUnsigned ? (long)(ulong)a.F : (long)a.F, t);
+            return true;
+        }
+        Int128 v = Get(a);
+        if (t.Kind == TypeKind.LDouble)
+        {
+            if (f.Is128 && v != (long)v) return false;
+            c.L = LdFrom(a.I, f.IsUnsigned && !f.Is128);
+        }
+        else if (t.IsFloat)
+        {
+            double d = f.IsUnsigned ? (double)(UInt128)v : (double)v;
+            c.F = t.Kind == TypeKind.Float ? (f.IsUnsigned ? (float)(UInt128)v : (float)v) : d;
+        }
+        else if (t.Kind == TypeKind.Bool) c.I = v != 0 ? 1 : 0;
+        else Set(ref c, v, t);
+        return true;
+    }
+
+    /// <summary>The nearest double, when rounding once gives it.</summary>
+    private static bool LdToDouble(Ld80 v, out double d)
+    {
+        int e = v.Se & 0x7FFF;
+        d = 0;
+        if (v.M == 0) { if ((v.Se & 0x8000) != 0) d = -0.0; return true; }
+        if (e == 0x7FFF)
+        {
+            if (v.M << 1 != 0) return false;
+            d = double.PositiveInfinity;
+        }
+        else
+        {
+            int x = e - 16383;
+            if (x is < -1022 or > 1023) { if (x < -1100) return true; return false; }
+            // Ties to even, by hand: (double)ulong rounds the same way.
+            d = Math.ScaleB((double)v.M, x - 63);
+        }
+        if ((v.Se & 0x8000) != 0) d = -d;
+        return true;
+    }
+}
