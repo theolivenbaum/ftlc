@@ -4,6 +4,13 @@ namespace Ftlc.Front;
 
 public sealed partial class Parser
 {
+    /// <summary>Messages about an expression point to its first operand.</summary>
+    private static Expr At(int pos, Expr e)
+    {
+        if (e.Kind is not (ExprKind.Var or ExprKind.Str or ExprKind.FuncRef)) e.Pos = pos;
+        return e;
+    }
+
     private Expr Expression()
     {
         Expr e = Assignment();
@@ -12,22 +19,25 @@ public sealed partial class Parser
             int pos = P;
             Advance();
             Expr r = Rvalue(Assignment());
-            e = new Expr(ExprKind.Comma, r.Ty.Unq, pos) { A = Rvalue(e), B = r };
+            e = new Expr(ExprKind.Comma, r.Ty.Unq, _runtime ? pos : e.Pos) { A = Rvalue(e), B = r };
         }
         return e;
     }
 
     private Expr Assignment()
     {
+        int l0 = _i;
         Expr l = Conditional();
-        int pos = P;
+        int pos = P, at = _i;
         ExprKind op;
         switch (K)
         {
             case Tok.Assign:
                 CheckAssignable(l, pos);
                 Advance();
-                return MakeAssign(l, Assignment(), pos);
+                Expr r = Assignment();
+                if (_warn && Warns(Warn.SelfAssign)) SelfAssign(l, r, l0, at);
+                return At(l.Pos, MakeAssign(l, r, pos));
             case Tok.PlusEq: op = ExprKind.Add; break;
             case Tok.MinusEq: op = ExprKind.Sub; break;
             case Tok.StarEq: op = ExprKind.Mul; break;
@@ -41,7 +51,9 @@ public sealed partial class Parser
             default: return l;
         }
         Advance();
-        return MakeAssignOp(op, l, Assignment(), pos);
+        Expr v = Assignment();
+        if (_warn && op is ExprKind.Shl or ExprKind.Shr) ShiftCount(op, l, v, at);
+        return At(l.Pos, MakeAssignOp(op, l, v, pos));
     }
 
     private Expr Conditional()
@@ -63,11 +75,14 @@ public sealed partial class Parser
         // The operand that is not taken is not evaluated: nothing in it is needed.
         bool dead = c.Kind == ExprKind.Int;
         if (dead && c.I == 0) _unevaluated++;
+        int a0 = _i;
         Expr a = Expression();
+        int a1 = _i;
         if (dead) _unevaluated += c.I == 0 ? -1 : 1;
         Expect(Tok.Colon);
         Expr b = Conditional();
         if (dead && c.I != 0) _unevaluated--;
+        if (_warn && Warns(Warn.DuplicatedBranches)) SameBranches(a0, a1, a1 + 1, _i, true);
         return MakeCond(c, a, b, pos);
     }
 
@@ -96,10 +111,12 @@ public sealed partial class Parser
 
     private Expr BinaryExpr(int min)
     {
+        int l0 = _i;
         Expr l = CastExpr();
         while (Precedence(K, out ExprKind op) is var p && p >= min && p > 0)
         {
-            int pos = P;
+            int pos = P, at = _i;
+            Expr l1 = l;
             Advance();
             bool dead = false;
             if (op is ExprKind.LogAnd or ExprKind.LogOr)
@@ -110,7 +127,8 @@ public sealed partial class Parser
             if (dead) _unevaluated++;
             Expr r = BinaryExpr(p + 1);
             if (dead) _unevaluated--;
-            l = Binary(op, l, r, pos);
+            if (_warn) BinaryWarnings(op, l1, r, l0, at);
+            l = At(l1.Pos, Binary(op, l, r, pos));
         }
         return l;
     }
@@ -136,7 +154,6 @@ public sealed partial class Parser
                     if (CType.Same(f.Ty, e.Ty)) return MakeCompound(t, [new InitItem(f.Offset, f.Ty, null, e)], pos);
             }
             Expr r = Cast(e, t, true);
-            r.Pos = pos;
             return After(sizes, r);
         }
         return Unary();
@@ -164,14 +181,16 @@ public sealed partial class Parser
         return new Expr(ExprKind.CompoundLit, t, pos) { V = v, Items = items };
     }
 
+    private static Expr Prefix(Expr e) => e.A != null ? At(e.A.Pos, e) : e;
+
     private Expr Unary()
     {
         int pos = P;
         switch (K)
         {
-            case Tok.PlusPlus: Advance(); return IncDec(Unary(), 1, false, pos);
-            case Tok.MinusMinus: Advance(); return IncDec(Unary(), -1, false, pos);
-            case Tok.Amp: Advance(); return MakeAddr(CastExpr(), pos);
+            case Tok.PlusPlus: Advance(); return Prefix(IncDec(Unary(), 1, false, pos));
+            case Tok.MinusMinus: Advance(); return Prefix(IncDec(Unary(), -1, false, pos));
+            case Tok.Amp: Advance(); return Prefix(MakeAddr(CastExpr(), pos));
             case Tok.AndAnd:
             {
                 Advance();
@@ -180,7 +199,7 @@ public sealed partial class Parser
                 if (l.AddrId < 0) { l.AddrId = _fn.AddrLabels.Count; l.Owner = _fn; _fn.AddrLabels.Add(l); }
                 return new Expr(ExprKind.LabelAddr, CType.Void.Ptr, pos) { Label = l };
             }
-            case Tok.Star: Advance(); return MakeDeref(CastExpr(), pos);
+            case Tok.Star: Advance(); return Prefix(MakeDeref(CastExpr(), pos));
             case Tok.Plus:
             {
                 Advance();
@@ -196,7 +215,7 @@ public sealed partial class Parser
                 if (e.Kind == ExprKind.Int) return IntLit(Wrap(-e.I, e.Ty), pos, e.Ty);
                 if (e.Kind == ExprKind.Float) return FloatLit(-e.F, e.Ty.Unq, pos);
                 if (e.Kind == ExprKind.LdConst) return new Expr(ExprKind.LdConst, e.Ty, pos) { L = e.L.Negate() };
-                return new Expr(ExprKind.Neg, e.Ty.Unq, pos) { A = e };
+                return new Expr(ExprKind.Neg, e.Ty.Unq, e.Pos) { A = e };
             }
             case Tok.Tilde:
             {
@@ -204,7 +223,7 @@ public sealed partial class Parser
                 Expr e = Promote(Rvalue(CastExpr()));
                 if (!e.Ty.IsInteger) throw Err(pos, $"invalid operand '{e.Ty}'");
                 if (e.Kind == ExprKind.Int) return IntLit(Wrap(~e.I, e.Ty), pos, e.Ty);
-                return new Expr(ExprKind.BitNot, e.Ty.Unq, pos) { A = e };
+                return new Expr(ExprKind.BitNot, e.Ty.Unq, e.Pos) { A = e };
             }
             case Tok.Bang: Advance(); return Not(CastExpr());
         }
@@ -237,6 +256,7 @@ public sealed partial class Parser
                     e = Unary();
                     _unevaluated--;
                     t = e.Ty;
+                    if (_warn && size && _fn != null && e is { Kind: ExprKind.Var, Ty.Kind: TypeKind.Ptr } && Warns(Warn.SizeofPointer)) SizeofPointer(e.V!, at - 1);
                     if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 }) throw Err(pos, "sizeof a bit-field");
                 }
                 if (size && t.IsVla && e != null && _unevaluated == 0)
@@ -269,17 +289,18 @@ public sealed partial class Parser
                     Advance();
                     Expr i = Expression();
                     Expect(Tok.RBracket);
+                    if (_warn) ArrayBounds(e, i);
                     e = Rvalue(e);
                     i = Rvalue(i);
                     if (!e.Ty.IsPtr && !i.Ty.IsPtr) throw Err(pos, "subscript of what is neither array nor pointer");
-                    e = MakeDeref(Binary(ExprKind.Add, e, i, pos), pos);
+                    e = At(e.Pos, MakeDeref(Binary(ExprKind.Add, e, i, pos), pos));
                     break;
                 }
                 case Tok.LParen: e = CallExpr(e, pos); break;
-                case Tok.Dot: Advance(); e = MakeMember(e, IdentAny(), pos); break;
-                case Tok.Arrow: Advance(); e = MakeMember(MakeDeref(e, pos), IdentAny(), pos); break;
-                case Tok.PlusPlus: Advance(); e = IncDec(e, 1, true, pos); break;
-                case Tok.MinusMinus: Advance(); e = IncDec(e, -1, true, pos); break;
+                case Tok.Dot: Advance(); pos = P; e = At(e.Pos, MakeMember(e, IdentAny(), pos)); break;
+                case Tok.Arrow: Advance(); { Expr o = At(e.Pos, MakeDeref(e, pos)); pos = P; e = At(e.Pos, MakeMember(o, IdentAny(), pos)); } break;
+                case Tok.PlusPlus: Advance(); e = At(e.Pos, IncDec(e, 1, true, pos)); break;
+                case Tok.MinusMinus: Advance(); e = At(e.Pos, IncDec(e, -1, true, pos)); break;
                 default: return e;
             }
         }
@@ -289,12 +310,17 @@ public sealed partial class Parser
 
     private Expr CallExpr(Expr callee, int pos)
     {
+        int open = _i;
         Expect(Tok.LParen);
         var args = new List<Expr>();
         if (K != Tok.RParen)
             do args.Add(Rvalue(Assignment())); while (Accept(Tok.Comma));
         Expect(Tok.RParen);
-        return MakeCall(callee, args, pos);
+        if (!_warn) return MakeCall(callee, args, pos);
+        List<Expr> given = [.. args];
+        Expr call = MakeCall(callee, args, pos);
+        CallWarnings(callee, given, open, pos);
+        return call;
     }
 
     private Expr MakeCall(Expr callee, List<Expr> args, int pos)

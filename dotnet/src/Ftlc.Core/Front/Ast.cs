@@ -153,14 +153,14 @@ public sealed class StructDef
     public int Align = 1;
 }
 
-public sealed class EnumDef { public string Name = "<anonymous>"; public CType Under = CType.UInt; public bool Complete; }
+public sealed class EnumDef { public string Name = "<anonymous>"; public CType Under = CType.UInt; public bool Complete; public List<(string Name, long Value)> Values = []; }
 
 public sealed class Var
 {
     public required string Name;
     public required CType Ty;
     public int Pos;
-    public bool Global, Tls, Defined, Static, Runtime, Used, IsString;
+    public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused;
     public bool AddrTaken;
     public int Align;               // 0: the type's
     public byte[]? Data;            // a global's initial bytes; null: zeros

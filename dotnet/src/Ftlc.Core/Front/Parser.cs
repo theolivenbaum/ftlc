@@ -180,7 +180,9 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     public void ParseUser(Token[] tokens)
     {
         Enter();
+        _warn = Recovers && !Engine!.Warnings.None;
         ParseUnit(tokens);
+        _warn = false;
         Leave();
         _poison.Clear();
     }

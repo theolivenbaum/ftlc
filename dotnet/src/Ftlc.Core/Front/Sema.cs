@@ -349,6 +349,7 @@ public sealed partial class Parser
     {
         e = Rvalue(e);
         CType from = e.Ty.Unq, t = to.Unq;
+        if (_warn && t.IsFloat && from.IsInteger && _divisions.Count > 0) IntDivision(e, t);
         if (t.IsArith && from.IsArith) return Cast(e, t);
         if (t.Kind == TypeKind.Bool && from.IsPtr) return Cast(e, t);
         if (t.IsPtr)
@@ -356,9 +357,11 @@ public sealed partial class Parser
             if (from.IsPtr)
             {
                 CType a = t.Base!.Unq, b = from.Base!.Unq;
+                if (_warn) PointerConversion(e, to);
                 if (_runtime || a.Kind == TypeKind.Void || b.Kind == TypeKind.Void || CType.Same(a, b) || IsNull(e)
                     || (a.IsInteger && b.IsInteger && a.Size == b.Size && Rank(a) == Rank(b))
                     || (a.Kind == TypeKind.Array && b.Kind == TypeKind.Array && CType.Same(a.Base!.Unq, b.Base!.Unq))) return Cast(e, t);
+                if (PermitsPointer(e, to)) return Cast(e, t);
                 throw Err(pos, $"incompatible pointer types: '{e.Ty}' to '{to}'");
             }
             if (from.IsInteger && (_runtime || IsNull(e))) return Cast(e, t);

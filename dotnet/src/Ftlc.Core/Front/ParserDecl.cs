@@ -9,6 +9,9 @@ public sealed partial class Parser
     {
         public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn;
         public int Align;
+        public bool Unused;             // for warnings
+        public string? Deprecated, NoDiscard;
+        public int Format;
     }
 
     private struct Spec
@@ -58,6 +61,7 @@ public sealed partial class Parser
                     if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }
                     if (gnu) { Attribute(ref a); continue; }
                     if (!scoped && _names.Name(_t[_i].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
+                    if (_warn && !scoped) WarningAttribute(ref a, _names.Name(_t[_i].Sym).Trim('_'), _i + 1);
                     Advance();
                     if (K == Tok.LParen) SkipBalanced();
                 }
@@ -94,6 +98,7 @@ public sealed partial class Parser
         string n = _names.Name(_t[_i].Sym).Trim('_');
         int pos = P;
         Advance();
+        if (_warn) WarningAttribute(ref a, n, _i);
         long arg = 0;
         bool has = K == Tok.LParen;
         if (has && n == "aligned") { Advance(); arg = ConstInt(); Expect(Tok.RParen); }
@@ -409,6 +414,7 @@ public sealed partial class Parser
         long v = -1, min = 0;
         ulong max = 0;
         var made = new List<Symbol>();
+        var values = new List<(string Name, long Value)>();
         bool wide = false;
         CType last = CType.Int;
         while (K != Tok.RBrace)
@@ -431,6 +437,7 @@ public sealed partial class Parser
             last = et;
             var s = new Symbol { Kind = SymKind.EnumConst, Value = v, Ty = fixedTy ?? et };
             made.Add(s);
+            values.Add((_names.Name(n), v));
             Bind(n, s);
             if (!Accept(Tok.Comma)) break;
         }
@@ -440,7 +447,7 @@ public sealed partial class Parser
         // Every constant of an enumeration that fits int is an int; else all have the enumeration's type.
         bool allInt = min >= int.MinValue && max <= int.MaxValue;
         if (fixedTy == null) foreach (Symbol s in made) s.Ty = allInt ? CType.Int : under;
-        var t = new CType(under.Kind, (int)under.Size, under.Align) { Enum = new EnumDef { Name = name == 0 ? "<anonymous>" : _names.Name(name), Under = under, Complete = true } };
+        var t = new CType(under.Kind, (int)under.Size, under.Align) { Enum = new EnumDef { Name = name == 0 ? "<anonymous>" : _names.Name(name), Under = under, Complete = true, Values = values } };
         if (name != 0) BindTag(name, t);
         return t;
     }
@@ -564,7 +571,7 @@ public sealed partial class Parser
                     Attributes(ref n.A);
                     if (pt.Kind == TypeKind.Array) pt = pt.Base!.Ptr;
                     else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
-                    var v = new Var { Name = n.Name == 0 ? "" : _names.Name(n.Name), Ty = pt, Pos = n.Pos == 0 ? P : n.Pos, Runtime = _runtime };
+                    var v = new Var { Name = n.Name == 0 ? "" : _names.Name(n.Name), Ty = pt, Pos = n.Pos == 0 ? P : n.Pos, Runtime = _runtime, MaybeUnused = n.A.Unused };
                     ps.Add(v);
                     if (n.Name != 0) Bind(n.Name, new Symbol { Kind = SymKind.Var, V = v });
                 } while (Accept(Tok.Comma));
@@ -726,6 +733,7 @@ public sealed partial class Parser
         f.AlwaysInline |= d.A.AlwaysInline;
         f.NoReturn |= d.A.NoReturn;
         if (f.Fallback is { NoReturn: true }) f.NoReturn = true;
+        if (_warn) NoteFunction(f, d.A);
         if (old?.F != f) Bind(d.Name, new Symbol { Kind = SymKind.Func, F = f });
         return f;
     }
