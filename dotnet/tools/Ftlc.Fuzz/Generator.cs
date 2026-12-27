@@ -295,9 +295,75 @@ public sealed class Generator(int seed)
             if (k < 92 && !_pure) return Library(s);
             if (k < 95 && !_pure) return Varargs(s);
             if (k < 97) return Goto(s);
+            if (k < 98 && !_pure) return Chance(0.5) ? Vla(s) : Initializers(s);
             return Assign(s);
         }
         finally { _depth--; }
+    }
+
+    /// <summary>Variable-length arrays: sizes with side effects, pointers to rows, a goto back before the declaration.</summary>
+    private Node Vla(Scope s)
+    {
+        int id = _n++;
+        string n = $"n{id}", v = $"a{id}", t = Pick(["int", "short", "i64", "u8", "double"]), again = Chance(0.3) ? "volatile " : "";
+        int k = _r.Next(1, 9);
+        string outer = Pick([$"[{k}]", $"[{n}]", $"[{n} + {k}]"]), row = Pick([$"[{n}]", $"[{n}++]", $"[++{n}]", $"[{n} * 2 + 1]", $"[({{ char b[{n} + 1]; sizeof b; }})]"]);
+        if (row.Contains("++", StringComparison.Ordinal)) outer = $"[{k}]";   // no order between the two
+        string size = Pick([$"sizeof({t}[{n}])", $"sizeof({t}[{n}++])", $"sizeof(*(({t} (*)[++{n}]){v}))", $"sizeof(typeof({v}[0]))", $"sizeof({t}[{n}][{n} + {k}])", $"(u64)((char*)(({t} (*)[{n} + 3]){v} + 2) - (char*){v})",
+            $"_Alignof({t}[{n}])", $"({n} > 4 ? sizeof({t}[{n}++]) : 7)"]);
+        string jump = Chance(0.4) ? $"if (c{id}++ < {_r.Next(1, 40)}) goto L{id}; " : "";
+        return new Node(NodeKind.Statement, $"  {{ {again}int c{id} = 0; int {n} = 1 + (int)(", Masked(Int(s, CTy.I32, 1), 7), $"); L{id}:; {t} {v}{outer}{row}; h(sizeof {v}); h(sizeof {v}[0]); h((u64){n});\n"
+            + $"    for (u64 i = 0; i < sizeof {v} / sizeof {v}[0]; i++) for (u64 j = 0; j < sizeof {v}[0] / sizeof {v}[0][0]; j++) {v}[i][j] = ({t})((i * {_r.Next(1, 99)} + j * {_r.Next(1, 99)}) % 100);\n"
+            + $"    typeof({v}[0])* p = {v}; p += sizeof {v} / sizeof {v}[0] - 1; h((u64)(*p)[sizeof *p / sizeof(**p) - 1]); h((u64)(p - {v})); h({size}); h((u64){n}); {(jump == "" ? $"goto L{id}x; L{id}x:;" : jump)} }}\n");
+    }
+
+    /// <summary>A static object with a random initializer: elided braces, designators, ranges, values that replace others.</summary>
+    private Node Initializers(Scope s)
+    {
+        int id = _n++;
+        int a = _r.Next(1, 4), b = _r.Next(2, 5), c = _r.Next(1, 4);
+        string Value() => $"{_r.Next(-99, 999)}";
+        bool ranges = true;   // Clang has none for locals
+        string At(int n) { int x = _r.Next(n); return ranges && Chance(0.3) ? $"[{x} ... {_r.Next(x, n)}]" : $"[{x}]"; }
+        // struct I { int x, y[b]; struct { int p, q; } z[c]; int w; }
+        string List(int kind)
+        {
+            int n = kind switch { 0 => a + 1, 1 => b, 2 => c, 3 => 2, _ => 4 };
+            var parts = new List<string>();
+            int count = _r.Next(1, n + 2), at = 0;
+            bool inside = false;   // the next element is somewhere within the last one: only a number fits everywhere
+            for (int i = 0; i < count; i++)
+            {
+                string d = "";
+                int inner = -1;   // what the element is: -1 for an int
+                if (Chance(0.35) || at >= n)
+                {
+                    inside = false;
+                    int m = _r.Next(n);
+                    d = kind switch { 0 => At(n), 1 => At(n), 2 => At(n), 3 => m == 0 ? ".p" : ".q", _ => m switch { 0 => ".x", 1 => ".y", 2 => ".z", _ => ".w" } };
+                    at = kind < 3 ? n - 1 : m;
+                }
+                inner = kind switch { 0 => 4, 2 => 3, 4 => at == 1 ? 1 : at == 2 ? 2 : -1, _ => -1 };
+                if (d != "" && inner >= 0 && Chance(0.5))
+                {
+                    (string sub, inner) = inner switch { 1 => (At(b), -1), 2 => (At(c), 3), 3 => (Pick([".p", ".q"]), -1), _ => Pick([(".x", -1), (".w", -1), (".y" + At(b), -1), (".z" + At(c), 3), (".z" + At(c) + ".q", -1), (".y", 1)]) };
+                    d += sub;
+                    parts.Add(d + " = " + (inner >= 0 && Chance(0.75) ? List(inner) : Value()));
+                    inside = true;
+                    at++;
+                    continue;
+                }
+                bool braces = inner >= 0 && !inside && Chance(0.75);
+                parts.Add((d == "" ? "" : d + " = ") + (braces ? List(inner) : Value()));
+                inside |= inner >= 0 && !braces;
+                at++;
+            }
+            return "{" + string.Join(", ", parts) + "}";
+        }
+        string all = List(0);
+        ranges = false;
+        return new Node(NodeKind.Statement, $"  {{ struct I {{ int x, y[{b}]; struct {{ int p, q; }} z[{c}]; int w; }}; static struct I o[{a + 1}] = {all}; struct I l = {(Chance(0.3) ? "o[0]" : List(4))};\n"
+            + $"    for (u64 i = 0; i < sizeof o / 4; i++) h((u64)((int*)o)[i]); for (u64 i = 0; i < sizeof l / 4; i++) h((u64)((int*)&l)[i]); }}\n");
     }
 
     private Var? Target(Scope s, Func<Var, bool>? ok = null)
