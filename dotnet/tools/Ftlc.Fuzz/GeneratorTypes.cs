@@ -150,7 +150,8 @@ public sealed partial class Generator
             new Node(NodeKind.Fixed, [.. Enumerable.Range(0, _r.Next(3, 9)).Select(_ => (object)(_r.Next(13) switch
             {
                 0 or 1 => Step($"x = {Pick(["floorl", "ceill", "truncl", "rintl", "nearbyintl", "roundl", "fabsl", "sqrtl"])}({Pick(["x", "y", "x + y", "x * y"])}); hl(x);"),
-                2 => Step($"y = {Pick(["fmodl", "remainderl", "fdiml", "copysignl", "nextafterl"])}(x, y); hl(y);"),
+                // (The sign of a NaN is up to the compiler.)
+                2 => Step($"y = {Pick(["fmodl(x, y)", "remainderl(x, y)", "fdiml(x, y)", "copysignl(x, y != y ? 1 : y)", "nextafterl(x, y)"])}; hl(y);"),
                 3 => Step($"x = {Pick(["fminl", "fmaxl"])}(x, y) + 0.0L; hl(x);"),
                 4 => Step($"x = fmal(x, y, {Pick(["1.0L", "x", "-y", "0.1L"])}); hl(x);"),
                 5 => Step($"x = {Pick(["ldexpl", "scalbnl"])}(y, {_r.Next(-80, 80)}); hl(x);"),
@@ -158,7 +159,7 @@ public sealed partial class Generator
                 7 => Step("if (isfinite(x)) { long double w; y = modfl(x, &w); hl(y); hl(w); }"),
                 8 => Step("if (isfinite(x) && x != 0) { h(ilogbl(x)); hl(logbl(x)); }"),
                 9 => Step($"if (fabsl(x) < 1e18L) {{ h({Pick(["lrintl", "llrintl", "lroundl", "llroundl", "(i64)"])}(x)); {(Chance(0.5) ? "hd((double)x);" : "hf((float)x);")} }}"),
-                10 => Step($"h(fpclassify(x)); h(signbit(y) != 0); h(isgreater(x, y) + 2 * isunordered(x, y) + 4 * (x == y));"),
+                10 => Step($"h(fpclassify(x)); h(y == y ? signbit(y) != 0 : 9); h(isgreater(x, y) + 2 * isunordered(x, y) + 4 * (x == y));"),
                 11 => Step($"if (isfinite(x)) {{ char b[80]; int n = snprintf(b, sizeof b, \"{Pick(["%.15Lg", "%Lg", "%.3Le", "%.18Le", "%+.10Lg"])}\", x); hb(b, n); hl(strtold(b, 0)); }}"),
                 _ => Step($"{Pick(["x", "y"])} = ", X(), Pick([" + y;", " * x;", " - 1;", ";"])),
             }))]), "    hl(x); hl(y);\n  }\n");

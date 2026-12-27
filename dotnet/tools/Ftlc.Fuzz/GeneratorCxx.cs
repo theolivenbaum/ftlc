@@ -199,7 +199,7 @@ public sealed partial class GeneratorCxx(int seed)
             switch (how)
             {
                 case Pass.Value when !effect && (same.Count == 0 || Chance(0.4)): effect = true; parts.AddRange([$"{c.Name}(", Pure(s, 1), ")"]); break;
-                case Pass.Value when !effect && c.Copies && same.Count > 0: effect = true; parts.Add(Chance(0.5) ? Pick(same).Name : $"std::move({Pick(same).Name})"); break;
+                case Pass.Value when !effect && c.Copies && same.Count > 0: effect = true; parts.Add(Chance(0.5) || g.Params.Count > 1 ? Pick(same).Name : $"std::move({Pick(same).Name})"); break;    // (The other arguments may be read after the move.)
                 case Pass.Value: return null;
                 case Pass.Pointer: parts.Add("&" + Pick(l).Name); break;
                 case Pass.Move: parts.Add($"std::move({Pick(l).Name})"); break;
