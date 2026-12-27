@@ -65,6 +65,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++, ARM64 and WebAssembly: `long double` in constant evaluation, literal operators and template arguments was 0 (x87 bytes on every target) | corpus on other targets | `cxx/constexpr_long_double` |
 | C++, WebAssembly 32: in constant evaluation an address in a `long` was an error, and reading a static object back cleared the 4 bytes after each pointer | corpus on other targets | `cxx/program_idioms`, `cxx/constexpr_fields_after_pointers` |
 | C++, WebAssembly 32: `std::function` lost the second half of callables of 9 to 16 bytes (two captured references) | corpus on other targets | `cxx/function_with_references` |
+| C++: `int y(args...)` with an empty pack of values declared a function | GCC tests | `cxx/empty_pack_as_initializer` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 

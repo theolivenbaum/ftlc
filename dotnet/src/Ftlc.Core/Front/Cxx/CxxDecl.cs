@@ -631,7 +631,7 @@ public sealed partial class Parser
         if (_fn != null && !_pat && K == Tok.LParen && Matching(_i) is var close && _t[close - 1].Kind == Tok.Ellipsis && n != Tok.Ellipsis && PacksIn(_i + 1, close - 1) is { Count: > 0 } packs && packs.TrueForAll(p => p.Cur < 0))
         {
             // T x(f(args)...): what the first element makes of it.
-            if (packs[0].PackSize == 0) return Peek(2) == Tok.Ellipsis;
+            if (packs[0].PackSize == 0) return Peek(2) == Tok.Ellipsis && n == Tok.Ident && Find(_t[_i + 1].Sym) is { Kind: SK.Pack, Types: true };
             foreach (Sym p in packs) p.Cur = 0;
             try { return LooksLikeParameters(); }
             finally { foreach (Sym p in packs) p.Cur = -1; }
