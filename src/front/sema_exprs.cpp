@@ -2251,6 +2251,11 @@ Expr* Parser::fold(Expr* e) {
         return int_lit(e->a->ival == 0, e->ty, e->loc);
     if (!e->a || !e->b || e->a->kind != ExprKind::Int || e->b->kind != ExprKind::Int || !e->ty->is_integer())
         return e;
+    if (e->kind == ExprKind::Shl && (sanitize.checks & SanShiftBase) && fn_ && !in_runtime() && !e->ty->is_unsigned()
+        && !(cxx() && sanitize.cxx20_shift)) [[unlikely]] {
+        i64 n = e->b->ival, w = int_width(e->ty);
+        if (n >= 0 && n < w && (e->a->ival < 0 || (n > !!cxx() && e->a->ival >> (w - 1 - n + cxx()) != 0))) return e;
+    }
     i64 v;
     if (!int_binop(e, &v)) return e;
     Expr* r = int_lit(wrap_int(v, e->ty), e->ty, e->loc);
