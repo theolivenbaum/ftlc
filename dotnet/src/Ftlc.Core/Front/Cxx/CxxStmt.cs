@@ -273,6 +273,17 @@ public sealed partial class Parser
     }
 
     /// <summary>Whether a declaration starts here, rather than an expression that begins with a type.</summary>
+    private bool AttributedDeclaration()
+    {
+        if (K != Tok.LBracket) return IsDeclaration();
+        int at = _i;
+        var a = new Attrs();
+        Attributes(ref a);
+        bool any = K != Tok.LBracket && IsDeclaration();
+        _i = at;
+        return any;
+    }
+
     private bool IsDeclaration()
     {
         if (K == Tok.Ident && Peek() == Tok.Colon && IsName) return false;
@@ -447,7 +458,7 @@ public sealed partial class Parser
     private Stmt XLabelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
-        if (!(IsName && Peek() == Tok.Colon) && IsDeclaration())
+        if (!(IsName && Peek() == Tok.Colon) && AttributedDeclaration())
         {
             // Its scope is the block around, which reads it next.
             return new Stmt(StmtKind.Empty, P);
@@ -462,7 +473,7 @@ public sealed partial class Parser
         Scope outer = _scope;
         Push(ScopeKind.Block);
         Stmt s;
-        if (IsDeclaration()) SimpleDecl(s = new Stmt(StmtKind.Block, P) { Items = [] });
+        if (AttributedDeclaration()) SimpleDecl(s = new Stmt(StmtKind.Block, P) { Items = [] });
         else s = XStatement();
         _scope = outer;
         return s;
