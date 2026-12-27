@@ -12,7 +12,7 @@ public sealed partial class Generator
     public Node GenerateLoops()
     {
         var main = new List<object>();
-        for (int k = _r.Next(3, 7); k > 0; k--) if (Chance(0.3)) VectorLines(main); else VectorLoop(main);
+        for (int k = _r.Next(3, 7); k > 0; k--) if (Chance(0.2)) SearchLoop(main); else if (Chance(0.25)) VectorLines(main); else VectorLoop(main);
         return new Node(NodeKind.Fixed, [Prelude, .. _program, new Node(NodeKind.Fixed, ["int main(void) {\n", .. main, "  return 0;\n}\n"])]);
     }
 
@@ -136,6 +136,42 @@ public sealed partial class Generator
             args.Add(_r.Next(4) switch { 0 => _r.Next(Longest + 1), 1 => _r.Next(5), 2 => 8 * _r.Next(12) + _r.Next(-1, 2) is var q && q < 0 ? 0 : q, _ => _r.Next(70) } + "");
             string reset = string.Concat(types.Distinct().Select(t => $"rw{N(t)}({_r.Next(1, 1 << 30)}); ")), digest = string.Concat(types.Distinct().Select(t => $"dw{N(t)}(); "));
             main.Add(new Node(NodeKind.Statement, $"  H = {c}; {reset}{name}({string.Join(", ", args)}); {digest}printf(\"{name} %016lx\\n\", H);\n"));
+        }
+    }
+
+    /// <summary>A loop that only reads, and stops at what it reads.</summary>
+    private void SearchLoop(List<object> main)
+    {
+        string name = New("f");
+        CTy t = Pick(LoopTypes), it = Pick([CTy.I32, CTy.U32, CTy.I64, CTy.U64]);
+        WorkArray(t);
+        bool pointer = Chance(0.3), f = CTypes.IsFloat(t);
+        string Element() => pointer ? "*p" : Chance(0.8) ? "a[i]" : Chance(0.5) ? "b[i]" : $"a[i + {_r.Next(1, 9)}]";
+        string Constant() => f ? FloatLiteral(t) : CTypes.Literal(t, Chance(0.7) ? _r.Next(0, 128) : Interesting(t));
+        string Test()
+        {
+            string e = Element(), op = Pick(["==", "==", "!=", "<", ">", "<=", ">="]), c = Chance(0.3) ? "x" : Constant();
+            return _r.Next(7) switch
+            {
+                0 when !f => $"((u32){e} - {_r.Next(1, 200)}u) < {_r.Next(1, 100)}u",
+                1 when !f => $"({e} & {1 << _r.Next(7)}) {Pick(["==", "!="])} 0",
+                2 => $"({e} > {Constant()} && {Element()} < {Constant()})",
+                3 => $"({e} == {Constant()} || {Element()} == {c})",
+                4 when !pointer => $"a[i] {op} b[i]",
+                _ => $"{e} {op} {c}",
+            };
+        }
+        string i = N(it), step = Chance(0.15) ? "i += 1, k += 3" : "i++";
+        var body = new List<object>();
+        for (int k = _r.Next(1, 4); k > 0; k--) body.Add(new Node(NodeKind.Statement, $"    if ({Test()}) break;\n"));
+        string head = pointer ? $"const {N(t)}* p = a; const {N(t)}* e = a + n; for (; p {Pick(["<", "!="])} e; p++)" : $"{i} i; for (i = {(Chance(0.8) ? 0 : _r.Next(4))}; i < n; {step})";
+        _program.Add(new Node(NodeKind.Statement, [$"static {(Chance(0.7) ? "NOINLINE " : "")}void {name}(const {N(t)}* a, const {N(t)}* b, {N(t)} x, {i} n) {{\n  long k = 0; {head} {{\n", .. body,
+            $"  }}\n  h((u64)({(pointer ? "p - a" : "i")})); h((u64)k);\n}}\n"]));
+        for (int c = _r.Next(6, 12); c > 0; c--)
+        {
+            // Mostly one value, so that the search goes on for a while.
+            string fill = Chance(0.8) ? $"for (int i = 0; i < {Room}; i++) if (i % {_r.Next(20, 200)}) w{N(t)}[i] = {Constant()}; " : "";
+            main.Add(new Node(NodeKind.Statement, $"  H = {c}; rw{N(t)}({_r.Next(1, 1 << 30)}); {fill}{name}(w{N(t)} + {_r.Next(40)}, w{N(t)} + {_r.Next(40)}, {ArgLiteral(t)}, {_r.Next(400)}); printf(\"{name} %016lx\\n\", H);\n"));
         }
     }
 

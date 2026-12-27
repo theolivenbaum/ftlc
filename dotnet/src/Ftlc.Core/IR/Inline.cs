@@ -209,6 +209,7 @@ public static class Optimizer
         if (level < 2) return;
         bool loops = LoopVectorizer.Run(f);
         if (loops) Verify(f, "vectorize");
+        if (VectorSearch.Run(f)) { loops = true; Verify(f, "vector search"); }
         bool lines = Slp.Run(f);
         if (lines) Verify(f, "slp");
         if (!loops && !lines) return;
