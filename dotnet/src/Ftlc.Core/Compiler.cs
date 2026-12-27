@@ -45,6 +45,8 @@ public sealed record CompileOptions
     public bool NoLineMarkers { get; init; }
     /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
     public long MaxMemory { get; init; }
+    /// <summary>-mwindows: a Windows program without a console.</summary>
+    public bool WindowsGui { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -275,6 +277,7 @@ public sealed partial class Compiler
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
         return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
+            Gui = _o.WindowsGui,
             Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
         });
     }

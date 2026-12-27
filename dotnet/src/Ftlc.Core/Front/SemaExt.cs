@@ -201,6 +201,7 @@ public sealed partial class Parser
         // Halves compute in float; there is no division of its own for float.
         CType calc = t.IsHalf ? CType.Float : t;
         if (name == "cdiv" && suffix == "f") { calc = CType.Double; suffix = ""; }
+        if (t.Kind == TypeKind.LDouble && suffix.Length == 0) calc = CType.Double;       // its parts may be 16 bytes apart
         var a = new Expr[args.Length];
         for (int k = 0; k < a.Length; k++) a[k] = Cast(args[k], calc.Complex);
         return Cast(As(RuntimeCall("__ftl_" + name + suffix, pos, a), calc.Complex), t.Complex);

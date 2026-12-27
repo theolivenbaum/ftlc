@@ -44,13 +44,14 @@ public sealed class WindowsBackEnd : BackEnd
     public override string[] Roots => ["__ftl_host_init"];
     public override string[] RootVars => [];
 
-    public override byte[] Link(LinkInput p) => new PeLinker(p.Runtime("__ftl_host_init")) { First = p.First }.Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
+    public override byte[] Link(LinkInput p) => new PeLinker(p.Runtime("__ftl_host_init")) { First = p.First, Gui = p.Gui }.Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
 }
 
 /// <summary>Writes a PE file for a fixed address: the segments of <see cref="Linker"/> as sections, and the import tables.</summary>
 public sealed class PeLinker(Func init) : Linker
 {
     private const int FileAlign = 512;
+    public bool Gui { get; init; }
 
     private sealed class Library(string name)
     {
@@ -157,7 +158,7 @@ public sealed class PeLinker(Func init) : Linker
         U16(opt + 48, 6); U16(opt + 50, 2);
         U32(opt + 56, Align(sections[^1].Address + sections[^1].Size, Page) - Base);
         U32(opt + 60, headers);
-        U16(opt + 68, 3);                               // a console program
+        U16(opt + 68, Gui ? 2 : 3);                     // the subsystem: with a console or without
         U16(opt + 70, 0x8100);                          // no execution of data
         U64(opt + 72, 8 << 20);
         U64(opt + 80, 65536);

@@ -14,6 +14,7 @@ public interface ICodeGen
 public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exit, Func<string, Func> Runtime, Var[] Extra, bool Symbols, string OutputName, long MaxMemory = 0)
 {
     public Dwarf? Debug { get; init; }
+    public bool Gui { get; init; }
     /// <summary>A function that the entry code calls first.</summary>
     public Func? First { get; init; }
 }

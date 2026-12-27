@@ -25,7 +25,7 @@
 - [ ] ARM64: vector instructions (the vector operations of the IR give an error there)
 - [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
 - [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; no `simd128`, no `import_module`/`export_name` attributes
-- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`, `-mwindows`
+- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`
 
 ## 3. Around the compiler
 

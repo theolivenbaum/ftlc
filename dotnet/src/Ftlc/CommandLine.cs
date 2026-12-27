@@ -43,6 +43,7 @@ public sealed class CommandLine
     public string DefaultOutput => For.Os == Os.Windows ? "a.exe" : "a.out";
     /// <summary>-Wl,--max-memory=N, in bytes; 0: no limit.</summary>
     public long MaxMemory { get; private set; }
+    public bool WindowsGui { get; private set; }
     /// <summary>--help, --version and others that answer a question: the text to print, and nothing else is done.</summary>
     public Func<bool, string>? Answer { get; private set; }
 
@@ -203,6 +204,7 @@ public sealed class CommandLine
                 while (++i < args.Count) Inputs.Add(new Input(args[i], lang));
                 break;
             }
+            if (For.Name != "x64-linux" && TargetOption(a, args, ref i)) continue;
             bool more = i + 1 < args.Count;
             if (a.StartsWith("-f") && !a.Contains("diagnostics") && a is not "-fsyntax-only" && !Starts(a, "-ferror") && !Starts(a, "-fmax")) CodeFlags.Add(a);
             if (TakesValue(a) && !more) throw new UsageError(a is "-D" or "-U" ? $"'{a}': missing macro name" : $"'{a}': missing argument");
@@ -382,6 +384,24 @@ public sealed class CommandLine
     }
 
     private bool HasStackProtector => For.Arch == Arch.X64;
+
+    /// <summary>Options that only the other targets have.</summary>
+    private bool TargetOption(string a, List<string> args, ref int i)
+    {
+        if (For.Arch != Arch.X64 && Starts(a, "-mbranch-protection="))
+        {
+            if (a != "-mbranch-protection=none") AddOnce(_hardening, a);
+            return true;
+        }
+        if (For.Arch == Arch.A64 && (Starts(a, "-march=") || Starts(a, "-mcpu=") || a.EndsWith("outline-atomics", StringComparison.Ordinal))) return true;
+        if (For.Os == Os.Windows && a is ("-mwindows" or "-mconsole")) { WindowsGui = a == "-mwindows"; return true; }
+        if (For.Os != Os.MacOS) return false;
+        if (Starts(a, "-mmacosx-version-min=")) return true;
+        if (a is not ("-arch" or "-isysroot")) return false;
+        if (++i >= args.Count) throw new UsageError($"'{a}': missing argument");
+        if (a == "-arch" && args[i] != "arm64") throw new UsageError($"'-arch {args[i]}': this ftlc builds arm64 programs only");
+        return true;
+    }
 
     private void WasmLinker(string a, string[] w)
     {
