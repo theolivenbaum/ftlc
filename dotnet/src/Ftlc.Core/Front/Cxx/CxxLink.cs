@@ -55,7 +55,7 @@ public sealed partial class Parser
             var b = new System.Text.StringBuilder(x.Cls != null ? TypeText(x.Cls.Unq) + "::" : ScopeText(x.Tmpl != null ? x.Tmpl.Scope : x.Scope.Space)).Append(f.Name);
             if (x.Args != null) b.Append(ArgsText(x.Args));
             b.Append('(').AppendJoin(",", f.Ty.Params.Select(TypeText)).Append(f.Ty.Variadic ? "...)" : ")");
-            if (f.Ty.X is { } q) b.Append((int)q.FnQ).Append(q.FnRef);
+            if (f.Ty.X is { } q && (q.FnQ != 0 || q.FnRef != 0)) b.Append((int)q.FnQ).Append(q.FnRef);
             if (x.Static) b.Append('s');
             On = old;
             return _funcs[f] = b.ToString();
