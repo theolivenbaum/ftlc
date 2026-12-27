@@ -148,6 +148,12 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
     `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
 22. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
     arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
+23. ``re`$^` `` does not match the empty string: `any_bol` in `plugins/regex/re.cpp:694` and `:742` is never set.
+24. `-E` prints a literal in backticks and then the code that it stands for, so its output does not compile.
+25. `inline constexpr T x = __load("f");` in a header that two source files include is "redefinition of 'x'"
+    (`load_variable` from `src/front/parse_decls.cpp:7256` makes the variable without looking at `inline`); `docs/plugins.md` tells
+    people to write this. The port accepts it.
+26. `__load` into a `long double` says "expected an object, got a number" (`src/plugin/load.cpp`). The port fills it.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
@@ -221,6 +227,13 @@ Time of the generated code against `gcc -O2`, geometric mean of 13 kernels on a 
 original 0.81, GCC without vectorizing 1.47, Clang 0.96. Slower than the original: `trees` (26 %), `strings` and `nqueens` (18 %),
 `sort` (3 %). A large program tells more: FTLC built by the port at `-O2` compiles itself in 13.4 s of processor time, built by the
 original in 11.9 s, so there the port's code is 13 % slower.
+
+Profiles (`--pgo-train`): a program of branches and calls takes 0.552 s without one, 0.538 s with one; the original's 0.400 s. The
+corpus gives the same output when trained and rebuilt on x86-64 (256 programs), ARM64 Linux (238) and WebAssembly (224).
+
+Plugins cost time while compiling: a small pattern takes 48 ms (original 15 ms), 169 of them in one file 4.8 s (0.7 s); a CSV file of 50,000
+rows fills an array of structs with a `string_view` in 1.4 s, as a table written by hand would (the original writes the bytes
+directly: less than 0.1 s).
 
 What closed the gaps to the original: wide constants in registers where a loop uses them, one multiplication for 32-bit divisions, signs
 known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
