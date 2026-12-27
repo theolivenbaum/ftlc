@@ -161,6 +161,7 @@ public static partial class Lexer
                         List<byte> name = [];
                         UniversalName(s, ref i, name);
                         sym = names.Intern([.. name]);
+                        flags |= (TokFlags)(names.Spelling(sym, s[start..i]) << 5);
                     }
                     else sym = names.Intern(s[start..i]);
                 }
@@ -178,7 +179,7 @@ public static partial class Lexer
                     {
                         List<byte> name = [];
                         i = start;
-                        if (c == '\\' && UniversalName(s, ref i, name)) { kind = Tok.Ident; sym = names.Intern([.. name]); }
+                        if (c == '\\' && UniversalName(s, ref i, name)) { kind = Tok.Ident; sym = names.Intern([.. name]); flags |= (TokFlags)(names.Spelling(sym, s[start..i]) << 5); }
                         else sym = names.Intern(s[start..++i]);
                     }
                     else if (c is (byte)'<' or (byte)':' or (byte)'%' && kind is Tok.LBracket or Tok.RBracket or Tok.LBrace or Tok.RBrace or Tok.Hash or Tok.HashHash)

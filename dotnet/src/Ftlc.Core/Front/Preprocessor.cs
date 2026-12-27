@@ -549,7 +549,7 @@ public sealed partial class Preprocessor
     }
 
     private ReadOnlySpan<byte> Text(in Token t) =>
-        t.Kind is Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other ? _names.Bytes(t.Sym) : t.Kind == Tok.EmbedData ? EmbedText(_names.Bytes(t.Sym)) : (t.Flags & TokFlags.Digraph) != 0 ? Lexer.DigraphSpelling(t.Kind) : Lexer.Spelling(t.Kind);
+        t.Kind == Tok.Ident && (t.Flags & TokFlags.Universal) is > 0 and var u ? _names.Bytes(_names.Spelled(t.Sym, (int)u >> 5)) : t.Kind is Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other ? _names.Bytes(t.Sym) : t.Kind == Tok.EmbedData ? EmbedText(_names.Bytes(t.Sym)) : (t.Flags & TokFlags.Digraph) != 0 ? Lexer.DigraphSpelling(t.Kind) : Lexer.Spelling(t.Kind);
 
     private Token Paste(in Token a, in Token b, int pos)
     {
@@ -561,7 +561,7 @@ public sealed partial class Preprocessor
         if (r.Length != 2)
             throw _map.Error(pos, $"pasting \"{Encoding.UTF8.GetString(x)}\" and \"{Encoding.UTF8.GetString(y)}\" does not give a valid token");
         r[0].Pos = pos;
-        r[0].Flags = a.Flags & TokFlags.Space | r[0].Flags & TokFlags.Digraph;
+        r[0].Flags = a.Flags & TokFlags.Space | r[0].Flags & (TokFlags.Digraph | TokFlags.Universal);
         return r[0];
     }
 
