@@ -386,6 +386,7 @@ public sealed partial class Parser
         t.Decl = new Src(_t, save);
         if (at != outer) t.Scope = at;
         at.Lazy?.Load(this, at, name);
+        if (t.Body.Has && !pattern.Has) Displace(at, name);
         Sym? old = isFriend ? (at.Kind == ScopeKind.Class ? at.Space : at).Find(name) : at.Find(name);
         if (old is { Kind: SK.Type, T: not null } && at.Kind == ScopeKind.Class && old.T!.Kind == TK.Class) old = null;
         if (pattern.Has)
@@ -535,6 +536,7 @@ public sealed partial class Parser
                 if (body)
                 {
                     if (o.Body.Has && _lib) return;      // the port's own stands
+                    if (o.Body.Has && !_lib && y.Soft) { y.Tmpls = [.. y.Tmpls.Where(q => q != o)]; break; }
                     if (o.Body.Has && !_specializing) throw Err(d.Pos, $"redefinition of '{_names.Name(t.Name)}'");
                     o.Def = t;
                     o.Body = t.Body;

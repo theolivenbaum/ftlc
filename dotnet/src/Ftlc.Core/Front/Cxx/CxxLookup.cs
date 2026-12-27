@@ -166,6 +166,7 @@ public sealed partial class Parser
     private Sym? Find(int name, bool types = false)
     {
         List<Scope>? used = null;
+        Sym? inDep = null;
         for (Scope? s = _scope; s != null; s = s.Parent)
         {
             Sym? y;
@@ -182,9 +183,30 @@ public sealed partial class Parser
                 y = s.Map != null && s.Map.TryGetValue(name, out Sym? f) ? f : null;
                 if (s.Used != null) (used ??= []).AddRange(s.Used);
             }
-            if (y != null && (!types || IsTypeSym(y))) return y;
+            if (y != null && (!types || IsTypeSym(y)))
+            {
+                // In a dependent base: a name outside of the class goes first, if there is one.
+                if (!_lib && s.Kind == ScopeKind.Class && FromDependent(s.Cls!, name)) { inDep ??= y; continue; }
+                return inDep != null && y.Hidden ? inDep : y;
+            }
         }
-        return null;
+        return inDep;
+    }
+
+    private bool FromDependent(CType cls, int name)
+    {
+        ClassInfo c = Info(cls);
+        if (c.Bases.Count == 0 || c.Scope.Map?.ContainsKey(name) == true) return false;
+        foreach (BaseInfo b in c.Bases) if (MemberOf(b.Ty, name) != null) return b.Dependent;
+        return false;
+    }
+
+    /// <summary>A name that a template's argument is bound to.</summary>
+    private bool Bound(int name)
+    {
+        for (Scope? s = _scope; s is { Kind: not ScopeKind.Namespace }; s = s.Parent)
+            if (s.Find(name) != null) return s.Kind == ScopeKind.Template;
+        return false;
     }
 
     private static bool IsTypeSym(Sym s) => s.Kind is SK.Type or SK.Tag or SK.Namespace || s.Tag != null || (s.Kind == SK.Template && s.T!.Kind is TK.Class or TK.Alias or TK.Param)

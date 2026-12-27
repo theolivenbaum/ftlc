@@ -618,8 +618,9 @@ public sealed partial class Parser
     /// <summary>At the '(' after a declared name: parameters, not an initializer.</summary>
     private bool LooksLikeParameters()
     {
-        if (_fn == null && _scope.Kind != ScopeKind.Namespace && _scope.Kind != ScopeKind.Block) return true;
         Tok n = Peek();
+        bool call = _scope.Kind == ScopeKind.Template && n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1);
+        if (_fn == null && !call && _scope.Kind != ScopeKind.Namespace && _scope.Kind != ScopeKind.Block) return true;
         if (_pat && !(n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1))) return true;
         if (n is Tok.RParen or Tok.Ellipsis) return true;
         if (n == Tok.LBracket) return Peek(2) == Tok.LBracket;
@@ -1191,6 +1192,12 @@ public sealed partial class Parser
     }
 
     /// <summary>Gives a type its name in a scope; a function or variable of the same name hides it.</summary>
+    /// <summary>What the program defines in std takes the place of a name of the library whose header is not included.</summary>
+    private void Displace(Scope at, int name)
+    {
+        if (!_lib && at.Lazy != null && at.Map is { } m && m.TryGetValue(name, out Sym? y) && y is { Soft: true, User: false }) m.Remove(name);
+    }
+
     private Sym Name(Scope home, int name, CType t)
     {
         if (home.Find(name) is { } o && o.Kind is SK.Func or SK.Var or SK.Value or SK.Field) { o.Tag = t; return o; }
@@ -1583,6 +1590,7 @@ public sealed partial class Parser
             foreach (Func o in y.Fns)
                 if (SameSig(o.Ty, t, false) && (SameReq(o, d) || o.X!.CLinkage))
                 {
+                    if (!_lib && y.Soft && (o.HasBody || o.X!.Body.Has)) { y.Fns = [.. y.Fns.Where(f => f != o)]; break; }
                     if (!SameType(o.Ty.Base!, t.Base!) && o.Ty.Base!.Kind != TypeKind.Auto && !o.X!.AutoRet) throw Err(d.Pos, $"ambiguating new declaration of '{_names.Name(d.Name)}'");
                     Redeclare(o, s, d);
                     return o;
@@ -1751,7 +1759,8 @@ public sealed partial class Parser
         if (into == null || s.Extern)
         {
             Scope where = into != null ? at.Space : home;
-            Sym? y = where.Kind == ScopeKind.Class ? where.Find(d.Name) : where.Find(d.Name);
+            Displace(where, d.Name);
+            Sym? y = where.Find(d.Name);
             if (y is { Kind: SK.Var }) v = y.V;
             else if (y != null && y.Kind is not (SK.Tag or SK.Type)) throw Err(pos, $"'{name}' redeclared as a different kind of symbol");
             if (d.Id?.In is { Kind: ScopeKind.Class } && v == null) throw Err(pos, $"'{ScopeText(home)}{name}' is not a static data member");

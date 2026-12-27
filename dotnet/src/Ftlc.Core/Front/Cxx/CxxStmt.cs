@@ -449,11 +449,8 @@ public sealed partial class Parser
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
         if (!(IsName && Peek() == Tok.Colon) && IsDeclaration())
         {
-            // Its scope is the block around: only what does not need destroying can be taken out of it like that.
-            var b = new Stmt(StmtKind.Block, P) { Items = [] };
-            SimpleDecl(b);
-            if (b.Items!.Exists(s => s.Kind == StmtKind.Cleanup || s.Drop != null)) throw Unsupported(b.Pos, "a label on a declaration of a class object yet (C# port)");
-            return b;
+            // Its scope is the block around, which reads it next.
+            return new Stmt(StmtKind.Empty, P);
         }
         return XStatement();
     }

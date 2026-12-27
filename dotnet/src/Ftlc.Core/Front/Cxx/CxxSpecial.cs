@@ -403,7 +403,8 @@ public sealed partial class Parser
         foreach (Func f in OwnVirtuals(cls, x))
         {
             int slot = -1;
-            for (int k = 0; k < x.VTable.Count; k++) if (Overrides(f, x.VTable[k])) { x.VTable[k] = f; if (slot < 0) slot = k; }
+            // Where the result must be adjusted, callers through the base keep its slot, and those through this class get their own.
+            for (int k = 0; k < x.VTable.Count; k++) if (Overrides(f, x.VTable[k]) && RetFix(x.VTable[k], f) == null) { x.VTable[k] = f; if (slot < 0) slot = k; }
             if (slot < 0) { slot = x.VTable.Count; x.VTable.Add(f); }
             f.X!.VSlot = slot;
         }

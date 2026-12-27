@@ -47,6 +47,7 @@ public sealed class Sym
     public byte Access;                 // 0: public, 1: protected, 2: private
     public bool Using;                  // from a using-declaration
     public bool User;                   // declared by the program, not by the library
+    public bool Soft;                   // of the library, in no header that the program names: its own definition replaces it
     public bool Hidden;                 // of the library, in a header that is not included
     public int PackSize => Elems?.Length ?? VElems?.Length ?? SElems!.Length;
 }
@@ -155,7 +156,7 @@ public sealed class BaseInfo
 {
     public required CType Ty;
     public long Offset;                 // of a virtual base in an object of exactly this class
-    public bool Virtual;
+    public bool Virtual, Dependent;     // Dependent: names a template's parameter: its members are not found by their names alone
     public byte Access;
     public Field? Ptr;                  // Virtual: the hidden field that points at it
 }

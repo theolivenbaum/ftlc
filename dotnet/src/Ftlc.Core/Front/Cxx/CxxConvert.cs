@@ -366,6 +366,7 @@ public sealed partial class Parser
         if (a.Ref != b.Ref && !((x.IsPtr || x.Kind == TypeKind.Array) && (y.IsPtr || y.Kind == TypeKind.Array) && !a.IsFunc && !b.IsFunc)) return 0;
         if (!SameType(x, y))
         {
+            if (a.Ref == b.Ref && BoundTie(x, y) is not 0 and var bound) return bound;
             if (a.Ref && !a.IsFunc && SameUnq(x, y))
             {
                 Quals qx = CvOf(x), qy = CvOf(y);
@@ -385,6 +386,13 @@ public sealed partial class Parser
             }
         }
         return 0;
+    }
+
+    /// <summary>Of two arrays the one that gives its bound.</summary>
+    private static int BoundTie(CType a, CType b)
+    {
+        while (a.Kind == TypeKind.Ptr && b.Kind == TypeKind.Ptr) { a = a.Base!; b = b.Base!; }
+        return a.Kind != TypeKind.Array || b.Kind != TypeKind.Array || a.Count < 0 == b.Count < 0 || !SameUnq(a.Base!, b.Base!) ? 0 : a.Count < 0 ? 1 : -1;
     }
 
     private static bool Similar(CType a, CType b)

@@ -1168,7 +1168,7 @@ public sealed partial class Parser
         if (K == Tok.Num)
         {
             ReadOnlySpan<byte> s = _names.Bytes(t.Sym);
-            if (Literals.ParseNumber(s) is not null && !(s.Length > 1 && s[^1] is (byte)'s' or (byte)'d'))
+            if (Literals.ParseNumber(s) is not null && !(s.Length > 1 && s[^1] is (byte)'s' or (byte)'d' && !(s[0] == '0' && s[1] is (byte)'x' or (byte)'X')))
             {
                 Expr n = Primary();
                 if (n is { Kind: ExprKind.Int, I: 0 } && s is [(byte)'0', ..]) n.X = new ExprInfo { NullLit = true };

@@ -31,9 +31,10 @@ public sealed partial class Parser
             {
                 name = _t[_i].Sym;
                 Advance();
+                bool body = K is Tok.LBrace or Tok.Colon || (IsWord("final") && Peek() is Tok.LBrace or Tok.Colon);
+                if (body) Displace(home, name);
                 Sym? here = home.Find(name);
                 CType? had = here == null ? null : here.Kind is SK.Tag or SK.Type ? here.Ty : here.Tag;
-                bool body = K is Tok.LBrace or Tok.Colon || (IsWord("final") && Peek() is Tok.LBrace or Tok.Colon);
                 if (had != null && IsClass(had) && (Info(had).Name == name || !body)) t = had;
                 else if (!body && !(K == Tok.Semi && !s.Friend))
                 {
@@ -246,7 +247,9 @@ public sealed partial class Parser
             if (!Info(b).Laid) throw Err(pos, $"invalid use of incomplete type '{TypeText(b)}'");
             if (Info(b).Final) throw Err(pos, $"cannot derive from 'final' base '{TypeText(b)}'");
             if (x.Bases.Exists(o => o.Ty.Struct == b.Struct)) throw Err(pos, $"duplicate base type '{TypeText(b)}'");
-            x.Bases.Add(new BaseInfo { Ty = b, Virtual = virt, Access = access });
+            bool dep = false;
+            if (!_lib) for (int k = start; k < _i && !dep; k++) dep = _t[k].Kind == Tok.Ident && _t[k].Sym >= (int)Kw.CxxCount && Bound(_t[k].Sym);
+            x.Bases.Add(new BaseInfo { Ty = b, Virtual = virt, Access = access, Dependent = dep });
         }
     }
 

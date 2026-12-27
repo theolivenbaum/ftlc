@@ -523,7 +523,7 @@ public sealed partial class Parser
     /// <summary>Parses the declarations of a name of the library, in their order.</summary>
     internal void LoadLibrary(Scope ns, int name, List<LibDecl> decls, bool again)
     {
-        bool shown = false, any = false;
+        bool shown = false, any = false, named = false;
         Place p = Save();
         try
         {
@@ -540,6 +540,7 @@ public sealed partial class Parser
                 // hash<path> matters to who has path.
                 if (!_shown[d.Section] && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
                 shown |= _shown[d.Section];
+                named |= _shown[d.Section] && !Ftlc.Front.Library.Instance.Sections[d.Section].Contains("*");
                 any = true;
                 // A type's name that its own declaration leads to is declared twice; that does no harm.
                 if (!_loadedDecls.Add(d) && !(again && ns.Find(name) == null && _again.Add(d) && _libTokens![d.Start].Sym is (int)Kw.Typedef or (int)Kw.Using)) continue;
@@ -549,6 +550,6 @@ public sealed partial class Parser
             }
         }
         finally { Restore(p); }
-        if (any && !shown && ns.Find(name) is { } s) s.Hidden = true;
+        if (any && ns.Find(name) is { } s) { s.Soft = !named; if (!shown) s.Hidden = true; }
     }
 }
