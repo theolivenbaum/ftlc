@@ -114,16 +114,15 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private CompileOptions Core(int level) => new()
     {
-        Level = level, Debug = o.Debug && Ftlc.Target.Current == Ftlc.Target.X64Linux, Symbols = o.Debug, MaxMemory = o.MaxMemory, WindowsGui = o.WindowsGui, OutputName = Path.GetFileName(o.Output ?? o.DefaultOutput), Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
+        Level = level, Debug = o.Debug && Ftlc.Target.Current == Ftlc.Target.X64Linux, Symbols = o.Debug, MaxMemory = o.MaxMemory, Reactor = o.Reactor, Exports = o.Exports, WindowsGui = o.WindowsGui, ForSize = o.ForSize, OutputName = Path.GetFileName(o.Output ?? o.DefaultOutput), Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
         Wrapv = o.Wrapv, AnyAlias = !o.StrictAliasing, Rounding = o.RoundingMath,
         FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
 
     private async Task CompileAsync()
     {
-        if (o.Assembly && !o.Preprocess && !o.CompileOnly && !o.SyntaxOnly && o.For.Name != "x64-linux")
+        if (o.Assembly && !o.Preprocess && !o.CompileOnly && !o.SyntaxOnly && o.For.Name is not ("x64-linux" or "a64-linux"))
         {
-            if (o.For.Name == "a64-linux") throw new Fatal("FTLC does not support -S for a64-linux yet (C# port)");
             throw new Fatal($"-S: no listing for target {o.For.Name} yet ({(o.For.Arch != Arch.Wasm ? $"objdump -d shows an executable's code{(o.For.Os == Os.MacOS ? "; -g adds a symbol table" : "")}" : "wasm2wat prints the module ftlc writes")})");
         }
         CheckMachine();
@@ -227,7 +226,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     {
         Cxx = cxx, StdCxx = o.StdCxx, Contracts = o.Contracts,
         Path = name, Text = text, Files = files.Asked.Where(a => a.Text != null).ToDictionary(a => a.Path, a => a.Text!), IncludeDirs = o.IncludeDirs,
-        QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, Level = o.Level, OldC = o.OldC, StdC = o.StdC,
+        QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, Level = o.Level, ForSize = o.ForSize, OldC = o.OldC, StdC = o.StdC,
         Defined = r.Defined, Undefined = r.Undefined, Flags = o.CodeFlags,
     };
 
@@ -281,6 +280,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         foreach (var s in sources) if (s.U != null) o.Adopt(s.U.Options);
         CheckChar(sources);
         CompileOptions c = Core(level);
+        if (!o.LevelGiven && sources.Exists(s => s.U != null)) c = c with { ForSize = sources.TrueForAll(s => s.U is not { ForSize: false }) };
         if (!sources.Exists(s => s.From != null)) o.Diagnostics.Warnings.None = true;     // they were reported at -c
         else c = c with { QuietSources = [.. sources.Where(s => s.U != null).Select(s => s.S.Path)] };
         if (o.Assembly) c = c with { Listing = true };
@@ -307,7 +307,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     private async Task ListAsync(CompileResult r, int level)
     {
         Input first = o.Inputs[0];
-        string header = $"# {first.Path}: FTLC {Help.PublicVersion} -O{level}, the machine code of the program's functions (decoded by objdump; not meant to be re-assembled)\n";
+        string header = $"# {first.Path}: FTLC {Help.PublicVersion} -O{(o.ForSize ? "s" : level)}, the machine code of the program's functions (decoded by objdump; not meant to be re-assembled)\n";
         Put(o.Output ?? Stem(first.Path) + ".s", Encoding.UTF8.GetBytes(await new AsmListing().MakeAsync(r.Image!, r.Functions, header, ct)));
         if (o.Deps) WriteDeps(first, r.Headers, o.Output is null or "-" ? null : o.Output);
     }

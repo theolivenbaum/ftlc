@@ -56,7 +56,18 @@ public sealed partial class Parser
             case "__clear_cache":
             {
                 List<Expr> a = Args(2, pos);
-                if (Target.Current.Arch != Arch.X64) throw Unsupported(pos, "__builtin___clear_cache (C# port)");
+                if (Target.Current.Arch == Arch.A64)
+                {
+                    // No function of the C runtime: machine code of the back end on Linux, the system's on macOS, which takes a size.
+                    bool mac = Target.Current.Os == Os.MacOS;
+                    string f = mac ? "__darwin_sys_icache_invalidate" : "__ftl_clear_cache";
+                    CType last = mac ? CType.ULong : CType.Void.Ptr;
+                    if (!_prog.Runtime.ContainsKey(f)) _prog.Funcs.Add(_prog.Runtime[f] = new Func { Name = f, Runtime = true, Ty = CType.Function(CType.Void, [CType.Void.Ptr, last], false, false) });
+                    if (!mac) return RuntimeCall(f, pos, Cast(a[0], CType.Void.Ptr, true), Cast(a[1], CType.Void.Ptr, true));
+                    var first = new List<Expr>();
+                    Expr from = Reusable(Cast(a[0], CType.ULong, true), first);
+                    return Sequence(first, RuntimeCall(f, pos, Cast(from, CType.Void.Ptr, true), Binary(ExprKind.Sub, Cast(a[1], CType.ULong, true), from, pos)));
+                }
                 return Then(Cast(a[0], CType.Void), Cast(a[1], CType.Void));
             }
             case "classify_type":

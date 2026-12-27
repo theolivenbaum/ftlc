@@ -46,8 +46,9 @@ public static class Memory
                         break;
                     }
                     case Op.MemZero or Op.MemCopy:
-                        if (i.Op == Op.MemCopy && dead != null) Read(alias, dead, i);
                         Add(new Alias.Place(i.A!, 0, i.Imm, 0));
+                        // After that: a struct may be copied to itself.
+                        if (i.Op == Op.MemCopy) dead!.RemoveAll(p => alias.Reads(i, p));
                         break;
                     default:
                         if (dead is not { Count: > 0 } || i.IsPure || i.Op == Op.Phi || (i.IsTerm && i.Op is not (Op.Ret or Op.Unreachable))) break;

@@ -114,7 +114,8 @@ enum WarnGroups : u16 {
     X(IncompleteParameter, "incomplete-parameter", WDefault) \
     X(RangeForListDecay, "range-for-list-decay", WDefault) \
     X(IntegerComplex, "integer-complex", WDefault) \
-    X(IncompatiblePointerTypes, "incompatible-pointer-types", WDefault | WAll)
+    X(IncompatiblePointerTypes, "incompatible-pointer-types", WDefault | WAll) \
+    X(PointerIntegerCompare, "pointer-integer-compare", WDefault | WAll)
 enum class Warn : u8 {
 #define FTL_WARN_ID(id, name, groups) id,
     FTL_WARNINGS(FTL_WARN_ID)
@@ -280,6 +281,8 @@ bool diag_json();
 void diag_report(Diagnostic g);
 FTL_DIAG_FORMATTED(error, (SrcLoc loc,), (loc,))
 FTL_DIAG_FORMATTED(warning, (Warn w, SrcLoc loc,), (w, loc,))
+// An error that -Wno-error=NAME makes a warning and -Wno-NAME turns off.
+FTL_DIAG_FORMATTED(permerror, (Warn w, SrcLoc loc,), (w, loc,))
 [[nodiscard]] int diag_errors();
 [[nodiscard]] int diag_hard_errors();
 [[nodiscard]] int diag_error_events();

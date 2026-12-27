@@ -4929,7 +4929,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     u32 last_line_ = 0;
     void note_line(const Inst* i) {
-        u32 l = usize(i->id) < f_.lines.size() ? f_.lines[i->id] : 0;
+        note_line(usize(i->id) < f_.lines.size() ? f_.lines[i->id] : 0);
+    }
+    void note_line(u32 l) {
         if (!l || l == last_line_) return;
         last_line_ = l;
         u32 at = u32(a_.here());
@@ -7507,6 +7509,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                          {is_fp(i->ops[0]->ty) ? XMM0 : RAX, i->ops[0]}}
                     );
                 else if (!i->ops.empty()) move_to(sse_arg(i->ops[0]->ty) ? XMM0 : RAX, i->ops[0]);
+                if (dbg_) [[unlikely]] note_line(f_.end_line);
                 epilogue();
                 return;
             case Op::CallHi:

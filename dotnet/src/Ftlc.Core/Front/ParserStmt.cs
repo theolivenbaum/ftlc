@@ -285,7 +285,7 @@ public sealed partial class Parser
             f = new Func { Name = name, Ty = t, Pos = d.Pos, Runtime = _runtime, Label = d.Label, Unit = _unit };
             _prog.Funcs.Add(f);
             _externFuncs[link] = f;
-            if (RuntimeNamed(link) is { } r) UseFallback(f, r);
+            if (RuntimeNamed(link) is { } r) UseFallback(f, r, d.Name);
         }
         FunctionAttributes(f, d);
         Bind(d.Name, new Symbol { Kind = SymKind.Func, F = f });

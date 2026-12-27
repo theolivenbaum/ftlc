@@ -18,6 +18,31 @@ public sealed partial class Compiler
     /// <summary>What the code of -fstack-protector calls.</summary>
     private string[] Guard => _o.StackProtector == 0 ? [] : ["__stack_chk_fail", "__ftl_ssp_init"];
 
+    private readonly List<Func> _exported = [];
+
+    /// <summary>What export_name and -Wl,--export name, and the checks of all functions with such names.</summary>
+    private List<(string Name, Func Fn)> Exported()
+    {
+        var l = new List<(string Name, Func Fn)>();
+        foreach (Func f in _prog.HostNamed)
+        {
+            if (f.HasBody ? f.OuterNames!.Export == null : HostNames.Import(f) == null) continue;
+            if (HostNames.Fault(f) is { } why) throw _map.Error(f.Pos, why);
+            if (f.HasBody) l.Add((f.OuterNames!.Export is { Length: > 0 } name ? name : f.LinkName, f));
+        }
+        foreach (string name in _o.Exports)
+        {
+            Func f = _prog.Funcs.Find(f => f is { HasBody: true, Static: false, Runtime: false } && f.Name == name) ?? throw new CompileError($"error: -Wl,--export={name}: no function '{name}' is defined");
+            if (HostNames.Fault(f) is { } why) throw _map.Error(f.Pos, why);
+            if (!l.Exists(x => x.Name == name)) l.Add((name, f));
+        }
+        l.Sort((x, y) => string.CompareOrdinal(x.Name, y.Name));
+        foreach (var (_, f) in l) { f.Outside = true; _exported.Add(_parser.Refer(f)); }
+        // The host may call from threads of its own.
+        if (l.Count > 0 && Target.Current.Os == Os.Windows) foreach (string n in (string[])["__ftl_host_attach", "__ftl_thread_create"]) _exported.Add(_parser.Refer(_prog.Runtime[n]));
+        return l;
+    }
+
     private void Report(CompileError e)
     {
         if (_engine == null) throw e;

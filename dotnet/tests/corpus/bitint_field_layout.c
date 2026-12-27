@@ -1,5 +1,6 @@
 // c23
 // Bit-fields of _BitInt types wider than 64 bits: where one stays in the same unit.
+// (.a64.expected: from GCC and Clang with __int128 for those types, which is their layout there; Clang 18 aligns them to 8.)
 #include <stdio.h>
 struct A { unsigned _BitInt(9) f0:1; unsigned _BitInt(9) f1; unsigned _BitInt(126) f2:122; _BitInt(93) f3:19; unsigned _BitInt(91) f4:87; unsigned _BitInt(68) f5:39; _BitInt(93) f6:32; };
 struct B { unsigned _BitInt(32) a:13; unsigned _BitInt(126) b:38; unsigned _BitInt(118) c:116; unsigned __int128 d:61; };

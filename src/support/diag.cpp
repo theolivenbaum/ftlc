@@ -695,6 +695,12 @@ static void warning_text(Warn w, SrcLoc loc, const Message& m) {
 }
 DIAG_ENTRIES(warning, (Warn w, SrcLoc loc,), (w, loc,))
 
+static void permerror_text(Warn w, SrcLoc loc, const Message& m) {
+    if (warn_permerror(w) == 2) error_text(loc, m);
+    else warning_text(w, loc, m);
+}
+DIAG_ENTRIES(permerror, (Warn w, SrcLoc loc,), (w, loc,))
+
 namespace {
 struct WorkerFatal {
     Mutex mu;

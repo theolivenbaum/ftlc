@@ -53,7 +53,7 @@ public class Folding
 
     private void Mark()
     {
-        // A vector constant that a deeper loop uses gets a register in front of it (or a slot, which is no worse than its own place).
+        // A vector constant, or one that no instruction takes, that a deeper loop uses gets a register in front of it (or a slot, which is no worse than its own place).
         foreach (Block b in _f.Blocks)
             if (b.LoopDepth > 0)
                 foreach (Inst i in b.Insts)
@@ -64,7 +64,7 @@ public class Folding
                 }
         void Hoisted(Inst? v, Block at)
         {
-            if (v is { Op: Op.VConst } && v.Block.LoopDepth < at.LoopDepth && !Codegen.Easy(v)) _folded[v.Id] = false;
+            if (v != null && v.Block.LoopDepth < at.LoopDepth && (v.Op == Op.VConst ? !Codegen.Easy(v) : v is { Op: Op.Const, Ty: Ty.I64 } && !Fits32(v))) _folded[v.Id] = false;
         }
         // Addresses: sums that only loads and stores use.
         var asAddress = new int[_folded.Length];

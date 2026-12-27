@@ -3,7 +3,7 @@ using Ftlc.Front;
 namespace Ftlc.IR;
 
 /// <summary>Whole-program inlining, callees before callers.</summary>
-public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerable<Var> vars, int level)
+public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerable<Var> vars, int level, bool forSize)
 {
     private readonly Dictionary<Func, Function> _by = functions.ToDictionary(f => f.Source);
     private readonly Dictionary<Func, int> _refs = [];
@@ -106,6 +106,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < Taken) return false;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
+        if (forSize) return n <= 8 + (_refs.GetValueOrDefault(callee) == 1 ? 300 : call.Args!.Length);
         if (_cold.Contains(call.Block) && call.Block.LoopDepth == 0) return n <= ColdLimit;
         int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
         // The runtime was written with its calls in mind.
@@ -152,8 +153,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         }
         _exposed.Clear();
         if (any) Optimizer.Clean(f);
-        Itself(f);
-        Guards(f);
+        if (!forSize) { Itself(f); Guards(f); }
         f.Rebuild();
         f.Dominators();
         Summaries.Of(f);

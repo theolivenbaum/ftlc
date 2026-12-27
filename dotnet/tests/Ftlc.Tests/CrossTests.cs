@@ -7,7 +7,7 @@ namespace Ftlc.Tests;
 public sealed class CrossTests
 {
     private static readonly string Corpus = Path.Combine(AppContext.BaseDirectory, "corpus");
-    private static readonly string? Qemu = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':')
+    internal static readonly string? Qemu = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':')
         .Select(d => Path.Combine(d, "qemu-aarch64")).FirstOrDefault(File.Exists);
 
     /// <summary>They print the bits, or the digits, of an 80-bit long double.</summary>
@@ -63,10 +63,10 @@ public sealed class CrossTests
         Assert.SkipWhen(Qemu == null, "qemu-aarch64 (package qemu-user) is not installed");
         string? loader = await Loader.Value;
         Assert.SkipWhen(loader == null, "aarch64-linux-gnu-gcc (package gcc-aarch64-linux-gnu), which builds the loader, is not installed");
-        await RunAsync("a64-macos", name, level, name + (name == "convert" ? ".a64.expected" : ".expected"), loader!);
+        await RunAsync("a64-macos", name, level, name + (name is "convert" or "bitint_field_layout" ? ".a64.expected" : ".expected"), loader!);
     }
 
-    private static readonly Lazy<Task<string?>> Loader = new(async () =>
+    internal static readonly Lazy<Task<string?>> Loader = new(async () =>
     {
         string exe = Path.Combine(AppContext.BaseDirectory, "macho-loader");
         try

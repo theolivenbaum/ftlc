@@ -16,7 +16,7 @@ public static class Split
         List<Inst>? spilled = null;
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Ty is not (Ty.None or >= Ty.V128) && i.Uses > 1 && !fold.IsFolded(i) && ra.Of[i.Num] is { Slot: >= 0 }) (spilled ??= []).Add(i);
+                if (i.Ty is not (Ty.None or >= Ty.V128) && i.Uses > 1 && !Folding.Remat(i) && !fold.IsFolded(i) && ra.Of[i.Num] is { Slot: >= 0 }) (spilled ??= []).Add(i);
         if (spilled == null || spilled.Count > MaxValues) return false;
         foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
         foreach (Inst v in spilled) v.Mark = true;
@@ -152,8 +152,10 @@ public static class Split
 
         Inst Of(Inst v)
         {
-            if (!before!.Contains(v.Block) || Folding.Remat(v) || v.Ty >= Ty.V128) return v;
+            if (!before!.Contains(v.Block) || v.Op is Op.Alloca || v.Ty >= Ty.V128) return v;
             if ((map ??= []).TryGetValue(v, out Inst? c)) return c;
+            // A constant may get a register too, which must not be set before the frame has saved it.
+            if (Folding.Remat(v)) { c = v.Clone(); c.Block = main; return map[v] = c; }
             return map[v] = new Inst(Op.Copy, v.Ty) { A = v, Block = main };
         }
     }

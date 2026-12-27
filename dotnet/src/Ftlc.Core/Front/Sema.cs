@@ -642,7 +642,7 @@ public sealed partial class Parser
         {
             if (kind == ExprKind.Add && !(x.IsAddress && y.IsAddress)) { c = x.IsAddress ? x : y; c.I = x.I + y.I; return true; }
             if (kind == ExprKind.Sub && !y.IsAddress) { c = x; c.I = x.I - y.I; return true; }
-            if (x.Base == y.Base && x.Fn == y.Fn && x.Label == y.Label && x.O == y.O)
+            if (x.Base == y.Base && x.Fn == y.Fn && x.Label == y.Label && x.Minus == y.Minus && x.O == y.O)
             {
                 if (kind == ExprKind.Sub) { c.I = x.I - y.I; return true; }
                 if (kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
@@ -654,15 +654,9 @@ public sealed partial class Parser
                 return true;
             }
             // Two objects have two addresses.
-            if (kind is ExprKind.Eq or ExprKind.Ne && x is { Base: { Weak: false, AliasName: null } o1, Minus: null } && y is { Base: { Weak: false, AliasName: null } o2, Minus: null } && o1 != o2 && (o1.Defined || o1.Static) && (o2.Defined || o2.Static)
+            if (kind is ExprKind.Eq or ExprKind.Ne && x is { Base: { Weak: false, AliasName: null } o1, Minus: null } && y is { Base: { Weak: false, AliasName: null } o2, Minus: null } && o1 != o2 && (_static || (o1.Defined || o1.Static) && (o2.Defined || o2.Static))
                 && x.I >= 0 && y.I >= 0 && x.I < o1.Ty.Size && y.I < o2.Ty.Size && !o1.IsString && !o2.IsString) { c.I = kind == ExprKind.Ne ? 1 : 0; return true; }
-            if (kind == ExprKind.Sub && x is { Label: not null, Minus: null } && y is { Label: not null, Minus: null })
-            {
-                c = x;
-                (c.I, c.Minus) = (x.I - y.I, y.Label);
-                return true;
-            }
-            return false;
+            return kind is ExprKind.Add or ExprKind.Sub && LabelSum(x, kind == ExprKind.Add ? y : y with { I = -y.I, Label = y.Minus, Minus = y.Label }, out c);
         }
         if (ot.IsMemory && ot.IsFloat)
         {
@@ -721,6 +715,18 @@ public sealed partial class Parser
             ExprKind.Eq => o == 0, ExprKind.Ne => o != 0, ExprKind.Lt => o < 0, ExprKind.Le => o <= 0, ExprKind.Gt => o > 0, _ => o >= 0,
         } ? 1 : 0;
         return true;
+    }
+
+    /// <summary>Of sums of labels' addresses what is left is a number, a label or the difference of two.</summary>
+    private static bool LabelSum(Const x, Const y, out Const c)
+    {
+        c = new Const { I = x.I + y.I };
+        if (x.Base != null || y.Base != null || x.Fn != null || y.Fn != null || x.O != y.O) return false;
+        if (x.Label == y.Minus) x.Label = y.Minus = null;
+        if (y.Label == x.Minus) y.Label = x.Minus = null;
+        if ((x.Label != null && y.Label != null) || (x.Minus != null && y.Minus != null)) return false;
+        (c.Label, c.Minus) = (x.Label ?? y.Label, x.Minus ?? y.Minus);
+        return c.Label != null || c.Minus == null;
     }
 
     private static Int128 Get(in Const c) => new((ulong)c.Hi, (ulong)c.I);

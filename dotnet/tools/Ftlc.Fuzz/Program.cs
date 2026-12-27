@@ -11,6 +11,7 @@ const string Usage = """
       --count N      programs (default: until interrupted or --seconds)
       --seconds N    stop after that time
       --jobs N       programs at a time (default: half of the processors)
+      --types        more of unions, linked structs, goto, long double, GNU vectors and _BitInt (C23)
       --loops        programs of vectorizable loops only
       --cxx          C++ programs (g++ and clang++ are the judges); also for gen and check
       --ref PATH     also test this FTLC binary (the C++ one)
@@ -26,7 +27,7 @@ var files = new List<string>();
 int seed = Environment.TickCount & 0xFFFFFF, count = int.MaxValue, jobs = Math.Max(1, Environment.ProcessorCount / 2), seconds = 0;
 string? reference = null;
 string dir = "fuzz-out", command = "fuzz";
-bool port = true, reduce = true, loops = false, cxx = false;
+bool port = true, reduce = true, loops = false, types = false, cxx = false;
 for (int k = 0; k < args.Length; k++)
 {
     int Number() => int.Parse(args[++k]);
@@ -38,6 +39,7 @@ for (int k = 0; k < args.Length; k++)
         case "--seconds": seconds = Number(); break;
         case "--jobs": jobs = Number(); break;
         case "--ref": reference = args[++k]; break;
+        case "--types": types = true; break;
         case "--loops": loops = true; break;
         case "--cxx": cxx = true; break;
         case "--no-port": port = false; break;
@@ -47,7 +49,7 @@ for (int k = 0; k < args.Length; k++)
         default: files.Add(args[k]); break;
     }
 }
-Node Make(int from) => cxx ? new GeneratorCxx(from).Generate() : loops ? new Generator(from).GenerateLoops() : new Generator(from).Generate();
+Node Make(int from) => cxx ? new GeneratorCxx(from).Generate() : loops ? new Generator(from).GenerateLoops() : types ? new Generator(from).GenerateTypes() : new Generator(from).Generate();
 if (command == "gen") { Console.Write(Make(int.Parse(files[0]))); return 0; }
 if (command == "asm") return await Listing.ShowAsync(files[0], files.Count > 1 ? files[1] : null, cancel.Token);
 

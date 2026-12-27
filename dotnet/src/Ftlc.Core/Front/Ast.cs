@@ -138,7 +138,7 @@ public sealed class CType
             if (BitInts.TryGetValue(key, out CType? t)) return t;
             CType c = bits <= 8 ? unsigned ? UChar : SChar : bits <= 16 ? unsigned ? UShort : Short : bits <= 32 ? unsigned ? UInt : Int
                 : bits <= 64 ? unsigned ? ULong : Long : unsigned ? UInt128 : Int128;
-            return BitInts[key] = new CType(c.Kind, (int)c.Size, Math.Min((int)c.Size, 8)) { Bits = bits };
+            return BitInts[key] = new CType(c.Kind, (int)c.Size, Math.Min((int)c.Size, Target.Current.Arch == Arch.A64 ? 16 : 8)) { Bits = bits };
         }
     }
 
@@ -274,7 +274,7 @@ public sealed class Var
     public object? Gate;           // what a question of the runtime about the program is about, see Gates; not a variable then
     public VarInfo? X;              // C++
     public Expr? Place;             // C++: a temporary that is part of another object: that lvalue
-    public bool Weak;
+    public bool Weak, WeakRef;
     public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
@@ -339,14 +339,16 @@ public sealed class Func
     public ulong Nonnull;           // the parameters that an attribute says are not null; with checks
     public bool GnuOnly;            // its body is an extern inline one, which another may replace
     public bool Exported;           // declared once other than as inline alone: its body is for all files
-    public bool Weak, HasCleanup;
+    public bool Weak, WeakRef, HasCleanup;
     public string? Label, AliasName;    // its name for the linker; what it is an alias of
     public string Signature => $"{Name}({(Ty.NoProto ? "" : string.Join(", ", Ty.Params.Select(p => p.ToString())) + (Ty.Variadic ? ", ..." : ""))})";
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
     public int Ctor, Dtor;          // the priority + 1; 0: neither
     public Func? AliasTo;
-    public Func Resolved => AliasTo != null ? AliasTo.Resolved : !HasBody && Fallback != null ? Fallback.Resolved : this;
+    public Backend.HostNames? OuterNames; // its names outside of the program
+    public bool Outside;            // called from where no pass looks: asm, the system
+    public Func Resolved => AliasTo != null ? AliasTo.Resolved : !HasBody && Fallback != null && OuterNames is not { Module: not null } and not { Name: not null } ? Fallback.Resolved : this;
 }
 
 public enum ExprKind : byte

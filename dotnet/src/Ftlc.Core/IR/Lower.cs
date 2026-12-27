@@ -1404,8 +1404,9 @@ public sealed partial class Lower
     private Inst FuncAddr(Func f, int pos)
     {
         f = Target(f, pos);
+        if (f is { Host: not null, Ty.Variadic: true }) throw Unsupported(pos, $"the address of '{f.Name}', a variadic function that asm defines");
         // A weak function that nobody defines: null.
-        if (!f.HasBody && !Backend.MachineCode.Is(f)) return I64(0);
+        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) return I64(0);
         Inst i = Emit(Op.FuncAddr, Ty.I64);
         i.Fn = f;
         return i;
@@ -1440,6 +1441,20 @@ public sealed partial class Lower
         return result ?? call;
     }
 
+    /// <summary>A variadic function that asm defines finds its arguments where the system's convention has them: here they are
+    /// arguments like others of a function in between.</summary>
+    private Inst AsmVariadic(Expr e, Func f)
+    {
+        CType[] types = [.. e.Args.Select(x => x.Ty.Unq)];
+        CType ret = f.Ty.Base!, t = CType.Function(ret, types, false, false);
+        var between = new Func
+        {
+            Name = f.Name, Ty = t, Pos = e.Pos, Static = true, NoInline = true, NoReturn = f.NoReturn,
+            Asm = Backend.SysV.Between(f, ret, types, true, PartsOf) ?? throw Unsupported(e.Pos, $"an argument of '{f.Name}', which asm defines"),
+        };
+        return Call(new Expr(ExprKind.Call, e.Ty, e.Pos) { A = new Expr(ExprKind.FuncRef, t.Ptr, e.Pos) { Fn = between }, Args = e.Args, C = e.C, Post = e.Post, I = e.I });
+    }
+
     private Inst Call(Expr e)
     {
         CType ft = e.A!.Ty.Base!, ret = ft.Base!;
@@ -1447,6 +1462,7 @@ public sealed partial class Lower
         if (e.A.Fn is { Runtime: true, HasBody: false, Fallback: null, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
         if (direct is { Weak: true, HasBody: false }) direct = null;
+        if (direct is { Host: not null, Ty.Variadic: true }) return AsmVariadic(e, direct);
         if (direct != null && Printf(direct, e.Args, e.Post) is { } pieces) return pieces;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();

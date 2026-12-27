@@ -1631,6 +1631,7 @@ public sealed partial class Parser
             X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Lib = _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
         };
         _prog.Funcs.Add(f);
+        NameOutside(f, s.A);
         return f;
     }
 
@@ -1732,6 +1733,7 @@ public sealed partial class Parser
     private void Redeclare(Func o, in XSpec s, XDecl d)
     {
         o.Inline |= s.Inline;
+        NameOutside(o, s.A);
         FunctionAttributes(o, new Declared { A = d.A });
         MoreDefaults(o, d);
         TakeContracts(o, d, false);

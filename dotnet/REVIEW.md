@@ -7,7 +7,7 @@ State: C, x86-64 Linux, against GCC 13, Clang and the original FTLC 0.4.25.
 | Source of programs | Size | Judge |
 | --- | --- | --- |
 | `tests/corpus` | 25 programs at `-O0` to `-O3`, run by `dotnet test` | expected output on which GCC and Clang agree at `-O0` and `-O2` |
-| `tools/Ftlc.Fuzz` | random programs without undefined behaviour | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
+| `tools/Ftlc.Fuzz` | random programs without undefined behaviour; `--loops`: loops to vectorize; `--types`: unions, linked structs, `goto`, `long double`, GNU vectors, `_BitInt` | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
 | Csmith | several thousand programs | GCC |
 | GCC `gcc.c-torture/execute` | about 1,700 programs | the test's own `abort` |
 | GCC `gcc.dg` and `c-c++-common`, tests that run | 2,981 programs | the test's own `abort` |
@@ -49,6 +49,9 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Bit-fields of `_BitInt` types beyond 64 bits were laid out as if aligned to their size | random structs | `bitint_field_layout` |
 | A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
 | The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
+| A store into a struct was dropped before a copy into that struct, although the copy's source may be the same struct | fuzzer `--types` | `store_before_self_copy` |
+| A compare used the flags of an earlier value: both were spilled from the same scratch register (never merged; found by the self-build) | self-build | `spilled_flags` |
+| The compiler did not end on a `switch` with two ways out and a case for the largest `long` | fuzzer | `switch_longest_case` |
 | C++: virtual bases leaked when a constructor threw | reading | `cxx/virtual_base_unwinding` |
 | C++: temporaries bound to `static` references, and arrays of a `static initializer_list`, dangled | GCC tests | `cxx/static_temporaries` |
 | C++: inline functions and variables of several files were not merged; a destructor defined in another file was not found; `const` arrays in headers were defined twice | by hand | `cxx/units_inline`, `cxx/destructor_in_other_file`, `cxx/const_arrays_in_header` |
@@ -73,62 +76,86 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 
-## Bugs found in the original (`src/`, not fixed)
+## Bugs found in the original (`src/`)
 
-Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
+Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2`. "Fixed" names the subject of the commit.
 
-1. Wrong value: a plain value for an element or member that has members itself drops what was set in it before. No range is
+1. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Wrong value: a plain value for an element or member that has members itself drops what was set in it before. No range is
    needed: `int m[2][2] = { [1][1] = 5, [1] = 7 };` gives `{7,0}` for `m[1]`, where GCC and Clang give `{7,5}`.
 
    ```c
    int a[3][2][2] = { [0 ... 2][0 ... 1][1] = 1, [1] = 2 };   // a[1] is {2,1,0,1}; FTLC: {2,0,0,0}
    ```
 
-2. Wrong value: a range evaluates its value once for each element. GCC documents that it is evaluated once.
+2. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Wrong value: a range evaluates its value once for each element. GCC documents that it is evaluated once.
 
    ```c
    struct X m[2] = { [0 ... 1] = { f(), 4 } };                // FTLC calls f twice
    ```
 
-3. Lost side effect: the size in a cast to a variably modified type is not evaluated.
+3. (Fixed: "The sizes in a type name are evaluated once") Lost side effect: the size in a cast to a variably modified type is not evaluated.
 
    ```c
    int i = 1; int (*p)[2] = (int (*)[++i])0;                  // i is 2; FTLC: 1
    ```
 
-4. `__attribute__((aligned(256)))` on a function and `ms_struct` are ignored without a word.
-5. Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
-6. On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
+4. (Fixed: "Alignment of wide _BitInt, errors for ms_struct and scalar_storage_order") `ms_struct` is ignored without a word; it is an
+   error now. `__attribute__((aligned(256)))` on a function works: the code is aligned, but a function pointer is a small number and
+   not its address (`docs/differences.md`), so a program cannot see it.
+5. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
+6. (Fixed: "arm64 macOS: unnamed bit-fields do not align a struct") On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
    ABI, as Clang has it for `arm64-apple-macos`, does not do that: `struct { char a; int : 5; }` has size 2 there, not 4.
-7. `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
+7. (Fixed: "Atomic objects of several words are read and written in one piece") `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
    values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
 
-8. What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
+8. (Fixed: "C: errors for conflicting functions, repeated enumerators, writes to const") What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
    `src/front/parse_exprs.cpp:36`), `switch` on a `double` (`parse_stmts.cpp:3767`), `1lul` and `1e` (`lexer_raw.cpp:1627`). Without a
-   word: `void g(void); void g(int);`, an enumerator defined twice, a pointer compared with an integer, arguments to `void f();` in C23.
-9. `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
-10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
+   word: `void g(void); void g(int);`, an enumerator defined twice, a pointer compared with an integer (a warning now, as in GCC). Arguments
+   to `void f();` in C23 are an error already. The first group are errors that `-Wno-error=read-only-assignment` (`switch-non-integer`,
+   `invalid-number-literal`) turns back into warnings.
+9. (Fixed: "-Winclude -Werror stops the compilation") `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
+10. (Fixed: "-g: the closing brace of a function has a line") `-g`: a breakpoint on the closing `}` of a function stops in the next one. (Fixed: "-fsanitize=shift looks at all of the count and at constants") `-fsanitize=undefined` looks only at
     the low 32 bits of a shift count, and misses `3 << 31` as a constant.
 11. C++: coroutine frames do not come from a program's own global `operator new` (`docs/differences.md` says so of
-    containers, strings and `make_shared` only). The port does the same. A program that defines `std::coroutine_handle` itself
-    instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
-    in the frame; GCC 14 does that as well, the port does not.
+    containers, strings and `make_shared` only). The port does the same. (Fixed: "One clear error for a program's own std::coroutine_handle") A program
+    that defines `std::coroutine_handle` itself instead of including `<coroutine>` is rejected, by the port too; it still is, but
+    the error now says so. Promises aligned to more than 16 bytes get a frame aligned to 16; GCC 14 and Clang 18 do that as
+    well, the port does not.
 
-12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
-    `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
-13. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
-14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in
-    `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
-15. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
-    itself for types without an overload of their own. `using std::ranges::blah;` with an unknown name is accepted.
-    `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
+12. `_Complex int` is computed as `_Complex double` (its size is 16), with a warning; (Fixed: "Alignment of wide _BitInt, errors for ms_struct
+    and scalar_storage_order") `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8 (the layout of their bit-fields still
+    differs from GCC's); `_Generic(1.0f64x, long double: 1, default: 0)` is 1, as `_Float64x` is the same type as `long double`;
+    (fixed by the same commit: an error) `#pragma scalar_storage_order` is ignored without a word.
+13. (Fixed: "Atomic objects of several words are read and written in one piece") `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. (Fixed: "Inline assembly: the x87 constraints t and u and a register variable on rsp") x87 constraints `t` and `u` are rejected.
+14. (Fixed: "C: a tag declared in the condition of a statement is local to it") A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
+    `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an
+    `#include` (kept: the library is one image, and it does not know which header a macro belongs to; `docs/differences.md` has this of types).
+15. (Fixed: "std::pow and its kin for the types of <stdfloat>") C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
+    itself for types without an overload of their own. (Fixed: "using std::ranges::name for an unknown name, #embed in a list of C++") `using std::ranges::blah;` with an unknown name is accepted.
+    (Fixed: "using std::ranges::name for an unknown name, #embed in a list of C++") `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
+
+16. (Fixed: "Inline assembly: the x87 constraints t and u and a register variable on rsp") `register unsigned long sp __asm__("rsp");` reads as 0 outside of `asm`,
+    and as a `+r` operand it set the stack pointer to 0.
+17. (Fixed: "arm64 Linux: += on an _Atomic long double is atomic") On ARM64 Linux, `+=`, `++` and `--` on an
+    `_Atomic long double` (a double in 16 bytes there) were a plain read and write: threads lost updates.
+18. `(c ? plain() : make()).f()` with `A plain(); const A make();` calls the non-const `f` when `A` has its own copy or move
+    constructor (`cxx/const_prvalues`).
+19. In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
+    captures by reference (`cxx/constants_captured`); other lambdas are right.
+20. (Fixed: "+= with a number on the left is the built-in operator") `n += x` with a number `n` also looked for an `operator+` of
+    the class of `x`: rejected as ambiguous, or that operator was called instead of the conversion of `x`.
+21. `_Noreturn` is a macro there, whose text is `_Noreturn __attribute__((noreturn))` (`src/front/preprocess.cpp:1488`), so `#` and
+    `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
+22. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
+    arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
-overflow, floating-point exceptions of folded operations. The random programs covered C only so far.
+overflow, floating-point exceptions of folded operations. 
 
-Real C++ libraries that the original rejects: `{fmt}` and spdlog (`fmt/format.h:958`: "~format_error() is declared but never
-defined"), range-v3 (`random.hpp:122`: no matching `operator()`), robin-map ("call to 'erase' is ambiguous"). In
+Real C++ libraries that the original rejects: range-v3 (`random.hpp:122`: no matching `operator()`); robin-map ("call to 'erase' is
+ambiguous") compiles since "A constructor template does not add a second conversion to the first". `{fmt}` and spdlog compile and
+run with `-DFMT_HEADER_ONLY`; without it "~format_error() is declared but never defined" is right, as it is in libfmt. In
 `g++.old-deja` it passes 21 tests fewer than the port.
 
 ## Diagnostics against the original
@@ -175,8 +202,11 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 `kernels -O2` is now 56 to 76 ms, measured while other work ran on the machine; hello got faster, because only what a program
 uses of the runtime is parsed and compiled. A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.75 times, `-O3` 0.78, original 0.80, GCC
-without vectorizing 1.5, Clang 0.97. Slower than the original: `interp`, `trees`, `nqueens`, `divide`, `strings`.
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.71 times, `-O3` 0.71, original 0.80, GCC
+without vectorizing 1.47, Clang 0.96. Slower than the original: `strings` and `nqueens` (15 to 20 %), `trees` (15 to 20 %), `sort` (5 %).
+What closed the gaps to the original: wide constants in registers where a loop uses them, one multiplication for 32-bit divisions, signs
+known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
+read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
 
 Size of the executables at `-O2`, 63 programs of `tests/corpus`: 1.05 times the original's (it was 3.6 times on 34 of them, `-O0` and `-O2`); hello world has 2.1 KB.
 What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and

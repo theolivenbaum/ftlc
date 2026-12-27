@@ -9,7 +9,7 @@ public sealed partial class Lower
 {
     private const int MaxParts = 2;
 
-    private readonly record struct Part(CType Ty, long At);
+    public readonly record struct Part(CType Ty, long At);
 
     /// <summary>Whether an object of a class may be somewhere else than where it was constructed.</summary>
     public Func<CType, bool>? Movable { get; init; }
@@ -20,11 +20,17 @@ public sealed partial class Lower
     private Part[]? PartsOf(CType t)
     {
         if (t.Kind != TypeKind.Struct || t.Struct is not { IsUnion: false, Complete: true, Transparent: false } s) return null;
-        if (_parts.TryGetValue(s, out Part[]? known)) return known;
+        return _parts.TryGetValue(s, out Part[]? known) ? known : _parts[s] = PartsOf(t, Movable!);
+    }
+
+    /// <summary>The same, for what stands between FTLC's convention and another.</summary>
+    public static Part[]? PartsOf(CType t, Func<CType, bool> movable)
+    {
+        if (t.Kind != TypeKind.Struct || t.Struct is not { IsUnion: false, Complete: true, Transparent: false } s) return null;
         var l = new List<Part>();
         // (The runtime's own that stand for a scalar type which goes by address, as long double does.)
-        bool ok = s.Size <= 16 && !Parser.StandsForScalar(s.Name) && s.X is not { VBases.Count: > 0 } && (s.X == null || Movable!(t)) && Gather(t, 0, l);
-        return _parts[s] = ok ? [.. l] : null;
+        bool ok = s.Size <= 16 && !Parser.StandsForScalar(s.Name) && s.X is not { VBases.Count: > 0 } && (s.X == null || movable(t)) && Gather(t, 0, l);
+        return ok ? [.. l] : null;
     }
 
     private static bool Gather(CType t, long at, List<Part> l)

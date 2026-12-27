@@ -42,6 +42,7 @@ public static class Main
         catch (OperationCanceledException) { return 130; }
         catch (Exception e)
         {
+            while (e is AggregateException && e.InnerException is { } inner) e = inner;
             await Console.Error.WriteLineAsync($"ftlc: internal compiler error ({e.GetType().Name}: {e.Message})\n{e.StackTrace}\nThis is a bug in FTLC's C# port.");
             return 4;
         }

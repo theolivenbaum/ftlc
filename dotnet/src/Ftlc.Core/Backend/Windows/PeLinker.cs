@@ -45,7 +45,21 @@ public sealed class WindowsBackEnd : BackEnd
     public override string[] Roots => ["__ftl_host_init"];
     public override string[] RootVars => [];
 
-    public override byte[] Link(LinkInput p) => new PeLinker(p.Runtime("__ftl_host_init")) { First = p.First, Gui = p.Gui }.Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
+    public override byte[] Link(LinkInput p)
+    {
+        List<FuncCode> code = [.. p.Code];
+        var exports = new List<(string, FuncCode)>();
+        foreach (var (name, f) in p.Exports)
+        {
+            var a = new Assembler();
+            Win64.Export(a, f, p.Runtime("__ftl_host_attach"));
+            var c = new FuncCode { Name = "__ftl_export." + f.Name, Code = a.Code.AsSpan(0, a.Pos).ToArray(), Relocs = [.. a.Relocs] };
+            code.Add(c);
+            exports.Add((name, c));
+        }
+        exports.Sort((x, y) => string.CompareOrdinal(x.Item1, y.Item1));
+        return new PeLinker(p.Runtime("__ftl_host_init")) { First = p.First, Packed = p.Packed, Gui = p.Gui, Exports = exports, OutputName = p.OutputName }.Link(code, p.Main, p.Exit, p.Extra, p.Symbols);
+    }
 }
 
 /// <summary>Writes a PE file for a fixed address: the segments of <see cref="Linker"/> as sections, and the import tables.</summary>
@@ -53,6 +67,8 @@ public sealed class PeLinker(Func init) : Linker
 {
     private const int FileAlign = 512;
     public bool Gui { get; init; }
+    public List<(string Name, FuncCode Code)> Exports { get; init; } = [];
+    public string OutputName { get; init; } = "";
 
     private sealed class Library(string name)
     {
@@ -116,6 +132,9 @@ public sealed class PeLinker(Func init) : Linker
         long importsAt = Align(s.BssEnd, Page), rva = importsAt - Base;
         byte[] rw = file.AsSpan((int)s.RwOff).ToArray();
         byte[] imports = Imports(rva, rw.AsSpan(), s.RwStart);
+        int exportsAt = (imports.Length + 3) & ~3;
+        byte[] exports = ExportTable(rva + exportsAt);
+        if (exports.Length > 0) { Array.Resize(ref imports, exportsAt + exports.Length); exports.CopyTo(imports, exportsAt); }
         var sections = new List<Section>
         {
             new(".text", s.TextStart + Page, file.AsSpan((int)Page, (int)(s.TextEnd - s.TextStart - Page)).ToArray(), s.TextEnd - s.TextStart - Page, 0x60000020),
@@ -166,6 +185,11 @@ public sealed class PeLinker(Func init) : Linker
         U64(opt + 88, 1 << 20);
         U64(opt + 96, 4096);
         U32(opt + 108, 16);
+        if (exports.Length > 0)
+        {
+            U32(opt + 112, rva + exportsAt);
+            U32(opt + 112 + 4, exports.Length);
+        }
         if (_libraries.Count > 0)
         {
             U32(opt + 112 + 8, rva);
@@ -231,6 +255,36 @@ public sealed class PeLinker(Func init) : Linker
         return o.ToArray();
 
         void Text(string s) { o.Write(Encoding.ASCII.GetBytes(s)); o.WriteByte(0); }
+    }
+
+    /// <summary>The directory of what GetProcAddress finds: addresses, names, ordinals, and the name of the file.</summary>
+    private byte[] ExportTable(long rva)
+    {
+        int n = Exports.Count, names = 40 + 4 * n, ordinals = names + 4 * n;
+        if (n == 0) return [];
+        var text = new List<byte>();
+        var o = new byte[40 + 10 * n];
+        void U32(int at, long v) => BinaryPrimitives.WriteUInt32LittleEndian(o.AsSpan(at), (uint)v);
+        long Text(string t)
+        {
+            long at = rva + o.Length + text.Count;
+            text.AddRange([.. Encoding.UTF8.GetBytes(t), 0]);
+            return at;
+        }
+        U32(12, Text(OutputName));
+        U32(16, 1);
+        U32(20, n);
+        U32(24, n);
+        U32(28, rva + 40);
+        U32(32, rva + names);
+        U32(36, rva + ordinals);
+        for (int k = 0; k < n; k++)
+        {
+            U32(40 + 4 * k, Exports[k].Code.Address - Base);
+            U32(names + 4 * k, Text(Exports[k].Name));
+            BinaryPrimitives.WriteUInt16LittleEndian(o.AsSpan(ordinals + 2 * k), (ushort)k);
+        }
+        return [.. o, .. text];
     }
 
     /// <summary>A COFF symbol table of the functions, for debuggers.</summary>

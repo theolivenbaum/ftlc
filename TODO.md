@@ -11,8 +11,10 @@
 - [x] Scalar optimizer: alias classes, load and store forwarding, dead and merged stores, ranges, jump threading, unrolling,
   unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
   a function after every pass
-- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`,
-  `reassoc`, `narrow`, math functions of constants, profiles, alignment of loops
+- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`, `reassoc`,
+  `narrow`, math functions of constants, profiles, alignment of loops. Against the original, `nqueens` lacks values that are saved
+  only around the inner loops (the allocator reloads, it does not move spills outwards)
+- [x] Sums and products of recursive calls as loops, constants of loops in registers, ranges of counters from the exit test
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
 - [x] SIMD intrinsics (`<immintrin.h>` and the like, without MMX and AVX-512); `-march=`: AVX2, FMA, BMI2, LZCNT are required
@@ -22,10 +24,9 @@
   an error where it is reached
 - [x] `alias`, `weak`, `mode`, `cleanup`, `constructor`, `section`, `common`, `transparent_union`, `naked` ...; `#embed`, `constexpr`,
   `auto`, `_Pragma`, universal names, raw strings; the headers and builtins of the original
-- [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `weakref`, `ifunc`,
+- [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `ifunc`,
   variable-length arrays in structs, `__builtin_apply*`, `__builtin_setjmp`; `target_clones` is a hint without effect
-- [ ] Variadic functions and functions with struct arguments whose body is asm; a program's own `cexpl` and the like called before
-  its definition; `#` twice on a name with `\u` in it shows the character
+- [ ] Calls in asm of C functions that are variadic or take structures, as in the original
 
 ## 2. Other targets
 
@@ -33,21 +34,22 @@
 - [x] ARM64 macOS (`--target=a64-macos`): Mach-O with an ad-hoc signature; the corpus passes in `dotnet/tests/macho.c` under
       qemu. Never run on a Mac
 - [x] ARM64: loops and straight code use NEON; the SIMD intrinsics are those of x86 only (no `<arm_neon.h>`)
-- [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
+- [ ] ARM64: LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
 - [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; loops and straight code use `simd128`, without
-      a switch to turn it off; no `import_module`/`export_name` attributes
-- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`
+      a switch to turn it off; commands and reactors, imports and exports by name
+- [x] `x64-windows`: the corpus passes under wine, never run on Windows; `dllexport` exports, `dllimport` alone names no DLL:
+      `import_module` does, as in the original
 
 ## 3. Around the compiler
 
-- [x] Command line, response files, `-E`, `-M*`, `-S`, `-c` and archives of FTLC's objects, `ftlc run`, cache, `-Winclude`, `--facts`
+- [x] Command line, response files, `-E`, `-M*`, `-S` (x86-64 and ARM64 Linux), `-Os`, `-c` and archives of FTLC's objects, `ftlc run`, cache, `-Winclude`, `--facts`
 - [x] Diagnostics: carets, notes, fix-its (`--fix`), JSON, recovery; the C warnings and lints
 - [x] `-g` (DWARF 4: lines, types, variables at `-O0`) on x86-64 Linux; on other targets a symbol table at most
 - [x] `-fsanitize=undefined`, `-fstack-protector*` (x86-64), `-fhardened`, `-ftrapv`, `-fwrapv`
 - [x] Plugins: `__load` with JSON, CSV and TOML (`dotnet/PLUGINS.md`)
 - [ ] Plugins of C++: tagged literals, `__import`, `__collect`
-- [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`; `-Os` is `-O2`
-- [ ] `-S` for ARM64 Linux, `-Wl,--export` and `-mexec-model=reactor` for WebAssembly
+- [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`
+- [ ] `-S` for Windows, macOS and WebAssembly, as in the original
 
 ## 3a. C++ (see `dotnet/CXX.md` for what is open)
 
@@ -63,10 +65,10 @@
 ## 4. Correctness (see `dotnet/REVIEW.md`)
 
 - [x] Corpus of C programs, expected output agreed on by GCC and Clang
-- [x] Fuzzer: random programs, N-way comparison, assembly side by side, reduction
+- [x] Fuzzer: random programs (`--loops`, `--types`), N-way comparison, assembly side by side, reduction
 - [x] GCC's own execution tests and Csmith, by hand (GPL: not in this repository)
-- [ ] Fix the bugs found in the original, in `src/`
-- [ ] Fuzzer: unions, pointers between structs, `goto` in and out of loops, `long double` library calls
+- [~] Fix the bugs found in the original, in `src/`: `dotnet/REVIEW.md` says which are left
+- [x] Fuzzer: unions, pointers between structs, `goto` in and out of loops, `long double` library calls, `_BitInt`, GNU vectors
 
 ## 5. Measurements
 

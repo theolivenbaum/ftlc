@@ -2295,7 +2295,10 @@ struct Preprocessor {
         t.line = loc.line;
         t.col = loc.col;
         t.line_start = false;
-        if (!dst->empty() && dst->back().kind == Tok::LBrace && in[i].kind == Tok::RBrace && suffix.empty()) {
+        // One token for all bytes: C++ reads it for arrays only, "a[] = {" or "a[]{".
+        auto before = [&](usize k) { return dst->size() > k ? (*dst)[dst->size() - 1 - k].kind : Tok::Eof; };
+        bool array = !lex_options.cxx || before(before(1) == Tok::Assign ? 2 : 1) == Tok::RBrack;
+        if (before(0) == Tok::LBrace && array && in[i].kind == Tok::RBrace && suffix.empty()) {
             t.kind = Tok::EmbedLit;
             t.str = u32(lx.strings.size());
             lx.strings.push_back(std::move(bytes));
@@ -2678,6 +2681,13 @@ struct Preprocessor {
                 lx.weak_vars.insert(u64(unit_at) << 32 | in[i + 1].sym);
             } else {
                 if (!at_line_end() && in[i].kind == Tok::Ident && in[i].sym == sym_gcc) ++i;
+                StringView word = !at_line_end() && in[i].kind == Tok::Ident ? interner().name(in[i].sym) : "";
+                auto off = [&](StringView v) {
+                    return in[i + 1].kind == Tok::Ident && !in[i + 1].line_start && interner().name(in[i + 1].sym) == v;
+                };
+                if (word == "scalar_storage_order" && in[i + 1].kind != Tok::KwDefault && !off("little"))
+                    fatal_unsupported(loc, Unsupported::scalar_storage_order);
+                if (word == "ms_struct" && !off("off") && !off("reset")) fatal_unsupported(loc, Unsupported::ms_struct);
                 if (!at_line_end() && in[i].kind == Tok::Ident && in[i].sym == sym_unroll
                     && in[i + 1].kind == Tok::IntLit && !in[i + 1].line_start)
                     pragma_operator(in[i], "unroll " + std::to_string(in[i + 1].ival));

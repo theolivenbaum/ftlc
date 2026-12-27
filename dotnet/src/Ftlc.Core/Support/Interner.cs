@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Ftlc.Support;
@@ -33,6 +34,7 @@ public sealed class Interner
         _table = (int[])seed._table.Clone();
         _used = seed._used;
         _count = seed._count;
+        if (seed._spellings != null) _spellings = seed._spellings.ToDictionary(p => p.Key, p => p.Value.ToList());
     }
 
     internal Interner(Front.ImageReader r)
@@ -52,6 +54,21 @@ public sealed class Interner
     }
 
     public int Count => _count;
+
+    private Dictionary<int, List<int>>? _spellings;
+
+    /// <summary>Notes a spelling of a name with \u in it: its number, from 1. Of more than 7 the last ones share one.</summary>
+    public int Spelling(int name, ReadOnlySpan<byte> text)
+    {
+        int id = Intern(text);
+        List<int> l = CollectionsMarshal.GetValueRefOrAddDefault(_spellings ??= [], name, out _) ??= [];
+        int k = l.IndexOf(id);
+        if (k < 0 && l.Count == 7) return 7;
+        if (k < 0) { l.Add(id); k = l.Count - 1; }
+        return k + 1;
+    }
+
+    public int Spelled(int name, int spelling) => _spellings![name][spelling - 1];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint Hash(ReadOnlySpan<byte> s)

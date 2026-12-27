@@ -143,11 +143,26 @@ public static class Facts
                     Range s = Make(a, depth + 1);
                     if (b.B.Imm >= 0) r.Lo = s.Lo; else r.Hi = s.Hi;
                 }
+                if (b is { Op: Op.Add, B: { IsConst: true, Imm: > 0 and < 1 << 20 } } && b.A == v && b.B!.Imm is var step) Counted(v, a, b, step, depth, ref r);
                 break;
             default: if (v.Ty == Ty.I32) r.UHi = Simplify.Max(v); break;
         }
         r.Agree(v.Ty);
         return r;
+    }
+
+    /// <summary>A counter from <paramref name="first"/> up that the end of its loop compares with a constant: as long as another
+    /// step from there does not wrap, it is between the two.</summary>
+    private static void Counted(Inst v, Inst first, Inst next, long step, int depth, ref Range r)
+    {
+        if (v.Block.Preds.Count != 2 || v.Block.Preds[v.Args![0] == next ? 0 : 1].Term is not { Op: Op.CondBr, A: { IsCmp: true, B.IsConst: true } test } term) return;
+        if (test.A != next || term.Targets![0] == term.Targets[1] || !term.Targets.Contains(v.Block)) return;
+        Range last = Range.Of(v.Ty), from = Make(first, depth + 1);
+        last.Limit(term.Targets[0] == v.Block ? test.Op : Simplify.Invert(test.Op), test.B!.Imm, v.Ty);
+        ulong top = v.Ty == Ty.I32 ? uint.MaxValue : ulong.MaxValue;
+        if (last.UHi <= top - (ulong)step && from.UHi <= top - (ulong)step) (r.ULo, r.UHi) = (Math.Max(r.ULo, from.ULo), Math.Min(r.UHi, Math.Max(from.UHi, last.UHi)));
+        long most = v.Ty == Ty.I32 ? int.MaxValue : long.MaxValue;
+        if (last.Hi <= most - step && from.Hi <= most - step) (r.Lo, r.Hi) = (Math.Max(r.Lo, from.Lo), Math.Min(r.Hi, Math.Max(from.Hi, last.Hi)));
     }
 
     /// <summary>How a compare comes out in a block, if that is known. With <paramref name="edge"/>: on the way from the block to that one.</summary>
