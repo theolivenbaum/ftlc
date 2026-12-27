@@ -1101,18 +1101,14 @@ public sealed partial class Parser
                 foreach (BaseInfo b in Info(s).Bases)
                     if (b.Virtual && b.Ptr != null)
                         v.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Assign, CType.Void.Ptr, pos) { A = new Expr(ExprKind.Deref, CType.Void.Ptr, pos) { A = PtrAdd(CopyLvalue(self, pos), off + b.Ptr.Offset, CType.Void.Ptr.Ptr, pos) }, B = PtrAdd(CopyLvalue(self, pos), VOffset(c, b.Ty), CType.Void.Ptr, pos) } });
-            if (c.Abstract) goto Done;
-            foreach (BaseInfo b in c.VBases) Base(b, v.Items!, false);
             to.Add(new Stmt(StmtKind.If, pos) { E = IsWhole(complete!, pos), Body = v });
-            foreach (BaseInfo b in c.VBases)
+            // One at a time: when one throws, those before it are destroyed.
+            if (!c.Abstract) foreach (BaseInfo b in c.VBases)
             {
-                l.RemoveAll(q => q.Used && false);
-                _noAccess++;
-                Expr? drop = WithTables(Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false), cls, b, complete, pos);
-                _noAccess--;
-                if (drop != null) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = When(complete!, drop, pos), Lo = 1 });
+                var one = new Stmt(StmtKind.Block, pos) { Items = [] };
+                to.Add(new Stmt(StmtKind.If, pos) { E = IsWhole(complete!, pos), Body = one });
+                Base(b, one.Items!, true);
             }
-        Done:;
         }
         foreach (BaseInfo b in c.Bases) if (!b.Virtual) Base(b, to, true);
         SetTables(cls, self, to, pos, complete);
