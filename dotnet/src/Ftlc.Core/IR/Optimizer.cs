@@ -50,7 +50,7 @@ public static class Optimizer
         if (Unswitch.Run(f)) Tidy(f, "unswitch");
         if (Unroll.Full(f)) Tidy(f, "unroll");
         if (LoopPasses.Registers(f)) { Verify(f, "registers"); Promote.Run(f); Tidy(f, "promote"); }
-        bool wide = Front.Target.Current.PtrSize == 8;     // (These know 64-bit addresses only.)
+        bool wide = Target.Current.PtrSize == 8;     // (These know 64-bit addresses only.)
         if (wide && Widen.Run(f)) Tidy(f, "widen");
         // (Loops are in the form that vectorizing wants here.)
         if (Unroll.Rounds(f)) Tidy(f, "unroll");
