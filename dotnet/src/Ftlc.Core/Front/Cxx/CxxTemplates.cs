@@ -1350,7 +1350,7 @@ public sealed partial class Parser
         x.Static = best.Static;
         x.Conv = d.Id?.ConvTy != null;
         x.Access = best.Access;
-        if (best.Owner == null) { f.Inline = s.Inline; x.Pretty = LinkName(f, home, false) + ArgsText(args); }
+        if (best.Owner == null) { f.Inline = s.Inline; x.PrettyIn = home; }
         Finish(f, d);
         best.Insts[args] = f;
         return f;

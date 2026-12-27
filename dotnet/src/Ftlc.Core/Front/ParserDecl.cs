@@ -1155,7 +1155,7 @@ public sealed partial class Parser
             if (it.Value is { Kind: ExprKind.CompoundLit, V.Data: { } lit } && it.Ty.IsMemory)
             {
                 lit.AsSpan().CopyTo(to);
-                foreach (Reloc r in it.Value.V!.Relocs) v.Relocs.Add(r with { Offset = r.Offset + at });
+                foreach (Reloc r in it.Value.V!.Relocs) v.NewRelocs.Add(r with { Offset = r.Offset + at });
                 continue;
             }
             if (!Eval(it.Value, out Const c)) throw Err(it.Value.Pos, "global initializer is not a compile-time constant");
@@ -1167,7 +1167,7 @@ public sealed partial class Parser
             if (c.IsAddress)
             {
                 if (it.Ty.Size != 8 && !it.Ty.IsPtr && !(c.Minus != null && it.Ty.Size == 4)) throw Err(it.Value.Pos, "global initializer is not a compile-time constant");
-                v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label, c.Minus, (int)it.Ty.Size));
+                v.NewRelocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label, c.Minus, (int)it.Ty.Size));
                 continue;
             }
             WriteScalar(to, it.Ty, c);

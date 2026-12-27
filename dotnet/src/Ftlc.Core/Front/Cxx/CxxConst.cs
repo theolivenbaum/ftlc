@@ -209,7 +209,7 @@ public sealed partial class Parser
         {
             long add = AdrSize == 8 ? BinaryPrimitives.ReadInt64LittleEndian(o.B.AsSpan((int)at)) : BinaryPrimitives.ReadInt32LittleEndian(o.B.AsSpan((int)at));
             v.Data.AsSpan((int)at, AdrSize).Clear();
-            v.Relocs.Add(new Reloc(at, p.O?.V, p.Fn, add));
+            v.NewRelocs.Add(new Reloc(at, p.O?.V, p.Fn, add));
             if (p.O?.V != null) { if (v.Used) UseVar(p.O.V); }
             else if (p.Fn != null && _unevaluated == 0) Refer(p.Fn);
         }

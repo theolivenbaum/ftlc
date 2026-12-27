@@ -95,28 +95,28 @@ public sealed partial class Parser
         // What is bound may need more, which is bound in turn.
         do
         {
+            if (!several) { Wanted(); goto Bind; }
             for (; nf < _prog.Funcs.Count; nf++)
             {
                 Func f = _prog.Funcs[nf];
-                if (f.Runtime || (f.Static && f.X?.Cls == null) || f.AliasTo != null || !WillHaveBody(f) || (f.X != null && f.X.Scope == null!)) continue;
-                if (f.X?.Make != null || f.X?.Synth is not (null or Synth.None or Synth.Body)) continue;
-                if (defs.TryAdd(keys.Of(f), f) || !several) continue;
+                if (!DefinesFunc(f) || defs.TryAdd(keys.Of(f), f)) continue;
                 Func d = defs[keys.Of(f)];
                 if (f.X == null && d.X == null || d == f) continue;
                 if (Single(f) && Single(d)) { Twice(f.Pos, Pretty(f), d.Pos); continue; }
                 f.AliasTo = d;
                 if (f.Referenced) Refer(d);
             }
+        Bind:
             foreach (Func f in _prog.Funcs)
-                if (!f.Runtime && f.Referenced && f.AliasTo == null && !WillHaveBody(f) && (f.Fallback == null || f.Fallback.Runtime) && defs.TryGetValue(keys.Of(f), out Func? d) && d != f)
+                if (OpenFunc(f) && defs.TryGetValue(keys.Of(f), out Func? d) && d != f)
                 {
                     f.Fallback = d;
                     Refer(d);
                 }
-            for (; nv < _prog.Globals.Count; nv++)
+            for (; several && nv < _prog.Globals.Count; nv++)
             {
                 Var v = _prog.Globals[nv];
-                if (v.Runtime || !v.Defined || v.IsString || v.AliasTo != null || v.Name.StartsWith('.') || !OutsideLinkage(v) || vars.TryAdd(keys.Of(v), v) || !several) continue;
+                if (!DefinesVar(v) || vars.TryAdd(keys.Of(v), v)) continue;
                 Var d = vars[keys.Of(v)];
                 if (v.X == null && d.X == null || d == v) continue;
                 if (Single(v) && Single(d)) { Twice(v.Pos, v.Name, d.Pos); continue; }
@@ -125,7 +125,7 @@ public sealed partial class Parser
                 if (v.Used) UseVar(d);
             }
             foreach (Var v in _prog.Globals)
-                if (!v.Runtime && !v.Defined && v.AliasTo == null && (v.Fallback == null || v.Fallback.Runtime) && OutsideLinkage(v) && vars.TryGetValue(keys.Of(v), out Var? d) && d != v)
+                if (OpenVar(v) && vars.TryGetValue(keys.Of(v), out Var? d) && d != v)
                 {
                     v.Fallback = d;
                     if (v.Used) UseVar(d);
@@ -135,6 +135,29 @@ public sealed partial class Parser
         } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count);
         if (Engine is { } e) foreach (var (_, x) in _twice.OrderBy(t => t.Pos)) e.Error(x.Diagnostic);
         _twice.Clear();
+
+        bool DefinesFunc(Func f) => !(f.Runtime || (f.Static && f.X?.Cls == null) || f.AliasTo != null || !WillHaveBody(f) || (f.X != null && f.X.Scope == null!))
+            && f.X?.Make == null && f.X?.Synth is null or Synth.None or Synth.Body;
+        bool DefinesVar(Var v) => !(v.Runtime || !v.Defined || v.IsString || v.AliasTo != null || v.Name.StartsWith('.') || !OutsideLinkage(v));
+        bool OpenFunc(Func f) => !f.Runtime && f.Referenced && f.AliasTo == null && !WillHaveBody(f) && (f.Fallback == null || f.Fallback.Runtime);
+        bool OpenVar(Var v) => !v.Runtime && !v.Defined && v.AliasTo == null && (v.Fallback == null || v.Fallback.Runtime) && OutsideLinkage(v);
+        // The part of the key that is there without making it.
+        static string Plain(Func f) => f.X is { CLinkage: false } ? f.Name : f.LinkName;
+        static string PlainVar(Var v) => v.X != null ? v.Name : v.LinkName;
+
+        // Of one file: the keys only of what has the name of something without a definition.
+        void Wanted()
+        {
+            var open = new HashSet<string>();
+            foreach (Func f in _prog.Funcs) if (OpenFunc(f)) open.Add(Plain(f));
+            defs.Clear();
+            if (open.Count > 0) foreach (Func f in _prog.Funcs) if (open.Contains(Plain(f)) && DefinesFunc(f)) defs.TryAdd(keys.Of(f), f);
+            open.Clear();
+            foreach (Var v in _prog.Globals) if (OpenVar(v)) open.Add(PlainVar(v));
+            vars.Clear();
+            if (open.Count > 0) foreach (Var v in _prog.Globals) if (open.Contains(PlainVar(v)) && DefinesVar(v)) vars.TryAdd(keys.Of(v), v);
+            (nf, nv) = (_prog.Funcs.Count, _prog.Globals.Count);
+        }
     }
 
     /// <summary>The program has more files than one, which need each other's explicit instantiations.</summary>

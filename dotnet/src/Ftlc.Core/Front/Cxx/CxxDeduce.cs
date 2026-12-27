@@ -522,7 +522,7 @@ public sealed partial class Parser
         return true;
     }
 
-    private static bool NamesAny(Src s, Dictionary<int, Sym> names)
+    private static bool NamesAny(Src s, SymMap names)
     {
         int d = 0;
         for (int i = s.I; ; i++)

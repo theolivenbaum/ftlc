@@ -13,9 +13,15 @@
   </PropertyGroup>
   <!-- With -p:Plugins=true: a compiler with the plugins of dotnet/plugins (see PLUGINS.md). -->
   <PropertyGroup Condition="'$(Plugins)' == 'true'"><DefineConstants>$(DefineConstants);PLUGINS</DefineConstants></PropertyGroup>
-  <!-- Memory that may be allocated before the first collection (hexadecimal): most compilations end before that. A collection
-       in the middle of one finds nearly everything alive, and copying it takes a fifth of the time. -->
-  <ItemGroup><IlcArg Include="--runtimeopt:GCgen0size=20000000" /></ItemGroup>
+  <!-- The collector: most compilations end before its first run (gen0size, hexadecimal, is what may be allocated until then).
+       Those of large programs keep nearly everything they make, and one thread that copies it would take a third of the time:
+       so the collector for servers, with four threads at most, which does not start with one and a small budget (adaptation). -->
+  <PropertyGroup><ServerGarbageCollection>true</ServerGarbageCollection><GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode></PropertyGroup>
+  <ItemGroup>
+    <IlcArg Include="--runtimeopt:GCgen0size=20000000" />
+    <IlcArg Include="--runtimeopt:GCHeapCount=4" />
+    <IlcArg Include="--runtimeopt:GCNoAffinitize=1" />
+  </ItemGroup>
   <!-- The runtime and the C++ library, lexed when the driver is built (Prepared.cs). -->
   <ItemGroup>
     <ProjectReference Include="../../tools/Ftlc.Image/Ftlc.Image.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" OutputItemType="ImageTool" />
