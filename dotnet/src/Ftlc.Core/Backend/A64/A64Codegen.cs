@@ -498,8 +498,9 @@ public sealed partial class A64Codegen : ICodeGen
         if (n - at >= 16)
         {
             if (from != null) _a.Put(Mem(4, 1, true, F0, s.Base, s.Off + at));
-            if (from == null) _a.Put(Pair(false, false, 3, Zr, Zr, d.Base, (int)(d.Off + at)));
-            else _a.Put(Mem(4, 0, true, F0, d.Base, d.Off + at));
+            else if (at == 0) _a.Put(VZero(F0));
+            // Not a pair of integer registers: that reaches only half as far as Block allows.
+            _a.Put(Mem(4, 0, true, F0, d.Base, d.Off + at));
             at += 16;
         }
         for (int size = 3; size >= 0; size--)
