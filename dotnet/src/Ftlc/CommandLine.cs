@@ -399,7 +399,8 @@ public sealed class CommandLine
             string? s = WarningOptions.Suggestion(name);
             _unknown.Add($"unknown warning option '{a}'" + (s == null ? "" : $"; did you mean '{prefix}{s}'?"));
         }
-        if (Starts(a, "-Werror=")) { if (!w.SetError(a[8..], true)) Unknown("-Werror=", a[8..]); }
+        if (a is "-Wno-implicit-function-declaration" or "-Wno-error=implicit-function-declaration") Diagnostics.ImplicitCalls = true;
+        else if (Starts(a, "-Werror=")) { if (!w.SetError(a[8..], true)) Unknown("-Werror=", a[8..]); }
         else if (Starts(a, "-Wno-error=")) w.SetError(a[11..], false);
         else if (Starts(a, "-Wno-")) w.Set(a[5..], false);
         else if (!w.Set(a[2..], true) && a.Length > 2 && !WarningOptions.Known(a[2..])) Unknown("-W", a[2..]);

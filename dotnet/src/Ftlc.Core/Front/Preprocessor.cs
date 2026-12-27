@@ -353,6 +353,9 @@ public sealed partial class Preprocessor
             _builtinRead.Add(name);
             DefineHeaderMacros();
             OwnMacros(name);
+            // Words that a header defines as macros in this standard; here they are keywords.
+            foreach (var (w, since, header) in LaterWords)
+                if (header == name && StdC < since) DefineAll([$"{w} {w}"], keep: true);
             if (name == "assert.h") RedefineAssert();
             return;
         }

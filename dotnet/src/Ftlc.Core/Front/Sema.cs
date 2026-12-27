@@ -221,7 +221,8 @@ public sealed partial class Parser
                 if (pa && pb)
                 {
                 }
-                else if (!_runtime && !IsNull(pa ? b : a)) throw Err(pos, $"comparison between pointer and integer ('{a.Ty}' and '{b.Ty}')");
+                else if (!(pa ? b : a).Ty.IsInteger) throw Err(pos, $"invalid operands '{a.Ty}' and '{b.Ty}' to binary '{Spelling(op)}'");
+                else if (_warn && !IsNull(pa ? b : a)) Engine!.PlainWarning(new Support.Diagnostic(pos, $"comparison between pointer and integer ('{a.Ty}' and '{b.Ty}')"));
                 if (!pa) a = Cast(a, b.Ty);
                 if (!pb) b = Cast(b, a.Ty);
                 if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int) return IntLit(Compare(op, (ulong)a.I, (ulong)b.I) ? 1 : 0, pos);
@@ -474,6 +475,7 @@ public sealed partial class Parser
             else if (IsNull(b)) t = a.Ty.Unq;
             else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 ? y : x).With(q).Ptr;
             else if (x.Kind == TypeKind.Void || y.Kind == TypeKind.Void || _runtime) t = CType.Void.With(q).Ptr;
+            else if (x.Kind == TypeKind.Array && y.Kind == TypeKind.Array && CType.Same(x.Base!.Unq, y.Base!.Unq)) t = CType.Void.With(q | x.Base.Q | y.Base.Q).Ptr;
             else throw Err(pos, $"operands to '?:' have different types '{a.Ty}' and '{b.Ty}'");
         }
         else if (a.Ty.IsPtr && (IsNull(b) || (_runtime && b.Ty.IsInteger))) t = a.Ty.Unq;

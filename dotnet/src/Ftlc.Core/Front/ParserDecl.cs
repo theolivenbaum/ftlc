@@ -656,6 +656,7 @@ public sealed partial class Parser
     /// <summary>int f(a, p) char* p; { ... }</summary>
     private CType OldParameters(CType t, List<Var> ps)
     {
+        Enter();
         while (K != Tok.LBrace)
         {
             Spec s = Specifiers();
@@ -668,9 +669,11 @@ public sealed partial class Parser
                 string name = d.Name == 0 ? "" : _names.Name(d.Name);
                 if (ps.Find(p => p.Name == name) is not { } v) throw Err(d.Pos, $"'{name}' is not a parameter");
                 v.Ty = pt;
+                Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
             } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
         }
+        Leave();
         // Callers without a prototype pass a double for a float.
         return CType.Function(t.Base!, [.. ps.Select(p => p.Ty.Kind == TypeKind.Float ? CType.Double : p.Ty.Unq)], false, false);
     }
@@ -685,6 +688,10 @@ public sealed partial class Parser
         else if (old != null && old.Depth == Depth && old.Kind != SymKind.Func) throw Err(d.Pos, $"'{name}' redeclared as a different kind of symbol");
         string link = d.Label ?? name;
         if (f == null && !s.Static && !_runtime) _externFuncs.TryGetValue(link, out f);
+        // An old definition after a prototype with float: callers pass a float.
+        List<Var> given = d.Params ?? [];
+        if (f != null && d.OldStyle && !f.Ty.NoProto && !CType.Same(f.Ty, t) && CType.Same(f.Ty, CType.Function(t.Base!, [.. t.Params.Select((p, k) =>
+            p.Kind == TypeKind.Double && k < given.Count && given[k].Ty.Kind == TypeKind.Float ? CType.Float : p)], false, false))) t = f.Ty;
         if (f != null && !_runtime && !CType.Same(f.Ty, t) && f.Fallback?.Ty != f.Ty) throw Err(d.Pos, $"conflicting types for '{name}' ('{t}', declared before as '{f.Ty}')").Second(f.Pos, 0, "declared before here");
         if (f == null)
         {
@@ -808,6 +815,13 @@ public sealed partial class Parser
         if (ty.Kind == TypeKind.Array)
         {
             if (IsStringFor(ty, 0)) return StringInit(ty, 0, items);
+            if (K == Tok.LParen && Peek() is Tok.Str or Tok.LParen)
+            {
+                Advance();
+                long inner = Initializer(ty, items);
+                Expect(Tok.RParen);
+                return inner;
+            }
             throw Err("an array's initializer must be in braces");
         }
         Element(ty, 0, items, null);

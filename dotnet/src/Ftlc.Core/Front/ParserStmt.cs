@@ -99,7 +99,7 @@ public sealed partial class Parser
             return;
         }
         bool label = K == Tok.Ident && Peek() == Tok.Colon;
-        bool attributeOnly = K == Tok.LBracket;
+        bool attributeOnly = K == Tok.LBracket || IsKw(Kw.Attribute);
         if (attributeOnly)
         {
             var a = new Attrs();
