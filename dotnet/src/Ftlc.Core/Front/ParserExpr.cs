@@ -302,6 +302,8 @@ public sealed partial class Parser
         CType r = ft.Base!.Unq;
         if (r.Kind != TypeKind.Void && !r.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{r}'");
         if (callee.Kind == ExprKind.FuncRef && callee.Fn!.Name is "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" && _fn != null) _fn.CallsSetjmp = true;
+        // An instruction; the runtime's own definition of sqrt relies on that.
+        if (callee.Kind == ExprKind.FuncRef && callee.Fn is { Runtime: true, Name: "sqrt" }) return new Expr(ExprKind.Builtin, r, pos) { Name = "sqrt", Args = [.. args] };
         return new Expr(ExprKind.Call, r, pos) { A = callee, Args = [.. args] };
     }
 

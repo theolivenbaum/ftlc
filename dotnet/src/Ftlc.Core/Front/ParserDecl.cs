@@ -439,8 +439,12 @@ public sealed partial class Parser
             // The part in parentheses applies to what follows them: read that first.
             int inside = _i + 1;
             SkipBalanced();
+            // (name)(parameters) declares the same as name(parameters).
+            int k = inside;
+            while (_t[k].Kind == Tok.LParen) k++;
+            bool plain = _t[k].Kind == Tok.Ident && _t[k + 1].Kind == Tok.RParen;
             var none = new Declared();
-            t = Suffix(t, ref none, false);
+            if (plain) t = Suffix(t, ref d, true); else t = Suffix(t, ref none, false);
             int after = _i;
             _i = inside;
             t = Declarator(t, ref d);
@@ -504,7 +508,7 @@ public sealed partial class Parser
             var ps = new List<Var>();
             bool variadic = false, noProto = false;
             Enter();
-            if (K == Tok.RParen) noProto = !_runtime && false;
+            if (K == Tok.RParen) noProto = false;
             else if (IsKw(Kw.Void) && Peek() == Tok.RParen) Advance();
             else
                 do

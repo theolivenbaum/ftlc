@@ -16,6 +16,8 @@ public sealed record CompileOptions
     public int Threads { get; init; } = Environment.ProcessorCount;
     /// <summary>Gets each function's IR before code generation: for --emit-ir.</summary>
     public Action<Function>? Dump { get; init; }
+    /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
+    public bool WholeRuntime { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -70,6 +72,7 @@ public sealed class Compiler
         Reach(exit);
         ReachVar("environ");
         ReachVar("__ftl_envp");
+        if (_o.WholeRuntime) WholeRuntime();
         var lower = new Lower(_map, RuntimeFunction);
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
@@ -124,6 +127,17 @@ public sealed class Compiler
         return f;
     }
 
+    private void WholeRuntime()
+    {
+        foreach (Func f in _prog.Runtime.Values.ToArray())
+        {
+            if (!f.HasBody) continue;
+            // Quad precision is outside the port.
+            try { Reach(RuntimeFunction(f.Name)); }
+            catch (CompileError e) when (e.Message.Contains("_Float128")) { }
+        }
+    }
+
     private void Reach(Func f)
     {
         f = f.Resolved;
@@ -168,6 +182,7 @@ public sealed class Compiler
         Reach(exit);
         ReachVar("environ");
         ReachVar("__ftl_envp");
+        if (_o.WholeRuntime) foreach (Function f in all) Reach(f.Source);
         for (int k = 0; k < _order.Count; k++)
         {
             if (by.TryGetValue(_order[k], out Function? f)) Refs(f);

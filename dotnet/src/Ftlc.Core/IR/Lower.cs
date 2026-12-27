@@ -1047,6 +1047,8 @@ public sealed class Lower
     private Inst Call(Expr e)
     {
         CType ft = e.A!.Ty.Base!, ret = ft.Base!;
+        // Run the constructors and destructors of C++ thread-locals; C has none.
+        if (e.A.Fn is { Runtime: true, HasBody: false, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();

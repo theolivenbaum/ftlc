@@ -13,6 +13,7 @@ const string Usage = """
       -run [args]        run the program after compiling it; the rest is its arguments
       -j N               threads
       --emit-ir[=NAME]   print the IR before code generation
+      --whole-runtime    include all of the C library, used or not
       --time             print how long it took
       -                  read the source from standard input
     """;
@@ -43,7 +44,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
     string? output = null, emit = null;
     string[]? run = null;
     int level = 2, threads = Environment.ProcessorCount;
-    bool symbols = false, time = false;
+    bool symbols = false, time = false, whole = false;
     for (int k = 0; k < args.Length; k++)
     {
         string a = args[k];
@@ -57,6 +58,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
         else if (a.StartsWith("-D", StringComparison.Ordinal)) defines.Add(Value("-D"));
         else if (a.StartsWith("-j", StringComparison.Ordinal)) threads = int.TryParse(Value("-j"), out int n) ? n : throw new CompileError("error: -j needs a number");
         else if (a == "-g") symbols = true;
+        else if (a == "--whole-runtime") whole = true;
         else if (a == "--time") time = true;
         else if (a.StartsWith("--emit-ir", StringComparison.Ordinal)) emit = a.Length > 10 ? a[10..] : "";
         else if (a.StartsWith("-W", StringComparison.Ordinal) || a.StartsWith("-std=", StringComparison.Ordinal) || a is "-lm" or "-w" or "-static") { }
@@ -72,7 +74,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
     await runtime;
     byte[] image = Compiler.Compile(sources, new CompileOptions
     {
-        Level = level, IncludeDirs = include, Defines = defines, Symbols = symbols, Threads = threads,
+        Level = level, IncludeDirs = include, Defines = defines, Symbols = symbols, Threads = threads, WholeRuntime = whole,
         Dump = emit == null ? null : f => { if (emit.Length == 0 || f.Name == emit) Console.WriteLine(f); },
     });
     if (time) await Console.Error.WriteLineAsync($"{Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {image.Length} bytes");

@@ -233,8 +233,6 @@ public sealed partial class Parser
             {
                 if (pa && pb)
                 {
-                    if (!_runtime && a.Ty.Base!.Kind != TypeKind.Void && b.Ty.Base!.Kind != TypeKind.Void && !CType.Same(a.Ty.Base.Unq, b.Ty.Base.Unq) && !IsNull(a) && !IsNull(b))
-                        throw Err(pos, $"comparison of distinct pointer types '{a.Ty}' and '{b.Ty}'");
                 }
                 else if (!_runtime && !IsNull(pa ? b : a)) throw Err(pos, "comparison between pointer and integer");
                 if (!pa) a = Cast(a, b.Ty);
