@@ -79,7 +79,7 @@ sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | 791 |
+| g++.old-deja | 862 | 795 | 792 |
 | g++.dg | 1452 | 1314 | 1179 |
 | of it g++.dg/coroutines, -O0 to -O3 with `FTLC_VERIFY=1` | 127 | 127 | 127 |
 
