@@ -1311,7 +1311,7 @@ public sealed partial class Parser
         List<Expr> Items(int from, int to)
         {
             var l = new List<Expr>();
-            Expand(PacksIn(from, to) ?? throw Err(pos, "operand of fold expression has no unexpanded parameter packs"), () => { _i = from; l.Add(XCastExpr()); if (_i != to) throw Err("expected ')' after a fold expression"); });
+            Expand(PacksIn(from, to) ?? throw Err(pos, "operand of fold expression has no unexpanded parameter packs"), () => { _i = from; l.Add(IsX(Kw.CoYield) ? CoYield() : XCastExpr()); if (_i != to) throw Err("expected ')' after a fold expression"); });
             return l;
         }
         Expr One(int from, int to) { _i = from; Expr e = XCastExpr(); if (_i != to) throw Err("binary expression in operand of fold expression"); return e; }

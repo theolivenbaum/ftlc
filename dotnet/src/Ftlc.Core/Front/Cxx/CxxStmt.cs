@@ -818,6 +818,7 @@ public sealed partial class Parser
     private Stmt ReturnStatement()
     {
         int pos = P;
+        if (_state?.Co is { InBody: true }) throw Err(pos, "a 'return' statement is not allowed in a coroutine; did you mean 'co_return'?");
         Advance();
         var s = new Stmt(StmtKind.Return, pos);
         Func f = _fn!;

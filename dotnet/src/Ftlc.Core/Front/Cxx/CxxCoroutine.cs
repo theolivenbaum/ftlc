@@ -17,6 +17,7 @@ public sealed partial class Parser
         public Expr? Promise;
         public Src Body;
         public Scope? Params;
+        public bool InBody;                         // where 'return' is an error
         public Expr? Mark;                          // stands for the program's body in the text around it
         public Stmt? Code;
     }
@@ -194,8 +195,9 @@ public sealed partial class Parser
         own.Put(N("__a"), new Sym { Kind = SK.Pack, VElems = [.. ps.Select(p => p == self ? obj! : p)], User = true });
         _scope = own;
         Expr made = Unevaluated(() => Settled(CallMember(Probe(promise, true), "get_return_object", [], pos)));
+        if (made.Ty.Kind == TypeKind.Void && ret.Kind != TypeKind.Void) throw Err(pos, $"cannot initialize a return object of type '{TypeText(ret)}' with an rvalue of type 'void'");
         bool same = IsClass(ret) && SameType(made.Ty.Unq, ret.Unq) && !IsGl(made);
-        string tail = ret.Kind == TypeKind.Void ? "void" : made.Ty.Kind == TypeKind.Void ? "none" : !same ? "other" : Ability(ret.Unq, Synth.MoveCtor).Ok || Ability(ret.Unq, Synth.CopyCtor).Ok ? "same" : "fixed";
+        string tail = ret.Kind == TypeKind.Void ? "void" : !same ? "other" : Ability(ret.Unq, Synth.MoveCtor).Ok || Ability(ret.Unq, Synth.CopyCtor).Ok ? "same" : "fixed";
         Text("__ftl_co_ramp_text", own, into, () =>
         {
             // The copies that the promise's constructor gets, once the frame is there.
@@ -259,6 +261,7 @@ public sealed partial class Parser
         if (n == "co_actor") return FuncPtr(co.Actor, pos);
         if (n == "co_size") return new Expr(ExprKind.Builtin, CType.ULong, pos) { Name = n, Args = [XRvalue(args[0])], Fn = co.Actor };
         int lives = _lives;
+        co.InBody = true;
         co.Code = At(co.Body, co.Params!, () =>
         {
             if (!AcceptX(Kw.Try)) return XBlock(true);
@@ -266,6 +269,7 @@ public sealed partial class Parser
             Handlers(t, false);
             return t;
         });
+        co.InBody = false;
         _lives = lives;
         return co.Mark = new Expr(ExprKind.Int, CType.Void, pos);
     }
@@ -343,6 +347,7 @@ public sealed partial class Parser
         if (UserOp("co_await", [a], pos) is { } u) a = u;
         if (!IsClass(a.Ty)) throw Err(pos, $"awaitable type '{TypeText(a.Ty)}' is not a structure");
         Complete(a.Ty);
+        if (!initial && !user) MustNotThrow(a, "final_suspend");
         Expr h() => new(ExprKind.Var, co.H!.Ty, pos) { V = co.H };
         Expr begun() => new(ExprKind.Assign, CType.Char, pos) { A = DerefOf(PtrAdd(h(), CoBegun, CType.Char.Ptr, pos), pos), B = IntLit(1, pos, CType.Char) };
         Expr suspend(int code) => new(ExprKind.Builtin, CType.Void, pos) { Name = "co_suspend", Args = [h(), IntLit(code, pos)], Throws = true };
@@ -366,10 +371,22 @@ public sealed partial class Parser
         Expr w() => CopyLvalue(a, pos);
         Expr ready = Truthy(CallMember(a, "await_ready", [], pos), pos);
         if (MemberOf(a.Ty, N("await_suspend")) == null) throw Err(pos, $"no member named 'await_suspend' in '{TypeText(a.Ty.Unq)}'");
+        if (!initial && !user)
+        {
+            MustNotThrow(CallMember(a, "await_ready", [], pos), "await_ready");
+            MustNotThrow(CallMember(a, "await_resume", [], pos), "await_resume");
+            CType handle = InstClass(LibSym("coroutine_handle", pos).T!, [TArg.Of(co.P)], pos);
+            MustNotThrow(Unevaluated(() => CallMember(a, "await_suspend", [Probe(handle, true)], pos)), "await_suspend");
+        }
         Expr stop = both(LibTemplateCall("__ftl_co_want", pos, h(), CopyLvalue(co.Promise!, pos), w()), suspend(1));
         Expr go = new(ExprKind.Cond, CType.Void, pos) { A = ready, B = new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) }, C = stop };
         if (first != null) go = both(first, go);
         if (initial) go = both(go, begun());
         return Before(go, CallMember(a, "await_resume", [], pos));
+    }
+
+    private void MustNotThrow(Expr e, string what)
+    {
+        if (MayThrow(e)) throw Err(_fn!.Pos, $"the coroutine's final suspension must not throw, but '{what}' is not noexcept");
     }
 }
