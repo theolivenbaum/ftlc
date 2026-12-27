@@ -43,7 +43,7 @@ public sealed partial class Inliner
             foreach (Inst i in f.Entry.Insts)
                 if (i.Op == Op.Arg && k[(int)i.Imm] is { Op: not Op.Arg } c)
                 {
-                    (i.Op, i.Imm, i.Fn) = (c.Op, c.Imm, c.Fn);
+                    (i.Op, i.Imm, i.Fn, i.Nsw, i.Mem, i.Signed) = (c.Op, c.Imm, c.Fn, false, default, false);
                     any = true;
                 }
             if (any) Optimizer.Clean(f);

@@ -146,8 +146,36 @@ public sealed class Simplify(Function f)
         Op.Or or Op.Xor when i.Ty == Ty.I32 && depth < 4 => Fill(Max(i.A!, depth + 1) | Max(i.B!, depth + 1)),
         Op.Shr when i.Ty == Ty.I32 && i.B!.IsConst => uint.MaxValue >> (int)(i.B.Imm & 31),
         Op.Select when i.Ty == Ty.I32 && depth < 4 => Math.Max(Max(i.B!, depth + 1), Max(i.C!, depth + 1)),
+        Op.Arg when i.Extended && !i.Signed => i.Mem == Mem.I8 ? 0xFFu : 0xFFFF,
+        Op.Phi when i.Ty == Ty.I32 && depth < 3 => Joined(i, depth + 1),
         _ => uint.MaxValue,
     };
+
+    /// <summary>The bound of all that phis which lead to each other are given from outside.</summary>
+    private static uint Joined(Inst phi, int depth)
+    {
+        const int Limit = 12;
+        List<Inst> all = _phis ??= [];
+        int from = all.Count;
+        if (from > 4 * Limit) return uint.MaxValue;
+        all.Add(phi);
+        uint max = 0;
+        for (int k = from; k < all.Count && max <= 0xFFFF; k++)
+            foreach (Inst x in all[k].Args!)
+            {
+                Inst a = x.Resolve();
+                if (a.Op != Op.Phi) max = Math.Max(max, Max(a, depth));
+                else if (all.IndexOf(a, from) < 0)
+                {
+                    if (all.Count - from == Limit) max = uint.MaxValue; else all.Add(a);
+                }
+                if (max > 0xFFFF) break;        // (Not worth the search; the rest was not looked at.)
+            }
+        all.RemoveRange(from, all.Count - from);
+        return max > 0xFFFF ? uint.MaxValue : max;
+    }
+
+    [ThreadStatic] private static List<Inst>? _phis;
 
     /// <summary>Bits that are zero for sure.</summary>
     private static ulong Zeros(Inst i, int depth = 0) => i.Op switch
@@ -191,6 +219,7 @@ public sealed class Simplify(Function f)
             Op.SExt8 => bits >= 8,
             Op.SExt16 => bits >= 16,
             Op.Load when i.Signed => i.Mem == Mem.I8 ? bits >= 8 : i.Mem == Mem.I16 && bits >= 16,
+            Op.Arg when i.Extended && i.Signed => bits >= (i.Mem == Mem.I8 ? 8 : 16),
             _ => Max(i) < 1u << (bits - 1),
         };
 

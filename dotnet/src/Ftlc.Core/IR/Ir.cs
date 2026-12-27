@@ -46,6 +46,8 @@ public sealed class Inst(Op op, Ty ty)
     public bool Signed, Volatile;   // Signed, of a float comparison: a quiet one
     /// <summary>Add, Sub, Mul, Shl by a constant: signed overflow is undefined. A pass that changes the operands drops it.</summary>
     public bool Nsw;
+    /// <summary>Arg: arrives as the extension, <see cref="Signed"/> or not, of its low byte or two (<see cref="Mem"/>).</summary>
+    public bool Extended => Op == Op.Arg && Nsw;
     /// <summary>Load, Store: accesses with different nonzero tags do not touch the same object (strict aliasing).</summary>
     public byte Tag;
     /// <summary>Alloca: a power of two, or 0. (Where others have their tag.)</summary>
