@@ -179,7 +179,6 @@ public sealed partial class Parser
                         r.End = _i;
                         if (types && (XKw is Kw.Auto or Kw.Decltype)) return r;
                         if (types && _pat) { r.Dep = true; return r; }
-                        if (a.Length > 0 && a.Length + 1 == t.Params.Count(p => !p.Pack) && types) return r;
                         if (_pat && Array.Exists(a, IsDependent)) { r.Dep = true; return r; }
                         r.Val = IntLit(Satisfied(t, a, pos) ? 1 : 0, pos, CType.Bool);
                         return r;

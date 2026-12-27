@@ -128,12 +128,13 @@ public sealed partial class Parser
     }
 
     /// <summary>What C's functions take besides: pointers to integers of the same size.</summary>
-    private static Ics? CConv(Expr e, CType to)
+    private Ics? CConv(Expr e, CType to)
     {
         if (e.Kind is ExprKind.List or ExprKind.Ovl) return null;
         CType f = Decayed(e.Ty);
         if (!f.IsPtr || !to.IsPtr) return null;
         CType a = f.Base!, b = to.Base!;
+        if (_lib && a.Kind == TypeKind.Void) return new Ics { Rank = 2, From = f, To = to.Unq };
         while (a.IsPtr && b.IsPtr) { a = a.Base!; b = b.Base!; }
         return a.IsInteger && b.IsInteger && a.Size == b.Size && a.Enum == null && a.Kind != b.Kind && (a.Kind is TypeKind.WChar or TypeKind.Char16 or TypeKind.Char32 or TypeKind.Char8 || b.Kind == TypeKind.Void) || (a.Kind == TypeKind.Struct && b.Kind == TypeKind.Struct && a.Struct!.Name == b.Struct!.Name)
             ? new Ics { Rank = 2, From = f, To = to.Unq } : null;
@@ -340,6 +341,7 @@ public sealed partial class Parser
         }
         else if (obj != null && HasEffects(obj)) before = Discarded(obj);
         PassArgs(f, args, a, pos);
+        if (f.Runtime && f.Name == "sqrt" && _unevaluated == 0) return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "sqrt", Args = [.. a] };
         if (callee == null)
         {
             if (_unevaluated == 0) Refer(f);

@@ -451,12 +451,20 @@ public sealed partial class Parser
                 NameRef r = ReadName(false, declarator: true);
                 d.Id = r;
                 d.Name = r.Name;
-                if (r.In != null) _scope = r.In.Kind == ScopeKind.Class ? r.In : r.In;
+                if (r.In != null) _scope = Under(_scope, r.In);
             }
             named = true;
             Attributes(ref d.A);
         }
         return XSuffix(t, d, named || (!d.Abstract && d.Params == null && false));
+    }
+
+    /// <summary>The scope of what a qualified name declares, with the template parameters around at hand.</summary>
+    private static Scope Under(Scope at, Scope home)
+    {
+        if (at.Kind != ScopeKind.Template) return home;
+        for (Scope? s = home; s != null; s = s.Parent) if (s == at) return home;
+        return new Scope(ScopeKind.Template, Under(at.Parent!, home)) { Map = at.Map };
     }
 
     private bool IsTemplateHere(int name) => Find(name) is { } s && (s.Kind == SK.Template || s.Tmpls != null || (s.Kind == SK.Type && s.T != null));
@@ -854,6 +862,7 @@ public sealed partial class Parser
         {
             Tok t = _t[k].Kind;
             if (t is Tok.LParen or Tok.LBrace or Tok.LBracket) { k = Matching(k); continue; }
+            if (t == Tok.Lt && k > a && _t[k - 1].Kind == Tok.Ident && OpensAngle(k) && SkipAngles(k) - 1 is var close && close > k && close < b) { k = close; continue; }
             if (t == Tok.Comma && !(k + 1 < b && _t[k + 1].Kind == Tok.Ellipsis) && _t[k - 1].Kind != Tok.Ellipsis) return false;
             if (t == Tok.Ellipsis) return (k == a || IsFoldOp(_t[k - 1].Kind)) && k + 1 < b && IsFoldOp(_t[k + 1].Kind) && k == a || (k > a && IsFoldOp(_t[k - 1].Kind) && (k + 1 == b || IsFoldOp(_t[k + 1].Kind)));
         }
@@ -1004,7 +1013,7 @@ public sealed partial class Parser
 
     private CType ValuePattern(int from, int to)
     {
-        if (to == from + 1 && _t[from].Kind == Tok.Ident && Find(_t[from].Sym) is { Kind: SK.Value, Val: null, Ty: { } p }) return p;
+        if (to == from + 1 && _t[from].Kind == Tok.Ident && Find(_t[from].Sym) is { } y && (y.Kind == SK.Pack && y.Cur >= 0 ? Element(y) : y) is { Kind: SK.Value, Val: null, Ty: { } p }) return p;
         return new CType(TypeKind.Dep, 1, 1) { X = new CxxType { Key = Key(from, to) } };
     }
 
@@ -1459,6 +1468,7 @@ public sealed partial class Parser
         }
         if (K is not (Tok.LBrace or Tok.Colon) && !IsX(Kw.Try)) return false;
         if (local) throw Err(P, "a function definition is not allowed here");
+        if (_lib && x.Body.Has) { SkipBody(); return true; }         // the port's own stands
         if (f.HasBody || x.Body.Has) throw Err(d.Pos, $"redefinition of '{Pretty(f)}'");
         TakeBody(f, d);
         SkipBody();

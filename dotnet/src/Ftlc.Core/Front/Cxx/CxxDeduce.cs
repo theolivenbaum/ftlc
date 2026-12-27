@@ -115,7 +115,7 @@ public sealed partial class Parser
             return false;
         }
 
-        private static TArg[] Flat(TArg[] a) => Array.Exists(a, x => x.Pack != null) ? [.. a.SelectMany(x => x.Pack ?? [x])] : a;
+        public static TArg[] Flat(TArg[] a) => Array.Exists(a, x => x.Pack != null) ? [.. a.SelectMany(x => x.Pack ?? [x])] : a;
 
         private bool Bind(int i, TArg v)
         {
@@ -1152,6 +1152,6 @@ public sealed partial class Parser
         var dd = new Deduction(this, g);
         if (args.Count > types.Count && !types.Exists(x => x.Kind == TypeKind.Expand)) return null;
         if (!dd.Call(args, false) || dd.Finish(pos, args.Count) is not { } r) return null;
-        return InstClass(t, r, pos);
+        return InstClass(t, Deduction.Flat(r), pos);
     }
 }

@@ -80,6 +80,7 @@ public sealed partial class Parser
         if (s == null && ns.Lazy != null && ns.Lazy.LoadAll(this, ns, name, true)) s = ns.Find(name);
         if (s != null && !Seen(s)) s = null;
         if (s is { Kind: not SK.Func }) return s;
+        if (s != null && ns == _std) s = WithC(s, name);
         if (ns.InlineKids != null)
             foreach (Scope k in ns.InlineKids)
                 if (InSpace(k, name, depth + 1) is { } x) { if (s == null) s = x; else s = Merge(s, x); if (s.Kind != SK.Func) return s; }
@@ -107,6 +108,18 @@ public sealed partial class Parser
         if (!_prefixed.TryGetValue((ns, name), out var n)) _prefixed[(ns, name)] = n = (ns.Prefix == "__ranges_" ? N("__ranges_obj_" + _names.Name(name)) : 0, N(ns.Prefix + _names.Name(name)));
         if (n.Object != 0 && K is not (Tok.LParen or Tok.Lt or Tok.ColonColon) && InSpace(_std, n.Object) is { } o) return o;
         return InSpace(_std, n.Name);
+    }
+
+    private readonly Dictionary<int, (Sym From, int Count, Sym With)> _withC = [];
+
+    /// <summary>std::pow is C's too, except for the signatures the library has itself.</summary>
+    private Sym WithC(Sym s, int name)
+    {
+        int count = (s.Fns?.Count ?? 0) + (s.Tmpls?.Count ?? 0);
+        if (_withC.TryGetValue(name, out var c) && c.From == s && c.Count == count) return c.With;
+        Sym r = FromC(name) is { Kind: SK.Func, Fns: [{ } f] } y && !(s.Fns?.Exists(g => SameSig(g.Ty, f.Ty, false)) ?? false) ? Merge(s, y) : s;
+        _withC[name] = (s, count, r);
+        return r;
     }
 
     private static Sym Merge(Sym a, Sym b)

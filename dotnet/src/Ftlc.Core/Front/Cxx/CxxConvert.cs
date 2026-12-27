@@ -33,6 +33,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.List) throw Err(e.Pos, "a braced list where a value is needed");
         if (e.Kind == ExprKind.Pseudo) throw Err(e.Pos, "invalid use of a pseudo-destructor");
         if (e.Ty.Kind == TypeKind.Func && e.Fn != null && e.Kind == ExprKind.Deref) return e.A!;
+        if (e is { Kind: ExprKind.Var, V.X: { Const: { } k, RefConst: false } } && k.Kind is ExprKind.Int && !e.Ty.Volatile && SameType(k.Ty, e.Ty.Unq)) return CopyLvalue(k, e.Pos);
         return Rvalue(e);
     }
 

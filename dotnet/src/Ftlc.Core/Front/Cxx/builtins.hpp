@@ -10,6 +10,7 @@ template <class T> inline constexpr unsigned long __ftl_tuple_size<volatile T> =
 template <class T> inline constexpr unsigned long __ftl_tuple_size<const volatile T> = __ftl_tuple_size<T>;
 template <class... Ts> inline constexpr unsigned long __ftl_tuple_size<tuple<Ts...>> = sizeof...(Ts);
 template <class T, unsigned long N> inline constexpr unsigned long __ftl_tuple_size<array<T, N>> = N;
+template <class T> inline constexpr unsigned long tuple_size_v = tuple_size<T>::value;
 
 // std::invoke
 template <class F> using __ftl_callee_t = conditional_t<is_function_v<F>, __add_pointer(F), F>;
@@ -370,3 +371,6 @@ namespace string_view_literals = literals;
 namespace chrono_literals = literals;
 namespace complex_literals = literals;
 namespace chrono { using namespace std::literals; }
+
+//@section cmath math.h
+inline double fabs(double x) { return __builtin_fabs(x); }
