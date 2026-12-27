@@ -13,7 +13,10 @@ public sealed class A64BackEnd(Os os) : BackEnd
     public override string[] Callees(Func f) => A64MachineCode.Callees(f, os);
     public override FuncCode? Make(Func f, Func<string, Func> runtime) => A64MachineCode.Make(f, os, runtime);
 
-    public override byte[] Link(LinkInput p) => new A64Linker().Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
+    public override string[] Roots => os == Os.MacOS ? ["__ftl_host_init"] : [];
+    public override string[] RootVars => os == Os.MacOS ? [.. base.RootVars, "__ftl_tls_slot"] : base.RootVars;
+
+    public override byte[] Link(LinkInput p) => os == Os.MacOS ? new MachO().Link(p) : new A64Linker().Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
 
     /// <summary>Fills an instruction's address bits.</summary>
     public static void Relocate(Span<byte> code, in CodeReloc r, long target, long place, long tcb)

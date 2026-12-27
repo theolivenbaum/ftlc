@@ -592,7 +592,11 @@ public sealed partial class A64Codegen
     private void ThreadPointer(int r)
     {
         if (Target.Current.Os == Os.Linux) { _a.Put(Tpidr | (uint)r); return; }
-        throw new CompileError("error: FTLC does not support thread-local variables on macOS yet (C# port)");
+        // A pthread key holds it. Its offset is in the slot; the keys' values start at the system's thread pointer.
+        _a.Put([TpidrRo | (uint)r, LogI(Logic.And, true, r, r, Bitmask(~7UL, true))]);
+        _a.Reloc(Adrp(Lr), RelocKind.SlotPage, null, null);
+        _a.Reloc(Mem(3, 1, false, Lr, Lr, 0), RelocKind.SlotLow, null, null);
+        _a.Put(MemX(3, 1, false, r, r, Lr));
     }
 
     private void ThreadAddress(int r, Var v, long off)

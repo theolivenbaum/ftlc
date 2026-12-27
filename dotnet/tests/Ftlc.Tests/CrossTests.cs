@@ -21,23 +21,52 @@ public sealed class CrossTests
         return d;
     }
 
-    [Theory, MemberData(nameof(Programs))]
-    public async Task CorpusOnArm64Linux(string name, int level)
+    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3)];
+
+    private static async Task RunAsync(string target, string name, int level, string expected, params string[] runner)
     {
-        Assert.SkipWhen(Qemu == null, "qemu-aarch64 (package qemu-user) is not installed");
         CancellationToken ct = TestContext.Current.CancellationToken;
         string source = Path.Combine(Corpus, name + ".c"), exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N"));
         try
         {
             Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-                [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=a64-linux", $"-O{level}", source, "-o", exe], 60, ct);
+                [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, $"-O{level}", source, "-o", exe], 60, ct);
             Assert.True(c.Ok, c.Text);
-            Outcome o = await Proc.RunAsync(Qemu!, [exe], 60, ct);
+            Outcome o = await Proc.RunAsync(Qemu!, [.. runner, exe], 60, ct);
             Assert.True(o.Ok, o.Text);
-            // Where char or long double matters, GCC and Clang for this processor have been asked.
-            string own = Path.Combine(Corpus, name + ".a64.expected");
-            Assert.Equal(await File.ReadAllTextAsync(File.Exists(own) ? own : Path.ChangeExtension(source, ".expected"), ct), o.Text);
+            Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Corpus, expected), ct), o.Text);
         }
         finally { File.Delete(exe); }
     }
+
+    [Theory, MemberData(nameof(Programs))]
+    public async Task CorpusOnArm64Linux(string name, int level)
+    {
+        Assert.SkipWhen(Qemu == null, "qemu-aarch64 (package qemu-user) is not installed");
+        // Where char or long double matters, GCC and Clang for this processor have been asked.
+        string own = name + ".a64.expected";
+        await RunAsync("a64-linux", name, level, File.Exists(Path.Combine(Corpus, own)) ? own : name + ".expected");
+    }
+
+    /// <summary>macOS programs run in a small loader (tests/macho.c) that stands in for dyld and libSystem.</summary>
+    [Theory, MemberData(nameof(EndLevels))]
+    public async Task CorpusOnArm64MacOS(string name, int level)
+    {
+        Assert.SkipWhen(Qemu == null, "qemu-aarch64 (package qemu-user) is not installed");
+        string? loader = await Loader.Value;
+        Assert.SkipWhen(loader == null, "aarch64-linux-gnu-gcc (package gcc-aarch64-linux-gnu), which builds the loader, is not installed");
+        await RunAsync("a64-macos", name, level, name + (name == "convert" ? ".a64.expected" : ".expected"), loader!);
+    }
+
+    private static readonly Lazy<Task<string?>> Loader = new(async () =>
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "macho-loader");
+        try
+        {
+            Outcome o = await Proc.RunAsync("aarch64-linux-gnu-gcc", ["-O1", "-static", Path.Combine(AppContext.BaseDirectory, "macho.c"), "-o", exe, "-lpthread"], 60, CancellationToken.None);
+            Assert.True(o.Ok, o.Text);
+            return exe;
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    });
 }

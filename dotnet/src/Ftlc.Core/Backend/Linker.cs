@@ -21,16 +21,7 @@ public class Linker
     public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols)
     {
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
-        var globals = new List<Var>();
-        var seen = new HashSet<Var>();
-        var work = new Queue<Var>(extra.Where(seen.Add));
-        void Need(Var? v) { if (v != null && seen.Add(v = v.Resolved)) work.Enqueue(v); }
-        foreach (FuncCode c in code) foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) Need(r.Sym);
-        while (work.TryDequeue(out Var? v))
-        {
-            globals.Add(v);
-            foreach (Reloc r in v.Relocs) Need(r.Target);
-        }
+        List<Var> globals = Reachable(code, extra);
 
         // Code.
         FuncCode start = Start(main, exit, globals);
@@ -152,12 +143,28 @@ public class Linker
         return symbols ? AddSymbols(file, code.Prepend(start)) : file;
     }
 
-    private static long Align(long v, long a) => (v + a - 1) / a * a;
-    private static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
-    private static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
-    private static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
+    /// <summary>The variables that the code uses, and those that these point to.</summary>
+    internal static List<Var> Reachable(IReadOnlyList<FuncCode> code, IEnumerable<Var> extra)
+    {
+        var globals = new List<Var>();
+        var seen = new HashSet<Var>();
+        var work = new Queue<Var>(extra.Where(seen.Add));
+        void Need(Var? v) { if (v != null && seen.Add(v = v.Resolved)) work.Enqueue(v); }
+        foreach (FuncCode c in code) foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) Need(r.Sym);
+        while (work.TryDequeue(out Var? v))
+        {
+            globals.Add(v);
+            foreach (Reloc r in v.Relocs) Need(r.Target);
+        }
+        return globals;
+    }
 
-    private static bool ReadOnly(Var v)
+    internal static long Align(long v, long a) => (v + a - 1) / a * a;
+    internal static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
+    internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
+    internal static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
+
+    internal static bool ReadOnly(Var v)
     {
         if (v.Tls) return false;
         if (v.IsString) return true;

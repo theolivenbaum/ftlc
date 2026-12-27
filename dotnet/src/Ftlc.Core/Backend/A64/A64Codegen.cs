@@ -124,6 +124,8 @@ public sealed partial class A64Codegen : ICodeGen
             {
                 if (i.Op == Op.Call) { outgoing = Math.Max(outgoing, StackArgs(i.Args!)); calls = true; }
                 else if (i.Op == Op.AsmOp && (i.Imm & 255) is AsmKind.ReturnAddr or AsmKind.FrameAddr) calls = true;
+                // lr is the scratch register of the thread pointer.
+                else if (Target.Current.Os == Os.MacOS && (i.Op == Op.TlsAddr || i.Op == Op.AsmOp && (i.Imm & 255) == AsmKind.ThreadPtr)) calls = true;
             }
         _slotBase = outgoing;
         long size = outgoing + 8L * _ra.Slots;

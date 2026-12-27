@@ -135,9 +135,9 @@ public sealed class Compiler
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
             if (!f.HasBody || Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal)) continue;
-            // Quad precision is outside the port.
+            // Quad precision is outside the port; a system other than Linux lacks some of its calls.
             try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (e.Message.Contains("_Float128")) { }
+            catch (CompileError e) when (e.Message.Contains("_Float128") || Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
         }
     }
 

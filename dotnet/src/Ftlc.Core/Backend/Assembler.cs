@@ -10,8 +10,8 @@ public static class R
 
 public enum RelocKind : byte { Call, FuncAbs, VarAbs, TlsOff, PoolAbs, LabelAbs, TableAbs,
     // ARM64: a call; the page of an address; the rest of it in an addition or a load or store; the two halves of an
-    // offset from the thread pointer.
-    Branch26, Page, Low, LowScaled, TlsLow, TlsHigh }
+    // offset from the thread pointer; the address of macOS's __ftl_tls_slot.
+    Branch26, Page, Low, LowScaled, TlsLow, TlsHigh, SlotPage, SlotLow }
 
 /// <summary>A place in the code that the linker fills with 32 bits.</summary>
 public struct CodeReloc
