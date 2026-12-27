@@ -233,7 +233,7 @@ public sealed class Var
     public required CType Ty;
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
-    public bool AddrTaken, Destroyed;   // Destroyed: a constant that its destructor writes to
+    public bool AddrTaken;
     public bool Library;            // of the C++ library
     public int Align;               // 0: the type's
     public byte[]? Data;            // a global's initial bytes; null: zeros
@@ -252,6 +252,27 @@ public sealed class Var
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
     public Var? AliasTo;
+    /// <summary>
+    /// Its declared type says that its initial bytes never change. A C++ constant that code initializes or destroys is
+    /// written then, and a mutable member at any time.
+    /// </summary>
+    public bool Frozen
+    {
+        get
+        {
+            if (IsString) return true;
+            CType t = Ty;
+            while (t.Kind == TypeKind.Array) { if (t.Volatile) return false; t = t.Base!; }
+            return (t.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && X is not { DynInit: true } && !HasMutable(t);
+            static bool HasMutable(CType t)
+            {
+                while (t.Kind == TypeKind.Array) t = t.Base!;
+                if (t.Struct is not { X: not null } d) return false;
+                foreach (Field f in d.Fields) if (f.X is { Mutable: true } || HasMutable(f.Ty)) return true;
+                return false;
+            }
+        }
+    }
     public Var Resolved => AliasTo != null ? AliasTo.Resolved : !Defined && Fallback != null ? Fallback : this;
 }
 
