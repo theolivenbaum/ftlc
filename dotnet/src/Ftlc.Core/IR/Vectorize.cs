@@ -478,7 +478,7 @@ public sealed partial class LoopVectorizer
             size += b.Insts.Count;
             if (b.Term.Op is not (Op.Br or Op.CondBr)) return false;
             foreach (Inst i in b.Insts)
-                if (i.Volatile || i.IsVec || i.Op is Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.Trap or Op.VMaskStore) return false;
+                if (i.Volatile || i.IsVec || i.IsVecOp || i.B is { IsVec: true } || i.Op is Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.Trap or Op.VMaskStore) return false;
         }
         if (size > 600) return false;
         if (!CountIterations()) return false;

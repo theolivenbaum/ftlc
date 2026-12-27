@@ -60,7 +60,7 @@ public class Folding
         var asAddress = new int[_folded.Length];
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op is Op.Load or Op.Store or Op.VMaskLoad or Op.VMaskStore or Op.VGather) asAddress[i.A!.Id]++;
+                if (i.Op is Op.Load or Op.Store or Op.VMaskLoad or Op.VMaskStore) asAddress[i.A!.Id]++;
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
                 if (i.Op == Op.Add && i.Uses > 0 && asAddress[i.Id] == i.Uses && (!i.B!.IsConst || i.B.Imm is >= int.MinValue / 2 and <= int.MaxValue / 2) && !BothSpecial(i))

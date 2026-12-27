@@ -60,7 +60,7 @@ public sealed class Slp
         var groups = new List<List<(Inst Store, long Off)>>();
         foreach (Inst i in b.Insts)
         {
-            if (i.Op != Op.Store || i.Volatile || i.Mem >= Mem.V128) continue;
+            if (i.Op != Op.Store || i.Volatile || i.Mem >= Mem.V128 || i.B!.IsVec) continue;
             var (at, off) = At(i);
             List<(Inst Store, long Off)>? g = groups.Find(g => g[0].Store.Mem == i.Mem && SameBase(At(g[0].Store).Base, at));
             if (g == null) groups.Add(g = []);

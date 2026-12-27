@@ -368,3 +368,6 @@ _mm256_mpsadbw_epu8(a, b, n) ({ __m256i __ftl_r_; if (__builtin_constant_p(n)) _
 _mm512_cvtps_ph(a, n) __ftl_vk1r(__m256i, __m512, __FTL_EV | __FTL_L512 | __FTL_X512 | __FTL_D256 | __FTL_E3A(0x1D) | __FTL_EIMM((int)(n)), a)
 _mm512_cvt_roundps_ph(a, n) _mm512_cvtps_ph(a, n)
 _tzcnt_u16(x) ((unsigned short)__builtin_ctz(0x10000u | (unsigned short)(x)))
+_MM_MK_INSERTPS_NDX(s, d, m) (((s) << 6) | ((d) << 4) | (m))
+_MM_PICK_OUT_PS(x, n) _mm_insert_ps(_mm_setzero_ps(), (x), _MM_MK_INSERTPS_NDX((n), 0, 0x0e))
+_MM_EXTRACT_FLOAT(d, s, n) do { __m128 __ftl_s = (s); (d) = _mm_cvtss_f32(_mm_shuffle_ps(__ftl_s, __ftl_s, (n) & 3)); } while (0)

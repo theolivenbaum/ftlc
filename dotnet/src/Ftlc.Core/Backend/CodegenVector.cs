@@ -501,6 +501,7 @@ public sealed partial class Codegen
         else if ((e & X86Vector.Group) != 0) _a.VexRR(map, pp, op, X86Vector.GroupOf(e), d, UseF(a, F1), w, l);
         else if ((e & X86Vector.Reversed) != 0) _a.VexRR(map, pp, op, UseF(a, F1), 0, d, w, l);
         else if (b == null) Rvm(map, pp, op, d, 0, a, l, w);
+        else if (X86Vector.PicksFromRegister(e)) _a.VexRR(map, pp, op, d, UseF(a, F1), UseF(b, F0), w, l);
         else Rvm(map, pp, op, d, UseF(a, F1), b, l, w);
         if ((e & X86Vector.HasImm) != 0) _a.Byte(imm);
         DoneF(i, d);

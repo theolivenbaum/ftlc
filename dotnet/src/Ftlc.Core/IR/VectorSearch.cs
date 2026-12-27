@@ -77,7 +77,7 @@ public sealed class VectorSearch
                     _size = Passes.SizeOf(i.Mem);
                     if (!_streams.Contains((i.A!, i.Imm, i.Mem))) _streams.Add((i.A!, i.Imm, i.Mem));
                 }
-                else if (!i.IsPure || i.IsVec || i.Op is Op.SDiv or Op.UDiv or Op.SRem or Op.URem) return false;
+                else if (!i.IsPure || i.IsVec || i.IsVecOp || i.Op is Op.SDiv or Op.UDiv or Op.SRem or Op.URem) return false;
             }
         return _size != 0 && _streams.Count <= 4 && _exits.Count > 0 && _streams.TrueForAll(s => Lin(s.Addr) == _size);
     }
