@@ -289,7 +289,7 @@ public sealed partial class Parser
             double r = op switch { ExprKind.Add => a.F + b.F, ExprKind.Sub => a.F - b.F, ExprKind.Mul => a.F * b.F, _ => a.F / b.F };
             // An invalid operation keeps the machine's sign of the NaN.
             if (!double.IsNaN(r) && !Inexact(op, a.F, b.F, r, t)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
-            return Fold(new Expr(op, rt, pos) { A = a, B = b });
+            if (double.IsNaN(r)) return Fold(new Expr(op, rt, pos) { A = a, B = b });
         }
         return t.IsMemory ? Fold(new Expr(op, rt, pos) { A = a, B = b }) : new Expr(op, rt, pos) { A = a, B = b };
     }
