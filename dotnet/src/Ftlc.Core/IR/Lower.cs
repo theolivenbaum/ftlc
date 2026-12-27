@@ -15,7 +15,7 @@ public sealed partial class Lower
     private Func _src = null!;
     private Block _b = null!;
     /// <summary>-fwrapv; -fno-strict-aliasing.</summary>
-    public bool Wrapv, AnyAlias;
+    public bool Wrapv, AnyAlias, Optimize;
     private bool _wraps;            // now: atomic arithmetic wraps too
     private Inst? _sret;
     private Inst? _allocaMark;
@@ -1195,6 +1195,7 @@ public sealed partial class Lower
         // Run the constructors and destructors of C++ thread-locals; C has none.
         if (e.A.Fn is { Runtime: true, HasBody: false, Name: "__ftl_tls_init" or "__ftl_tls_fini" }) return I32(0);
         Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
+        if (direct != null && Sprintf(direct, e.Args) is { } pieces) return pieces;
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();
         Inst? result = null;

@@ -78,7 +78,7 @@ public sealed class Compiler
         Func exit = _prog.Runtime["__ftl_exit"];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias };
+        var lower = new Lower(_map, RuntimeFunction) { Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, Optimize = _o.Level > 0 };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
