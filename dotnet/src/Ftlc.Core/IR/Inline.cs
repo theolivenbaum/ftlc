@@ -15,6 +15,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     private readonly HashSet<Func> _recursive = [];         // those on a cycle of calls
     // Of the function at hand, for each thread its own.
     private HashSet<Inst> _exposed = [];                    // calls of functions on a cycle that came with the body of one
+    private HashSet<Inst> _again = [];                      // calls that came with the body of a function with several callers
+    private int _size;
     private Stack<Block> _work = new();
     private bool _anyCold;
 
@@ -39,7 +41,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     private Inliner Fork()
     {
         var w = (Inliner)MemberwiseClone();
-        (w._exposed, w._work) = ([], new());
+        (w._exposed, w._again, w._work) = ([], [], new());
         return w;
     }
 
@@ -104,7 +106,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     private static bool Done(Function g, Function forThis) => g.Level < forThis.Level;
 
     private const int Large = 6000;
-    private const int ColdLimit = 14, Tiny = 9;
+    private const int ColdLimit = 14, Tiny = 20;
 
     /// <summary>Unmarks the blocks that end the program, or leave the function by an exception.</summary>
     private void Cold(Function f)
@@ -137,10 +139,12 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         // The length of what the caller was given is often known where the caller goes.
         if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < Taken) return false;
         int n = g.Size;
-        if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
-        if (forSize) return n <= 8 + (_refs.GetValueOrDefault(callee) == 1 ? 300 : call.Args!.Length);
+        bool once = _refs.GetValueOrDefault(callee) == 1 && !_again.Contains(call);
+        // (But not what would keep a small function from its many callers: that is the slow way of one with a fast one.)
+        if (once && n <= 300 && !(!forSize && n > ColdLimit && _refs.GetValueOrDefault(caller.Source) is > 1 and < Taken && _size <= Limit(caller.Source) && _size + n > Limit(caller.Source))) return true;
+        if (forSize) return n <= 8 + (once ? 300 : call.Args!.Length);
         if (_anyCold && !call.Block.Mark && call.Block.LoopDepth == 0) return n <= ColdLimit;
-        int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
+        int limit = Limit(callee);
         // The runtime was written with its calls in mind.
         if (!caller.Source.Runtime || !callee.Runtime)
         {
@@ -149,6 +153,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         }
         return n <= limit;
     }
+
+    private int Limit(Func f) => level >= 3 ? 60 : f.Inline ? 45 : 25;
 
     /// <summary>A call through a cast function pointer can have another signature than the function: it stays a call.</summary>
     private static bool Matches(Inst c, Function g)
@@ -161,7 +167,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     private void Into(Function f)
     {
         bool any = false;
-        int size = Size(f);
+        int size = _size = Size(f);
         f.Dominators();
         for (int round = 0; round < 3; round++)
         {
@@ -169,12 +175,13 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
             Cold(f);
             foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i) && Matches(i, _by[i.Fn])) sites.Add(i);
             bool some = false;
-            foreach (Inst c in sites)
+            // The smallest first, as there may not be room for all.
+            foreach (Inst c in sites.OrderBy(c => _by[c.Fn!].Size))
             {
                 Function g = _by[c.Fn!];
-                if (size > Large && (size > 4 * Large || g.Size > Tiny + c.Args!.Length)) continue;       // (One that is no longer than its call.)
+                if (size > Large && (size > 4 * Large || g.Size > Tiny)) continue;       // (Those hardly longer than their calls.)
                 size += g.Size;
-                Expand(f, c, g, _recursive.Contains(c.Fn!) ? this : null);
+                Expand(f, c, g, this, _recursive.Contains(c.Fn!));
                 some = true;
             }
             if (!some) break;
@@ -185,6 +192,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
             f.Dominators();
         }
         _exposed.Clear();
+        _again.Clear();
         if (any) Optimizer.Clean(f);
         if (!forSize) { Itself(f); Guards(f); }
         f.Rebuild();
@@ -202,7 +210,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         foreach (Block b in g.Blocks) foreach (Inst i in b.Insts) i.Num = g.Count++;
     }
 
-    private static void Expand(Function f, Inst call, Function g, Inliner? marks = null)
+    private static void Expand(Function f, Inst call, Function g, Inliner? marks = null, bool cycle = false)
     {
         f.Facts?.Inlined.Add((g.Name, call.Pos));
         Block at = call.Block;
@@ -243,7 +251,9 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                 else if (c.Targets != null) for (int n = 0; n < c.Targets.Length; n++) c.Targets[n] = blocks[c.Targets[n].Order];
                 to.Add(c);
                 // One level of a recursion only.
-                if (marks != null && c.Op == Op.Call && c.Fn != null && marks._recursive.Contains(c.Fn)) marks._exposed.Add(c);
+                if (marks == null || c.Op != Op.Call || c.Fn == null) continue;
+                if (cycle && marks._recursive.Contains(c.Fn)) marks._exposed.Add(c);
+                if (marks._refs.GetValueOrDefault(g.Source) != 1 || marks._again.Contains(call)) marks._again.Add(c);
             }
         }
         foreach (Block to in blocks) foreach (Inst c in to.Insts)

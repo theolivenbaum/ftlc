@@ -14,6 +14,8 @@ public static class Promote
         public List<(Inst Copy, long Off, bool Dest)> Copies = [];
         public Dictionary<long, Inst>? Parts;
         public List<(long Off, long Size)> Zeros = [];
+        public List<(long Off, int Size)> All = [];
+        public Dictionary<long, int>? Gain;             // of words that are read and written as a whole and in parts: what splitting costs more
         public bool Whole = true;                       // only plain loads and stores of one slot at 0
     }
 
@@ -32,13 +34,23 @@ public static class Promote
     public static bool Run(Function f)
     {
         if (f.NoPromote) return false;
-        bool any = Split(f);
+        bool any = Pointed.Run(f);
+        any |= Split(f);
         return Mem2Reg(f) | any;
     }
 
     private static bool AddSlot(Info i, long off, int size)
     {
-        // False when it changes nothing; sets Ok to false on a partial overlap. Of an integer and its parts, the parts are the slots.
+        // False when it changes nothing; sets Ok to false on a partial overlap. Of an integer and its parts, the parts are the slots,
+        // but for the words that are to stay whole.
+        if (size < 8 && i.Gain != null && i.Gain.ContainsKey(off & ~7))
+        {
+            // From the other side of a copy.
+            i.Gain.Remove(off & ~7);
+            foreach (var (o, s) in i.All) if ((o & ~7) == (off & ~7)) AddSlot(i, o, s);
+            AddSlot(i, off, size);
+            return i.Ok;
+        }
         if (i.Slots.TryGetValue(off, out int have) && have == size) return false;
         long from = off, to = off + size;
         int inside = 0;
@@ -75,6 +87,26 @@ public static class Promote
         return more && i.Ok;
     }
 
+    /// <summary>Whether a word is worth taking apart: an instruction or three for each use of the whole, or as many for each of a part.</summary>
+    private static void Weigh(Info n)
+    {
+        if (n.Gain == null) return;
+        foreach (var (word, gain) in n.Gain.ToArray())
+        {
+            bool whole = false, parts = false, cut = gain <= 0;
+            foreach (var (o, s) in n.All)
+            {
+                if (o >= word + 8 || word >= o + s) continue;
+                if (o == word && s == 8) whole = true; else parts = true;
+                cut |= Cuts(o, s, word, 8);
+            }
+            foreach (var (copy, off, _) in n.Copies) cut |= Cuts(word, 8, off, copy.Imm);
+            foreach (var (off, size) in n.Zeros) cut |= Cuts(word, 8, off, size);
+            if (cut || !whole || !parts) n.Gain.Remove(word);
+        }
+        if (n.Gain.Count == 0) n.Gain = null; else n.Whole = false;
+    }
+
     private static Ty IntTy(Ty t) => t switch { Ty.F64 => Ty.I64, Ty.F32 => Ty.I32, _ => t };
 
     /// <summary>A load of several slots: puts their values together. The instruction itself makes the result.</summary>
@@ -98,6 +130,31 @@ public static class Promote
         if (i.Op == Op.Load) (i.Op, i.A) = (Op.BitsF, all);
         (i.Mem, i.Imm, i.Signed, i.Tag) = (default, 0, false, 0);
         put(i);
+    }
+
+    /// <summary>A load of a part of a slot.</summary>
+    private static void Part(Inst i, Inst slot, int at, Func<Inst, Inst> put)
+    {
+        Inst v = put(new Inst(Op.Load, Ty.I64) { A = slot, Mem = Mem.I64 });
+        if (at > 0) v = put(new Inst(Op.Shr, Ty.I64) { A = v, B = put(new Inst(Op.Const, Ty.I32) { Imm = at * 8 }) });
+        if (i.Mem != Mem.I32) v = put(new Inst(Op.Trunc, Ty.I32) { A = v });
+        (i.Op, i.A) = (i.Mem switch { Mem.I8 => i.Signed ? Op.SExt8 : Op.ZExt8, Mem.I16 => i.Signed ? Op.SExt16 : Op.ZExt16, Mem.F32 => Op.BitsF, _ => Op.Trunc }, v);
+        (i.Mem, i.Imm, i.Signed, i.Tag) = (default, 0, false, 0);
+        put(i);
+    }
+
+    /// <summary>A store to a part of a slot.</summary>
+    private static void Into(Inst i, Inst slot, int at, Func<Inst, Inst> put)
+    {
+        Inst v = i.B!;
+        if (i.Mem == Mem.F32) v = put(new Inst(Op.FBits, Ty.I32) { A = v });
+        else if (i.Mem is Mem.I8 or Mem.I16) v = put(new Inst(i.Mem == Mem.I8 ? Op.ZExt8 : Op.ZExt16, Ty.I32) { A = v });
+        v = put(new Inst(Op.ZExt, Ty.I64) { A = v });
+        if (at > 0) v = put(new Inst(Op.Shl, Ty.I64) { A = v, B = put(new Inst(Op.Const, Ty.I32) { Imm = at * 8 }) });
+        Inst old = put(new Inst(Op.Load, Ty.I64) { A = slot, Mem = Mem.I64 });
+        ulong mask = (1ul << SizeOf(i.Mem) * 8) - 1;
+        old = put(new Inst(Op.And, Ty.I64) { A = old, B = put(new Inst(Op.Const, Ty.I64) { Imm = (long)~(mask << at * 8) }) });
+        put(new Inst(Op.Store, Ty.None) { A = slot, B = put(new Inst(Op.Or, Ty.I64) { A = old, B = v }), Mem = Mem.I64 });
     }
 
     /// <summary>A store to several slots.</summary>
@@ -165,7 +222,13 @@ public static class Promote
                         if (Of(i.A, out off) is not { } n) break;
                         off += i.Imm;
                         if (i.Volatile || off < 0 || off + SizeOf(i.Mem) > Root(i.A!).Base.Imm) { n.Ok = false; break; }
-                        if (n.Ok) AddSlot(n, off, SizeOf(i.Mem));
+                        int size = SizeOf(i.Mem);
+                        if (!n.All.Contains((off, size))) n.All.Add((off, size));
+                        if (size <= 8 && (size < 8 || (off & 7) == 0))
+                        {
+                            n.Gain ??= [];
+                            n.Gain[off & ~7] = n.Gain.GetValueOrDefault(off & ~7) + (size < 8 ? i.Op == Op.Load ? -1 : -4 : i.Op == Op.Load ? 3 : i.B!.IsConst ? 0 : 2);
+                        }
                         if (off != 0) n.Whole = false;
                         break;
                     }
@@ -202,6 +265,11 @@ public static class Promote
                     }
                 }
             }
+        foreach (Info n in infos.Values)
+        {
+            Weigh(n);
+            foreach (var (off, size) in n.All) if (n.Ok) AddSlot(n, n.Gain != null && size < 8 && n.Gain.ContainsKey(off & ~7) ? off & ~7 : off, n.Gain != null && n.Gain.ContainsKey(off & ~7) ? 8 : size);
+        }
         // Both sides of a copy have the same slots; what no scalar access covers gets slots of its own.
         for (bool changed = true; changed;)
         {
@@ -275,6 +343,12 @@ public static class Promote
                 switch (i.Op)
                 {
                     case Op.Load or Op.Store when Of(i.A, out long off) is { Parts: { } parts } n:
+                        if (n.Gain != null && SizeOf(i.Mem) < 8 && n.Gain.ContainsKey(off + i.Imm & ~7))
+                        {
+                            Inst word = parts[off + i.Imm & ~7];
+                            if (i.Op == Op.Load) Part(i, word, (int)(off + i.Imm & 7), Put); else Into(i, word, (int)(off + i.Imm & 7), Put);
+                            break;
+                        }
                         if (n.Slots[off + i.Imm] != SizeOf(i.Mem))
                         {
                             if (i.Op == Op.Load) Together(i, n, off + i.Imm, Put); else Apart(i, n, off + i.Imm, Put);

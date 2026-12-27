@@ -75,14 +75,16 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _blockAt = new int[f.Blocks.Count];
         _blockJump = new int[f.Blocks.Count];
         Thread();
-        for (int k = 0; k < f.Blocks.Count; k++)
+        Sequence(optimize);
+        for (int s = 0; s < f.Blocks.Count; s++)
         {
+            int k = _sequence[s];
             Block b = f.Blocks[k];
             _blockAt[k] = _a.Pos;
             _blockJump[k] = _jumps.Count;
             if (k > 0 && _final[k] != b) continue;
             Block? next = null;
-            for (int m = k + 1; m < f.Blocks.Count && next == null; m++) if (_final[m] == f.Blocks[m]) next = f.Blocks[m];
+            for (int m = s + 1; m < f.Blocks.Count && next == null; m++) if (f.Blocks[_sequence[m]] is var x && _final[x.Order] == x) next = x;
             _flagAt = _doneAt = -1;
             EnterHomes(k);
             if (_before != null && b == main) Frame();
