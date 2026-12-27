@@ -7,7 +7,7 @@ namespace Ftlc.IR;
 
 /// <summary>Typed trees to IR, one function at a time. Locals are allocas; memory-class values (structs, long double,
 /// __int128) are represented by their address.</summary>
-public sealed class Lower
+public sealed partial class Lower
 {
     private readonly SourceMap _map;
     private readonly Func<string, Func> _runtime;
@@ -86,6 +86,7 @@ public sealed class Lower
 
     private Inst Load(Inst addr, CType t, long off = 0)
     {
+        if (Atomic(t)) return AtomicLoad(Offset(addr, off), t);
         if (t.IsMemory) return Offset(addr, off);
         if (t.IsPtr) return LoadPtr(addr, off, t.Volatile);
         Inst i = Emit(Op.Load, TyOf(t), addr, imm: off);
@@ -985,6 +986,7 @@ public sealed class Lower
             // The value may be the address of something that computing the target changes: no such C is defined.
             Inst from = Value(e.B!);
             Inst to = Addr(l);
+            if (Atomic(t)) { AtomicStore(to, from, t); return from; }
             Copy(to, from, t.Size);
             return to;
         }
@@ -1032,6 +1034,7 @@ public sealed class Lower
         }
         Inst a = Addr(l);
         if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
+        if (Atomic(t) && t.IsMemory) return AtomicMemoryStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
         Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
         Store(a, v, t);
         return v;
@@ -1093,6 +1096,11 @@ public sealed class Lower
         if (IsAtomic(t))
         {
             var (o, n) = AtomicStep(a, t, Next);
+            return post ? o : n;
+        }
+        if (Atomic(t) && t.IsMemory)
+        {
+            var (o, n) = AtomicMemoryStep(a, t, Next);
             return post ? o : n;
         }
         if (t.IsMemory)

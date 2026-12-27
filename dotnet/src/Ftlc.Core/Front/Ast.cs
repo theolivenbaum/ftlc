@@ -37,7 +37,7 @@ public sealed class CType
     };
     public int Align => Kind switch
     {
-        TypeKind.Struct => Struct!.Align,
+        TypeKind.Struct => (Q & Quals.Atomic) != 0 && Size is 2 or 4 or 8 or 16 ? Math.Max((int)Size, Struct!.Align) : Struct!.Align,
         TypeKind.Array => Base!.Align,
         _ => _align,
     };

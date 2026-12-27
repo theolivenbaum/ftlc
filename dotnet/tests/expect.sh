@@ -11,7 +11,7 @@ for f in "${@:-*.c}"; do for f in $f; do
   b=$(basename "$f" .c); first=; src=$b.c
   if [ -n "$run" ]; then src=$w/p.c; sed 's/long double/double/g' "$b.c" > "$src"; fi
   for c in "$gcc -O0" "$gcc -O2" "$clang -O0" "$clang -O2"; do
-    $c -w -I. -ffp-contract=off "$src" -o "$w/p" -lm -lpthread && timeout 30 $run "$w/p" > "$w/out" || { echo "$b: $c failed"; bad=1; continue 2; }
+    $c -w -I. -ffp-contract=off "$src" -o "$w/p" -lm -lpthread -latomic && timeout 30 $run "$w/p" > "$w/out" || { echo "$b: $c failed"; bad=1; continue 2; }
     if [ -z "$first" ]; then first=1; cp "$w/out" "$w/first"; elif ! cmp -s "$w/first" "$w/out"; then echo "$b: $c differs"; bad=1; continue 2; fi
   done
   cp "$w/first" "$b$out"
