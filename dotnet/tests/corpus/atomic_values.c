@@ -1,5 +1,6 @@
 // Every way to use the value of an atomic object of several words, or to change it: all go through one atomic operation.
 #include <stdio.h>
+#include <stddef.h>
 #include <stdatomic.h>
 #include <complex.h>
 typedef struct { long a, b; } S; typedef struct { int v[5]; } V; typedef struct { char c[3]; } C3;
@@ -23,5 +24,5 @@ int main(void) {
   h += 1; h *= 2; h++; printf("%g %g\n", (double)h, (double)(h + 1)); _Float16 k = h; k = h--; printf("%g %g\n", (double)k, (double)h); f += 1; f *= 2; printf("%g %g\n", (double)f, (double)(f / 2));
   _Atomic S loc, l2 = s; loc = l2; a = (0, loc); printf("%ld\n", as(a)); S u = (l2 = (S){1, 1}); printf("%ld %ld\n", as(u), as(l2 = u)); ld = q; q = ld; z = ld; printf("%g %d %g\n", (double)ld, (int)q, az(z));
   __auto_type au = s; typeof(s) ty = s2; printf("%ld %ld\n", as(au), as(ty)); _Bool bb = ld; int n = ld; n += ld; n += q; printf("%d %d\n", bb, n); (void)s; s;
-  printf("%zu %zu %zu %zu\n", _Alignof(s), _Alignof(v), _Alignof(zl), sizeof m);
+  printf("%zu %zu %zu %zu\n", _Alignof(s), _Alignof(v), _Alignof(zl), offsetof(struct M, l) % _Alignof(long double));
 }

@@ -1,5 +1,5 @@
 // c23
-// _BitInt(65) to _BitInt(128) are aligned to 8 bytes, unlike __int128.
+// _BitInt(65) to _BitInt(128) are aligned to 8 bytes on x86-64, unlike __int128, and to 16 on ARM64 (GCC 14 for it wrote that output).
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
