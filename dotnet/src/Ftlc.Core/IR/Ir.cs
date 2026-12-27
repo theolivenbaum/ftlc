@@ -238,6 +238,8 @@ public sealed class Function
     public List<Loop> Loops = [];       // outer ones first
     public List<ExcCheck>? Checks;      // C++: the tests of the exception flag, until it is known which are needed
     public List<Block>? Throwing;       // C++: those from which an exception leaves the function
+    public List<(Block B, bool Seen)>? Throwers;        // C++: all those that throw, and whether something in the function sees it
+    public Func? Uncaught;              // C++: what ends the program then
     public bool Throws;
     /// <summary>C++: calls through a table of virtual functions, the slot, and what can be in it.</summary>
     public List<(Inst Call, Func Slot, List<Func>? To)>? Virtual;

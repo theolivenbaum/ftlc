@@ -284,6 +284,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
             Verify(ir, "lowering");
             if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
+            if (ir.Uncaught != null) Reach(ir.Uncaught);
             _gates.Follow(ir);
             _virtuals.Follow();
         }

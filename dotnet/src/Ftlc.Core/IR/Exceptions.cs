@@ -41,14 +41,32 @@ public sealed class Exceptions
                 // Nothing leaves what ends the program.
                 if (!f.Throws && f.Name != "__ftl_terminate_report" && Leaves(f)) f.Throws = more = true;
         }
+        // What nobody sees ends the program where it is thrown: nothing has to be tested or cleaned up.
+        bool seen = fs.Exists(f => f.Throwers?.Exists(t => t.Seen) == true || f.Checks?.Exists(c => c.Seen && Throws(c.Call)) == true);
+        if (!seen) foreach (Function f in fs) End(f);
         foreach (Function f in fs)
         {
             f.Throwing = null;
+            f.Throwers = null;
             if (f.Checks == null) continue;
             foreach (ExcCheck c in f.Checks)
-                if (c.Test != c.Call && !Throws(c.Call)) { c.Test.Op = Op.Const; c.Test.A = c.Test.B = null; c.Test.Imm = 0; }
+                if (c.Test != c.Call && (!seen || !Throws(c.Call))) { c.Test.Op = Op.Const; c.Test.A = c.Test.B = null; c.Test.Imm = 0; }
             f.Checks = null;
         }
+    }
+
+    private static void End(Function f)
+    {
+        f.Throws = false;
+        foreach (var (b, _) in f.Throwers ?? [])
+        {
+            b.Insts.RemoveAt(b.Insts.Count - 1);
+            b.Add(new Inst(Op.Call, Ty.None) { Fn = f.Uncaught, Args = [] });
+            b.Add(new Inst(Op.Unreachable, Ty.None));
+        }
+        foreach (ExcCheck c in f.Checks ?? [])
+            if (c.Test == c.Call && c.Call.Block.Term is { Op: Op.Br } t) (t.Op, t.Targets) = (Op.Unreachable, null);
+        f.Rebuild();
     }
 
     private bool Leaves(Function f)

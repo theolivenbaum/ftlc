@@ -8,6 +8,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     private readonly Dictionary<Func, Function> _by = functions.ToDictionary(f => f.Source);
     private readonly Dictionary<Func, int> _refs = [];
     private readonly Dictionary<Func, int> _size = [];
+    private readonly HashSet<Func> _recursive = [];         // those on a cycle of calls
+    private readonly HashSet<Inst> _exposed = [];           // calls of such functions that came with the body of one
 
     public void Run()
     {
@@ -18,11 +20,14 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                     if (i.Fn != null) _refs[i.Fn] = _refs.GetValueOrDefault(i.Fn) + (i.Op == Op.Call ? 1 : 1000);
         // Post-order over calls; a function on the stack is part of a cycle and is not inlined into itself.
         var state = new Dictionary<Func, int>();
+        // The cycles, by Tarjan: what a function reaches that is still open.
+        var low = new Dictionary<Func, (int Low, int Index)>();
+        var open = new Stack<Func>();
         foreach (Function root in functions)
         {
             if (state.ContainsKey(root.Source)) continue;
             var stack = new Stack<(Function F, List<Func> Callees, int Next)>();
-            state[root.Source] = 1;
+            Open(root.Source);
             stack.Push((root, Callees(root), 0));
             while (stack.TryPop(out var t))
             {
@@ -32,15 +37,48 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                     Func c = t.Callees[t.Next];
                     if (!state.ContainsKey(c) && _by.TryGetValue(c, out Function? g))
                     {
-                        state[c] = 1;
+                        Open(c);
                         stack.Push((g, Callees(g), 0));
                     }
                     continue;
+                }
+                Func at = t.F.Source;
+                var (reach, index) = low[at];
+                foreach (Func c in t.Callees)
+                    if (c == at) _recursive.Add(at);
+                    else if (low.TryGetValue(c, out var l)) reach = Math.Min(reach, l.Low);
+                low[at] = (reach, index);
+                if (reach < index) _recursive.Add(at);
+                else while (open.Pop() is var c)
+                {
+                    low.Remove(c);
+                    if (c == at) break;
+                    _recursive.Add(at);
                 }
                 Into(t.F, state);
                 state[t.F.Source] = 2;
             }
         }
+
+        void Open(Func f)
+        {
+            state[f] = 1;
+            low[f] = (state.Count, state.Count);
+            open.Push(f);
+        }
+    }
+
+    private const int ColdLimit = 8;
+    private readonly HashSet<Block> _cold = [];             // of the function at hand: those that end the program, or leave it by an exception
+
+    private void Cold(Function f)
+    {
+        _cold.Clear();
+        var warm = new HashSet<Block>();
+        var work = new Stack<Block>();
+        foreach (Block b in f.Blocks) if (b.Term.Op == Op.Ret) { warm.Add(b); work.Push(b); }
+        while (work.TryPop(out Block? b)) foreach (Block p in b.Preds) if (warm.Add(p)) work.Push(p);
+        if (warm.Contains(f.Entry)) foreach (Block b in f.Blocks) if (!warm.Contains(b)) _cold.Add(b);
     }
 
     private static List<Func> Callees(Function f)
@@ -61,12 +99,13 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     {
         Func callee = call.Fn!;
         if (callee == caller.Source || callee.NoInline || state.GetValueOrDefault(callee) != 2 || !_by.TryGetValue(callee, out Function? g)) return false;
-        if (g.NoPromote || g.HasLabels || g.Blocks.Count > 200) return false;
+        if (g.NoPromote || g.HasLabels || g.Blocks.Count > 200 || _exposed.Contains(call)) return false;
         if (callee.AlwaysInline) return true;
         // The length of what the caller was given is often known where the caller goes.
         if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < 1000) return false;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
+        if (_cold.Contains(call.Block) && call.Block.LoopDepth == 0) return n <= ColdLimit;
         int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
         // The runtime was written with its calls in mind.
         if (!caller.Source.Runtime || !callee.Runtime)
@@ -93,13 +132,14 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         for (int round = 0; round < 3; round++)
         {
             var sites = new List<Inst>();
+            Cold(f);
             foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i, state) && Matches(i, _by[i.Fn])) sites.Add(i);
             bool some = false;
             foreach (Inst c in sites)
             {
                 if (size > 6000) break;
                 size += _size[c.Fn!];
-                Expand(f, c, _by[c.Fn!]);
+                Expand(f, c, _by[c.Fn!], _recursive.Contains(c.Fn!) ? this : null);
                 some = true;
             }
             if (!some) break;
@@ -109,6 +149,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
             f.Rebuild();
             f.Dominators();
         }
+        _exposed.Clear();
         if (any) Optimizer.Clean(f);
         Itself(f);
         Guards(f);
@@ -118,7 +159,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         _size[f.Source] = Size(f);
     }
 
-    private static void Expand(Function f, Inst call, Function g)
+    private static void Expand(Function f, Inst call, Function g, Inliner? marks = null)
     {
         f.Facts?.Inlined.Add((g.Name, call.Pos));
         Block at = call.Block;
@@ -160,6 +201,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                 }
                 else if (c.Targets != null) for (int n = 0; n < c.Targets.Length; n++) c.Targets[n] = blocks[c.Targets[n].Order];
                 to.Add(c);
+                // One level of a recursion only.
+                if (marks != null && c.Op == Op.Call && c.Fn != null && marks._recursive.Contains(c.Fn)) marks._exposed.Add(c);
             }
         }
         foreach (Block to in blocks) foreach (Inst c in to.Insts)

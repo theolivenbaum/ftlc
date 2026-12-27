@@ -1533,7 +1533,7 @@ public sealed partial class Parser
         // if (it is a T) { ... } else if ... else go on unwinding
         var top = new Stmt(StmtKind.Block, pos) { Items = [] };
         Stmt? tail = null;
-        bool all = false;
+        bool all = false, cleans = false;
         while (AcceptX(Kw.Catch))
         {
             int at = P;
@@ -1569,6 +1569,7 @@ public sealed partial class Parser
             _state!.Handlers++;
             b.Items.Add(XBlock());
             _state.Handlers--;
+            cleans = all && tail == null && _fn is { X.Lib: true } && KwAt(_i - 3) == Kw.Throw;
             if (rethrow) b.Items.Add(new Stmt(StmtKind.Expr, at) { E = Rethrow(at) });
             _scope = outer;
             var one = new Stmt(StmtKind.If, at) { E = Truth(LibCall("__ftl_catch", at, ti, AddrOfVar(p, at))), Body = b };
@@ -1578,7 +1579,7 @@ public sealed partial class Parser
         }
         tail!.Else = new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Unwind, CType.Void, pos) };
         t.Else = top;
-        t.Hi = all ? 1 : 0;
+        (t.Hi, t.Lo) = (all ? 1 : 0, cleans ? 1 : 0);
     }
 
     private Expr Rethrow(int pos)
