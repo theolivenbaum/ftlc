@@ -152,8 +152,10 @@ public static class Split
 
         Inst Of(Inst v)
         {
-            if (!before!.Contains(v.Block) || Folding.Remat(v) || v.Ty >= Ty.V128) return v;
+            if (!before!.Contains(v.Block) || v.Op is Op.Alloca || v.Ty >= Ty.V128) return v;
             if ((map ??= []).TryGetValue(v, out Inst? c)) return c;
+            // A constant may get a register too, which must not be set before the frame has saved it.
+            if (Folding.Remat(v)) { c = v.Clone(); c.Block = main; return map[v] = c; }
             return map[v] = new Inst(Op.Copy, v.Ty) { A = v, Block = main };
         }
     }

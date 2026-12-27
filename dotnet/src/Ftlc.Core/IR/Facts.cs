@@ -156,7 +156,7 @@ public static class Facts
     private static void Counted(Inst v, Inst first, Inst next, long step, int depth, ref Range r)
     {
         if (v.Block.Preds.Count != 2 || v.Block.Preds[v.Args![0] == next ? 0 : 1].Term is not { Op: Op.CondBr, A: { IsCmp: true, B.IsConst: true } test } term) return;
-        if (test.A != next || term.Targets![0] == term.Targets[1]) return;
+        if (test.A != next || term.Targets![0] == term.Targets[1] || !term.Targets.Contains(v.Block)) return;
         Range last = Range.Of(v.Ty), from = Make(first, depth + 1);
         last.Limit(term.Targets[0] == v.Block ? test.Op : Simplify.Invert(test.Op), test.B!.Imm, v.Ty);
         ulong top = v.Ty == Ty.I32 ? uint.MaxValue : ulong.MaxValue;

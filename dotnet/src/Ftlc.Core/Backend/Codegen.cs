@@ -981,7 +981,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         bool flags = _flagAt == at;
         Make(i);
         // What leaves the flags alone (Into a register with zero does not, and says so).
-        if (flags && _flagAt == at && i.Op is Op.Load or Op.Store or Op.SExt or Op.SExt8 or Op.SExt16 or Op.ZExt8 or Op.ZExt16 or Op.FAdd or Op.FSub or Op.FMul or Op.FDiv
+        if (flags && _flagAt == at && _flagReg is not (S0 or S1) && i.Op is Op.Load or Op.Store or Op.SExt or Op.SExt8 or Op.SExt16 or Op.ZExt8 or Op.ZExt16 or Op.FAdd or Op.FSub or Op.FMul or Op.FDiv
             && !(i.Op == Op.Store && _fold.IsFolded(i.B!) && !Folding.Remat(i.B!)) && (i.Ty == Ty.None || RegOf(i) != _flagReg)) _flagAt = _a.Pos;
     }
 
