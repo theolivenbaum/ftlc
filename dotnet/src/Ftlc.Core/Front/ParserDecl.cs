@@ -184,7 +184,7 @@ public sealed partial class Parser
             else if (isInt || uns || sgn) ty = uns ? CType.UInt : CType.Int;
             else if (autoStorage || s.AutoType || s.Constexpr) { s.AutoType = true; ty = CType.Int; }
             else if (OldC && !_runtime) ty = CType.Int;
-            else throw Err(pos, $"unknown type name {Shown()}");
+            else throw UnknownType();
         }
         if (cplx)
         {
@@ -194,6 +194,8 @@ public sealed partial class Parser
         s.Ty = TypeAttributes(ty.With(q), ref s.A, pos);
         return s;
     }
+
+    private readonly HashSet<StructDef> _defining = [];
 
     private CType StructSpecifier(bool isUnion)
     {
@@ -222,6 +224,7 @@ public sealed partial class Parser
             if (name != 0) { t.Struct.Name = _names.Name(name); BindTag(name, t); }
         }
         StructDef d = t.Struct!;
+        if (!_defining.Add(d)) throw Err(pos, $"redefinition of '{d.Name}'");
         d.IsUnion = isUnion;
         int pack = _pack;
         Advance();
@@ -261,6 +264,7 @@ public sealed partial class Parser
         }
         Attributes(ref a);
         Layout(d, aligns, a, pack);
+        _defining.Remove(d);
         if (a.Transparent) Transparent(t, pos);
         return t;
     }
@@ -465,11 +469,11 @@ public sealed partial class Parser
             else if (K != Tok.RBracket)
             {
                 Expr e = Rvalue(Assignment());
-                if (!e.Ty.IsInteger) throw Err(pos, "the size of an array must be an integer");
+                if (!e.Ty.IsInteger) throw Err(pos, "size of array is not an integer");
                 if (TryConstInt(e, out long c))
                 {
                     n = c;
-                    if (n < 0 && !e.Ty.IsUnsigned) throw Err(pos, "the size of an array is negative");
+                    if (n < 0 && !e.Ty.IsUnsigned) throw Err(pos, "array size is negative");
                 }
                 else
                 {
@@ -492,13 +496,13 @@ public sealed partial class Parser
             var ps = new List<Var>();
             bool variadic = false, noProto = false;
             Enter();
-            if (K == Tok.RParen) noProto = OldC && !_runtime;
+            if (K == Tok.RParen) noProto = !_runtime;
             else if (IsKw(Kw.Void) && Peek() == Tok.RParen) Advance();
             else
                 do
                 {
                     if (Accept(Tok.Ellipsis)) { variadic = true; break; }
-                    if (!StartsType() && OldC && K == Tok.Ident)
+                    if (!_runtime && K == Tok.Ident && Peek() is Tok.Comma or Tok.RParen && !StartsType())
                     {
                         // A name alone: its type is an int, unless a declaration before the body says otherwise.
                         var o = new Var { Name = _names.Name(_t[_i].Sym), Ty = CType.Int, Pos = P };
@@ -508,7 +512,7 @@ public sealed partial class Parser
                         Advance();
                         continue;
                     }
-                    if (!StartsType()) throw Err($"expected a parameter's type before {Shown()}");
+                    if (!StartsType()) throw Err($"expected a type but found {Shown()}");
                     Spec s = Specifiers();
                     var n = new Declared { A = s.A };
                     CType pt = Declarator(s.Ty, ref n);
@@ -565,12 +569,13 @@ public sealed partial class Parser
         int pos = P;
         Advance();
         Expect(Tok.LParen);
+        int at = P;
         long v = ConstInt();
         string m = "";
-        if (Accept(Tok.Comma)) while (K == Tok.Str) { m += _names.Name(_t[_i].Sym); Advance(); }
+        if (Accept(Tok.Comma)) while (K == Tok.Str) { m += _names.Name(_t[_i].Sym).Trim('"'); Advance(); }
         Expect(Tok.RParen);
         Expect(Tok.Semi);
-        if (v == 0) throw Err(pos, "static assertion failed: " + m);
+        if (v == 0) throw Err(at, m.Length > 0 ? "static assertion failed: " + m : "static assertion failed").Label("false");
     }
 
     // ---- file scope ----
@@ -596,6 +601,7 @@ public sealed partial class Parser
             CType t = Declarator(s.Ty, ref d);
             if (d.Name == 0) throw Err("expected a name in the declaration");
             if (d.OldStyle && t.Kind == TypeKind.Func && K is not (Tok.LBrace or Tok.Semi or Tok.Comma)) t = OldParameters(t, d.Params!);
+            else if (d.OldStyle && !OldC && K != Tok.LBrace) throw Err(d.Params![0].Pos, $"'{d.Params[0].Name}' does not name a type");
             AsmLabel(ref d);
             Attributes(ref d.A);
             t = TypeAttributes(t, ref d.A, d.Pos);
@@ -614,6 +620,7 @@ public sealed partial class Parser
                     }
                     if (!_runtime && f.Fallback != null && ReferenceEquals(f.Ty, f.Fallback.Ty) && !ReferenceEquals(f.Ty, t) && t.Params.Any(p => p.IsComplex) && !CType.Same(f.Ty, t))
                         throw Unsupported(d.Pos, $"a definition of '{f.Name}' of one's own (C# port)");
+                    if (t.NoProto && StdC >= 202311 && !OldC) t = CType.Function(t.Base!, [], false, false);
                     // The definition's own parameters, whatever declarations came before.
                     f.Ty = t;
                     f.Params = d.Params ?? [];
@@ -653,13 +660,12 @@ public sealed partial class Parser
                 else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
                 string name = d.Name == 0 ? "" : _names.Name(d.Name);
                 if (ps.Find(p => p.Name == name) is not { } v) throw Err(d.Pos, $"'{name}' is not a parameter");
-                // Callers without a prototype pass a double.
-                if (pt.Kind == TypeKind.Float) throw Unsupported(d.Pos, "a float parameter without a prototype (C# port)");
                 v.Ty = pt;
             } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
         }
-        return CType.Function(t.Base!, [.. ps.Select(p => p.Ty.Unq)], false, false);
+        // Callers without a prototype pass a double for a float.
+        return CType.Function(t.Base!, [.. ps.Select(p => p.Ty.Kind == TypeKind.Float ? CType.Double : p.Ty.Unq)], false, false);
     }
 
     private Func DeclareFunction(in Declared d, in Spec s, CType t)
@@ -672,7 +678,7 @@ public sealed partial class Parser
         else if (old != null && old.Depth == Depth && old.Kind != SymKind.Func) throw Err(d.Pos, $"'{name}' redeclared as a different kind of symbol");
         string link = d.Label ?? name;
         if (f == null && !s.Static && !_runtime) _externFuncs.TryGetValue(link, out f);
-        if (f != null && !_runtime && !CType.Same(f.Ty, t) && f.Fallback?.Ty != f.Ty) throw Err(d.Pos, $"conflicting types for '{name}': '{t}' after '{f.Ty}'");
+        if (f != null && !_runtime && !CType.Same(f.Ty, t) && f.Fallback?.Ty != f.Ty) throw Err(d.Pos, $"conflicting types for '{name}' ('{t}', declared before as '{f.Ty}')").Second(f.Pos, 0, "declared before here");
         if (f == null)
         {
             f = new Func { Name = name, Ty = t, Pos = d.Pos, Runtime = _runtime, Static = s.Static, Label = d.Label, Unit = _unit };
@@ -717,7 +723,7 @@ public sealed partial class Parser
         }
         else
         {
-            if (!CType.Same(v.Ty, t)) throw Err(d.Pos, $"conflicting types for '{name}': '{t}' after '{v.Ty}'");
+            if (!CType.Same(v.Ty, t)) throw Err(d.Pos, $"conflicting types for '{name}' ('{t}', declared before as '{v.Ty}')").Second(v.Pos, 0, "declared before here");
             if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = t;
         }
         if (old?.V != v) Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
@@ -739,7 +745,7 @@ public sealed partial class Parser
         {
             v.Defined = true;
             if (!v.Ty.IsComplete && !(v.Ty.Kind == TypeKind.Array && v.Ty.Base!.IsComplete) && v.Ty.Kind != TypeKind.Struct)
-                throw Err(d.Pos, $"'{name}' has incomplete type '{v.Ty}'");
+                throw Err(d.Pos, $"variable has incomplete type '{v.Ty}'");
         }
     }
 
@@ -884,17 +890,18 @@ public sealed partial class Parser
             if (_pendingInit == null)
             {
                 if (braced && K == Tok.RBrace) return max;
-                bool desig = K == Tok.Dot || (K == Tok.LBracket);
+                // GNU's old way: { name: value }.
+                bool old = braced && fields != null && K == Tok.Ident && Peek() == Tok.Colon && PlainName(_i), desig = old || K is Tok.Dot or Tok.LBracket;
                 if (desig && (braced || designated))
                 {
                     designated = false;
                     long repeat = 1;
                     if (fields != null)
                     {
-                        if (K != Tok.Dot) throw Err("expected '.name'");
-                        int name = _t[_i + 1].Sym;
+                        if (!old && K != Tok.Dot) throw Err("expected '.name'");
+                        int name = _t[old ? _i : _i + 1].Sym;
                         int f = fields.FindIndex(x => x.Name == name || (x.Name == 0 && x.Ty.Kind == TypeKind.Struct && FindField(x.Ty, name) != null));
-                        if (f < 0) throw Err($"no field '{_names.Name(name)}' in '{ty}'");
+                        if (f < 0) throw NoMember(ty, name, PosOf(_i - 1));
                         idx = f;
                         if (fields[f].Name != 0) { Advance(); Advance(); }
                     }
@@ -904,7 +911,7 @@ public sealed partial class Parser
                         idx = ConstInt();
                         if (Accept(Tok.Ellipsis)) repeat = ConstInt() - idx + 1;
                         Expect(Tok.RBracket);
-                        if (idx < 0 || repeat < 1 || (ty.Count >= 0 && idx + repeat > ty.Count)) throw Err("array designator out of range");
+                        if (idx < 0 || repeat < 1 || (ty.Count >= 0 && idx + repeat > ty.Count)) throw Err("array index in initializer exceeds array bounds");
                     }
                     idx += repeat - 1;
                     Field? fd = fields?[(int)idx];
@@ -995,7 +1002,7 @@ public sealed partial class Parser
     /// <summary>Evaluates constant initializers into the variable's bytes and relocations.</summary>
     private void StaticInit(Var v, List<InitItem> items)
     {
-        if (!v.Ty.IsComplete) throw Err(v.Pos, $"'{v.Name}' has incomplete type '{v.Ty}'");
+        if (!v.Ty.IsComplete) throw Err(v.Pos, $"variable has incomplete type '{v.Ty}'");
         long size = v.Ty.Size;
         foreach (InitItem it in items) size = Math.Max(size, it.Offset + it.Ty.Size);   // a flexible array member
         if (size > int.MaxValue / 2) throw Err(v.Pos, "the object is too large");
@@ -1021,7 +1028,7 @@ public sealed partial class Parser
                 foreach (Reloc r in it.Value.V!.Relocs) v.Relocs.Add(r with { Offset = r.Offset + at });
                 continue;
             }
-            if (!Eval(it.Value, out Const c)) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
+            if (!Eval(it.Value, out Const c)) throw Err(it.Value.Pos, "global initializer is not a compile-time constant");
             if (it.Bits is { } bf)
             {
                 WriteBits(to, bf, new UInt128((ulong)c.Hi, (ulong)c.I));
@@ -1029,7 +1036,7 @@ public sealed partial class Parser
             }
             if (c.IsAddress)
             {
-                if (it.Ty.Size != 8) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
+                if (it.Ty.Size != 8) throw Err(it.Value.Pos, "global initializer is not a compile-time constant");
                 v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label));
                 continue;
             }
@@ -1042,7 +1049,7 @@ public sealed partial class Parser
     {
         foreach (InitItem i in make.Items!)
             if (i.Value.Kind == ExprKind.Make) StaticParts(v, i.Value, at + i.Offset, data);
-            else if (!Eval(i.Value, out Const c) || c.IsAddress) throw Err(i.Value.Pos, "the initializer of a static object must be a constant");
+            else if (!Eval(i.Value, out Const c) || c.IsAddress) throw Err(i.Value.Pos, "global initializer is not a compile-time constant");
             else WriteScalar(data.AsSpan((int)(at + i.Offset)), i.Ty, c);
     }
 

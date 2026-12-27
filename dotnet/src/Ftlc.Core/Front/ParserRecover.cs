@@ -64,6 +64,7 @@ public sealed partial class Parser
         PoisonDeclared(start, end);
         for (int k = start; k < end; k++) if (_t[k].Kind == Tok.PragmaPack && k >= _i) ApplyPack(_t[k].Sym);
         _i = end;
+        if (top) _defining.Clear();
         while (_t[_i].Kind == Tok.PragmaPack) ApplyPack(_t[_i++].Sym);
     }
 

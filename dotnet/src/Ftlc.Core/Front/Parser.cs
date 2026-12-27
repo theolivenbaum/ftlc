@@ -56,6 +56,8 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
 
     /// <summary>Accepts what C99 and C23 took away: implicit int and functions, parameters without types.</summary>
     public bool OldC { get; set; }
+    /// <summary>__STDC_VERSION__</summary>
+    public int StdC { get; set; } = 202311;
     private int _unevaluated;
 
     private int Depth => _marks.Count;
@@ -93,7 +95,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
 
     private void Expect(Tok k)
     {
-        if (!Accept(k)) throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' before {Shown()}");
+        if (!Accept(k)) throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' but found {Shown()}").After(PosOf(Math.Max(_i - 1, 0)));
     }
 
     private string Shown() => K switch
@@ -117,7 +119,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
 
     private int Ident()
     {
-        if (K != Tok.Ident || _t[_i].Sym < (int)Kw.Count) throw Err($"expected a name before {Shown()}");
+        if (K != Tok.Ident || _t[_i].Sym < (int)Kw.Count) throw Err($"expected a name but found {Shown()}");
         int s = _t[_i].Sym;
         Advance();
         return s;

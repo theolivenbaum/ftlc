@@ -37,6 +37,15 @@ public sealed partial class Parser
         f.Body = new Stmt(StmtKind.Block, P) { Items = [] };     // so that a recursive reference sees a body
         if (sizes != null)
             foreach (Stmt s in sizes) { f.Locals.Add(s.E!.A!.V!); f.Body.Items!.Add(s); }
+        for (int k = 0; k < f.Params.Count; k++)
+        {
+            Var p = f.Params[k];
+            if (p.Ty.Kind != TypeKind.Float || f.Ty.Params[k].Kind != TypeKind.Double) continue;
+            var d = new Var { Name = "", Ty = CType.Double, Pos = p.Pos };
+            f.Params[k] = d;
+            f.Locals.Add(p);
+            f.Body.Items!.Add(new Stmt(StmtKind.Decl, p.Pos) { V = p, E = Cast(VarRef(d, p.Pos), CType.Float) });
+        }
         int open = _i;
         if (_warn) BeginFunctionWarnings();
         f.Body.Items!.Add(Block());
@@ -149,7 +158,8 @@ public sealed partial class Parser
                     else StaticInitializer(v);
                     if (s.Constexpr) RememberConstant(d.Name, v);
                 }
-                else if (!t.IsComplete) throw Err(d.Pos, $"'{name}' has incomplete type '{t}'");
+                else if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
+                if (_warn && !s.Constexpr) NoteLocal(v, d, true);
                 continue;
             }
             if (s.AutoType)
@@ -200,7 +210,7 @@ public sealed partial class Parser
                         Bind(d.Name, new Symbol { Kind = SymKind.EnumConst, Value = cv, Ty = t.Unq });
                 }
             }
-            if (!t.IsComplete) throw Err(d.Pos, $"'{name}' has incomplete type '{t}'");
+            if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
             b.Items!.Add(st);
             if (_warn) NoteLocal(v, d, st.E != null);
         } while (Accept(Tok.Comma));
@@ -330,12 +340,12 @@ public sealed partial class Parser
                 return s;
             }
             case Kw.Break:
-                if (_loops == 0 && _switches.Count == 0) throw Err("'break' outside a loop or switch");
+                if (_loops == 0 && _switches.Count == 0) throw Err("break statement not within loop or switch");
                 Advance();
                 Expect(Tok.Semi);
                 return new Stmt(StmtKind.Break, pos);
             case Kw.Continue:
-                if (_loops == 0) throw Err("'continue' outside a loop");
+                if (_loops == 0) throw Err("continue statement not within a loop");
                 Advance();
                 Expect(Tok.Semi);
                 return new Stmt(StmtKind.Continue, pos);
@@ -383,7 +393,7 @@ public sealed partial class Parser
                 CType type = e.Ty;
                 e = Promote(e);
                 int c1 = _i;
-                if (!e.Ty.IsInteger || e.Ty.Is128) throw Err(pos, "a switch needs an integer");
+                if (!e.Ty.IsInteger || e.Ty.Is128) throw Err(pos, "switch quantity is not an integer");
                 Expect(Tok.RParen);
                 var s = new Stmt(StmtKind.Switch, pos) { E = e, Cases = [] };
                 _switches.Push(s);
@@ -397,7 +407,7 @@ public sealed partial class Parser
             case Kw.Case:
             {
                 int at = _i;
-                if (_switches.Count == 0) throw Err("'case' outside a switch");
+                if (_switches.Count == 0) throw Err("'case' label not within a switch statement");
                 Advance();
                 CType t = _switchTypes.Peek();
                 long lo = Wrap(ConstInt(), t), hi = lo;
@@ -417,12 +427,12 @@ public sealed partial class Parser
             }
             case Kw.Default:
             {
-                if (_switches.Count == 0) throw Err("'default' outside a switch");
+                if (_switches.Count == 0) throw Err("'default' label not within a switch statement");
                 Advance();
                 Expect(Tok.Colon);
                 var s = new Stmt(StmtKind.Default, pos);
                 if (_warn) _caseTokens[s] = (_i - 2, _i - 1);
-                if (_switches.Peek().Cases!.Any(c => c.Kind == StmtKind.Default)) throw Err(pos, "two default labels in one switch");
+                if (_switches.Peek().Cases!.Any(c => c.Kind == StmtKind.Default)) throw Err(pos, "multiple default labels in one switch");
                 _switches.Peek().Cases!.Add(s);
                 s.Body = Labelled();
                 return s;

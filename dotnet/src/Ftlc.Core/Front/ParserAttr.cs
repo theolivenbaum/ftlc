@@ -222,7 +222,7 @@ public sealed partial class Parser
         if (Lookup(d.Name) is { } old && old.Depth == Depth && !_runtime)
         {
             if (old.Kind != SymKind.Typedef) throw Err(d.Pos, $"'{_names.Name(d.Name)}' redeclared as a different kind of symbol");
-            if (!CType.Same(old.Ty!, t, true)) throw Err(d.Pos, $"conflicting types for '{_names.Name(d.Name)}': '{t}' after '{old.Ty}'");
+            if (!CType.Same(old.Ty!, t, true)) throw Err(d.Pos, $"conflicting types for '{_names.Name(d.Name)}' ('{t}', declared before as '{old.Ty}')");
             if (t.IsVariable) throw Err(d.Pos, $"redefinition of typedef '{_names.Name(d.Name)}' with a variably modified type");
         }
         Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t });

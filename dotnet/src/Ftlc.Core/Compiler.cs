@@ -171,6 +171,7 @@ public sealed class Compiler
         {
             Token[] t = Tokens(NewPreprocessor(s, false), s);
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
+            _parser.StdC = s.Unit?.StdC ?? 202311;
             _parser.ParseUser(t);
         }
         _parser.WrapMain();

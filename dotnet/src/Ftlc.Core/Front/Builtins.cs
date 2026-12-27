@@ -214,6 +214,7 @@ public sealed partial class Parser
                 Expect(Tok.Comma);
                 CType t = TypeName(out var sizes);
                 Expect(Tok.RParen);
+                if (t.Kind == TypeKind.Func) throw Err(pos, "second argument to 'va_arg' is a function type");
                 if (t.Kind == TypeKind.Array) t = t.Base!.Ptr;
                 return After(sizes, new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap });
             }
