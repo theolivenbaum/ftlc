@@ -121,9 +121,13 @@ public sealed partial class Parser
         {
             int pos = P;
             Advance();
-            CType t = TypeName();
+            CType t = TypeName(out var sizes);
             Expect(Tok.RParen);
-            if (K == Tok.LBrace) return Postfix(CompoundLiteral(t, pos));
+            if (K == Tok.LBrace)
+            {
+                if (sizes != null) throw Unsupported(pos, "a compound literal of variably modified type (C# port)");
+                return Postfix(CompoundLiteral(t, pos));
+            }
             Expr e = Rvalue(CastExpr());
             if (t.Kind == TypeKind.Struct && t.Struct!.IsUnion && !CType.Same(t, e.Ty))
             {
@@ -133,7 +137,7 @@ public sealed partial class Parser
             }
             Expr r = Cast(e, t, true);
             r.Pos = pos;
-            return r;
+            return After(sizes, r);
         }
         return Unary();
     }
@@ -213,10 +217,12 @@ public sealed partial class Parser
                 Advance();
                 CType t;
                 Expr? e = null;
+                List<Stmt>? sizes = null;
+                int at = _i;
                 if (K == Tok.LParen && StartsType(1))
                 {
                     Advance();
-                    t = TypeName();
+                    t = TypeName(out sizes);
                     Expect(Tok.RParen);
                     if (K == Tok.LBrace)
                     {
@@ -233,7 +239,15 @@ public sealed partial class Parser
                     t = e.Ty;
                     if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 }) throw Err(pos, "sizeof a bit-field");
                 }
-                if (size) return SizeOf(t, pos);
+                if (size && t.IsVla && e != null && _unevaluated == 0)
+                {
+                    // An operand of variable-length type is evaluated.
+                    _i = at;
+                    e = Unary();
+                    t = e.Ty;
+                    return e.Kind == ExprKind.Var ? SizeOf(t, pos) : Then(Cast(Rvalue(e), CType.Void), SizeOf(t, pos));
+                }
+                if (size) return After(sizes, SizeOf(t, pos));
                 int al = t.Kind is TypeKind.Void or TypeKind.Func ? 1 : t.Align;
                 if (e is { Fn: { } fa } && t.Kind == TypeKind.Func) al = Math.Max(al, fa.Align);
                 if (e is { Kind: ExprKind.Var }) al = Math.Max(al, e.V!.Align);
@@ -425,7 +439,7 @@ public sealed partial class Parser
         Advance();
         Expect(Tok.LParen);
         CType c;
-        if (StartsType()) c = TypeName();
+        if (StartsType()) c = TypeName(out _);
         else
         {
             _unevaluated++;
@@ -438,7 +452,7 @@ public sealed partial class Parser
         while (Accept(Tok.Comma))
         {
             CType? t = null;
-            if (!AcceptKw(Kw.Default)) t = TypeName();
+            if (!AcceptKw(Kw.Default)) t = TypeName(out _);
             Expect(Tok.Colon);
             bool match = t != null && chosen == null && CType.Same(t.Enum != null ? Plain(t.Unq).With(t.Q) : t, c, true);
             // The chosen one's side effects on what is needed count; the others' do not.
@@ -455,7 +469,9 @@ public sealed partial class Parser
     private Expr StatementExpr(int pos)
     {
         if (_fn == null) throw Err(pos, "a statement expression at file scope");
+        var outer = _pendingVla;
         Stmt b = Block();
+        _pendingVla = outer;
         Expr? value = null;
         if (b.Items is { Count: > 0 } l && l[^1] is { Kind: StmtKind.Expr } last)
         {

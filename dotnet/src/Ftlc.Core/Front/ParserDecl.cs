@@ -208,9 +208,18 @@ public sealed partial class Parser
                     if (StartsType()) ty = TypeName();
                     else
                     {
+                        int at = _i;
                         _unevaluated++;
                         ty = Expression().Ty;
                         _unevaluated--;
+                        // An operand of variable-length type is evaluated.
+                        if (ty.IsVla && _unevaluated == 0)
+                        {
+                            _i = at;
+                            Expr e = Expression();
+                            ty = e.Ty;
+                            if (e.Kind != ExprKind.Var) (_pendingVla ??= []).Add(new Stmt(StmtKind.Expr, e.Pos) { E = Cast(Rvalue(e), CType.Void) });
+                        }
                     }
                     if (k == Kw.TypeofUnqual) ty = ty.Unq;
                     if (K != Tok.RParen) Expect(Tok.RParen);
@@ -292,7 +301,8 @@ public sealed partial class Parser
                 if (Accept(Tok.Colon))
                 {
                     long w = ConstInt();
-                    if (!ft.IsInteger || ft.Is128) throw Err("a bit-field must have an integer type");
+                    if (ft.Is128) throw Unsupported(P, "__int128 bit-fields (C# port)");
+                    if (!ft.IsInteger) throw Err("a bit-field must have an integer type");
                     if (w < 0 || w > (ft.Kind == TypeKind.Bool ? 1 : ft.Size * 8)) throw Err("bit-field width out of range");
                     f.BitWidth = w == 0 ? -1 : (int)w;
                 }
@@ -568,12 +578,30 @@ public sealed partial class Parser
         return t;
     }
 
+    /// <summary>A type name within an expression. What computes its array sizes has to run before the expression.</summary>
+    private CType TypeName(out List<Stmt>? sizes)
+    {
+        var outer = _pendingVla;
+        _pendingVla = null;
+        CType t = TypeName();
+        sizes = _pendingVla;
+        _pendingVla = outer;
+        return t;
+    }
+
+    private static Expr After(List<Stmt>? sizes, Expr e)
+    {
+        if (sizes != null) for (int k = sizes.Count - 1; k >= 0; k--) e = Then(sizes[k].E!, e);
+        return e;
+    }
+
     private CType TypeName()
     {
         Spec s = Specifiers();
         var d = new Declared();
         CType t = Declarator(s.Ty, ref d);
         if (d.Name != 0) throw Err("unexpected name in a type");
+        if (s.Tls || (_fn != null && s.Static)) throw Unsupported(P, "a storage class in a compound literal (C# port)");
         return t;
     }
 
@@ -802,7 +830,7 @@ public sealed partial class Parser
     {
         if (t.Kind != TypeKind.Array || _t[_i + at].Kind != Tok.Str) return false;
         CType e = t.Base!;
-        return e.IsInteger && e.Size <= 4 && _pendingInit == null;
+        return e.IsInteger && e.Size <= 4 && _pendingInit == null && _t[SkipStrings(_i + at)].Kind is Tok.Comma or Tok.RBrace or Tok.Semi or Tok.RParen;
     }
 
     private long StringInit(CType ty, long off, List<InitItem> items)
@@ -847,6 +875,7 @@ public sealed partial class Parser
         }
         if (ty.Kind == TypeKind.Struct)
         {
+            if (_pendingInit == null && K == Tok.Str && _t[SkipStrings(_i)].Kind is Tok.Comma or Tok.RBrace) { Aggregate(ty, off, items, false, false); return; }
             Expr e = TakeInit();
             if (e.Ty.Kind == TypeKind.Struct && CType.Same(e.Ty, ty)) { items.Add(new InitItem(off, ty, null, e)); return; }
             _pendingInit = e;
@@ -859,9 +888,12 @@ public sealed partial class Parser
 
     /// <summary>The elements of an array or struct: up to the '}' when <paramref name="braced"/>, else as many as it
     /// has. With <paramref name="designated"/>, starts at a designator that continues an outer one.</summary>
-    private long Aggregate(CType ty, long off, List<InitItem> items, bool braced, bool designated)
+    /// <param name="also">Where else the designated element goes, relative to it: [0 ... 5].a[1 ... 2] = x sets twelve, and
+    /// what follows continues after the last.</param>
+    private long Aggregate(CType ty, long off, List<InitItem> items, bool braced, bool designated, List<long>? also = null)
     {
-        long idx = 0, max = 0;
+        long idx = 0, max = 0, top = off;
+        int member = -1;
         List<Field>? fields = ty.Struct?.Fields;
         if (ty.Kind == TypeKind.Struct && !ty.Struct!.Complete) throw Err($"'{ty}' is incomplete");
         while (true)
@@ -891,20 +923,33 @@ public sealed partial class Parser
                         Expect(Tok.RBracket);
                         if (idx < 0 || repeat < 1 || (ty.Count >= 0 && idx + repeat > ty.Count)) throw Err("array designator out of range");
                     }
+                    idx += repeat - 1;
                     Field? fd = fields?[(int)idx];
                     CType et = fd?.Ty ?? ty.Base!;
                     long eo = off + (fd != null ? fd.Offset : idx * et.Size);
-                    if (K is Tok.Dot or Tok.LBracket && et.Kind is TypeKind.Array or TypeKind.Struct) Aggregate(et, eo, items, false, true);
+                    List<long>? places = also;
+                    if (repeat > 1)
+                    {
+                        places = [];
+                        foreach (long a in (IEnumerable<long>)[0, .. also ?? []])
+                            for (long n = 0; n < repeat; n++) if (a != 0 || n != 0) places.Add(a - n * et.Size);
+                    }
+                    also = null;
+                    long low = eo + Math.Min(0, places?.Min() ?? 0);
+                    // Another member of a union replaces the one before.
+                    if (ty.Struct is { IsUnion: true } && member >= 0 && member != idx) Forget(items, off, ty.Size, null);
+                    member = (int)idx;
+                    if (K is Tok.Dot or Tok.LBracket && et.Kind is TypeKind.Array or TypeKind.Struct) Aggregate(et, eo, items, false, true, places);
                     else
                     {
                         Accept(Tok.Assign);
+                        // Braces give all of the element a new value, also what an earlier initializer said about it.
+                        if (K == Tok.LBrace && (low < top || !braced)) Forget(items, eo, et.Size, places);
                         int from = items.Count;
                         Element(et, eo, items, fd is { BitWidth: > 0 } ? fd : null);
-                        int n = items.Count - from;
-                        for (long r = 1; r < repeat; r++)
-                            for (int k = 0; k < n; k++) items.Add(items[from + k] with { Offset = items[from + k].Offset + r * et.Size });
+                        if (places != null) Repeat(items, from, places);
                     }
-                    idx += repeat - 1;
+                    top = Math.Max(top, eo + et.Size);
                     goto next;
                 }
                 if (desig && !braced) return max;
@@ -921,6 +966,7 @@ public sealed partial class Parser
                 }
                 Field? fd = fields?[(int)idx];
                 CType et = fd?.Ty ?? ty.Base!;
+                if (K == Tok.LBrace && _pendingInit == null && off + (fd != null ? fd.Offset : idx * et.Size) < top) Forget(items, off + (fd != null ? fd.Offset : idx * et.Size), et.Size, null);
                 Element(et, off + (fd != null ? fd.Offset : idx * et.Size), items, fd is { BitWidth: > 0 } ? fd : null);
             }
         next:
@@ -935,6 +981,29 @@ public sealed partial class Parser
             if (full || K != Tok.Comma || Peek() is Tok.RBrace or Tok.Dot or Tok.LBracket) return max;
             Advance();
         }
+    }
+
+    private static void Forget(List<InitItem> items, long at, long size, List<long>? places)
+    {
+        items.RemoveAll(i => i.Offset >= at && i.Offset < at + size);
+        if (places != null) foreach (long p in places) items.RemoveAll(i => i.Offset >= at + p && i.Offset < at + p + size);
+    }
+
+    /// <summary>Copies the items from <paramref name="from"/> on to other places. What is not constant is evaluated once.</summary>
+    private void Repeat(List<InitItem> items, int from, List<long> places)
+    {
+        int n = items.Count - from;
+        for (int k = from; k < from + n; k++)
+        {
+            InitItem i = items[k];
+            if (_fn == null || i.Value.Kind == ExprKind.Str || Eval(i.Value, out _)) continue;
+            Var t = NewTemp(i.Value.Ty, i.Value.Pos);
+            items[k] = i with { Value = Then(MakeAssign(VarRef(t, i.Value.Pos), i.Value, i.Value.Pos), VarRef(t, i.Value.Pos)) };
+            foreach (long p in places) items.Add(i with { Offset = i.Offset + p, Value = VarRef(t, i.Value.Pos) });
+        }
+        for (int k = from; k < from + n; k++)
+            if (items[k].Value.Kind != ExprKind.Comma || Eval(items[k].Value, out _))
+                foreach (long p in places) items.Add(items[k] with { Offset = items[k].Offset + p });
     }
 
     /// <summary>Evaluates constant initializers into the variable's bytes and relocations.</summary>

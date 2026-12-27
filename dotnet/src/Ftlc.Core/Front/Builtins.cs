@@ -81,9 +81,9 @@ public sealed partial class Parser
             {
                 Advance();
                 Expect(Tok.LParen);
-                CType a = TypeName();
+                CType a = TypeName(out _);
                 Expect(Tok.Comma);
-                CType b = TypeName();
+                CType b = TypeName(out _);
                 Expect(Tok.RParen);
                 return IntLit(CType.Same(a, b) && (a.Unq.Enum == null || b.Unq.Enum == null || a.Unq.Enum == b.Unq.Enum) ? 1 : 0, pos);
             }
@@ -106,7 +106,7 @@ public sealed partial class Parser
             {
                 Advance();
                 Expect(Tok.LParen);
-                CType t = TypeName();
+                CType t = TypeName(out _);
                 Expect(Tok.Comma);
                 Expr e = MakeMember(MakeDeref(IntLit(0, pos, t.Ptr), pos), Ident(), pos);
                 while (K is Tok.Dot or Tok.LBracket)
@@ -193,10 +193,10 @@ public sealed partial class Parser
                 Expect(Tok.LParen);
                 Expr ap = Assignment();
                 Expect(Tok.Comma);
-                CType t = TypeName();
+                CType t = TypeName(out var sizes);
                 Expect(Tok.RParen);
                 if (t.Kind == TypeKind.Array) t = t.Base!.Ptr;
-                return new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap };
+                return After(sizes, new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap });
             }
             case "inf" or "huge_val": Args(0, pos); return FloatLit(double.PositiveInfinity, CType.Double, pos);
             case "inff" or "huge_valf": Args(0, pos); return FloatLit(double.PositiveInfinity, CType.Float, pos);
