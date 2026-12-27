@@ -140,7 +140,7 @@ public static class Passes
             int cost = (tArm ? t.Insts.Count - 1 : 0) + (eArm ? e.Insts.Count - 1 : 0);
             int phis = 0;
             bool fp = false;
-            foreach (Inst p in join.Insts) { if (p.Op != Op.Phi) break; phis++; fp |= p.Ty is Ty.F32 or Ty.F64; }
+            foreach (Inst p in join.Insts) { if (p.Op != Op.Phi) break; phis++; fp |= p.Ty is Ty.F32 or Ty.F64 or Ty.V128 or Ty.V256; }
             if (cost > 4 || phis > 2 || fp || (phis == 0 && cost > 0)) continue;
             int at = join.Preds.IndexOf(tArm ? t : b), ae = join.Preds.IndexOf(eArm ? e : b);
             Inst c = b.Term.A!;
