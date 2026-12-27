@@ -186,6 +186,41 @@ template <class R, class F, class V, class W, class... Vs> constexpr R __ftl_vis
 }
 
 //@section format print iostream chrono
+// Those of a literal that CxxFormat.cs has read: N is its number.
+template <int N> struct __ftl_lit {};
+inline void __ftl_piece(string_view s) { __ftl_put_str(s.data(), (long)s.size()); }
+inline void __ftl_piece_in(string_view s, int fill, int align, int width, int prec) {
+  __ftl_fmt_str(s.data(), (long)s.size(), fill, align, width, prec);
+}
+inline void __ftl_piece_bool(bool b, int fill, int align, int width) { __ftl_fmt_str(b ? "true" : "false", b ? 4 : 5, fill, align, width, -1); }
+template <int N, class... A> string format(__ftl_lit<N>, const A&... a) {
+  string s;
+  __ftl_cap_begin((struct ::__ftl_string*)&s);
+  __builtin_ftl_format<N>(a...);
+  __ftl_cap_end();
+  return s;
+}
+template <int N, class... A> string format(const locale&, __ftl_lit<N> f, const A&... a) { return format(f, a...); }
+template <int N, class... A> unsigned long formatted_size(__ftl_lit<N> f, const A&... a) { return format(f, a...).size(); }
+template <int N, class... A> unsigned long formatted_size(const locale&, __ftl_lit<N> f, const A&... a) { return format(f, a...).size(); }
+template <int N, class... A> void print(__ftl_lit<N>, const A&... a) {
+  if constexpr (sizeof...(a) > 0) __ftl_out_begin();
+  __builtin_ftl_format<N>(a...);
+  if constexpr (sizeof...(a) > 0) __ftl_out_end();
+}
+template <int N, class... A> void println(__ftl_lit<N> f, const A&... a) { print(f, a...); }
+template <int N, class... A> void print(FILE* fp, __ftl_lit<N> f, const A&... a) { __ftl_print_to(fp, format(f, a...), 0); }
+template <int N, class... A> void println(FILE* fp, __ftl_lit<N> f, const A&... a) { __ftl_print_to(fp, format(f, a...), 0); }
+template <int N, class... A> void print(ostream& os, __ftl_lit<N> f, const A&... a) { __ftl_print_os(os, format(f, a...), 0); }
+template <int N, class... A> void println(ostream& os, __ftl_lit<N> f, const A&... a) { __ftl_print_os(os, format(f, a...), 0); }
+template <class O, int N, class... A> O format_to(O o, __ftl_lit<N> f, const A&... a) { return __ftl_fmt_put(static_cast<O&&>(o), format(f, a...)); }
+template <class O, int N, class... A> O format_to(O o, const locale&, __ftl_lit<N> f, const A&... a) { return __ftl_fmt_put(static_cast<O&&>(o), format(f, a...)); }
+template <class O, int N, class... A> format_to_n_result<O> format_to_n(O o, long n, __ftl_lit<N> f, const A&... a) {
+  return __ftl_fmt_put_n(static_cast<O&&>(o), n < 0 ? 0 : n, format(f, a...));
+}
+template <class O, int N, class... A> format_to_n_result<O> format_to_n(O o, long n, const locale&, __ftl_lit<N> f, const A&... a) {
+  return __ftl_fmt_put_n(static_cast<O&&>(o), n < 0 ? 0 : n, format(f, a...));
+}
 template <class O, class F, class... A> requires __ftl_fmt_strlike<F> O format_to(O o, const F& f, const A&... a) {
   return __ftl_fmt_put(static_cast<O&&>(o), vformat(__ftl_fmt_sv(f), make_format_args(a...)));
 }

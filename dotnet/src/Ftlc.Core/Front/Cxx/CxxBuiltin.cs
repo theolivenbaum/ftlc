@@ -255,7 +255,7 @@ public sealed partial class Parser
     {
         switch (n)
         {
-            case "field" or "base" or "field_name" or "alt":
+            case "field" or "base" or "field_name" or "alt" or "format":
             {
                 Advance();
                 Expect(Tok.Lt);
@@ -264,6 +264,7 @@ public sealed partial class Parser
                 long k = XConstInt();
                 _noGt = g;
                 Expect(Tok.Gt);
+                if (n == "format") return FormatCalls((int)k, ArgsOf(), pos);
                 Expect(Tok.LParen);
                 Expr o = Nested(XAssignment);
                 Expect(Tok.RParen);

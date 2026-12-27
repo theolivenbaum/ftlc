@@ -645,6 +645,7 @@ public sealed partial class Parser
             Adl(x.Name, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(args), fns, tmpls);
         }
         Expr? obj = x.Obj;
+        Format(x, ref args, pos);
         Cand? c = Resolve(fns, tmpls, args, obj, x.Targs, callee.Pos, default, out bool amb);
         if (c == null && !amb && !classMember && x.Name != 0 && _prog.Runtime.TryGetValue(_names.Name(x.Name), out Func? rf) && !fns.Contains(rf))
         {
