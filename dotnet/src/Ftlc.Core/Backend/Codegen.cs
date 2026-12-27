@@ -450,7 +450,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                         (m.HasReloc, m.Kind, m.Sym) = (true, RelocKind.VarAbs, x.Sym);
                         m.Disp += x.Imm;
                         return;
-                    case Op.TlsAddr when !m.HasReloc && x == p && Target.Current.Os != Os.Windows:
+                    case Op.TlsAddr when !m.HasReloc && Target.Current.Os != Os.Windows:
                         (m.HasReloc, m.Kind, m.Sym, m.Tls) = (true, RelocKind.TlsOff, x.Sym, true);
                         m.Disp += x.Imm;
                         return;

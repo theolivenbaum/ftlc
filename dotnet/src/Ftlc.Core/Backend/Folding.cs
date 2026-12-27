@@ -73,7 +73,7 @@ public class Folding
                 if (i.Op is Op.Load or Op.Store or Op.VMaskLoad or Op.VMaskStore) asAddress[i.A!.Id]++;
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Add && i.Uses > 0 && asAddress[i.Id] == i.Uses && (!i.B!.IsConst || i.B.Imm is >= int.MinValue / 2 and <= int.MaxValue / 2) && !BothSpecial(i))
+                if (i.Op == Op.Add && i.Uses > 0 && asAddress[i.Id] == i.Uses && (!i.B!.IsConst || i.B.Imm is >= int.MinValue / 2 and <= int.MaxValue / 2) && (!BothSpecial(i) || Threads(i)))
                     _folded[i.Id] = true;
         // Scaled indexes that only such sums use.
         var asIndex = new int[_folded.Length];
@@ -180,6 +180,9 @@ public class Folding
     private static bool Scaled(Inst i) => i is { Op: Op.Shl, B: { IsConst: true, Imm: >= 1 and <= 3 } };
 
     // An address of two symbols has no encoding.
+    // A place in an array of the thread: the segment has its address.
+    private static bool Threads(Inst i) => Target.Current.Os == Os.Linux && (i.A!.Op == Op.TlsAddr && !Remat(i.B!) || i.B!.Op == Op.TlsAddr && !Remat(i.A!));
+
     private static bool BothSpecial(Inst i) => Remat(i.A!) && Remat(i.B!) && !i.B!.IsConst || i.A!.Op is Op.TlsAddr or Op.FuncAddr or Op.LabelAddr || i.B!.Op is Op.TlsAddr or Op.FuncAddr or Op.LabelAddr;
 
     /// <summary>Loads used once, by an instruction that takes a memory operand, with nothing written in between.</summary>

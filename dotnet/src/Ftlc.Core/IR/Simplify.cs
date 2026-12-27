@@ -477,6 +477,7 @@ public sealed class Simplify(Function f)
             case Op.Load: return Load(i, a!);
             case Op.Store:
                 if (a is { Op: Op.Add, B.IsConst: true } && Fits(i.Imm + a.B!.Imm)) { i.A = a.A; i.Imm += a.B.Imm; _changed = true; }
+                Offset(i);
                 // The low bits are all that is stored.
                 if (i.Mem is Mem.I8 && b!.Op is Op.SExt8 or Op.ZExt8 or Op.SExt16 or Op.ZExt16) { i.B = b.A; _changed = true; }
                 if (i.Mem is Mem.I16 && b!.Op is Op.SExt16 or Op.ZExt16) { i.B = b.A; _changed = true; }
@@ -737,6 +738,21 @@ public sealed class Simplify(Function f)
 
     // ---- memory, control ----
 
+    /// <summary>x[n + 1]: the 1 belongs to the offset.</summary>
+    private void Offset(Inst i)
+    {
+        if (!Late || i.A is not { Op: Op.Add } a) return;
+        for (int side = 0; side < 2; side++)
+        {
+            var (p, q) = side == 0 ? (a.A!, a.B!) : (a.B!, a.A!);
+            if (q is not { Op: Op.Shl, B: { IsConst: true, Imm: >= 1 and <= 3 and var k }, A: { Op: Op.Add, B: { IsConst: true, Imm: var c } } n } || !Fits(c) || !Fits(i.Imm + (c << (int)k))) continue;
+            i.A = New(Op.Add, Ty.I64, p, New(Op.Shl, Ty.I64, n.A, q.B));
+            i.Imm += c << (int)k;
+            _changed = true;
+            return;
+        }
+    }
+
     private Inst Load(Inst i, Inst a)
     {
         if (a is { Op: Op.Add, B.IsConst: true } && Fits(i.Imm + a.B!.Imm))
@@ -745,6 +761,7 @@ public sealed class Simplify(Function f)
             i.A = a.A;
             _changed = true;
         }
+        Offset(i);
         if (i.A!.Op == Op.GlobalAddr && Summaries.Read(i) is { } v)
         {
             v.Block = _b;
