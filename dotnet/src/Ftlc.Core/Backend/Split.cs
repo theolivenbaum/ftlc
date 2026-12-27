@@ -16,7 +16,7 @@ public static class Split
         List<Inst>? spilled = null;
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Ty is not (Ty.None or >= Ty.V128) && i.Uses > 1 && !fold.IsFolded(i) && ra.Of[i.Num] is { Slot: >= 0 }) (spilled ??= []).Add(i);
+                if (i.Ty is not (Ty.None or >= Ty.V128) && i.Uses > 1 && !Folding.Remat(i) && !fold.IsFolded(i) && ra.Of[i.Num] is { Slot: >= 0 }) (spilled ??= []).Add(i);
         if (spilled == null || spilled.Count > MaxValues) return false;
         foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
         foreach (Inst v in spilled) v.Mark = true;

@@ -49,6 +49,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Bit-fields of `_BitInt` types beyond 64 bits were laid out as if aligned to their size | random structs | `bitint_field_layout` |
 | A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
 | The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
+| A store into a struct was dropped before a copy into that struct, although the copy's source may be the same struct | fuzzer `--types` | `store_before_self_copy` |
 
 ## Bugs found in the original (`src/`, not fixed)
 

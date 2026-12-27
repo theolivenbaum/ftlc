@@ -1015,6 +1015,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             case Op.Xor: Alu(i, 6, true); break;
             case Op.Mul: Mul(i); break;
             case Op.SDiv or Op.UDiv or Op.SRem or Op.URem or Op.MulHS or Op.MulHU: Divide(i); break;
+            case Op.Const: { int d = Dst(i); _a.MovRIKeepFlags(d, i.Imm); Done(i, d); break; }     // see Folding: for a deeper loop
             case Op.Shl or Op.Shr or Op.Sar or Op.Rotl: Shift(i); break;
             case Op.Neg or Op.Not: { int d = Dst(i); Into(d, i.A!); _a.RR(0xF7, i.Op == Op.Neg ? 3 : 2, d, w); if (i.Op == Op.Neg) Flags(d, w, false); Done(i, d); break; }
             case Op.Bswap:
