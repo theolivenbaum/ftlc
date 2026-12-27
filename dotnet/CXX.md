@@ -95,7 +95,7 @@ sanitizers, OpenMP, modules), at `-O2`:
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
 | g++.old-deja | 862 | 795 | 817 |
-| g++.dg | 1452 | 1314 | 1304 |
+| g++.dg | 1452 | 1314 | 1306 |
 | of it g++.dg/coroutines | 127 | 127 | 127 |
 
 The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`), of those that the original passes:
@@ -141,20 +141,18 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
   decided), and those that only soften an error or name a deprecated conversion: `-Wnarrowing`, `-Wdeprecated-enum-enum-conversion`,
   `-Wdeprecated-enum-float-conversion` and rarer ones.
 - `c ? "abc" : "def"` to `char*` is an error, as in GCC and Clang (the original accepts it).
-- `std::views::keys(m).front()` on a map (also `values`): `tuple_element` of a reference in a member whose constraint does not hold
-  (`cxxlib`'s work has a way to skip such members).
-- Iterators of `vector<bool>` give `bool&`: `auto b = *it` copies. So does the original.
+- Iterators of `vector<bool>` give `bool&`: `auto b = *it; b = x;` and `for (auto b : v)` change a copy, not the element. So does the original.
 - `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
-- Deducing a class's arguments through a constructor with a pack (`std::scoped_lock l(m)`), and the library's guides for
-  `std::array{1, 2}`: with the library's work (area B).
 - The library's containers do not call a program's own global `operator new` (nor do the original's).
 - Constant evaluation: a string longer than 22 characters or a vector that owns memory at run time is an error, as the
   standard has it for `constexpr` variables; some reads of uninitialized objects are not noticed.
 - Destructors of the main thread's thread-local objects run through `atexit`, not before all those of statics.
+- `std::filesystem` on Windows and WebAssembly is checked only in part; the library's programs that need threads, files or random
+  devices do not run in the loader that stands in for macOS.
 - A variadic virtual function of a second base; VLAs of class type.
 - A destructor that throws while a function returns leaks the object already returned; one that throws in an aggregate.
-- Tests that the original passes and the port does not (30). Wrong results of valid programs: `qualttp16` (partial
+- Tests that the original passes and the port does not (29). Wrong results of valid programs: `qualttp16` (partial
   specialization on a template template argument), `cv1` (`typeid` of a volatile array), `aggr7-eh/2/3` and `eh/return1` (above),
   `temp-extend1`, `ucnid-2/3`, `bindings1`. Rejected: `regparm1`, `srcloc15/16` (a program's own `std::source_location`),
   `implicit2`, `vla4`, `thunk1`, `thunk3`, `pr19650`, `builtins3/6/7/8`, `contracts3/6/7/22` (old syntax). Undefined behaviour or
-  options the port lacks: `pr48695`, `pr70147-2`, `return-8b`, `vptr-9`.
+  options the port lacks: `pr48695`, `return-8b`, `vptr-9`.

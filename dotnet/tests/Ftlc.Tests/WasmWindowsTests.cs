@@ -15,15 +15,16 @@ public sealed class WasmWindowsTests
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there; rounding modes.</summary>
     private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "rint_rounding_mode", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
-        "cxx/lib-io", "cxx/lib-misc", "cxx/thread-local-objects", "cxx/units_inline"];
+        "cxx/lib-io", "cxx/lib-misc", "cxx/lib-filesystem", "cxx/lib-threads", "cxx/thread-local-objects", "cxx/units_inline"];
 
-    // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler.
+    // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler. Wine makes no symbolic links
+    // that lib-filesystem can read.
 
     /// <summary>These print the size of a pointer.</summary>
-    private static readonly string[] Pointer8 = ["initializers", "pointers_alias", "cxx/lookup_in_templates"];
+    private static readonly string[] Pointer8 = ["initializers", "pointers_alias", "cxx/lookup_in_templates", "cxx/lib-ranges"];
 
     public static TheoryData<string, string, int> WasiPrograms() => Programs(("wasm64-wasi", [0, 3], NotWasi), ("wasm32-wasi", [2], [.. NotWasi, .. Pointer8]));
-    public static TheoryData<string, string, int> WindowsPrograms() => Programs(("x64-windows", [0, 3], ["bug_signal_info_handler"]));
+    public static TheoryData<string, string, int> WindowsPrograms() => Programs(("x64-windows", [0, 3], ["bug_signal_info_handler", "cxx/lib-filesystem"]));
 
     private static TheoryData<string, string, int> Programs(params (string Target, int[] Levels, string[] Not)[] sets)
     {
@@ -54,7 +55,7 @@ public sealed class WasmWindowsTests
         {
             Outcome o = await Proc.RunAsync(runner, [.. args, exe], 60, TestContext.Current.CancellationToken);
             Assert.True(o.Ok, o.Text);
-            Assert.Equal(await File.ReadAllTextAsync(expected, TestContext.Current.CancellationToken), o.Text);
+            Assert.Equal(await File.ReadAllTextAsync(expected, System.Text.Encoding.Latin1, TestContext.Current.CancellationToken), o.Text);
         }
         finally { File.Delete(exe); }
     }

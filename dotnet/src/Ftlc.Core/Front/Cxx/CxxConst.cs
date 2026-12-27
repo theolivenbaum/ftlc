@@ -540,8 +540,11 @@ public sealed partial class Parser
     private void RunInit(in Const to, CType t, List<InitItem> items)
     {
         if (t.Size == 0) return;
-        Bytes(to, t.Size, true).Clear();
-        Unpoint(to.O!, to.I, t.Size);
+        if (t.Struct is not { NoBytes: true })
+        {
+            Bytes(to, t.Size, true).Clear();
+            Unpoint(to.O!, to.I, t.Size);
+        }
         foreach (InitItem i in items)
         {
             Const at = to;

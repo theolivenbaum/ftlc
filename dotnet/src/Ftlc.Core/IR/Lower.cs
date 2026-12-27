@@ -649,7 +649,7 @@ public sealed partial class Lower
         bool bits = false;
         // Only what follows without a gap: two items for one place must not hide a place without any.
         foreach (InitItem i in items) { if (i.Offset == covered) covered += i.Ty.Size; bits |= i.Bits != null; }
-        bool zeroed = covered < t.Size || bits || items.Count(i => IsZero(i.Value)) > 4;
+        bool zeroed = t.Struct is not { NoBytes: true } && (covered < t.Size || bits || items.Count(i => IsZero(i.Value)) > 4);
         if (zeroed && t.Size > 256) CallRuntime("memset", to, I32(0), I64(t.Size));
         else if (zeroed && t.Size > 0) Emit(Op.MemZero, Ty.None, to, imm: t.Size);
         foreach (InitItem i in items)

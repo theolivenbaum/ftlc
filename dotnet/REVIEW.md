@@ -66,6 +66,9 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++, WebAssembly 32: in constant evaluation an address in a `long` was an error, and reading a static object back cleared the 4 bytes after each pointer | corpus on other targets | `cxx/program_idioms`, `cxx/constexpr_fields_after_pointers` |
 | C++, WebAssembly 32: `std::function` lost the second half of callables of 9 to 16 bytes (two captured references) | corpus on other targets | `cxx/function_with_references` |
 | C++: `int y(args...)` with an empty pack of values declared a function | GCC tests | `cxx/empty_pack_as_initializer` |
+| C++: initializing an empty base wrote a zero over the member that shares its place: `overloaded{[e](A) {…}, [](B) {…}}` lost `e` | whole programs | `cxx/empty_bases_after_captures` |
+| C++, WebAssembly: member functions were an internal error after their classes had been let go of (merge) | corpus on other targets | `cxx/lib-*` |
+| C++, several files: a virtual call found no functions of other files (merge) | corpus | `cxx/units*` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 

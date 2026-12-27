@@ -14,10 +14,10 @@ public sealed class CrossTests
     internal static readonly string[] OnlyX87 = ["bug_long_constants", "float_ops", "float_formats", "long_double_math"];
 
     /// <summary>They have x86-64 instructions.</summary>
-    internal static readonly string[] OnlyX64 = ["inline_asm", "file_scope_asm", "naked_functions", "cxx/intrinsics"];
+    internal static readonly string[] OnlyX64 = ["inline_asm", "file_scope_asm", "naked_functions", "cxx/intrinsics", "cxx/embed_vectors"];
 
     /// <summary>They call functions of libSystem that the loader does not have.</summary>
-    private static readonly string[] NotInLoader = ["cxx/lib-io", "cxx/lib-misc", "cxx/lib-regressions"];
+    private static readonly string[] NotInLoader = ["cxx/lib-io", "cxx/lib-misc", "cxx/lib-regressions", "cxx/lib-chrono", "cxx/lib-filesystem", "cxx/lib-iostreams", "cxx/lib-random", "cxx/lib-threads"];
 
     public static TheoryData<string, int> Programs()
     {
@@ -42,7 +42,7 @@ public sealed class CrossTests
             Assert.True(c.Ok, c.Text);
             Outcome o = await Proc.RunAsync(Qemu!, [.. runner, exe], 60, ct);
             Assert.True(o.Ok, o.Text);
-            Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Corpus, expected), ct), o.Text);
+            Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Corpus, expected), System.Text.Encoding.Latin1, ct), o.Text);
         }
         finally { File.Delete(exe); }
     }
