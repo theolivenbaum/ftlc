@@ -31,26 +31,28 @@ public sealed class A64Folding : Folding
         if (i.Op == Op.Const && (A64Assembler.MovLength(i.Imm, i.Ty == Ty.I64) < 2 || A64.FitsAdd(i.Imm < 0 ? -i.Imm : i.Imm))) return false;
         if (i.Op == Op.FConst && (i.Imm == 0 || A64.Imm8(i.Imm, i.Ty == Ty.F64) >= 0)) return false;
         if (i.Op is Op.Alloca or Op.TlsAddr) return false;
-        return i.Uses > 1 || InLoop(i);
+        return i.Uses > 1 || WorthIt(i);
     }
 
-    private HashSet<Inst>? _loopUses;
+    private HashSet<Inst>? _worth;
 
-    private bool InLoop(Inst v)
+    private bool WorthIt(Inst v)
     {
-        if (_loopUses == null)
+        if (_worth == null)
         {
-            _loopUses = [];
-            void Use(Inst? x, Block b) { if (x != null && Remat(x) && x.Block.LoopDepth < b.LoopDepth) _loopUses.Add(x); }
+            _worth = [];
+            void Use(Inst? x, Block b) { if (x != null && Remat(x) && x.Block.LoopDepth < b.LoopDepth) _worth.Add(x); }
             foreach (Block b in _f.Blocks)
                 foreach (Inst i in b.Insts)
                 {
                     if (i.Op == Op.Phi) { for (int k = 0; k < i.Args!.Length; k++) Use(i.Args[k], b.Preds[k]); continue; }
                     Use(i.A, b); Use(i.B, b); Use(i.C, b);
+                    // The base of an address with an index: every access through it would make the base again.
+                    if (i is { Op: Op.Add, Uses: > 1 } && !i.B!.IsConst) { if (Remat(i.A!)) _worth.Add(i.A!); if (Remat(i.B)) _worth.Add(i.B); }
                     if (i.Args != null) foreach (Inst a in i.Args) Use(a, b);
                 }
         }
-        return _loopUses.Contains(v);
+        return _worth.Contains(v);
     }
 
     private void Fold(Inst x) => _folded[x.Id] = true;
@@ -79,6 +81,7 @@ public sealed class A64Folding : Folding
                 else if (size[p.Id] != s) size[p.Id] = -1;
                 if (p.B!.IsConst ? !Fits(i.Imm + p.B.Imm, s) : i.Imm != 0) ok[p.Id] = false;
             }
+        var sums = new List<Inst>();
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
             {
@@ -87,14 +90,25 @@ public sealed class A64Folding : Folding
                 // A symbol as the index has no encoding, and two of them no sense.
                 if (IsFolded(i.B) && IsFolded(i.A!)) continue;
                 Fold(i);
-                Inst x = Index(i).Index;
-                if (x is { Uses: 1, Op: Op.Shl, B.IsConst: true } && !IsFolded(x) && x.B.Imm == size[i.Id] && x.B.Imm > 0)
-                {
-                    Fold(x);
-                    x = x.A!;
-                }
-                if (x is { Uses: 1, Op: Op.SExt or Op.ZExt } && !IsFolded(x)) Fold(x);
+                sums.Add(i);
             }
+        // A shift or an extension that only such sums use goes into all of them.
+        Array.Clear(uses);
+        foreach (Inst i in sums) if (Index(i).Index is { Op: Op.Shl, B.IsConst: true } x && x.B.Imm == size[i.Id] && x.B.Imm > 0) uses[x.Id]++;
+        var extended = new List<Inst>();
+        foreach (Inst i in sums)
+        {
+            Inst x = Index(i).Index;
+            if (x.Op == Op.Shl && !IsFolded(x))
+            {
+                if (uses[x.Id] != x.Uses) continue;
+                Fold(x);
+                x = x.A!;
+            }
+            else if (x.Op == Op.Shl) continue;
+            if (x.Op is Op.SExt or Op.ZExt && !IsFolded(x)) { uses[x.Id]++; extended.Add(x); }
+        }
+        foreach (Inst x in extended) if (uses[x.Id] == x.Uses) Fold(x);
     }
 
     /// <summary>Which part of a folded sum is the index register.</summary>
