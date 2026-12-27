@@ -750,6 +750,7 @@ public sealed partial class Parser
         foreach (AsmText t in _asm)
             foreach (var (name, value) in t.Text.Aliases)
                 if (_unitSymbols.TryGetValue((t.Unit, value), out AsmPlace p)) { _unitSymbols.TryAdd((t.Unit, name), p); _asmSymbols.TryAdd(name, p); }
+        var between = new List<Func>();
         foreach (Func f in _prog.Funcs)
         {
             if (f.Runtime || !Defined(f.LinkName, f.Unit, out AsmPlace p) || p.At is not Func host) continue;
@@ -758,10 +759,16 @@ public sealed partial class Parser
                 if (!p.Weak && !f.Weak) throw Err(f.Pos, $"multiple definition of '{f.Name}': file-scope asm defines it too");
                 if (!f.Weak) continue;
             }
-            if (f.Ty.Variadic || f.Ty.Base!.IsMemory || f.Ty.Params.Any(x => x.IsMemory))
-                throw Unsupported(f.Pos, $"'{f.Name}' defined in asm: a function with variable arguments, or that takes or returns a structure or a wide number");
-            (f.Host, f.HostAt) = (host, (int)p.Offset);
+            // A variadic one gets what stands between at each call.
+            if (!f.Ty.Variadic && Backend.SysV.Differs(f.Ty))
+            {
+                var real = new Func { Name = f.Name, Ty = CType.Function(CType.Void, [], false, false), Pos = f.Pos, Static = true, NoInline = true, Unit = f.Unit, Host = host, HostAt = (int)p.Offset };
+                f.Asm = Backend.SysV.Between(real, f.Ty.Base!, f.Ty.Params, false) ?? throw Unsupported(f.Pos, $"a type in the declaration of '{f.Name}', which asm defines");
+                between.Add(real);
+            }
+            else (f.Host, f.HostAt) = (host, (int)p.Offset);
         }
+        _prog.Funcs.AddRange(between);
         foreach (Var v in _prog.Globals)
         {
             if (v.Runtime || v.Static || !Defined(v.LinkName, v.Unit, out AsmPlace p)) continue;

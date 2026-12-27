@@ -98,6 +98,8 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 15. `register long sp asm("rsp");` read outside of an `asm` statement is 0, not the stack pointer.
 16. `_Noreturn` is a macro there, whose text is `_Noreturn __attribute__((noreturn))` (`src/front/preprocess.cpp:1488`), so `#` and
     `##` see that text once `noreturn` or `_Noreturn` has been expanded (`gcc.dg/c11-noreturn-2.c` calls `abort`).
+17. Wrong value: a variadic function that file-scope asm defines (`long va(int, ...);`) finds nothing where the psABI has its
+    arguments; one with a structure by value is an error. The port passes both (`x86_asm_structs`).
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined

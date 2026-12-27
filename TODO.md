@@ -22,10 +22,9 @@
   an error where it is reached
 - [x] `alias`, `weak`, `mode`, `cleanup`, `constructor`, `section`, `common`, `transparent_union`, `naked` ...; `#embed`, `constexpr`,
   `auto`, `_Pragma`, universal names, raw strings; the headers and builtins of the original
-- [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `weakref`, `ifunc`,
+- [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `ifunc`,
   variable-length arrays in structs, `__builtin_apply*`, `__builtin_setjmp`; `target_clones` is a hint without effect
-- [ ] Variadic functions and functions with struct arguments whose body is asm; a program's own `cexpl` and the like called before
-  its definition; `#` twice on a name with `\u` in it shows the character
+- [ ] Calls in asm of C functions that are variadic or take structures, as in the original
 
 ## 2. Other targets
 
