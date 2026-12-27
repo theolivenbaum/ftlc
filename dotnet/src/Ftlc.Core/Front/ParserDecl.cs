@@ -109,6 +109,7 @@ public sealed partial class Parser
             case "vector_size": throw Unsupported(pos, "vector types yet (C# port)");
             case "cleanup": case "mode": case "weak": case "alias": case "naked": case "constructor": case "destructor": case "ifunc":
             case "scalar_storage_order": case "transparent_union": case "ms_struct": case "ms_abi":
+            case "import_module": case "import_name": case "export_name": case "dllimport": case "dllexport":
                 throw Unsupported(pos, $"attribute '{n}' (C# port)");
         }
     }

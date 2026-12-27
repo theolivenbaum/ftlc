@@ -17,10 +17,15 @@
 - [ ] `<fenv.h>` constants, signaling NaN constants, `__builtin_*_overflow_p`, storage classes in compound literals
 - [ ] `__builtin_object_size` always answers "unknown", which is allowed but useless
 
+## 1b. Other targets (`--target=`)
+
+- [x] `wasm64-wasi`, `wasm32-wasi`: runs the corpus under node; no `simd128`, no `import_module`/`export_name` attributes
+- [x] `x64-windows`: runs the corpus under wine, never yet on Windows itself; no `dllimport`/`dllexport`, `-mwindows`
+
 ## 2. Not started
 
 - [ ] C++ front end
-- [ ] ARM64, WebAssembly, Windows, macOS
+- [ ] ARM64, macOS
 - [ ] Plugins, lints, language server, objects and archives of other compilers
 
 ## 3. Correctness (see `dotnet/REVIEW.md`)
