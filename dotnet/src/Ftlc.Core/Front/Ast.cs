@@ -239,7 +239,11 @@ public sealed class Var
     public List<Reloc> Relocs = [];
     public int GlobalIndex = -1;    // in the module
     public IR.Inst? Slot;           // a local's
+    public bool Hidden;             // no pointer to it exists: all accesses name it (found by the optimizer)
+    public bool ReadOnly;           // never written
     public Var? Fallback;           // the runtime's variable that a declaration without a definition means
+    public bool Written;           // something else than a load uses its address
+    public object? Gate;           // what a question of the runtime about the program is about, see Gates; not a variable then
     public VarInfo? X;              // C++
     public Expr? Place;             // C++: a temporary that is part of another object: that lvalue
     public bool Weak;
@@ -247,6 +251,27 @@ public sealed class Var
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
     public Var? AliasTo;
+    /// <summary>
+    /// Its declared type says that its initial bytes never change. A C++ constant that code initializes or destroys is
+    /// written then, and a mutable member at any time.
+    /// </summary>
+    public bool Frozen
+    {
+        get
+        {
+            if (IsString) return true;
+            CType t = Ty;
+            while (t.Kind == TypeKind.Array) { if (t.Volatile) return false; t = t.Base!; }
+            return (t.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && X is not { DynInit: true } && !HasMutable(t);
+            static bool HasMutable(CType t)
+            {
+                while (t.Kind == TypeKind.Array) t = t.Base!;
+                if (t.Struct is not { X: not null } d) return false;
+                foreach (Field f in d.Fields) if (f.X is { Mutable: true } || HasMutable(f.Ty)) return true;
+                return false;
+            }
+        }
+    }
     public Var Resolved => AliasTo != null ? AliasTo.Resolved : !Defined && Fallback != null ? Fallback : this;
 }
 
@@ -268,6 +293,8 @@ public sealed class Func
     public int LazyStart = -1;      // the token of the body's '{', until it is parsed
     public int[] ParamNames = [];
     public Var? VaPtr;              // the hidden parameter of a variadic function: its arguments' slots
+    public IR.Summary? Sum;         // what its callers may assume (found by the optimizer)
+    public bool Allocates;          // returns memory that nothing else points to
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
     public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means

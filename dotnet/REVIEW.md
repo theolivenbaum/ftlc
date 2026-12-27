@@ -117,8 +117,15 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 | GCC, process | 26 | 28 | 241 |
 | Clang, process | 48 | 51 | 126 |
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 1.02 times, original `-O2` 0.80, GCC
-without vectorizing 1.47, Clang 0.97. Before the port had a vectorizer it was 1.88.
+`kernels -O2` is now 56 to 76 ms, measured while other work ran on the machine; hello got faster, because only what a program
+uses of the runtime is parsed and compiled. A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
+
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.75 times, `-O3` 0.78, original 0.80, GCC
+without vectorizing 1.5, Clang 0.97. Slower than the original: `interp`, `trees`, `nqueens`, `divide`, `strings`.
+
+Size of the executables at `-O2`, 63 programs of `tests/corpus`: 1.05 times the original's (it was 3.6 times on 34 of them, `-O0` and `-O2`); hello world has 2.1 KB.
+What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and
+functions dropped once more after the last passes.
 
 ## Vectors
 

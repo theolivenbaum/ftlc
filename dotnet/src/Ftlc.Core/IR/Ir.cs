@@ -29,7 +29,7 @@ public enum Op : byte
     VEq, VNe, VLt, VLe, VSelect, VMask,
     VWiden, VNarrow, VCvt, VLow, VHigh, VConcat, VReverse, VSplice, VZip, VUnzip,
     VX86,
-    Select, Phi,
+    Select, Phi, Copy,      // Copy: only in the back end, see Split
     VMaskLoad, VMaskStore, VGather, VStr,
     Call, Syscall, AsmOp, MemCopy, MemZero, Trap,
     // terminators
@@ -43,6 +43,10 @@ public sealed class Inst(Op op, Ty ty)
     public Ty Ty = ty;
     public Mem Mem;
     public bool Signed, Volatile;
+    /// <summary>Add, Sub, Mul, Shl by a constant: signed overflow is undefined. A pass that changes the operands drops it.</summary>
+    public bool Nsw;
+    /// <summary>Load, Store: accesses with different nonzero tags do not touch the same object (strict aliasing).</summary>
+    public byte Tag;
     public Inst? A, B, C;
     public Inst[]? Args;
     /// <summary>Const: the value (I32: sign-extended). FConst: the bits. Load/Store: the offset. Alloca, MemCopy, MemZero:
@@ -57,7 +61,7 @@ public sealed class Inst(Op op, Ty ty)
     public int Pos;                 // in the source, with -g
 
     // ---- scratch of the passes and the back end ----
-    public int Id;
+    public int Id = int.MaxValue;   // from Renumber; new ones have none
     public int Num;
     public int Uses;
     public Inst? Fwd;               // replaced by
@@ -95,18 +99,21 @@ public sealed class Inst(Op op, Ty ty)
     }
 
     /// <summary>Must stay although nothing uses its value.</summary>
-    public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore
+    public bool HasEffect => IsTerm || Op == Op.Call && Fn?.Sum is not { Writes: false, WritesParams: 0, Ends: true } || Op is Op.Store or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore
         or Op.Trap || (Op == Op.Load && Volatile);
 
     /// <summary>The value depends on the operands alone. (Volatile arithmetic: also on the rounding mode.)</summary>
     public bool IsPure => !Volatile && (Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select);
+
+    /// <summary>A call that gives the same value for the same arguments, and does nothing else.</summary>
+    public bool IsPureCall => Op == Op.Call && Ty != Ty.None && A == null && Fn?.Sum is { Writes: false, Reads: false, WritesParams: 0 };
 
     public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore;
 
     public Inst Clone() => new(Op, Ty)
     {
         Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Bits = Bits, Fn = Fn,
-        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align, Pos = Pos,
+        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align, Nsw = Nsw, Tag = Tag, Pos = Pos,
     };
 
     public override string ToString()
@@ -115,9 +122,10 @@ public sealed class Inst(Op op, Ty ty)
         if (Ty != Ty.None) s.Append($"%{Id} = ");
         s.Append(Op);
         if (Ty != Ty.None) s.Append('.').Append(Ty);
-        if (Op is Op.Load or Op.Store) s.Append('.').Append(Signed ? "s" : "").Append(Mem).Append(Volatile ? ".volatile" : "");
+        if (Op is Op.Load or Op.Store) s.Append('.').Append(Signed ? "s" : "").Append(Mem).Append(Volatile ? ".volatile" : "").Append(Tag != 0 ? $".t{Tag}" : "");
         if (IsVecOp) s.Append('.').Append(Signed ? "s" : "").Append(Mem);
         if (Bits != null) s.Append($" {Bits.A:x} {Bits.B:x} {Bits.C:x} {Bits.D:x}");
+        if (Nsw) s.Append(".nsw");
         if (A != null) s.Append($" %{A.Id}");
         if (B != null) s.Append($" %{B.Id}");
         if (C != null) s.Append($" %{C.Id}");
@@ -142,6 +150,7 @@ public sealed class Block
     public int DomDepth, DomIn, DomOut;
     public int LoopDepth;
     public Block? LoopHead;
+    public Loop? Loop;              // the innermost one around it
     public bool Mark;
     public bool Vector;             // of a loop that LoopVectorizer made
 
@@ -163,6 +172,35 @@ public sealed class Block
     }
 }
 
+/// <summary>A natural loop, found by <see cref="Function.Dominators"/>.</summary>
+public sealed class Loop(Block head)
+{
+    public readonly Block Head = head;
+    public Loop? Outer;
+    public int Depth;
+    public bool HasInner;
+    public List<Block> Body = [];       // in reverse postorder, those of inner loops too; the head first
+    public List<Block> Latches = [];
+
+    public bool Has(Block b)
+    {
+        Loop? l = b.Loop;
+        while (l != null && l.Depth > Depth) l = l.Outer;
+        return l == this;
+    }
+
+    /// <summary>The only block that enters the loop, when it does nothing else afterwards.</summary>
+    public Block? Preheader
+    {
+        get
+        {
+            Block? p = null;
+            foreach (Block b in Head.Preds) if (!Has(b)) { if (p != null) return null; p = b; }
+            return p is { Term.Op: Op.Br } ? p : null;
+        }
+    }
+}
+
 public sealed class Function
 {
     public required string Name;
@@ -175,6 +213,7 @@ public sealed class Function
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];
     public int NextBlock;
+    public List<Loop> Loops = [];       // outer ones first
     public List<ExcCheck>? Checks;      // C++: the tests of the exception flag, until it is known which are needed
     public bool Throws;
     public FunctionFacts? Facts;        // --facts
@@ -245,7 +284,7 @@ public sealed class Function
     /// <summary>Dominators (Cooper, Harvey, Kennedy) and natural loops. After <see cref="Rebuild"/>.</summary>
     public void Dominators()
     {
-        foreach (Block b in Blocks) { b.Idom = null; b.LoopDepth = 0; b.LoopHead = null; }
+        foreach (Block b in Blocks) { b.Idom = null; b.LoopDepth = 0; b.LoopHead = null; b.Loop = null; }
         Entry.Idom = Entry;
         for (bool changed = true; changed;)
         {
@@ -283,19 +322,44 @@ public sealed class Function
             if (kids[b.Order] is { } l) foreach (Block c in l) { c.DomDepth = b.DomDepth + 1; stack.Push((c, false)); }
         }
         // Loops, from the innermost header out: a header's order is greater than that of the loop around it.
+        Loops.Clear();
         var work = new Stack<Block>();
         for (int k = Blocks.Count - 1; k >= 0; k--)
         {
             Block h = Blocks[k];
-            foreach (Block p in h.Preds) if (h.Dominates(p)) work.Push(p);
-            if (work.Count == 0) continue;
-            var body = new HashSet<Block> { h };
+            Loop? l = null;
+            foreach (Block p in h.Preds)
+                if (h.Dominates(p)) { (l ??= new Loop(h)).Latches.Add(p); work.Push(p); }
+            if (l == null) continue;
             while (work.TryPop(out Block? b))
             {
-                if (!body.Add(b)) continue;
-                foreach (Block p in b.Preds) work.Push(p);
+                Loop? x = b.Loop;
+                if (x == l) continue;
+                if (x == null)
+                {
+                    b.Loop = l;
+                    if (b != h) foreach (Block p in b.Preds) work.Push(p);
+                    continue;
+                }
+                // Part of an inner loop: that whole loop is inside.
+                while (x.Outer != null) x = x.Outer;
+                if (x == l) continue;
+                x.Outer = l;
+                l.HasInner = true;
+                foreach (Block p in x.Head.Preds) if (!x.Head.Dominates(p)) work.Push(p);
             }
-            foreach (Block b in body) { b.LoopDepth++; b.LoopHead ??= h; }
+            h.Loop = l;
+            Loops.Add(l);
+        }
+        Loops.Reverse();
+        foreach (Loop l in Loops) l.Depth = l.Outer == null ? 1 : l.Outer.Depth + 1;
+        if (Loops.Count == 0) return;
+        foreach (Block b in Blocks)
+        {
+            if (b.Loop is not { } inner) continue;
+            b.LoopDepth = inner.Depth;
+            b.LoopHead = inner.Head;
+            for (Loop? l = inner; l != null; l = l.Outer) l.Body.Add(b);
         }
     }
 
