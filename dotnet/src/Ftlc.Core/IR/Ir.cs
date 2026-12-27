@@ -4,10 +4,11 @@ using Ftlc.Front;
 
 namespace Ftlc.IR;
 
-public enum Ty : byte { None, I32, I64, F32, F64 }
+public enum Ty : byte { None, I32, I64, F32, F64, V128, V256 }
 
-/// <summary>What a load or store moves. Narrow integers extend to the instruction's type.</summary>
-public enum Mem : byte { I8, I16, I32, I64, F32, F64 }
+/// <summary>What a load or store moves. Narrow integers extend to the instruction's type; what is narrower than a vector
+/// goes to its low bytes, the rest is zero. For vector instructions: the type of a lane.</summary>
+public enum Mem : byte { I8, I16, I32, I64, F32, F64, V128, V256 }
 
 public enum Op : byte
 {
@@ -20,8 +21,17 @@ public enum Op : byte
     FAdd, FSub, FMul, FDiv, FNeg, FAbs, FSqrt, FCopysign, FRound, Fma, FMin, FMax,
     FEq, FNe, FLt, FLe,
     SIToF, UIToF, FToSI, FToUI, FExt, FTrunc, FBits, BitsF,
+    X86Int,                     // Imm: which one (0 crc32, 1 pdep, 2 pext, 3 bzhi, 4 bextr, 5 lzcnt), and the operand's bytes << 4
+    // ---- vectors: see Vector.cs ----
+    VConst, VSplat, VScalar, VInsert, VExtract,
+    VAdd, VSub, VMul, VDiv, VMin, VMax, VAbs, VSqrt, VRound, VFma, VMulHi, VMulWide, VMulAdd, VSad, VAvg,
+    VAnd, VOr, VXor, VAndNot, VShl, VShr, VSar, VShlV, VShrV, VSarV,
+    VEq, VNe, VLt, VLe, VSelect, VMask,
+    VWiden, VNarrow, VCvt, VLow, VHigh, VConcat, VReverse, VSplice, VZip, VUnzip,
+    VX86,
     Select, Phi,
-    Call, Syscall, AsmOp, MemCopy, MemZero, VOp, VToInt, VSplat, VMov, Trap,
+    VMaskLoad, VMaskStore, VGather, VStr,
+    Call, Syscall, AsmOp, MemCopy, MemZero, Trap,
     // terminators
     Br, CondBr, Switch, JumpTable, IndirectBr, Ret, Unreachable,
 }
@@ -39,10 +49,12 @@ public sealed class Inst(Op op, Ty ty)
     /// the size. GlobalAddr: the addend.</summary>
     public long Imm;
     public Var? Sym;
+    public VecBits? Bits;           // VConst
     public Func? Fn;
     public Block[]? Targets;
     public long[]? Cases;           // Switch: lo, hi pairs; Targets[0] is the default
     public Block Block = null!;
+    public int Pos;                 // in the source, with -g
 
     // ---- scratch of the passes and the back end ----
     public int Id;
@@ -57,6 +69,8 @@ public sealed class Inst(Op op, Ty ty)
     public bool IsCmp => Op is >= Op.Eq and <= Op.Uge;
     public bool IsFCmp => Op is >= Op.FEq and <= Op.FLe;
     public bool Is64 => Ty is Ty.I64 or Ty.F64;
+    public bool IsVec => Ty >= Ty.V128;
+    public bool IsVecOp => Op is >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore or Op.VGather or Op.VStr;
 
     public int OpCount => (A != null ? 1 : 0) + (B != null ? 1 : 0) + (C != null ? 1 : 0) + (Args?.Length ?? 0);
 
@@ -81,18 +95,18 @@ public sealed class Inst(Op op, Ty ty)
     }
 
     /// <summary>Must stay although nothing uses its value.</summary>
-    public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VOp
-        or Op.VSplat or Op.VMov or Op.Trap || (Op == Op.Load && Volatile);
+    public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore
+        or Op.Trap || (Op == Op.Load && Volatile);
 
-    /// <summary>The value depends on the operands alone.</summary>
-    public bool IsPure => Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select;
+    /// <summary>The value depends on the operands alone. (Volatile arithmetic: also on the rounding mode.)</summary>
+    public bool IsPure => !Volatile && (Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select);
 
-    public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VOp or Op.VSplat or Op.VMov;
+    public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore;
 
     public Inst Clone() => new(Op, Ty)
     {
-        Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Fn = Fn,
-        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align,
+        Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Bits = Bits, Fn = Fn,
+        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align, Pos = Pos,
     };
 
     public override string ToString()
@@ -102,6 +116,8 @@ public sealed class Inst(Op op, Ty ty)
         s.Append(Op);
         if (Ty != Ty.None) s.Append('.').Append(Ty);
         if (Op is Op.Load or Op.Store) s.Append('.').Append(Signed ? "s" : "").Append(Mem).Append(Volatile ? ".volatile" : "");
+        if (IsVecOp) s.Append('.').Append(Signed ? "s" : "").Append(Mem);
+        if (Bits != null) s.Append($" {Bits.A:x} {Bits.B:x} {Bits.C:x} {Bits.D:x}");
         if (A != null) s.Append($" %{A.Id}");
         if (B != null) s.Append($" %{B.Id}");
         if (C != null) s.Append($" %{C.Id}");
@@ -127,6 +143,7 @@ public sealed class Block
     public int LoopDepth;
     public Block? LoopHead;
     public bool Mark;
+    public bool Vector;             // of a loop that LoopVectorizer made
 
     public Inst Term => Insts[^1];
     public bool Closed => Insts.Count > 0 && Insts[^1].IsTerm;
@@ -134,7 +151,16 @@ public sealed class Block
 
     public bool Dominates(Block b) => DomIn <= b.DomIn && b.DomOut <= DomOut;
 
-    public Inst Add(Inst i) { i.Block = this; Insts.Add(i); return i; }
+    /// <summary>With -g: the function being lowered, whose position new instructions get.</summary>
+    public Function? Of;
+
+    public Inst Add(Inst i)
+    {
+        i.Block = this;
+        if (Of != null) i.Pos = Of.Pos;
+        Insts.Add(i);
+        return i;
+    }
 }
 
 public sealed class Function
@@ -151,12 +177,18 @@ public sealed class Function
     public int NextBlock;
     public List<ExcCheck>? Checks;      // C++: the tests of the exception flag, until it is known which are needed
     public bool Throws;
+    public FunctionFacts? Facts;        // --facts
+    public bool Rounding;               // -frounding-math
+    public bool Debug;                  // -g: instructions get positions
+    public int Pos;
+    /// <summary>The named locals that are in memory, for a debugger; indirect: their address is.</summary>
+    public List<(Var V, Inst Slot, bool Indirect)>? DebugVars;
 
     public Block Entry => Blocks[0];
 
     public Block NewBlock()
     {
-        var b = new Block { Id = NextBlock++ };
+        var b = new Block { Id = NextBlock++, Of = Debug ? this : null };
         Blocks.Add(b);
         return b;
     }

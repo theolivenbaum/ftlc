@@ -120,7 +120,7 @@ public sealed partial class Parser
             x.ThisCap = new Field { Name = N(".this"), Ty = selfCopy ? self.Ty.Base!.Unq : self.Ty.Unq, X = new FieldInfo { Pos = pos } };
             cls.Struct.Fields.Add(x.ThisCap);
         }
-        Place p = Save();
+        Spot p = Save();
         x.Completing = true;
         byte access = _access;
         var aligns = new List<(int Align, bool Packed)>();

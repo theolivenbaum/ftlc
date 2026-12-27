@@ -1248,7 +1248,7 @@ public sealed partial class Parser
             if (Literals.ParseNumber(Encoding.ASCII.GetBytes(s)) is { } plain) { _i--; Expr e = Primary(); return e; }
             throw Err(pos, $"unable to find numeric literal operator 'operator\"\"{suf}'");
         }
-        Expr v = flt ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = n.Long80 ? n.L : Exactly(num) } : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
+        Expr v = flt ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = Exactly(num) } : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
         foreach (bool raw in (ReadOnlySpan<bool>)[false, true])
             foreach (Func f in y.Fns ?? [])
                 if (f.Ty.Params is [{ } p])
@@ -1264,7 +1264,7 @@ public sealed partial class Parser
         throw Err(pos, $"unable to find numeric literal operator 'operator\"\"{suf}'");
     }
 
-    private static Ld80 Exactly(string num) => Literals.ParseNumber(Encoding.ASCII.GetBytes((num.Contains('.') || num.Contains('e') || num.Contains('E') || num.Contains('p') ? num : num + ".") + "L")) is { } n ? n.L : default;
+    private static Ld80 Exactly(string num) => Literals.ParseNumber(Encoding.ASCII.GetBytes((num.Contains('.') || num.Contains('e') || num.Contains('E') || num.Contains('p') ? num : num + ".") + "L")) is { } n ? n.Value.L : default;
 
     private Expr Udl(string suffix, List<Expr> args, int pos)
     {

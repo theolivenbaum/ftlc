@@ -645,8 +645,6 @@ public sealed partial class Parser
             Int128 r = op == ExprKind.Add ? (Int128)x.I + y.I : op == ExprKind.Sub ? (Int128)x.I - y.I : (Int128)x.I * y.I;
             if (r != Wrap((long)(ulong)(UInt128)r, t) ) throw new NotConstant("overflow in constant expression");
         }
-        if (t.Kind == TypeKind.LDouble && op is >= ExprKind.Eq and <= ExprKind.Ge && LdToDouble(x.L, out double a) && LdToDouble(y.L, out double b))
-            return new Const { I = op switch { ExprKind.Eq => a == b, ExprKind.Ne => a != b, ExprKind.Lt => a < b, ExprKind.Le => a <= b, ExprKind.Gt => a > b, _ => a >= b } ? 1 : 0 };
         if (t.Kind is TypeKind.MemPtr or TypeKind.NullPtr) t = CType.ULong;
         if (!EvalBinary(op, x, y, t, out Const c)) throw new NotConstant(op is ExprKind.Div or ExprKind.Rem ? "division by zero is not a constant expression" : op is ExprKind.Shl or ExprKind.Shr ? "a shift count out of range" : "an operation without a constant result");
         return c;

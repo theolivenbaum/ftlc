@@ -25,6 +25,7 @@ assembly and compiled by the port together with the user's program, as FTLC does
 | `dotnet/src/Ftlc.Core/Backend` | `src/backend`, `src/arch/x64`, `src/os/linux` |
 | `dotnet/src/Ftlc.Core/Backend/A64` | `src/arch/a64`, `src/os/macos` (`BackEnd.cs` is where a target plugs in) |
 | `dotnet/src/Ftlc` | `src/driver` (the command line; NativeAOT) |
+| `dotnet/plugins` | `plugins/` (C# classes, linked with `-p:Plugins=true`; see `dotnet/PLUGINS.md`) |
 | `dotnet/tools/Ftlc.Fuzz` | new: random programs, N-way comparison, reduction |
 | `dotnet/tools/Ftlc.Bench` | new: warmed-up benchmarks |
 | `dotnet/tests` | new: `corpus/*.c` and the xunit runner; `expect.sh FILE.c` writes the expected output |

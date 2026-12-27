@@ -1,0 +1,68 @@
+$ ftlc --target=x64-windows m.c
+a.exe
+$ ftlc --target=x64-windows -S m.c
+ftlc: error: -S: no listing for target x64-windows yet (objdump -d shows an executable's code)
+
+1 error
+exit 1
+$ ftlc --target=a64-macos m.c
+a.out
+$ ftlc --target=a64-macos -S m.c
+ftlc: error: -S: no listing for target a64-macos yet (objdump -d shows an executable's code; -g adds a symbol table)
+
+1 error
+exit 1
+$ ftlc --target=wasm64-wasi m.c
+a.out
+$ ftlc --target=wasm64-wasi -S m.c
+ftlc: error: -S: no listing for target wasm64-wasi yet (wasm2wat prints the module ftlc writes)
+
+1 error
+exit 1
+$ ftlc --target=a64-linux -fhardened -g m.c -o m
+ftlc: warning: -fstack-protector-strong (from -fhardened) is ignored: stack canaries are not implemented for a64-linux
+$ ftlc --target=a64-linux -fstack-protector -mbranch-protection=standard m.c -o m
+ftlc: warning: -fstack-protector is ignored: stack canaries are not implemented for a64-linux
+ftlc: warning: -mbranch-protection=standard is ignored: FTLC does not implement this hardening
+$ ftlc run --target=a64-linux m.c
+ftlc: error: run: not available for a64-linux: compile with -o and run the executable there
+exit 1
+$ ftlc run --target=wasm32-wasi m.c
+ftlc: error: run: not available for wasm32-wasi: compile with -o and run the module with wasmtime
+exit 1
+$ ftlc --target=wasm32-wasi -Wl,--max-memory=65536000 -Wl,-z,stack-size=100000 -msimd128 m.c -o m.wasm
+$ ftlc --target=wasm32-wasi -Wl,--max-memory=100 m.c
+ftlc: error: '-Wl,--max-memory=100': the size must be a multiple of 65536 bytes, at most 4 GiB
+exit 1
+$ ftlc --target=wasm32-wasi -Wl,-z,stack-size=100000000 m.c
+ftlc: error: '-Wl,-z,stack-size=100000000': the stack of FTLC's WebAssembly modules is a fixed 8 MiB
+exit 1
+$ ftlc --target=wasm32-wasi -Wl,--gc-sections m.c -o m.wasm
+ftlc: warning: '--gc-sections' in -Wl,--gc-sections is ignored: FTLC's WebAssembly linker acts on -l, -L, --export=NAME, --max-memory=N and -z stack-size=N
+$ ftlc --target=wasm32-wasi -mno-simd128 m.c
+ftlc: error: '-mno-simd128': FTLC's WebAssembly modules may use simd128: it cannot be turned off
+exit 1
+$ ftlc --target=wasm32-wasi -mrelaxed-simd m.c
+ftlc: error: '-mrelaxed-simd': FTLC's WebAssembly modules do not use relaxed-simd
+exit 1
+$ ftlc --target=x64-windows -mwindows m.c -o m.exe
+     2
+$ ftlc --target=x64-windows -arch arm64 m.c
+ftlc: error: unrecognized command-line option '-arch'; did you mean '-march'?
+exit 2
+$ ftlc --target=a64-macos -arch arm64 -isysroot / -mmacosx-version-min=13 m.c -o m
+$ ftlc --target=a64-macos -arch x86_64 m.c
+ftlc: error: '-arch x86_64': this ftlc builds arm64 programs only
+exit 2
+$ ftlc --target=a64-linux -march=armv8.2-a -mno-outline-atomics m.c -o m
+$ ftlc --target=a64-linux -march=haswell -dumpmachine
+aarch64-linux-gnu
+$ ftlc -march=armv8.2-a m.c
+ftlc: error: '-march=armv8.2-a': unknown CPU (for example haswell, x86-64-v3, znver4, native)
+exit 2
+$ ftlc -mexec-model=reactor m.c
+ftlc: error: '-mexec-model=reactor' is a WebAssembly option: this ftlc does not write WebAssembly
+exit 2
+$ ftlc --target=vax m.c
+ftlc: error: unknown target 'vax' (known: x64-linux, a64-linux, a64-macos, x64-windows, wasm64-wasi, wasm32-wasi)
+exit 1

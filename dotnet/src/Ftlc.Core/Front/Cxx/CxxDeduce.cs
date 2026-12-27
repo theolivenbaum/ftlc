@@ -587,7 +587,7 @@ public sealed partial class Parser
         if (!whole && and >= 0) return Constraint(a, and) && Constraint(and + 1, b);
         if (_t[a].Kind == Tok.LParen && Matching(a) == b - 1 && !IsFold(a + 1, b - 1)) return Constraint(a + 1, b - 1);
         int save = _i;
-        Place p = Save();
+        Spot p = Save();
         _sfinae++;
         try
         {
@@ -617,7 +617,7 @@ public sealed partial class Parser
         if (_t[body].Kind != Tok.LBrace) throw Err(pos, "expected '{' in a requires-expression");
         int end = Matching(body);
         bool ok = true;
-        Place p = Save();
+        Spot p = Save();
         _sfinae++;
         _unevaluated++;
         try

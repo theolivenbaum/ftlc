@@ -111,7 +111,7 @@ public sealed partial class Parser
                 if (x.Explicit) { Complete(t, soft); return; }
                  SelectSpec(t); }
             if (!x.Body.Has) { x.Spec = null; if (soft) return; throw Err(P, $"invalid use of incomplete type '{TypeText(t)}'"); }
-            Place p = Save();
+            Spot p = Save();
             byte access = _access;
             int sf = _sfinae;
             if (++_nest > 900) throw Err("templates nested too deeply");
@@ -128,7 +128,7 @@ public sealed partial class Parser
         }
         if (x is { Body.Has: true, LazyAttrs: { } la })
         {
-            Place p = Save();
+            Spot p = Save();
             byte access = _access;
             int sf = _sfinae;
             if (++_nest > 900) throw Err("templates nested too deeply");

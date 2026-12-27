@@ -14,7 +14,7 @@ public sealed class WasmWindowsTests
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there.</summary>
-    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_long_constants", "float_ops", "bug_torture"];
+    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_long_constants", "float_formats", "float_ops", "long_double_math", "bug_torture"];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler.
 
@@ -29,7 +29,7 @@ public sealed class WasmWindowsTests
         var d = new TheoryData<string, string, int>();
         foreach (var (target, levels, not) in sets)
             foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
-                if (Path.GetFileNameWithoutExtension(f) is var n && !not.Contains(n)) foreach (int o in levels) d.Add(target, n, o);
+                if (Path.GetFileNameWithoutExtension(f) is var n && !not.Contains(n) && (target.StartsWith("x64", StringComparison.Ordinal) || !n.StartsWith("x86_", StringComparison.Ordinal))) foreach (int o in levels) d.Add(target, n, o);
         return d;
     }
 

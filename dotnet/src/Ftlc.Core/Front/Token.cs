@@ -34,7 +34,7 @@ public enum Kw
     Noreturn, StaticAssert, StaticAssert2, ThreadLocal, ThreadLocal2, Thread, Typeof, Typeof2, Typeof3, TypeofUnqual,
     True, False, Nullptr, Constexpr, Attribute, Attribute2, Asm, Asm2, Asm3, Int128, Int128T, Extension, Inline2,
     Inline3, Const2, Const3, Volatile2, Volatile3, Signed2, Signed3, Restrict2, Restrict3, AutoType, Label, BitInt,
-    Float128, Count,
+    Float128, Real, Real2, Imag, Imag2, Complex2, Complex3, Alignof4, TypeofUnqual2, TypeofUnqual3, Count,
     // C++ only: names in C.
     Class = Count, Namespace, Template, Typename, Operator, New, Delete, This, Try, Catch, Throw, Using, Virtual, Explicit,
     Friend, Mutable, Public, Private, Protected, Concept, Requires, Noexcept, Decltype, StaticCast, DynamicCast,
@@ -54,7 +54,8 @@ public static class Keywords
         "__typeof__", "__typeof", "typeof_unqual", "true", "false", "nullptr", "constexpr", "__attribute__",
         "__attribute", "asm", "__asm__", "__asm", "__int128", "__int128_t", "__extension__", "__inline", "__inline__",
         "__const", "__const__", "__volatile__", "__volatile", "__signed__", "__signed", "__restrict", "__restrict__",
-        "__auto_type", "__label__", "_BitInt", "__float128",
+        "__auto_type", "__label__", "_BitInt", "__float128", "__real__", "__real", "__imag__", "__imag", "__complex__", "__complex",
+        "__alignof", "__typeof_unqual__", "__typeof_unqual",
         "class", "namespace", "template", "typename", "operator", "new", "delete", "this", "try", "catch", "throw", "using",
         "virtual", "explicit", "friend", "mutable", "public", "private", "protected", "concept", "requires", "noexcept",
         "decltype", "static_cast", "dynamic_cast", "reinterpret_cast", "const_cast", "typeid", "co_await", "co_yield",
@@ -71,7 +72,8 @@ public static class Keywords
     /// <summary>One spelling for GNU's variants of a keyword.</summary>
     public static Kw Canonical(int sym) => (Kw)sym switch
     {
-        Kw.Bool2 => Kw.Bool, Kw.Alignas2 => Kw.Alignas, Kw.Alignof2 or Kw.Alignof3 => Kw.Alignof,
+        Kw.Bool2 => Kw.Bool, Kw.Alignas2 => Kw.Alignas, Kw.Alignof2 or Kw.Alignof3 or Kw.Alignof4 => Kw.Alignof,
+        Kw.Real2 => Kw.Real, Kw.Imag2 => Kw.Imag, Kw.Complex2 or Kw.Complex3 => Kw.Complex, Kw.TypeofUnqual2 or Kw.TypeofUnqual3 => Kw.TypeofUnqual,
         Kw.StaticAssert2 => Kw.StaticAssert, Kw.ThreadLocal2 or Kw.Thread => Kw.ThreadLocal,
         Kw.Typeof2 or Kw.Typeof3 => Kw.Typeof, Kw.Attribute2 => Kw.Attribute, Kw.Asm2 or Kw.Asm3 => Kw.Asm,
         Kw.Int128T => Kw.Int128, Kw.Inline2 or Kw.Inline3 => Kw.Inline, Kw.Const2 or Kw.Const3 => Kw.Const,

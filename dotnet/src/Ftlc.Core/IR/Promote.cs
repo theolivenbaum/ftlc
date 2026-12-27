@@ -23,8 +23,10 @@ public static class Promote
         return (p, off);
     }
 
-    private static int SizeOf(Mem m) => m switch { Mem.I8 => 1, Mem.I16 => 2, Mem.I32 or Mem.F32 => 4, _ => 8 };
-    private static Mem IntMem(int size) => size switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, _ => Mem.I64 };
+    private static int SizeOf(Mem m) => Passes.SizeOf(m);
+    private static Mem IntMem(int size) => size switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, 16 => Mem.V128, 32 => Mem.V256, _ => Mem.I64 };
+    private static Ty TyOf(int size) => size switch { 8 => Ty.I64, 16 => Ty.V128, 32 => Ty.V256, _ => Ty.I32 };
+    private static Inst Zero(Ty t) => t >= Ty.V128 ? Vec.Const(t, new VecBits(0, 0, 0, 0)) : new Inst(t is Ty.F32 or Ty.F64 ? Op.FConst : Op.Const, t);
 
     public static bool Run(Function f)
     {
@@ -191,7 +193,7 @@ public static class Promote
                     case Op.MemZero when Of(i.A, out long off) is { Parts: { } parts } n:
                         foreach (var (so, ss) in n.Slots)
                             if (so >= off && so + ss <= off + i.Imm)
-                                Put(new Inst(Op.Store, Ty.None) { A = parts[so], B = Put(new Inst(Op.Const, ss == 8 ? Ty.I64 : Ty.I32)), Mem = IntMem(ss) });
+                                Put(new Inst(Op.Store, Ty.None) { A = parts[so], B = Put(Zero(TyOf(ss))), Mem = IntMem(ss) });
                         break;
                     case Op.MemCopy:
                     {
@@ -205,7 +207,7 @@ public static class Promote
                         {
                             if (so < at || so + ss > at + i.Imm) continue;
                             long rel = so - at;
-                            var l = new Inst(Op.Load, ss == 8 ? Ty.I64 : Ty.I32) { Mem = IntMem(ss) };
+                            var l = new Inst(Op.Load, TyOf(ss)) { Mem = IntMem(ss) };
                             if (s?.Parts != null) l.A = s.Parts[os + rel]; else { l.A = i.B; l.Imm = rel; }
                             moves.Add((Put(l), rel, ss));
                         }
@@ -235,7 +237,7 @@ public static class Promote
     {
         public Ty Ty;
         public int Size;
-        public bool Ok = true, F32, F64, Int;
+        public bool Ok = true, F32, F64, Int, Vector;
         public List<Block> Defs = [];
         public int Index;
     }
@@ -255,7 +257,7 @@ public static class Promote
                     int size = SizeOf(i.Mem);
                     if (i.Volatile || i.Imm != 0 || (s.Size != 0 && s.Size != size)) s.Ok = false;
                     s.Size = size;
-                    if (i.Mem == Mem.F32) s.F32 = true; else if (i.Mem == Mem.F64) s.F64 = true; else s.Int = true;
+                    if ((i.Op == Op.Load ? i : i.B!).IsVec) s.Vector = true; else if (i.Mem == Mem.F32) s.F32 = true; else if (i.Mem == Mem.F64) s.F64 = true; else s.Int = true;
                     if (i.Op == Op.Store && (s.Defs.Count == 0 || s.Defs[^1] != b)) s.Defs.Add(b);
                     Escape(i.B);
                     continue;
@@ -266,8 +268,8 @@ public static class Promote
         var list = new List<Slot>();
         foreach (Slot s in slots.Values)
         {
-            if (!s.Ok || s.Size == 0) { s.Ok = false; continue; }
-            s.Ty = s.Int ? (s.Size == 8 ? Ty.I64 : Ty.I32) : s.F32 ? Ty.F32 : Ty.F64;
+            if (!s.Ok || s.Size == 0 || s.Vector && s.Size < 16) { s.Ok = false; continue; }
+            s.Ty = s.Vector ? TyOf(s.Size) : s.Int ? (s.Size == 8 ? Ty.I64 : Ty.I32) : s.F32 ? Ty.F32 : Ty.F64;
             s.Index = list.Count;
             list.Add(s);
         }
@@ -302,8 +304,8 @@ public static class Promote
                     work.Push(d);
                 }
         }
-        var undef = new Inst?[4];
-        Inst Undef(Ty t) => undef[(int)t - 1] ??= new Inst(t is Ty.F32 or Ty.F64 ? Op.FConst : Op.Const, t) { Block = f.Entry };
+        var undef = new Inst?[6];
+        Inst Undef(Ty t) => undef[(int)t - 1] ??= Undefined(t, f.Entry);
         var kids = new List<Block>[f.Blocks.Count];
         for (int k = 1; k < f.Blocks.Count; k++) (kids[f.Blocks[k].Idom!.Order] ??= []).Add(f.Blocks[k]);
         var walk = new Stack<(Block B, Inst?[] Now)>();
@@ -361,6 +363,8 @@ public static class Promote
         f.ResolveAll();
         return true;
     }
+
+    private static Inst Undefined(Ty t, Block b) { Inst i = Zero(t); i.Block = b; return i; }
 
     /// <summary>Removes allocas that are only written.</summary>
     private static bool DropUnused(Function f, Dictionary<Inst, Slot> slots) => false;

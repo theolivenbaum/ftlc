@@ -32,8 +32,9 @@ public readonly record struct Ld80(ulong M, ushort Se)
     }
 }
 
-public readonly record struct Number(UInt128 Int, double F, Ld80 L, bool IsFloat, bool Single, bool Long80, bool Unsigned,
-    int Longs, bool Decimal);
+/// <param name="Real">Of a floating constant: its type; <paramref name="Value"/> is its value.</param>
+/// <param name="Bits">With the suffix wb: the least width of the _BitInt, as unsigned.</param>
+public readonly record struct Number(UInt128 Int, CType? Real, Const Value, bool Imaginary, bool Unsigned, int Longs, bool Decimal, bool BitInt = false);
 
 public static class Literals
 {
@@ -63,7 +64,7 @@ public static class Literals
             v = v * radix + (uint)d;
         }
         if (i == start) return null;
-        bool u = false;
+        bool u = false, imag = false, wb = false;
         int longs = 0;
         ReadOnlySpan<byte> suf = t[i..];
         while (suf.Length > 0)
@@ -71,9 +72,11 @@ public static class Literals
             if ((suf[0] | 0x20) == 'u' && !u) { u = true; suf = suf[1..]; }
             else if (longs == 0 && (suf.StartsWith("ll"u8) || suf.StartsWith("LL"u8))) { longs = 2; suf = suf[2..]; }
             else if (longs == 0 && (suf[0] | 0x20) == 'l') { longs = 1; suf = suf[1..]; }
+            else if (!wb && longs == 0 && (suf.StartsWith("wb"u8) || suf.StartsWith("WB"u8))) { wb = true; suf = suf[2..]; }
+            else if (!imag && (suf[0] | 0x20) is 'i' or 'j') { imag = true; suf = suf[1..]; }
             else return null;
         }
-        return new Number(v, 0, default, false, false, false, u, longs, radix == 10);
+        return new Number(v, null, default, imag, u, longs, radix == 10, wb);
     }
 
     private static int Digit(byte b) => b switch
@@ -114,45 +117,49 @@ public static class Literals
         }
         else if (hex) return null;
         int end = i;
-        bool single = false, ld = false;
         ReadOnlySpan<byte> suf = t[i..];
-        if (suf.Length > 0)
-        {
-            if (suf.Length == 1 && (suf[0] | 0x20) == 'f' || suf.SequenceEqual("F32"u8) || suf.SequenceEqual("f32"u8)) single = true;
-            else if (suf.Length == 1 && (suf[0] | 0x20) == 'l') ld = true;
-            else if (!(suf.SequenceEqual("F64"u8) || suf.SequenceEqual("f64"u8) || suf.SequenceEqual("F32x"u8))) return null;
-        }
+        bool imag = false;
+        if (suf.Length > 0 && (suf[0] | 0x20) is 'i' or 'j') { imag = true; suf = suf[1..]; }
+        else if (suf.Length > 0 && (suf[^1] | 0x20) is 'i' or 'j') { imag = true; suf = suf[..^1]; }
+        if (Suffix(suf) is not { } ty) return null;
         exp = Math.Clamp(exp, -100000, 100000);
-        bool x87 = ld && Target.Current.X87;
-        if (!hex && !x87)
+        if (!hex && ty.Size <= 8 && !ty.IsHalf || ty is { Kind: TypeKind.LDouble, IsLd80: false })
         {
+            if (hex) return Exact(CType.Double);
             ReadOnlySpan<byte> text = t[..end];
-            double f = single ? float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
+            double f = ty.Kind == TypeKind.Float ? float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
                 : double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-            return new Number(0, f, default, true, single, ld, false, 0, true);
+            return new Number(0, ty, new Const { F = f }, imag, false, 0, true);
         }
-        BigInteger num = m, den = 1;
-        if (hex)
+        return Exact(ty);
+
+        Number Exact(CType to)
         {
-            int e2 = Exponent(exp + 4L * scale, m.GetBitLength(), 17000);
-            if (e2 >= 0) num <<= e2; else den <<= -e2;
+            BigInteger num = m, den = 1;
+            if (hex)
+            {
+                int e2 = Exponent(exp + 4L * scale, m.GetBitLength(), 17000);
+                if (e2 >= 0) num <<= e2; else den <<= -e2;
+            }
+            else
+            {
+                int e10 = Exponent((long)exp + scale, (long)(m.GetBitLength() * 0.30103), 5200);
+                if (e10 >= 0) num *= BigInteger.Pow(10, e10); else den = BigInteger.Pow(10, -e10);
+            }
+            return new Number(0, ty, FloatFormat.Encode(to, false, num, den), imag, false, 0, !hex);
         }
-        else
+    }
+
+    private static CType? Suffix(ReadOnlySpan<byte> s)
+    {
+        if (s.Length == 0) return CType.Double;
+        if (s.Length == 1) return (s[0] | 0x20) switch { 'f' => CType.Float, 'l' => CType.LDouble, 'q' => CType.Float128, 'd' => CType.Double, 'w' => CType.LDouble, _ => null };
+        if (s.SequenceEqual("bf16"u8) || s.SequenceEqual("BF16"u8)) return CType.BFloat16;
+        if ((s[0] | 0x20) != 'f') return null;
+        return Encoding.ASCII.GetString(s[1..]) switch
         {
-            int e10 = Exponent((long)exp + scale, (long)(m.GetBitLength() * 0.30103), 5200);
-            if (e10 >= 0) num *= BigInteger.Pow(10, e10); else den = BigInteger.Pow(10, -e10);
-        }
-        if (x87)
-        {
-            var (lm, le) = RoundTo(num, den, 64, -16445, 16383);
-            Ld80 v = lm == 0 ? default : le > 16383 ? new Ld80(1UL << 63, 0x7FFF)
-                : new Ld80((ulong)lm, (ushort)(lm >> 63 == 0 ? 0 : le + 16383));
-            return new Number(0, 0, v, true, false, true, false, 0, !hex);
-        }
-        var (dm, de) = single ? RoundTo(num, den, 24, -149, 127) : RoundTo(num, den, 53, -1074, 1023);
-        int p = single ? 24 : 53, max = single ? 127 : 1023;
-        double r = dm == 0 ? 0 : de > max ? double.PositiveInfinity : Math.ScaleB((double)dm, de - (p - 1));
-        return new Number(0, r, default, true, single, ld, false, 0, !hex);
+            "16" => CType.Float16, "32" => CType.Float32, "64" => CType.Float64, "128" => CType.Float128, "32x" => CType.Float32x, "64x" => CType.Float64x, _ => null,
+        };
     }
 
     /// <summary>The exponent, limited only where the value is far outside every format: one with 20,000 digits can be
@@ -161,7 +168,7 @@ public static class Literals
 
     /// <summary>num/den to <paramref name="bits"/> bits, ties to even: m * 2^(e - bits + 1), where e is at least the
     /// format's least exponent (a denormal has fewer bits).</summary>
-    private static (BigInteger M, int E) RoundTo(BigInteger num, BigInteger den, int bits, int minBit, int maxExp)
+    public static (BigInteger M, int E) RoundTo(BigInteger num, BigInteger den, int bits, int minBit)
     {
         if (num.IsZero) return (0, 0);
         int e = (int)(num.GetBitLength() - den.GetBitLength());

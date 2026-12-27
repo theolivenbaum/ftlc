@@ -23,6 +23,9 @@ public sealed class A64Registers : RegFile
         _ => (0, 0),
     };
 
+    /// <summary>A call keeps the low halves of v8 to v15 only.</summary>
+    public override uint VectorClobbers(uint fl) => fl == 0 ? 0 : AllocatableFloat;
+
     public override int ArgReg(ReadOnlySpan<Ty> tys, int k)
     {
         int ints = 0, floats = 0;

@@ -27,11 +27,8 @@ public static class AbsentFunctions
             + " sethostname setdomainname "),
     ];
 
-    /// <summary>The message for a function without a definition.</summary>
-    public static string Message(string name)
-    {
-        if (Target.Current.Os == Os.Wasi && Array.Find(Wasi, g => g.Names.Contains($" {name} ", StringComparison.Ordinal)).What is { } what)
-            return $"FTLC does not support '{name}' on {Target.Current.Name}: {what}";
-        return $"undefined function '{name}'";
-    }
+    /// <summary>The message for a function that the system cannot have; null: another one.</summary>
+    public static string? Why(string name) =>
+        Target.Current.Os == Os.Wasi && Array.Find(Wasi, g => g.Names.Contains($" {name} ", StringComparison.Ordinal)).What is { } what
+            ? $"FTLC does not support '{name}' on {Target.Current.Name}: {what}" : null;
 }

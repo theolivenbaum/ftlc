@@ -224,7 +224,7 @@ public sealed partial class Parser
     done:
         if (ty == null)
         {
-            if (cplx) ty = flt ? CType.ComplexF : longs > 0 ? CType.ComplexL : CType.ComplexD;
+            if (cplx) ty = flt ? CType.Float.Complex : longs > 0 ? CType.LDouble.Complex : CType.Double.Complex;
             else if (flt) ty = CType.Float;
             else if (dbl) ty = longs > 0 ? CType.LDouble : CType.Double;
             else if (i128) ty = uns ? CType.UInt128 : CType.Int128;
@@ -1727,7 +1727,7 @@ public sealed partial class Parser
         if (!x.NoexceptAt.Has && !synth) return f.Ty.X?.NoThrow ?? false;
         bool r = synth ? SynthNoThrow(f) : At(x.NoexceptAt, x.ParamScope ?? x.Scope, () =>
         {
-            Place p = Save();
+            Spot p = Save();
             _pat = false; _fn = null; _state = null;
             _this = x.This != null ? new Expr(ExprKind.Var, x.This.Ty, f.Pos) { V = x.This } : null;
             Advance();

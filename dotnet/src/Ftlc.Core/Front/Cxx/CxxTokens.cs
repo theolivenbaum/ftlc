@@ -50,43 +50,25 @@ public static partial class Lexer
         return w[0] == '_' || w.SequenceEqual("s"u8) || w.SequenceEqual("sv"u8) ? e : i;
     }
 
-    /// <summary><see cref="JoinLines"/>, which leaves raw strings alone.</summary>
-    public static byte[] JoinLinesCxx(byte[] text)
+    /// <summary>Past the raw string whose R is at <paramref name="k"/>; 0 when there is none. Lines are not joined in it.</summary>
+    private static int RawEnd(ReadOnlySpan<byte> s, int k)
     {
-        ReadOnlySpan<byte> s = text;
-        if (s.IndexOf("R\""u8) < 0) return JoinLines(text);
-        if (s.IndexOf("\\\n"u8) < 0 && s.IndexOf("\\\r\n"u8) < 0) return text;
-        var o = new List<byte>(text.Length);
-        int owed = 0;
-        for (int k = 0; k < s.Length; k++)
-        {
-            byte b = s[k];
-            if (b == '\\')
-            {
-                int e = k + 1;
-                if (e < s.Length && s[e] == '\r') e++;
-                if (e < s.Length && s[e] == '\n') { owed++; k = e; continue; }
-            }
-            if (b == 'R' && k + 1 < s.Length && s[k + 1] == '"' && (k == 0 || (Class[s[k - 1]] & ClsIdent) == 0 || s[k - 1] is (byte)'u' or (byte)'U' or (byte)'L' or (byte)'8'))
-            {
-                int open = s[(k + 2)..].IndexOf((byte)'(');
-                if (open is >= 0 and <= 16)
-                {
-                    byte[] close = [(byte)')', .. s.Slice(k + 2, open), (byte)'"'];
-                    int len = s[(k + 2)..].IndexOf(close);
-                    if (len >= 0) { o.AddRange(s.Slice(k, len + 2 + close.Length)); k += len + 1 + close.Length; continue; }
-                }
-            }
-            o.Add(b);
-            if (b == '\n') for (; owed > 0; owed--) o.Add((byte)'\n');
-        }
-        return [.. o];
+        if (k + 1 >= s.Length || s[k + 1] != '"' || (k > 0 && (Class[s[k - 1]] & ClsIdent) != 0 && s[k - 1] is not ((byte)'u' or (byte)'U' or (byte)'L' or (byte)'8'))) return 0;
+        int open = s[(k + 2)..].IndexOf((byte)'(');
+        if (open is < 0 or > 16) return 0;
+        Span<byte> close = stackalloc byte[open + 2];
+        close[0] = (byte)')';
+        s.Slice(k + 2, open).CopyTo(close[1..]);
+        close[^1] = (byte)'"';
+        int len = s[(k + 2)..].IndexOf(close);
+        return len < 0 ? 0 : k + 2 + len + close.Length;
     }
 }
 
 public sealed partial class Preprocessor
 {
     public bool Cxx { get; init; }
+    public int StdCxx { get; init; } = 2023;
     /// <summary>The headers of the C++ library that were included, and those of C.</summary>
     public HashSet<string> Headers { get; } = [];
 

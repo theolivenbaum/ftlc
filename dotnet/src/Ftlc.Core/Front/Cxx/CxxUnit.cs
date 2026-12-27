@@ -21,6 +21,7 @@ public sealed partial class Parser
         }
         StartLibrary(CxxHeaders.Wanted(headers, tokens, _names));
         _scope = _global = new Scope(ScopeKind.Namespace, _root) { Root = true };
+        _unit++;
         _t = tokens;
         _i = 0;
         _lib = _runtime = false;

@@ -224,7 +224,7 @@ public sealed class WasmLocals
             });
 
         var pool = new Dictionary<char, PriorityQueue<int, int>>();
-        foreach (char t in "ilfd") pool[t] = new();
+        foreach (char t in "ilfdv") pool[t] = new();
         var used = new HashSet<int>();
         var order = ranges.FindAll(r => r.Same == null && r.Parts.Count > 0);
         foreach (Range r in order)

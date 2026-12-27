@@ -11,5 +11,10 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredCompilation>true</TieredCompilation>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Ftlc.Core/Ftlc.Core.csproj" /></ItemGroup>
+  <!-- With -p:Plugins=true: a compiler with the plugins of dotnet/plugins (see PLUGINS.md). -->
+  <PropertyGroup Condition="'$(Plugins)' == 'true'"><DefineConstants>$(DefineConstants);PLUGINS</DefineConstants></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Ftlc.Core/Ftlc.Core.csproj" />
+    <ProjectReference Include="../../plugins/Ftlc.Plugins.csproj" Condition="'$(Plugins)' == 'true'" />
+  </ItemGroup>
 </Project>

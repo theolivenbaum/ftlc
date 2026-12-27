@@ -50,7 +50,7 @@ public sealed partial class Parser
         FuncInfo x = f.X!;
         if (x.Parsing || f.Body != null || f.Runtime) return;
         if (!x.Body.Has && x.Make == null) { FindBody(f); if (!x.Body.Has) return; }
-        Place p = Save();
+        Spot p = Save();
         int lives = _lives, sf = _sfinae, noabs = _noAbstract, noacc = _noAccess;
         bool cxx = _cxx;
         byte access = _access;

@@ -20,13 +20,21 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
     /// <summary>Reading it fixes it.</summary>
     public static Target Current => _current ??= X64Linux;
 
+    public static Target Of(string name) => Array.Find(All, x => x.Name == name)
+        ?? throw new Support.CompileError($"error: unknown target '{name}' (known: {string.Join(", ", All.Select(x => x.Name))})");
+
     public static void Select(string name)
     {
-        Target t = Array.Find(All, x => x.Name == name) ?? throw new Support.CompileError($"error: unknown target '{name}' (known: {string.Join(", ", All.Select(x => x.Name))})");
-        if (_current != null && _current != t) throw new InvalidOperationException($"the target is already {_current.Name}");
-        _current = t;
+        Target t = Of(name);
+        if (_current != null && _current.Name != t.Name) throw new InvalidOperationException($"the target is already {_current.Name}");
+        _current ??= t;
     }
 
+    /// <summary>-funsigned-char, -fsigned-char: before anything is compiled.</summary>
+    public static void SelectChar(bool signed)
+    {
+        if (Current.CharSigned != signed) _current = Current with { CharSigned = signed };
+    }
     /// <summary>Instructions that the passes ask for: the high half of a 64-bit product, a fused multiply-add.</summary>
     public bool MulHigh => Arch != Arch.Wasm;
     public bool FusedMultiply => Arch != Arch.Wasm;
@@ -37,4 +45,11 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
         // macOS and Windows replace the system calls and keep the rest of Linux's part.
         .. Os is Os.MacOS or Os.Windows ? ["os/linux.c"] : (ReadOnlySpan<string>)[], $"os/{OsName}.c"];
     private string OsName => Os.ToString().ToLowerInvariant();
+
+    /// <summary>The bytes of the widest vectors to compute with; 0: the back end has none.</summary>
+    public int VectorBytes => Arch == Arch.X64 ? 32 : 16;
+    /// <summary>Whether VShlV, VShrV and VSarV exist.</summary>
+    public bool LaneShifts => Arch != Arch.Wasm;
+    /// <summary>Whether VMaskLoad and VMaskStore exist.</summary>
+    public bool MaskedMemory => Arch == Arch.X64;
 }

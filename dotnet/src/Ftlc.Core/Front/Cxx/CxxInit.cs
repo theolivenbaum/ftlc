@@ -870,7 +870,7 @@ public sealed partial class Parser
         if (!x.Init.Has) x.Init = _emptyInit;
         At(x.Init, at, () =>
         {
-            Place p = Save();
+            Spot p = Save();
             _pat = false; _this = null; _unevaluated = 0; _noGt = false;
             if (ReferenceEquals(_t, _emptyInit.T)) _lib = false;
             byte a = _access;

@@ -72,7 +72,7 @@ public sealed class Library
         var overlayDecl = new HashSet<int>();
         foreach (var (name, body) in parts)
         {
-            SourceFile file = Map.Add("<library>/" + name, Lexer.JoinLines(Encoding.UTF8.GetBytes(body)));
+            SourceFile file = Map.Add("<library>/" + name, Encoding.UTF8.GetBytes(body));
             files.Add(file);
             ReadOnlySpan<byte> b = file.Text;
             for (int at = 0; ;)
@@ -524,7 +524,7 @@ public sealed partial class Parser
     internal void LoadLibrary(Scope ns, int name, List<LibDecl> decls, bool again)
     {
         bool shown = false, any = false, named = false;
-        Place p = Save();
+        Spot p = Save();
         try
         {
             _unevaluated = 0;

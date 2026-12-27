@@ -18,7 +18,7 @@ public sealed partial class Parser
 
     // ---- where the parser is: saved while something else is read ----
 
-    private struct Place
+    private struct Spot
     {
         public Token[] T;
         public int I, Unevaluated, Loops, PatDepth;
@@ -31,13 +31,13 @@ public sealed partial class Parser
         public bool InFull, Gt;
     }
 
-    private Place Save() => new()
+    private Spot Save() => new()
     {
         T = _t, I = _i, Unevaluated = _unevaluated, Loops = _loops, Scope = _scope, Lib = _lib, Pat = _pat, Runtime = _runtime, Fn = _fn, State = _state,
         This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth,
     };
 
-    private void Restore(in Place p)
+    private void Restore(in Spot p)
     {
         (_t, _i, _unevaluated, _loops, _scope, _lib, _pat, _runtime, _fn, _state) = (p.T, p.I, p.Unevaluated, p.Loops, p.Scope, p.Lib, p.Pat, p.Runtime, p.Fn, p.State);
         (_this, _inFull, _flags, _noGt, _patDepth) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth);
@@ -55,7 +55,7 @@ public sealed partial class Parser
     /// <summary>Reads something at another place, and comes back also when that fails.</summary>
     private T At<T>(Src s, Scope scope, Func<T> read)
     {
-        Place p = Save();
+        Spot p = Save();
         if (++_nest > 900) throw Err("templates or functions nested too deeply");
         try
         {

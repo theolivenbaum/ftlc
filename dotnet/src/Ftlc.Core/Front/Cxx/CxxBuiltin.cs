@@ -319,7 +319,7 @@ public sealed partial class Parser
             case "x87_ld": Advance(); Advance(); Expect(Tok.RParen); return BoolLit(true, pos);
             case "vector_bytes": Advance(); Advance(); Expect(Tok.RParen); return IntLit(16, pos);
             case "exc_ref" or "exc_unref" or "exc_park": { Advance(); List<Expr> a = ArgsOf(); return LibCall("__ftl_" + n, pos, [.. a.Take(1)]); }
-            case "vopk" or "vop" or "vsplat" or "vsplatf" or "zmov" or "ymov" or "vgop" or "vtoint" or "vop3" or "vmaskload" or "vmaskstore" or "vmload" or "vmstore" or "vtof" or "gvop":
+            case "vopk" or "vop" or "vsplat" or "vsplatf" or "zmov" or "ymov" or "vgop" or "vtoint" or "vop3" or "vmaskload" or "vmaskstore" or "vmload" or "vmstore" or "vtof" or "gvop" when _lib:
                 // Only behind tests of what the processor has, which the library is told is nothing.
                 if (n is "vop" or "vsplat" or "vtoint" && _isaAsked == 0) return null;
                 Advance();
@@ -416,7 +416,7 @@ public sealed partial class Parser
             case 15: return x.Unq.With(CvOf(x) & ~Quals.Const);
             case 16: return x.Unq.With(CvOf(x) & ~Quals.Volatile);
             case 17: return x.Kind == TypeKind.Array ? x.Base! : x;
-            default: return Bare(x);
+            default: return BareName(x);
         }
     }
 
@@ -437,11 +437,11 @@ public sealed partial class Parser
         return BoolLit(Trait(name[2..], t, pos), pos);
     }
 
-    private static CType Bare(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }
+    private static CType BareName(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }
 
     private bool Need(CType t, int pos)
     {
-        CType e = Bare(t);
+        CType e = BareName(t);
         if (IsClass(e)) { Complete(e, soft: true); if (!Info(e).Laid && !e.Struct!.IsUnion) throw Err(pos, $"invalid use of incomplete type '{TypeText(e)}'"); }
         return true;
     }
@@ -450,7 +450,7 @@ public sealed partial class Parser
     {
         CType t = a[0];
         CType u = a.Length > 1 ? a[1] : t;
-        if (n.StartsWith("has_", StringComparison.Ordinal) && t.Kind == TypeKind.Array) t = Bare(t);
+        if (n.StartsWith("has_", StringComparison.Ordinal) && t.Kind == TypeKind.Array) t = BareName(t);
         bool cls = IsClass(t);
         bool Two(int k) => a.Length == k ? true : throw Err(pos, $"'__{n}' takes {k} types");
         switch (n)
@@ -494,17 +494,17 @@ public sealed partial class Parser
             case "is_final": return cls && Need(t, pos) && Info(t).Final;
             case "is_aggregate": return t.Kind == TypeKind.Array || t.Kind is TypeKind.Complex || (cls && Need(t, pos) && Info(t) is { Aggregate: true, UserCtor: false });
             case "has_virtual_destructor": return cls && Need(t, pos) && Info(t).Dtor?.X!.Virtual == true;
-            case "is_standard_layout": { CType e = Bare(t); return e.IsScalar || (IsClass(e) && Need(e, pos) && Info(e).StdLayout); }
-            case "is_trivially_copyable": return TriviallyCopyable(Bare(t), pos);
+            case "is_standard_layout": { CType e = BareName(t); return e.IsScalar || (IsClass(e) && Need(e, pos) && Info(e).StdLayout); }
+            case "is_trivially_copyable": return TriviallyCopyable(BareName(t), pos);
             case "is_trivial" or "is_pod":
             {
-                CType e = Bare(t);
+                CType e = BareName(t);
                 if (!IsClass(e)) return e.IsScalar;
                 return TriviallyCopyable(e, pos) && Trivially(e, Synth.DefaultCtor) && (n == "is_trivial" || Info(e).StdLayout);
             }
             case "is_literal_type": return true;
             case "is_implicit_lifetime": { if (t.Kind == TypeKind.Array) return true; if (!cls) return t.IsScalar; Need(t, pos); ClassInfo x = Info(t); return (x is { Aggregate: true, UserCtor: false } && !(x.Dtor?.X!.UserProvided ?? false)) || (x.TrivialDtor && (Trivially(t, Synth.DefaultCtor) || Trivially(t, Synth.CopyCtor) || Trivially(t, Synth.MoveCtor))); }
-            case "is_trivially_relocatable": return !cls ? t.IsScalar || (t.Kind == TypeKind.Array && Trait(n, [Bare(t)], pos)) : TriviallyCopyable(t, pos) || MemberOf(t, N("__ftl_relocatable")) != null;
+            case "is_trivially_relocatable": return !cls ? t.IsScalar || (t.Kind == TypeKind.Array && Trait(n, [BareName(t)], pos)) : TriviallyCopyable(t, pos) || MemberOf(t, N("__ftl_relocatable")) != null;
             case "has_unique_object_representations": return Unique(t);
             case "is_layout_compatible": Two(2); return LayoutCompatible(t.Unq, u.Unq);
             case "is_constructible": return Constructible(t, a[1..], pos, out _);
@@ -582,7 +582,7 @@ public sealed partial class Parser
         made = null;
         if (t.Kind is TypeKind.Void or TypeKind.Func || Array.Exists(a, x => x.Kind == TypeKind.Void) || (t.Kind == TypeKind.Array && t.Count < 0)) return false;
         Need(NoRef(t), pos);
-        if (IsClass(Bare(t)) && Info(Bare(t)).Abstract) return false;
+        if (IsClass(BareName(t)) && Info(BareName(t)).Abstract) return false;
         List<Expr> args = [.. a.Select(ProbeRef)];
         bool ok = Attempt(() =>
         {
@@ -590,7 +590,7 @@ public sealed partial class Parser
             if (t.Kind == TypeKind.Array)
             {
                 if (args.Count > 0) { e = ArrayTemp(t, new Expr(ExprKind.List, ListTy, pos) { Args = [.. args], X = new ExprInfo { Paren = true } }, pos); return; }
-                CType el = Bare(t);
+                CType el = BareName(t);
                 e = IsClass(el) ? ConstructObj(el.Unq, [], pos, true) : IntLit(0, pos);
                 if (IsClass(el)) Destroy(Probe(el.Unq, true), pos);
                 return;
@@ -605,13 +605,13 @@ public sealed partial class Parser
 
     private bool Quiet(CType t, Expr? e)
     {
-        CType el = Bare(t);
+        CType el = BareName(t);
         return (e == null || !MayThrow(e.Kind == ExprKind.Obj ? e.A : e)) && (!IsClass(el) || Destroy(Probe(el.Unq, true), 0) is not { } d || !MayThrow(d));
     }
 
     private bool Plain(CType t, Expr? e, bool none)
     {
-        CType el = Bare(t);
+        CType el = BareName(t);
         if (IsClass(el) && !Info(el).TrivialDtor) return false;
         if (none && IsClass(el)) return Info(el).TrivialDefault && !Info(el).UserCtor || Trivially(el, Synth.DefaultCtor);
         return e == null || !HasCall(e);
@@ -641,9 +641,9 @@ public sealed partial class Parser
         Expr? e = null;
         made = null;
         if (t.Kind is TypeKind.Void or TypeKind.Func || (t.Kind == TypeKind.Array && t.Count < 0)) return false;
-        if (!IsClass(Bare(t))) return true;
+        if (!IsClass(BareName(t))) return true;
         Need(t, 0);
-        bool ok = Attempt(() => e = Destroy(Probe(Bare(t).Unq, true), 0));
+        bool ok = Attempt(() => e = Destroy(Probe(BareName(t).Unq, true), 0));
         made = e;
         return ok;
     }
