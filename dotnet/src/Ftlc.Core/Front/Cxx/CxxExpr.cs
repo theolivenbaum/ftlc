@@ -468,7 +468,7 @@ public sealed partial class Parser
                 }
                 if (IsClass(a.Ty) || IsClass(b.Ty)) throw Err(pos, $"operands to '?:' have different types '{TypeText(x)}' and '{TypeText(y)}'");
             }
-            else return CondObj(c, a, b, x.Unq.With(x.Q & y.Q), pos);
+            else return CondObj(c, a, b, x.Unq.With(x.Q | y.Q), pos);
         }
         a = XRvalue(a);
         b = XRvalue(b);
@@ -505,7 +505,7 @@ public sealed partial class Parser
     {
         Expr One(Expr e, Expr to) => e.Ty.Kind == TypeKind.Void ? e : BuildInto(e.Kind == ExprKind.Obj ? e : ConstructObj(t.Unq, [e], pos, true), CopyLvalue(to, pos), pos);
         if (c.Kind == ExprKind.Int) { Expr r = c.I != 0 ? a : b; return r.Kind == ExprKind.Obj || r.Ty.Kind == TypeKind.Void ? r : ConstructObj(t.Unq, [r], pos, true); }
-        return MakeObj(t.Unq, pos, to => new Expr(ExprKind.Cond, CType.Void, pos) { A = c, B = ToVoid(One(a, to), pos), C = ToVoid(One(b, to), pos) });
+        return MakeObj(t, pos, to => new Expr(ExprKind.Cond, CType.Void, pos) { A = c, B = ToVoid(One(a, to), pos), C = ToVoid(One(b, to), pos) });
     }
 
     private static Expr ToVoid(Expr e, int pos) => e.Ty.Kind == TypeKind.Void ? e : new Expr(ExprKind.Cast, CType.Void, pos) { A = e };
@@ -1172,8 +1172,9 @@ public sealed partial class Parser
     {
         if (IsClass(t))
         {
-            if (a.Count == 1 && a[0].Kind != ExprKind.List) return ExplicitCast(a[0], t, pos, true);
-            return ConstructObj(t, a, pos, true);
+            Expr o = a.Count == 1 && a[0].Kind != ExprKind.List ? ExplicitCast(a[0], t, pos, true) : ConstructObj(t, a, pos, true);
+            if (o.Kind == ExprKind.Obj) o.Ty = t;       // const T() is const
+            return o;
         }
         if (a.Count == 1) return ExplicitCast(a[0], t, pos, true);
         if (a.Count > 1) { if (t.Kind == TypeKind.Array) return ArrayTemp(t.Count < 0 ? CType.ArrayOf(t.Base!, a.Count) : t, new Expr(ExprKind.List, ListTy, pos) { Args = [.. a], X = new ExprInfo { Paren = true } }, pos); throw Err(pos, $"too many initializers for '{TypeText(t)}'"); }
@@ -1193,7 +1194,9 @@ public sealed partial class Parser
         }
         if (t.Kind == TypeKind.Array) return ArrayTemp(t.Count < 0 ? SizedBy(t, l, pos) : t, l, pos);
         if (t.Kind == TypeKind.Void) return new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
-        return ListInit(t.Unq, l, pos, true);
+        Expr o = ListInit(t.Unq, l, pos, true);
+        if (o.Kind == ExprKind.Obj) o.Ty = t;
+        return o;
     }
 
     /// <summary>An array as a temporary: an xvalue.</summary>

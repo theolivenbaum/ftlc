@@ -429,7 +429,8 @@ public sealed partial class Parser
             // (name)(parameters) declares the same as name(parameters).
             int k = inside;
             while (_t[k].Kind == Tok.LParen) k++;
-            bool plain = _t[k].Kind == Tok.Ident && _t[k].Sym >= (int)Kw.CxxCount && _t[k + 1].Kind == Tok.RParen;
+            bool plain = _t[k].Kind == Tok.Ident && (_t[k].Sym >= (int)Kw.CxxCount && _t[k + 1].Kind == Tok.RParen
+                || KwAt(k) == Kw.Operator && _t[k + 1].Kind is not (Tok.LParen or Tok.Ident) && Matching(k - 1) <= k + 4);
             _i = close;
             Advance();
             t = XSuffix(t, plain ? d : new XDecl(), plain);

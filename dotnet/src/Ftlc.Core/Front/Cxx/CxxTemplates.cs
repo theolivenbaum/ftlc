@@ -853,7 +853,13 @@ public sealed partial class Parser
                     // T(...) or T{...} may be a value; T alone, T*, T& and T(args) with types are not.
                     int e = SkipTypeWords();
                     if (_t[e].Kind == Tok.LBrace) type = false;
-                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) { _i = e + 1; type = XStartsType(); _i = save; if (!type && IsMemberPointerAt(e + 1)) type = true; }
+                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) {
+                        // bool(int(x) & 1): what is in the parentheses must go on as a parameter does.
+                        _i = e + 1;
+                        type = XStartsType();
+                        if (type && SkipTypeWords() is var q && _t[q].Kind is Tok.LParen or Tok.LBrace) type = _t[q].Kind == Tok.LParen && _t[Matching(q) + 1].Kind is Tok.Comma or Tok.RParen or Tok.LParen or Tok.LBracket;
+                        _i = save;
+                        if (!type && IsMemberPointerAt(e + 1)) type = true; }
                     else if (_t[e].Kind == Tok.ColonColon && _t[e + 1].Kind != Tok.Star) type = false;
                 }
                 if (type)

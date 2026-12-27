@@ -546,7 +546,7 @@ public sealed partial class Parser
     {
         Var v = NewTemp(t.Unq, pos);
         v.Ty = t.Unq;
-        var o = new Expr(ExprKind.Obj, t.Unq, pos) { V = v, B = new Expr(ExprKind.Var, t.Unq, pos) { V = v } };
+        var o = new Expr(ExprKind.Obj, t, pos) { V = v, B = new Expr(ExprKind.Var, t.Unq, pos) { V = v } };
         o.A = build(new Expr(ExprKind.Var, t.Unq, pos) { V = v });
         return o;
     }

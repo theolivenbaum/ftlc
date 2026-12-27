@@ -327,7 +327,7 @@ public sealed partial class Parser
                     fx.InClass = true;
                     bool body = FunctionTail(f, d, false);
                     if (body && !s.Friend) x.Bodies.Add(f);
-                    if (body && s.Friend && !_lib) _checkLater.Add(f);
+                    if (body && s.Friend && !_lib && !Instantiated(cls)) _checkLater.Add(f);
                     _scope = at;
                     if (body) { _declStart = declStart; return; }
                 }

@@ -26,7 +26,9 @@ public sealed partial class Parser
     private readonly Queue<Func> _bodies = new();
 
     /// <summary>The body is wanted some time: to be compiled, or only to be checked.</summary>
-    private void NeedBody(Func f) => _bodies.Enqueue(f);
+    private void NeedBody(Func f) { if (WhyOn) _neededBy.TryAdd(f, (_fn, P)); _bodies.Enqueue(f); }
+
+    private readonly Dictionary<Func, (Func? By, int Pos)> _neededBy = [];
 
     /// <summary>Whether there is, or will be, a body.</summary>
     private static bool WillHaveBody(Func f) => f.Body != null || f.LazyStart >= 0 || f.X is { } x && (x.Body.Has || x.Make != null);
@@ -50,6 +52,7 @@ public sealed partial class Parser
         FuncInfo x = f.X!;
         if (x.Parsing || f.Body != null || f.Runtime) return;
         if (!x.Body.Has && x.Make == null) { FindBody(f); if (!x.Body.Has) return; }
+        if (WhyOn) _neededBy.TryAdd(f, (_fn, P));
         Spot p = Save();
         int lives = _lives, sf = _sfinae, noabs = _noAbstract, noacc = _noAccess;
         bool cxx = _cxx;
@@ -86,7 +89,7 @@ public sealed partial class Parser
             foreach (LabelDef l in _state.Labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
             ok = true;
         }
-        catch (CompileError e) when (Instantiated(f, e)) { throw; }
+        catch (CompileError) when (WhyOn && WhyBody(f)) { throw; }
         finally
         {
             x.Parsing = false;
@@ -97,7 +100,11 @@ public sealed partial class Parser
         }
     }
 
-    private static bool Instantiated(Func f, CompileError e) => false && f != null && e != null;
+    private bool WhyBody(Func f)
+    {
+        for (Func? g = f; g != null && _neededBy.TryGetValue(g, out var by); g = by.By) Console.Error.WriteLine($"in {Pretty(g)}, needed at {_map.Describe(by.Pos)}");
+        return false;
+    }
 
     /// <summary>A member of a class template that is defined outside of it.</summary>
     private void FindBody(Func f)

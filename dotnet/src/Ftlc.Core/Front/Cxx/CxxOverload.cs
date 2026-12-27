@@ -413,7 +413,7 @@ public sealed partial class Parser
             return new Expr(ExprKind.Deref, t, pos) { A = c, XVal = ret.Kind == TypeKind.RRef && t.Kind != TypeKind.Func, X = new ExprInfo { RefTy = ret } };
         }
         if (IsClass(ret))
-            return MakeObj(ret.Unq, pos, to => new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws, C = to });
+            return MakeObj(ret, pos, to => new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws, C = to });
         return new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws };
     }
 
@@ -503,7 +503,7 @@ public sealed partial class Parser
         Complete(t);
         ClassInfo x = Info(t);
         // A prvalue of the same type is the object.
-        if (args.Count == 1 && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) return args[0];
+        if (args.Count == 1 && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) { args[0].Ty = t; return args[0]; }
         if (x.Abstract && _noAbstract == 0) throw Err(pos, $"cannot create an object of the abstract type '{TypeText(t)}'");
         if (args.Count == 0 && ZeroesFirst(x))
         {
@@ -766,6 +766,7 @@ public sealed partial class Parser
             else if (op is "<" or ">" or "<=" or ">=") { GatherOp(l, N("operator<=>"), args, pos, 2, false); GatherOp(l, N("operator<=>"), args, pos, 2, true); }
             else if (op == "<=>") GatherOp(l, N("operator<=>"), args, pos, 0, true);
         }
+        if (l.Count == 0 && WhyOn && !_whying && _sfinae == 0) { _whying = true; GatherOp(l, N("operator" + op), args, pos, 0, false); _whying = false; }
         if (l.Count == 0) return null;
         Cand? c = BestOf(l, out bool amb);
         if (amb) { if (!cls) return null; throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }

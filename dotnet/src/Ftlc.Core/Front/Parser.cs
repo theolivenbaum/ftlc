@@ -236,7 +236,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         if (f.Referenced) return f;
         f.Referenced = true;
         if (f.AliasTo is { } to) Refer(to);
-        if (f.LazyStart < 0 && f.X != null && f.Body == null) _bodies.Enqueue(f);
+        if (f.LazyStart < 0 && f.X != null && f.Body == null) NeedBody(f);
         if (!_runtime && !_lib) foreach (CType p in (ReadOnlySpan<CType>)[f.Ty.Base!, .. f.Ty.Params]) _prog.LongDoubles |= p.Kind == TypeKind.LDouble;
         return f;
     }
