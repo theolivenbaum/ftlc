@@ -104,7 +104,8 @@ public sealed class Compiler
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        Parallel.For(0, functions.Count, Parallelism, () => new Codegen(), (k, _, gen) =>
+        var vectors = new VectorPool();
+        Parallel.For(0, functions.Count, Parallelism, () => new Codegen(vectors), (k, _, gen) =>
         {
             code[k] = gen.Run(functions[k], _o.Level > 0);
             return gen;

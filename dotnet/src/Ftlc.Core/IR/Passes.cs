@@ -178,11 +178,11 @@ public static class Passes
 
     // ---- common subexpressions, with loads ----
 
-    private readonly record struct Key(Op Op, Ty Ty, Inst? A, Inst? B, Inst? C, long Imm, object? Sym);
+    private readonly record struct Key(Op Op, Ty Ty, Inst? A, Inst? B, Inst? C, long Imm, object? Sym, Mem Mem, bool Signed);
 
     private sealed class MemEntry { public Inst Base = null!; public long Off; public int Size; public Mem Mem; public Inst Value = null!; }
 
-    public static int SizeOf(Mem m) => m switch { Mem.I8 => 1, Mem.I16 => 2, Mem.I32 or Mem.F32 => 4, _ => 8 };
+    public static int SizeOf(Mem m) => m switch { Mem.I8 => 1, Mem.I16 => 2, Mem.I32 or Mem.F32 => 4, Mem.V128 => 16, Mem.V256 => 32, _ => 8 };
 
     public static (Inst Base, long Off) Root(Inst p, long off = 0)
     {
@@ -218,7 +218,7 @@ public static class Passes
                 {
                     case Op.Load: break;
                     case Op.Store: E(i.B); break;
-                    case Op.MemCopy or Op.MemZero or Op.VOp or Op.VMov or Op.VToInt or Op.VSplat: break;
+                    case Op.MemCopy or Op.MemZero or Op.VMaskLoad or Op.VMaskStore: break;
                     case Op.Add or Op.Sub or Op.Phi or Op.Select or >= Op.Eq and <= Op.Uge: break;
                     default:
                         E(i.A); E(i.B); E(i.C);
@@ -236,7 +236,7 @@ public static class Passes
                 {
                     bool leaks = i.Op switch
                     {
-                        Op.Load or Op.MemZero or Op.MemCopy or Op.VOp or Op.VMov or Op.VToInt or Op.VSplat => false,
+                        Op.Load or Op.MemZero or Op.MemCopy or Op.VMaskLoad or Op.VMaskStore => false,
                         Op.Store => false,
                         Op.Add or Op.Sub or Op.Phi or Op.Select or Op.Trunc or Op.And or Op.Or or Op.Xor or Op.Mul or Op.Shl => i.Mark,
                         >= Op.Eq and <= Op.Uge => false,
@@ -266,7 +266,7 @@ public static class Passes
         {
             case Op.Store: (at, off) = Root(i.A!, i.Imm); size = SizeOf(i.Mem); return true;
             case Op.MemCopy or Op.MemZero: (at, off) = Root(i.A!); size = i.Imm; return true;
-            case Op.VOp or Op.VMov or Op.VSplat: (at, off) = Root(i.A!); size = 32; return true;
+            case Op.VMaskStore: (at, off) = Root(i.A!, i.Imm); size = SizeOf(i.B!.Ty == Ty.V256 ? Mem.V256 : Mem.V128); return true;
             default: return i.WritesMemory;
         }
     }
@@ -320,7 +320,7 @@ public static class Passes
                 if (i.WritesMemory)
                 {
                     mem.RemoveAll(m => Clobbers(i, m.Base, m.Off, m.Size, escaped));
-                    if (i.Op == Op.Store && !i.Volatile)
+                    if (i.Op == Op.Store && !i.Volatile && !(i.B!.IsVec && i.Mem < Mem.V128))
                     {
                         var (root, off) = Root(i.A!, i.Imm);
                         mem.Add(new MemEntry { Base = root, Off = off, Size = SizeOf(i.Mem), Mem = i.Mem, Value = i.B! });
@@ -332,7 +332,7 @@ public static class Passes
                 if (i.IsPure)
                 {
                     Inst? x = i.A, y = i.B;
-                    var key = new Key(i.Op, i.Ty, x, y, i.C, i.Imm, (object?)i.Sym ?? i.Fn);
+                    var key = new Key(i.Op, i.Ty, x, y, i.C, i.Imm, (object?)i.Sym ?? (object?)i.Fn ?? i.Bits, i.Mem, i.Signed);
                     ref List<Inst>? l = ref CollectionsMarshal.GetValueRefOrAddDefault(table, key, out _);
                     Inst? found = null;
                     if (l != null) foreach (Inst c in l) if (c.Block == b || c.Block.Dominates(b)) { found = c; break; }

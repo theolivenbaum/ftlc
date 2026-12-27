@@ -11,7 +11,7 @@ public sealed class Folding
 
     public bool IsFolded(Inst i) => i.Id < _folded.Length && _folded[i.Id];
 
-    public static bool Remat(Inst i) => i.Op is Op.Const or Op.FConst or Op.GlobalAddr or Op.FuncAddr or Op.TlsAddr or Op.LabelAddr or Op.Alloca;
+    public static bool Remat(Inst i) => i.Op is Op.Const or Op.FConst or Op.VConst or Op.GlobalAddr or Op.FuncAddr or Op.TlsAddr or Op.LabelAddr or Op.Alloca;
 
     public Folding(Function f, bool optimize)
     {
@@ -38,11 +38,24 @@ public sealed class Folding
 
     private void Mark()
     {
+        // A vector constant that a deeper loop uses gets a register in front of it (or a slot, which is no worse than its own place).
+        foreach (Block b in _f.Blocks)
+            if (b.LoopDepth > 0)
+                foreach (Inst i in b.Insts)
+                {
+                    Hoisted(i.A, b);
+                    Hoisted(i.B, b);
+                    Hoisted(i.C, b);
+                }
+        void Hoisted(Inst? v, Block at)
+        {
+            if (v is { Op: Op.VConst } && v.Block.LoopDepth < at.LoopDepth && !Codegen.Easy(v)) _folded[v.Id] = false;
+        }
         // Addresses: sums that only loads and stores use.
         var asAddress = new int[_folded.Length];
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op is Op.Load or Op.Store) asAddress[i.A!.Id]++;
+                if (i.Op is Op.Load or Op.Store or Op.VMaskLoad or Op.VMaskStore) asAddress[i.A!.Id]++;
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
                 if (i.Op == Op.Add && i.Uses > 0 && asAddress[i.Id] == i.Uses && (!i.B!.IsConst || i.B.Imm is >= int.MinValue / 2 and <= int.MaxValue / 2) && !BothSpecial(i))
@@ -101,7 +114,7 @@ public sealed class Folding
     private Inst? Candidate(Inst u)
     {
         bool Can(Inst? x, Ty t) => x is { Op: Op.Load, Uses: 1, Volatile: false } && x.Block == u.Block && x.Ty == t
-            && x.Mem == (t switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, _ => Mem.F64 });
+            && x.Mem == Vec.MemOf(t);
         switch (u.Op)
         {
             case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.FAdd or Op.FMul:
@@ -112,6 +125,21 @@ public sealed class Folding
             case >= Op.Eq and <= Op.Uge: return Can(u.B, u.B!.Ty) ? u.B : Can(u.A, u.A!.Ty) && u.B!.IsConst && Fits32(u.B) ? u.A : null;
             case Op.FEq or Op.FNe or Op.FSqrt: return u.Op == Op.FSqrt ? Can(u.A, u.Ty) ? u.A : null : Can(u.B, u.B!.Ty) ? u.B : null;
             case Op.SExt or Op.FExt: return Can(u.A, u.A!.Ty) ? u.A : null;
+            case Op.VMul or Op.VAdd or Op.VAnd or Op.VOr or Op.VXor or Op.VMin or Op.VMax or Op.VEq or Op.VSad or Op.VMulWide or Op.VAvg:
+                if (Can(u.B, u.B!.Ty)) return u.B;
+                // Two operands of a floating-point minimum are not equal.
+                if (Can(u.A, u.A!.Ty) && !Remat(u.B) && !(u.Op is Op.VMin or Op.VMax && Vec.IsFloat(u.Mem))) { (u.A, u.B) = (u.B, u.A); return u.B; }
+                return null;
+            case Op.VSub or Op.VDiv or Op.VMulHi or Op.VMulAdd or Op.VConcat or Op.VAndNot or Op.VX86 when u.C == null:
+                return u.B != null && Can(u.B, u.B.Ty) ? u.B : null;
+            case Op.VLt or Op.VLe when Vec.IsFloat(u.Mem): return Can(u.B, u.B!.Ty) ? u.B : null;
+            case Op.VFma or Op.VSelect: return Can(u.B, u.B!.Ty) ? u.B : null;
+            case Op.VCvt or Op.VSqrt: return Can(u.A, u.A!.Ty) ? u.A : null;
+            case Op.VSplat: return u.A!.Op == Op.Load && Can(u.A, u.A.Ty) && u.A.Mem == u.Mem ? u.A : null;
+            // Reads as many bytes as the load, or fewer.
+            case Op.VWiden:
+                return u.A is { Op: Op.Load, Uses: 1, Volatile: false } x && x.Block == u.Block && Vec.Bytes(u.Ty) * Passes.SizeOf(u.Mem) / Passes.SizeOf((Mem)u.Imm) is var need
+                    && need <= Passes.SizeOf(x.Mem) ? x : null;
             default: return null;
         }
     }
