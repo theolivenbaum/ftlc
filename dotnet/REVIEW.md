@@ -153,7 +153,7 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
 25. (Fixed: "__load into an inline variable of a header is one variable") `inline constexpr T x = __load("f");` in a header that two source files include is "redefinition of 'x'"
     (`load_variable` from `src/front/parse_decls.cpp:7256` makes the variable without looking at `inline`); `docs/plugins.md` tells
     people to write this. The port accepts it.
-26. `__load` into a `long double` says "expected an object, got a number" (`src/plugin/load.cpp`). The port fills it.
+26. (Fixed: "__load fills a long double") `__load` into a `long double` says "expected an object, got a number" (`src/plugin/load.cpp`). The port fills it.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
