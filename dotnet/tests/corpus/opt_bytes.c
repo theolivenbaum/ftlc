@@ -28,6 +28,7 @@ static NI int swi(int c) { switch (c) { case -5 ... -2: case 0: case 7: return 1
 static NI int phi(int c) { int r = 3; if (c == 1) r = 9; else if (c == 2) r = 9; else if (c == 4) r = 9; return r * c; }
 static NI long loop(const int* a, int n, int abs, int* out) { long s = 0; for (int i = 0; i < n; i++) { int x = a[i]; if (abs) x = x < 0 ? -x : x; else out[i] = x; if (n > 5) s += x; s ^= i; } return s; }
 static NI int twice(int n, int a, int b) { int r = 0; for (int i = 0; i < n; i++) { if (a > 3) r += i; else r -= i * 2; if (b) { if (r > 10) break; r++; } } return r; }
+static inline int again(void* p, int x) { if (p == (void*)1) return 0; if (!p) p = x ? (void*)2 : (void*)1; return p == (void*)1 ? 0 : 1; }
 struct S { int a; char b[13]; short c; };
 int main(void)
 {
@@ -44,5 +45,6 @@ int main(void)
     for (int k = 0; k < 12; k++) { x[k] ^= 1; printf("%d%d%d%d%d%d%d%d ", !memcmp(x, y, 1), !memcmp(x, y, 2), memcmp(x, y, 4) != 0, memcmp(x, y, 5) == 0, !memcmp(x, y, 7), !memcmp(x, y, 8), !memcmp(x, y, 11), !memcmp(x, y, 16)); x[k] ^= 1; }
     y[2] = 'x'; printf("%d %d %d\n", memcmp(x, y, 8) < 0, memcmp(y, x, 3) > 0, memcmp(x + 1, x, 1) > 0);
     static const char str[8] = "abc\0de"; printf("%d %d %d %d %d\n", (int)strlen("hello" + 1), (int)strlen(str), (int)strlen(str + 4), strlen(x + zero) == 0, !strlen(x + 9));
+    int ag = 0; for (int k = 0; k < 2; k++) ag = ag * 2 + again(0, k), ag = ag * 2 + again((void*)1, k), ag = ag * 2 + again((void*)2, k), ag = ag * 2 + again(y, k); printf("%d\n", ag);
     return 0;
 }

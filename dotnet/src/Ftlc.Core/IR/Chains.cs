@@ -69,11 +69,13 @@ public static class Chains
         ulong set = 0;
         var values = new List<long> { c };
         Block last = b;
+        List<Block>? passed = null;
         while (values.Count < 64 && next.Preds.Count == 1 && next != b && Bare(next) && Test(next, out Inst y, out long d, out Block hit2, out Block n2) && y == x && hit2 == hit)
         {
             if (Math.Max(hi, d) - Math.Min(lo, d) is < 0 or > 63 || !Same(hit, b, next)) break;
             (lo, hi) = (Math.Min(lo, d), Math.Max(hi, d));
             values.Add(d);
+            (passed ??= []).Add(next);
             last = next;
             next = n2;
         }
@@ -85,6 +87,12 @@ public static class Chains
         int at = next.Preds.IndexOf(last);
         foreach (Inst p in next.Insts) { if (p.Op != Op.Phi) break; p.Args = [.. p.Args!, p.Args![at]]; }
         b.Insts.RemoveAt(b.Insts.Count - 1);
+        // The compares may have other users further on.
+        foreach (Block q in passed!)
+        {
+            for (int k = 0; k < q.Insts.Count - 1; k++) b.Add(q.Insts[k]);
+            q.Insts.RemoveRange(0, q.Insts.Count - 1);
+        }
         Inst m = Member(b, x, lo, hi, set);
         b.Add(new Inst(Op.CondBr, Ty.None) { A = m, Targets = [hit, next] });
         return true;
