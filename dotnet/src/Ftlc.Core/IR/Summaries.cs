@@ -98,13 +98,7 @@ public static class Summaries
         foreach (Var v in all) v.ReadOnly |= IsConst(v);
     }
 
-    public static bool IsConst(Var v)
-    {
-        if (v.IsString) return true;
-        CType t = v.Ty;
-        while (t.Kind == TypeKind.Array) { if (t.Volatile) return false; t = t.Base!; }
-        return v is { Defined: true, Global: true } && (t.Q & Quals.Const) != 0 && !t.Volatile;
-    }
+    public static bool IsConst(Var v) => v.IsString || v is { Defined: true, Global: true, Frozen: true };
 
     /// <summary>The value that a load of constant data gives; null when it has to be loaded.</summary>
     public static Inst? Read(Inst load)
