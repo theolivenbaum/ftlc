@@ -12,11 +12,12 @@ const string Usage = """
       --seconds N    stop after that time
       --jobs N       programs at a time (default: half of the processors)
       --loops        programs of vectorizable loops only
+      --cxx          C++ programs (g++ and clang++ are the judges); also for gen and check
       --ref PATH     also test this FTLC binary (the C++ one)
       --no-port      test only the reference
       --out DIR      failing programs, whole and reduced (default: fuzz-out)
       --no-reduce    keep them as they are
-    A program counts only when GCC -O0 and Clang -O2 agree on its output.
+    A program counts only when GCC -O0 and Clang -O2 agree on its output (in C++, Clang is asked when the port and GCC differ).
     """;
 
 using var cancel = new CancellationTokenSource();
@@ -25,7 +26,7 @@ var files = new List<string>();
 int seed = Environment.TickCount & 0xFFFFFF, count = int.MaxValue, jobs = Math.Max(1, Environment.ProcessorCount / 2), seconds = 0;
 string? reference = null;
 string dir = "fuzz-out", command = "fuzz";
-bool port = true, reduce = true, loops = false;
+bool port = true, reduce = true, loops = false, cxx = false;
 for (int k = 0; k < args.Length; k++)
 {
     int Number() => int.Parse(args[++k]);
@@ -38,6 +39,7 @@ for (int k = 0; k < args.Length; k++)
         case "--jobs": jobs = Number(); break;
         case "--ref": reference = args[++k]; break;
         case "--loops": loops = true; break;
+        case "--cxx": cxx = true; break;
         case "--no-port": port = false; break;
         case "--out": dir = args[++k]; break;
         case "--no-reduce": reduce = false; break;
@@ -45,16 +47,18 @@ for (int k = 0; k < args.Length; k++)
         default: files.Add(args[k]); break;
     }
 }
-Node Make(int from) => loops ? new Generator(from).GenerateLoops() : new Generator(from).Generate();
+Node Make(int from) => cxx ? new GeneratorCxx(from).Generate() : loops ? new Generator(from).GenerateLoops() : new Generator(from).Generate();
 if (command == "gen") { Console.Write(Make(int.Parse(files[0]))); return 0; }
 if (command == "asm") return await Listing.ShowAsync(files[0], files.Count > 1 ? files[1] : null, cancel.Token);
 
 if (seconds > 0) cancel.CancelAfter(TimeSpan.FromSeconds(seconds));
 Directory.CreateDirectory(dir);
 var tools = new List<Tool>();
-if (port) for (int k = 0; k < 4; k++) tools.Add(new Port(k));
+if (port) for (int k = 0; k < 4; k += cxx ? 2 : 1) tools.Add(new Port(k));
 if (reference != null) foreach (string o in (string[])["-O0", "-O2", "-O3"]) tools.Add(new External("ref" + o, reference, ["-w", o]));
-var checker = new Checker(tools);
+var checker = new Checker(tools, cxx);
+await checker.PrepareAsync(cancel.Token);
+string ext = cxx ? ".cpp" : ".c";
 var clock = Stopwatch.StartNew();
 int done = 0, bad = 0, skipped = 0;
 var found = new Dictionary<string, int>();
@@ -81,7 +85,7 @@ Task[] workers = [.. Enumerable.Range(0, jobs).Select(w => Task.Run(async () =>
             {
                 Interlocked.Increment(ref skipped);
                 Console.WriteLine($"{name}: skipped: {r.Skipped}");
-                if (command != "check") await File.WriteAllTextAsync(Path.Combine(dir, name + ".skipped.c"), program.ToString(), cancel.Token);
+                if (command != "check") await File.WriteAllTextAsync(Path.Combine(dir, name + ".skipped" + ext), program.ToString(), cancel.Token);
                 continue;
             }
             if (r.Failures.Count == 0) continue;
@@ -89,10 +93,10 @@ Task[] workers = [.. Enumerable.Range(0, jobs).Select(w => Task.Run(async () =>
             string all = string.Join(", ", r.Failures.Select(f => f.Tool.Name));
             lock (found) foreach (var f in r.Failures) found[f.Tool.Name] = found.GetValueOrDefault(f.Tool.Name) + 1;
             Console.WriteLine($"{name}: FAILED {all}: {r.Failures[0].Why}");
-            await File.WriteAllTextAsync(Path.Combine(dir, name + ".c"), program.ToString(), cancel.Token);
+            await File.WriteAllTextAsync(Path.Combine(dir, name + ext), program.ToString(), cancel.Token);
             if (!reduce || command == "check") continue;
             Node small = await new Reducer(checker, r.Failures[0].Tool, w).RunAsync(program, cancel.Token);
-            await File.WriteAllTextAsync(Path.Combine(dir, name + ".min.c"), $"// {all}: {r.Failures[0].Why.ReplaceLineEndings(" ")}\n{small}", CancellationToken.None);
+            await File.WriteAllTextAsync(Path.Combine(dir, name + ".min" + ext), $"// {all}: {r.Failures[0].Why.ReplaceLineEndings(" ")}\n{small}", CancellationToken.None);
         }
     }
     catch (OperationCanceledException) { }

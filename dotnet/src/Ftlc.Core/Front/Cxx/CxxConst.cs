@@ -112,8 +112,13 @@ public sealed partial class Parser
     private bool ConstTrue(Expr e)
     {
         int pos = e.Pos;
-        if (e.Kind == ExprKind.Full) e = e.A!;
-        if (e.Ty.Kind != TypeKind.Bool || e.Kind != ExprKind.Int) e = Truthy(e, pos);
+        if (e is { Kind: ExprKind.Full, A: { } full })
+        {
+            // Its temporaries are destroyed as well.
+            if (full.Kind != ExprKind.Obj) e = new Expr(ExprKind.Full, CType.Bool, pos) { A = Truthy(full, pos), Args = e.Args, X = e.X };
+            else e = Truthy(full, pos);
+        }
+        else if (e.Ty.Kind != TypeKind.Bool || e.Kind != ExprKind.Int) e = Truthy(e, pos);
         return ConstEval(e, out Const c) ? c.IsAddress || c.I != 0 : throw NotConst(pos);
     }
 
@@ -126,7 +131,7 @@ public sealed partial class Parser
         _why = "";
         if (code.Kind is not (ExprKind.Init or ExprKind.Guard) && Hopeless(code)) { _why = "it depends on what is known only when the program runs"; return false; }
         CType t = v.Ty;
-        long size = IsRef(t) ? 8 : t.Size;
+        long size = Math.Max(IsRef(t) ? 8 : t.Size, v.Data?.Length ?? 0);
         if (size > 64 << 20) return code.Kind == ExprKind.Init && code.Items!.Count == 0;
         var o = new CObj { B = new byte[size], V = v };
         CObj? was = v.X?.CVal;
@@ -136,6 +141,7 @@ public sealed partial class Parser
             _frame!.Vars[v] = new Const { O = o };
             Run(code);
             RunDue(0);
+            if (_heapC != 0) ShortStrings(o, t, 0);
             if (_heapC != 0) throw new NotConstant("allocated storage is not deallocated");
             Settle(o);
         });
@@ -144,6 +150,28 @@ public sealed partial class Parser
         o.Loaded = false;                                   // its data is the truth from now on: it may be variable
         Serialize(o, v);
         return true;
+    }
+
+    /// <summary>A constant's strings give up the storage that evaluation gave them: up to 22 characters lie in the object.</summary>
+    private void ShortStrings(CObj o, CType t, long at)
+    {
+        if (t.Kind == TypeKind.Array) { for (long k = 0; k < t.Count; k++) ShortStrings(o, t.Base!, at + k * t.Base!.Size); return; }
+        if (!IsClass(t)) return;
+        ClassInfo x = Info(t);
+        if (x.Tmpl is { } m && m.Name == N("basic_string") && x.Args is [{ Ty.Kind: TypeKind.Char }, ..] && t.Size == 24 && m.Scope == _std)
+        {
+            Span<byte> b = o.B.AsSpan((int)at, 24);
+            long n = BinaryPrimitives.ReadInt64LittleEndian(b[8..]);
+            if ((sbyte)b[23] >= 0 || n > 22 || o.P?.GetValueOrDefault(at).O is not { Heap: true, Dead: false } h) return;
+            o.P.Remove(at);
+            b.Clear();
+            h.B.AsSpan(0, (int)n).CopyTo(b);
+            b[23] = (byte)n;
+            h.Dead = true;
+            _heapC--;
+            return;
+        }
+        foreach (Field f in t.Struct!.Fields) if (f.BitWidth == 0) ShortStrings(o, f.Ty, at + f.Offset);
     }
 
     /// <summary>Checks that all pointers in it are to static objects; temporaries that it refers to become static.</summary>
@@ -164,6 +192,12 @@ public sealed partial class Parser
         }
     }
 
+    /// <summary>The bytes that an address takes in an object. (A reference has eight in all targets.)</summary>
+    private static int AdrSize => Target.Current.PtrSize;
+
+    /// <summary>References and 'long' have 8 bytes on every target; the library keeps addresses in a 'long' at times.</summary>
+    private static bool HoldsAddress(long size) => size == AdrSize || size == 8;
+
     private void Serialize(CObj o, Var v)
     {
         v.Data = null;
@@ -173,8 +207,8 @@ public sealed partial class Parser
         v.Data = (byte[])o.B.Clone();
         foreach (var (at, p) in o.P.OrderBy(k => k.Key))
         {
-            long add = BinaryPrimitives.ReadInt64LittleEndian(o.B.AsSpan((int)at));
-            v.Data.AsSpan((int)at, 8).Clear();
+            long add = AdrSize == 8 ? BinaryPrimitives.ReadInt64LittleEndian(o.B.AsSpan((int)at)) : BinaryPrimitives.ReadInt32LittleEndian(o.B.AsSpan((int)at));
+            v.Data.AsSpan((int)at, AdrSize).Clear();
             v.Relocs.Add(new Reloc(at, p.O?.V, p.Fn, add));
             if (p.O?.V != null) { if (v.Used) UseVar(p.O.V); }
             else if (p.Fn != null && _unevaluated == 0) Refer(p.Fn);
@@ -271,14 +305,15 @@ public sealed partial class Parser
         if (v.X is { Tmpl: not null, Initing: false }) NeedInit(v);
         bool fixedNow = v.IsString || v.X is { Constexpr: true } || (CvOf(v.Ty) & (Quals.Const | Quals.Volatile)) == Quals.Const || v.Name is "vtable" or "typeinfo" or ".tmp" or ".il" || (IsRef(v.X?.Declared ?? v.Ty) && v.Relocs.Count > 0);
         if (!fixedNow) throw new NotConstant($"the value of '{v.Name}' is not usable in a constant expression");
-        if (v.X is { DynInit: true } or { Initing: true } || !v.Defined) throw new NotConstant($"'{v.Name}' was not initialized with a constant expression");
+        if (v.X is { DynInit: true, Constexpr: false } or { Initing: true } || !v.Defined) throw new NotConstant($"'{v.Name}' was not initialized with a constant expression");
         long size = IsRef(v.Ty) ? 8 : v.Ty.Size;
         o.B = new byte[size];
         v.Data?.AsSpan(0, (int)Math.Min(size, v.Data.Length)).CopyTo(o.B);
         o.P = null;
         foreach (Reloc r in v.Relocs)
         {
-            BinaryPrimitives.WriteInt64LittleEndian(o.B.AsSpan((int)r.Offset), r.Addend);
+            Span<byte> to = o.B.AsSpan((int)r.Offset, AdrSize);
+            if (AdrSize == 8) BinaryPrimitives.WriteInt64LittleEndian(to, r.Addend); else BinaryPrimitives.WriteInt32LittleEndian(to, (int)r.Addend);
             (o.P ??= [])[r.Offset] = (r.Target != null ? ObjectOf(r.Target) : null, r.Fn);
         }
         o.Loaded = true;
@@ -342,12 +377,13 @@ public sealed partial class Parser
         switch (t.Kind)
         {
             case TypeKind.Float or TypeKind.Double: Read(b, t, ref c); return c;
-            case TypeKind.LDouble when t.IsX87: c.L = new Ld80(BinaryPrimitives.ReadUInt64LittleEndian(b), BinaryPrimitives.ReadUInt16LittleEndian(b[8..])); return c;
+            case TypeKind.LDouble when !t.IsX87: c.F = BinaryPrimitives.ReadDoubleLittleEndian(b); return c;      // as in WriteScalar
+            case TypeKind.LDouble: c.L = new Ld80(BinaryPrimitives.ReadUInt64LittleEndian(b), BinaryPrimitives.ReadUInt16LittleEndian(b[8..])); return c;
             case TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Float128: c.I = BinaryPrimitives.ReadInt64LittleEndian(b); c.Hi = BinaryPrimitives.ReadInt64LittleEndian(b[8..]); return c;
-            case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex: throw new NotConstant("a value of that type");
+            case TypeKind.Void or TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector: throw new NotConstant("a value of that type");
         }
         Read(b, IsRef(t) ? CType.ULong : t, ref c);
-        if (n == 8 && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; }
+        if (HoldsAddress(n) && at.O!.P != null && at.O.P.TryGetValue(at.I, out var p)) { c.O = p.O; c.Fn = p.Fn; if (AdrSize == 4) c.I = (int)c.I; }
         return c;
     }
 
@@ -366,11 +402,11 @@ public sealed partial class Parser
         Const w = v;
         if (w.Base != null) { w.O = ObjectOf(w.Base); w.Base = null; }
         Span<byte> x = stackalloc byte[8];
-        BinaryPrimitives.WriteInt64LittleEndian(x, w.I);
+        BinaryPrimitives.WriteInt64LittleEndian(x, w.O == null && w.Fn == null || AdrSize == 8 ? w.I : (uint)w.I);
         x[..(int)n].CopyTo(b);
         if (w.O != null || w.Fn != null)
         {
-            if (n != 8) throw new NotConstant("part of an address");
+            if (!HoldsAddress(n)) throw new NotConstant("part of an address");
             (o.P ??= [])[at.I] = (w.O, w.Fn);
         }
     }
@@ -378,8 +414,8 @@ public sealed partial class Parser
     private static void Unpoint(CObj o, long at, long n)
     {
         if (o.P is not { Count: > 0 } p) return;
-        if (n <= 64) { for (long k = at - 7; k < at + n; k++) p.Remove(k); return; }
-        foreach (long k in p.Keys.ToArray()) if (k > at - 8 && k < at + n) p.Remove(k);
+        if (n <= 64) { for (long k = at - AdrSize + 1; k < at + n; k++) p.Remove(k); return; }
+        foreach (long k in p.Keys.ToArray()) if (k > at - AdrSize && k < at + n) p.Remove(k);
     }
 
     private void CopyBytes(in Const to, in Const from, long n)
@@ -389,8 +425,8 @@ public sealed partial class Parser
         List<(long, (CObj?, Func?))>? p = null;
         if (from.O!.P is { } fp)
         {
-            if (n <= 256) { for (long k = 0; k + 8 <= n; k += 1) if (fp.TryGetValue(from.I + k, out var q)) (p ??= []).Add((k, q)); }
-            else foreach (var (k, q) in fp) if (k >= from.I && k + 8 <= from.I + n) (p ??= []).Add((k - from.I, q));
+            if (n <= 256) { for (long k = 0; k + AdrSize <= n; k += 1) if (fp.TryGetValue(from.I + k, out var q)) (p ??= []).Add((k, q)); }
+            else foreach (var (k, q) in fp) if (k >= from.I && k + AdrSize <= from.I + n) (p ??= []).Add((k - from.I, q));
         }
         b.CopyTo(Bytes(to, n, true));
         Unpoint(to.O!, to.I, n);
@@ -433,24 +469,26 @@ public sealed partial class Parser
             case ExprKind.Full: { int d = _frame!.Due.Count; Const c = Lv(e.A!); RunDue(d); return c; }
             case ExprKind.Cond: return Lv(Ev(e.A!).I != 0 ? e.B! : e.C!);
             case ExprKind.Live: { Const c = Lv(e.A!); if (!e.Post) _frame!.Due.Add(e.B!); return c; }
-            case ExprKind.Call or ExprKind.StmtExpr when e.Ty.Kind is TypeKind.Struct or TypeKind.Complex:
+            case ExprKind.Cast when Aggregates(e.Ty) && Aggregates(e.A!.Ty) && e.Ty.Size == e.A.Ty.Size: return Lv(e.A);
+            case ExprKind.Make or ExprKind.Call or ExprKind.StmtExpr when e.Ty.Kind is TypeKind.Struct or TypeKind.Complex or TypeKind.Vector:
             {
                 Const c = new() { O = NewObj(e.Ty.Size) };
                 Into(e, c);
                 return c;
             }
-            case ExprKind.Assign when e.Ty.Kind is TypeKind.Struct or TypeKind.Complex or TypeKind.Array: { Const c = Lv(e.A!); Into(e.B!, c); return c; }
+            case ExprKind.Assign when Aggregates(e.Ty): { Const c = Lv(e.A!); Into(e.B!, c); return c; }
         }
         throw new NotConstant("an expression that is not known at compile time");
     }
 
-    private static bool Aggregates(CType t) => t.Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Complex;
+    private static bool Aggregates(CType t) => t.Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Complex or TypeKind.Vector;
 
     /// <summary>The value of an aggregate, into an object.</summary>
     private void Into(Expr e, in Const to)
     {
         switch (e.Kind)
         {
+            case ExprKind.Make: { var v = new Const[e.Items!.Count]; for (int k = 0; k < v.Length; k++) v[k] = Ev(e.Items[k].Value); for (int k = 0; k < v.Length; k++) { Const at = to; at.I += e.Items[k].Offset; Store(at, e.Items[k].Ty.Unq, v[k]); } return; }
             case ExprKind.Call: Call(e, to); return;
             case ExprKind.StmtExpr: RunStmtExpr(e, to); return;
             case ExprKind.Comma: Run(e.A!); Into(e.B!, to); return;
@@ -502,8 +540,11 @@ public sealed partial class Parser
     private void RunInit(in Const to, CType t, List<InitItem> items)
     {
         if (t.Size == 0) return;
-        Bytes(to, t.Size, true).Clear();
-        Unpoint(to.O!, to.I, t.Size);
+        if (t.Struct is not { NoBytes: true })
+        {
+            Bytes(to, t.Size, true).Clear();
+            Unpoint(to.O!, to.I, t.Size);
+        }
         foreach (InitItem i in items)
         {
             Const at = to;
@@ -571,7 +612,7 @@ public sealed partial class Parser
             case ExprKind.Neg:
                 c = Ev(e.A!);
                 if (c.IsAddress) break;
-                if (t.Kind == TypeKind.LDouble) c.L = c.L.Negate();
+                if (t.IsX87) c.L = c.L.Negate();
                 else if (t.IsFloat) c.F = -c.F;
                 else { if (!t.IsUnsigned && !t.Is128 && c.I == (t.Size == 4 ? int.MinValue : long.MinValue)) throw new NotConstant("overflow in constant expression"); Set(ref c, -Get(c), t); }
                 return c;
@@ -638,7 +679,7 @@ public sealed partial class Parser
     {
         if (x.O != null && y.O != null && x.O != y.O && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
         if (x.IsAddress && y.IsAddress && (x.Fn != y.Fn) && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
-        if (t.IsFloat && t.Kind != TypeKind.LDouble && op == ExprKind.Div && y.F == 0) throw new NotConstant("division by zero is not a constant expression");
+        if (t.IsFloat && !t.IsX87 && op == ExprKind.Div && y.F == 0) throw new NotConstant("division by zero is not a constant expression");
         if (t.IsInteger && !t.IsUnsigned && !t.Is128 && op is ExprKind.Add or ExprKind.Sub or ExprKind.Mul && !x.IsAddress && !y.IsAddress)
         {
             Int128 r = op == ExprKind.Add ? (Int128)x.I + y.I : op == ExprKind.Sub ? (Int128)x.I - y.I : (Int128)x.I * y.I;
@@ -685,7 +726,7 @@ public sealed partial class Parser
         f = callee.Fn ?? throw new NotConstant("a call through a pointer that is not known");
         Expr[] a = e.Args;
         if (!Runs(f)) throw new NotConstant($"call to non-'constexpr' function '{(f.X != null ? Pretty(f) : f.Name)}'");
-        if ((f.Runtime || f.X is { Constexpr: false }) && (Known(f.Name) || IsAlloc(f)) && Library(f, a, out Const r)) return r;
+        if ((IsAlloc(f) || (f.Runtime || f.X is { Constexpr: false }) && Known(f.Name)) && Library(f, a, out Const r)) return r;
         if (f.Runtime) throw new NotConstant($"call to '{f.Name}'");
         if (f.Name is "__ftl_contract_violation" or "__ftl_contract_stop")
         {

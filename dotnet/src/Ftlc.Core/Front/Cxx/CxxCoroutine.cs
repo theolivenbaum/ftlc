@@ -34,7 +34,6 @@ public sealed partial class Parser
         v.X!.Alias = DerefOf(CastTo(XRvalue(p), v.Ty.Ptr, pos), pos);
     }
 
-    private const int CoBegun = 23;                 // the offset of __ftl_coro::begun
 
     /// <summary>Whether the body at '{' or 'try' has a co_await, co_yield or co_return of its own, not only of lambdas and
     /// local classes in it.</summary>
@@ -360,7 +359,7 @@ public sealed partial class Parser
         if (!IsClass(a.Ty)) throw Err(pos, $"awaitable type '{TypeText(a.Ty)}' is not a structure");
         Complete(a.Ty);
         Expr h() => new(ExprKind.Var, co.H!.Ty, pos) { V = co.H };
-        Expr begun() => new(ExprKind.Assign, CType.Char, pos) { A = DerefOf(PtrAdd(h(), CoBegun, CType.Char.Ptr, pos), pos), B = IntLit(1, pos, CType.Char) };
+        Expr begun() => new(ExprKind.Assign, CType.Char, pos) { A = DerefOf(PtrAdd(h(), Ftlc.IR.Coroutines.BegunAt, CType.Char.Ptr, pos), pos), B = IntLit(1, pos, CType.Char) };
         Expr suspend(int code) => new(ExprKind.Builtin, CType.Void, pos) { Name = "co_suspend", Args = [h(), IntLit(code, pos)], Throws = true };
         Expr both(Expr one, Expr two) => new(ExprKind.Comma, CType.Void, pos) { A = ToVoid(one, pos), B = ToVoid(two, pos) };
 

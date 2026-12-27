@@ -15,7 +15,9 @@ public sealed partial class Compiler
             if (!f.HasBody) continue;
             (f.Body, f.LazyStart, f.Locals, f.VaPtr) = (null, 0, [], null);     // (It still has a body.)
             foreach (Var v in f.Params) v.X = null;
-            if (f.X != null) f.X = Nothing;
+            if (f.X == null) continue;
+            if (f.X.Scope != null) f.Ty = Parser.CallTyOf(f);       // WebAssembly still asks for the type that calls use
+            f.X = Nothing;
         }
         foreach (Var v in _prog.Globals) if (v.X is { } x) v.X = x.DynInit ? Dynamic : Fixed;
         foreach (StructDef d in _prog.Classes)
@@ -30,6 +32,6 @@ public sealed partial class Compiler
 
     private static readonly FuncInfo Nothing = new();
     private static readonly VarInfo Dynamic = new() { DynInit = true }, Fixed = new();
-    private static readonly ClassInfo Class = new() { Ty = CType.Void };
+    private static readonly ClassInfo Class = new() { Ty = CType.Void, Empty = false };
     private static readonly FieldInfo Mutable = new() { Mutable = true }, Plain = new();
 }

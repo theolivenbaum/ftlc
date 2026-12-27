@@ -8,7 +8,9 @@ namespace Ftlc.IR;
 public sealed class Coroutines
 {
     // Offsets in struct __ftl_coro, coroutine.hpp.
-    public const int StateAt = 16, CmdAt = 22;
+    public static int StateAt => 2 * Ftlc.Target.Current.PtrSize;
+    public static int CmdAt => StateAt + 6;
+    public static int BegunAt => StateAt + 7;
     private const int FrameAlign = 16, MaxRecipe = 32;
 
     private readonly Function _f;

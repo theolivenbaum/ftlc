@@ -25,6 +25,14 @@ public sealed partial class Parser
                 desig.Add(Ident());
                 if (K == Tok.Assign) { Advance(); a.Add(InitClause()); } else a.Add(BracedList());
             }
+            else if (!_lib && IsName && Peek() == Tok.Colon)
+            {
+                // GNU's old form: { name: value }
+                desig ??= [.. Enumerable.Repeat(0, a.Count)];
+                desig.Add(Ident());
+                Advance();
+                a.Add(InitClause());
+            }
             else if (K == Tok.LBracket && Peek() == Tok.Num && _t[_i + 2].Kind == Tok.RBracket && _t[_i + 3].Kind == Tok.Assign)
             {
                 // GNU's array designators, when they only say where things are anyway.
@@ -207,11 +215,13 @@ public sealed partial class Parser
     /// <summary>A prvalue of type <paramref name="t"/> from a braced list.</summary>
     private Expr ListInit(CType t, Expr l, int pos, bool direct)
     {
+        direct |= l.X is { Direct: true };
         if (IsRef(t)) return BindRef(l, t, pos, direct);
         if (t.Kind == TypeKind.Array) return ArrayTemp(t.Count < 0 ? SizedBy(t, l, pos) : t, l, pos);
         t = t.Unq;
         if (!IsClass(t))
         {
+            if (IsMany(t)) return ManyInit(t, l, pos);
             if (l.Args.Length == 0) return ZeroOf(t, pos);
             if (l.Args.Length > 1 || l.X?.Desig != null) throw Err(pos, $"scalar object requires one element in initializer of type '{TypeText(t)}'");
             Expr one = l.Args[0];
@@ -261,6 +271,7 @@ public sealed partial class Parser
             }
             Var v = NewTemp(at, pos);
             v.Ty = CType.ArrayOf(el.Unq, n);
+            v.X ??= new VarInfo { Kept = true };
             Expr init = AggregateAt(v.Ty, VarRef(v, pos), l, pos);
             if (Destroy(VarRef(v, pos), pos) is { } d) { init = MakeLive(init, d); init.V = v; init.Name = "il"; }
             return new Expr(ExprKind.Comma, CType.Void, pos) { A = init, B = new Expr(ExprKind.Comma, CType.Void, pos) { A = Set(0, First(v)), B = count } };
@@ -326,12 +337,17 @@ public sealed partial class Parser
         items.Add(new InitItem(off, s.Ty, null, s));
     }
 
+    private bool _flexible;
+    private long _flexEnd;
+
     private void Fill(CType t, Cursor c, Expr to, long off, List<InitItem> items, int pos)
     {
         if (t.Kind == TypeKind.Array)
         {
             CType el = t.Base!;
-            long n = t.Count < 0 ? throw Err(pos, "an array of unknown size") : t.Count, k = 0;
+            // A flexible array member takes what there is.
+            long n = t.Count >= 0 ? t.Count : _flexible ? c.L.Args.Length - c.I : throw Err(pos, "an array of unknown size"), k = 0;
+            if (t.Count < 0) _flexEnd = Math.Max(_flexEnd, off + n * el.Size);
             for (; k < n && c.I < c.L.Args.Length; k++)
                 if (IsEmbed(c.L.Args[c.I]))
                 {
@@ -440,7 +456,7 @@ public sealed partial class Parser
         {
             Expr p = PtrValue(Coerce(a, t, pos), pos);
             // What it is bound to lives as long as the aggregate.
-            if (!c.Paren) foreach (Var tmp in Temps(p)) if (LiveOf(p, tmp) is { } live) live.Name = "il";
+            if (!c.Paren) foreach (Var tmp in Temps(p)) { if (LiveOf(p, tmp) is { } live) live.Name = "il"; if (tmp.X == null) tmp.X = new VarInfo { Kept = true }; }
             items.Add(new InitItem(off, t.Base!.Ptr, null, p));
             return;
         }
@@ -500,7 +516,14 @@ public sealed partial class Parser
             Expr? old = _this;
             _this = p.Ty.Base!.Struct == of.Ty.Struct ? p : new Expr(ExprKind.Cast, of.Ty.Ptr, P) { A = p };
             _pat = false;
-            try { return K == Tok.Assign ? AfterAssign() : BracedList(); }
+            if (K == Tok.Assign) { try { return AfterAssign(); } finally { _this = old; } }
+            try
+            {
+                // T m{x}: explicit constructors count.
+                Expr l = BracedList();
+                (l.X ??= new ExprInfo()).Direct = true;
+                return l;
+            }
             finally { _this = old; }
         });
     }
@@ -610,7 +633,7 @@ public sealed partial class Parser
         if (IsRef(t))
         {
             if (g.None) throw Err(pos, $"'{name}' declared as reference but not initialized");
-            Expr r = g.E ?? (g.Args!.Count == 1 ? g.Args[0] : throw Err(pos, "a reference takes one initializer"));
+            Expr r = g.E ?? (g.Args!.Count == 1 ? g.Args[0] : IsClass(t.Base!) && g.Args.Count > 1 ? ConstructObj(t.Base!.Unq, g.Args, pos, true) : throw Err(pos, "a reference takes one initializer"));
             Expr slot = new(ExprKind.Var, t.Base!.Ptr, pos) { V = to.V, Kind = to.Kind, A = to.A, Fld = to.Fld };
             return new Expr(ExprKind.Assign, slot.Ty.Unq, pos) { A = slot, B = PtrValue(Coerce(r, t, pos, g.Form != Tok.Assign), pos) };
         }
@@ -620,6 +643,7 @@ public sealed partial class Parser
             if (g.E is { Kind: ExprKind.Str } s && IsStrFor(s, t)) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [s] }, pos);
             if (g.Args is [{ Kind: ExprKind.Str } ps] && IsStrFor(ps, t)) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [ps] }, pos);
             if (g.E is { Kind: ExprKind.List } l) return AggregateAt(t, to, l, pos);
+            if (g.Args is [{ Kind: not (ExprKind.List or ExprKind.Ovl) } whole] && whole.Ty.Kind == TypeKind.Array && !IsLv(whole) && SameUnq(whole.Ty, t)) return new Expr(ExprKind.Assign, t.Unq, pos) { A = to, B = whole };
             if (g.Args != null) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [.. g.Args], X = new ExprInfo { Paren = true } }, pos);
             if (g.E is { Kind: ExprKind.Deref, X.Temp: { } tv, A: { Kind: ExprKind.Comma } } && SameUnq(g.E.Ty, t)) return new Expr(ExprKind.Assign, t.Unq, pos) { A = to, B = g.E };
             throw Err(pos, "array must be initialized with a brace-enclosed initializer");
@@ -628,7 +652,7 @@ public sealed partial class Parser
         {
             Complete(t);
             Expr o;
-            if (g.Args != null) o = g.Args.Count == 0 ? ConstructObj(t, [], pos, true) : g.Args.Count == 1 ? Coerce(g.Args[0], t.Unq, pos, true) : ConstructObj(t, g.Args, pos, true);
+            if (g.Args != null) o = g.Args.Count == 0 ? ConstructObj(t, [], pos, true) : g.Args.Count == 1 && g.Args[0].Kind != ExprKind.List ? Coerce(g.Args[0], t.Unq, pos, true) : ConstructObj(t, g.Args, pos, true);
             else o = Coerce(g.E!, t.Unq, pos, g.Form == Tok.LBrace);
             return o.Kind == ExprKind.Obj ? BuildInto(o, to, pos) : CopyObj(to, o, pos);
         }
@@ -692,6 +716,12 @@ public sealed partial class Parser
         if (!IsRef(t)) { CType e = t; while (e.Kind == TypeKind.Array) e = e.Base!; if (IsClass(e)) Complete(e); if (!t.IsComplete) throw Err(pos, $"'{TypeText(t)} {name}' has incomplete type"); }
         if (g.None && !IsRef(t) && (CvOf(t) & Quals.Const) != 0 && !IsClass(ElementOf(t))) throw Err(pos, $"uninitialized 'const {name}'");
         AddLocal(v, g, into, pos, lives, s.Constexpr);
+        if (d.A.Cleanup is { } cf && into.Items![^1] is { Kind: StmtKind.Decl } st)
+        {
+            // The attribute's function, and then the destructor.
+            Expr c = ToVoid(BuildCall(cf, null, [XRvalue(AddrOf(new Expr(ExprKind.Var, t, pos) { V = v }, pos))], pos), pos);
+            st.Drop = st.Drop == null ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = c, B = st.Drop };
+        }
         if (!_warnTokens) return;
         NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
         NoteView(v, g, init, d.Name);
@@ -947,7 +977,7 @@ public sealed partial class Parser
         }
     }
 
-    private void InitGlobal(Var v, Stmt? into, bool must, Scope? at, int name)
+    private void InitGlobal(Var v, Stmt? into, bool must, Scope? at, int name, Func<Expr>? from = null)
     {
         int pos = v.Pos;
         VarInfo x = v.X!;
@@ -957,8 +987,8 @@ public sealed partial class Parser
         if (into == null) { _fn = owner; _state = _initState ??= new FnState(); _initState.F = owner; }
         int lives = _lives;
         bool lib = _lib;
-        Given g = ReadInit(v.Ty);
-        CType t = Settle(v.Ty, g, x.CtadOf, pos);
+        Given g = from != null ? new Given { Form = Tok.Assign, E = from() } : ReadInit(v.Ty);
+        CType t = from != null ? RefTo(v.Ty, !IsLv(g.E!)) : Settle(v.Ty, g, x.CtadOf, pos);
         if (x.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;
         if (!IsRef(t))
@@ -969,7 +999,11 @@ public sealed partial class Parser
             if (g.None && (CvOf(t) & Quals.Const) != 0 && !IsClass(e) && !x.Inline && x.Cls == null) throw Err(pos, $"uninitialized 'const {v.Name}'");
         }
         else x.Declared = t;
-        Expr? code = InitCode(t, new Expr(ExprKind.Var, t, pos) { V = v }, g, pos, v.Name);
+        (_flexible, _flexEnd) = (true, 0);
+        Expr? code;
+        try { code = InitCode(t, new Expr(ExprKind.Var, t, pos) { V = v }, g, pos, v.Name); }
+        finally { _flexible = false; }
+        if (_flexEnd > t.Size) v.Data = new byte[_flexEnd];
         Expr? drop = IsRef(t) ? null : Destroy(new Expr(ExprKind.Var, t.Unq, pos) { V = v }, pos);
         var before = new Stmt(StmtKind.Block, pos) { Items = [] };
         if (code != null)
@@ -985,7 +1019,11 @@ public sealed partial class Parser
         if (IsRef(t) && code == null && v.Relocs is [{ Offset: 0, Target: { } rt, Addend: 0 }] && SameUnq(rt.Ty, t.Base!)) { x.Const = new Expr(ExprKind.Var, t.Base!, pos) { V = rt }; x.RefConst = true; }
         if (code != null || drop != null)
         {
-            if (IsRef(t) && code!.B is { } p) foreach (Var tmp in Temps(p)) Immortal(code, tmp);
+            // What a reference is bound to, and the arrays of lists, live as long as the variable.
+            var kept = new HashSet<Var>();
+            if (IsRef(t) && code!.B is { } p) kept.UnionWith(Temps(p).Where(q => q.X is null or { Kept: true }));
+            WalkOwn(code, e => { if (e is { Kind: ExprKind.Var, V: { Global: false, X.Kept: true } k }) kept.Add(k); });
+            foreach (Var tmp in kept) Immortal(code!, tmp);
             if (code != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
             if (drop != null) DropAtExit(v, t, drop, before, pos);
             UseVar(v);
@@ -995,7 +1033,7 @@ public sealed partial class Parser
                 into.Items!.Add(v.Tls ? ThreadGuarded(before, v, pos) : Guarded(before, v, pos));
             }
             else if (v.Tls) { TlsInit(v, before, pos); }
-            else if (x.Priority > 0) _early.Add((x.Priority, before));
+            else if (_initOf.TryAdd(before, v) && x.Priority > 0) _early.Add((x.Priority, before));
             else (lib || _lib ? _libInits : _inits).Add(before);
         }
         if (into != null && at != null && name != 0 && at.Find(name) == null) at.Put(name, new Sym { Kind = SK.Var, V = v, User = true });
@@ -1008,6 +1046,7 @@ public sealed partial class Parser
     private void Immortal(Expr code, Var tmp)
     {
         tmp.Global = tmp.Static = tmp.Defined = true;
+        (tmp.X ??= new VarInfo()).DynInit = true;
         _fn!.Locals.Remove(tmp);
         AddGlobal(tmp);
         UseVar(tmp);
@@ -1061,11 +1100,18 @@ public sealed partial class Parser
     /// <summary>A thread_local with an initializer that runs: the first use in each thread runs it.</summary>
     private void TlsInit(Var v, Stmt body, int pos)
     {
-        var f = new Func { Name = "init " + v.Name, Ty = CType.Function(CType.Void, [], false, false), Pos = pos, Static = true, NoInline = true, X = new FuncInfo { Scope = _global, NoThrowKnown = true } };
+        Func f = v.X!.TlsInit ?? TlsInitFn(v, pos);
+        f.NoInline = true;
         Walk(body, x => { if (x.V is { Global: false } l && _initFn!.Locals.Remove(l)) f.Locals.Add(l); });
         f.Body = new Stmt(StmtKind.Block, pos) { Items = [ThreadGuarded(body, v, pos)] };
+    }
+
+    /// <summary>What the first use in a thread calls. A definition gives it a body, perhaps in another file.</summary>
+    private Func TlsInitFn(Var v, int pos)
+    {
+        var f = new Func { Name = "init " + v.Name, Ty = CType.Function(CType.Void, [], false, false), Pos = pos, Static = true, X = new FuncInfo { Scope = _global, NoThrowKnown = true }, Body = new Stmt(StmtKind.Block, pos) { Items = [] } };
         _prog.Funcs.Add(f);
-        v.X!.TlsInit = f;
+        return v.X!.TlsInit = f;
     }
 
     // ---- structured bindings ----
@@ -1113,7 +1159,7 @@ public sealed partial class Parser
         else
         {
             int lives = _lives;
-            Given g = from != null ? new Given { Form = Tok.Assign, E = from } : ReadInit();
+            Given g = from != null ? new Given { Form = Tok.Assign, E = from } : ReadInit(t);
             bool direct = g.Form is Tok.LBrace or Tok.LParen;
             if (direct) { Expr one = g.Form == Tok.LBrace ? g.E!.Args.Length == 1 ? g.E.Args[0] : throw Err(pos, "a structured binding takes one initializer") : g.Args is [{ } o] ? o : throw Err(pos, "a structured binding takes one initializer"); g = new Given { Form = Tok.Assign, E = one }; }
             // An array is copied element by element.
@@ -1155,6 +1201,12 @@ public sealed partial class Parser
             extra = Count((int)c.Count);
             for (int k = 0; k < c.Count; k++) parts.Add(Part(ElementAt(E(), c.Base!, k, pos), c.Base!));
         }
+        else if (IsMany(c))
+        {
+            int n = c.IsComplex ? 2 : (int)c.Count;
+            extra = Count(n);
+            for (int k = 0; k < n; k++) parts.Add(Part(new Expr(ExprKind.Member, c.Base!.With(CvOf(c)), pos) { A = E(), Fld = new Field { Ty = c.Base!, Offset = k * c.Base!.Size } }, c.Base!));
+        }
         else if (!IsClass(c)) throw Err(pos, $"cannot decompose non-class, non-array type '{TypeText(c)}'");
         else if (TupleSize(c, pos) is >= 0 and var n)
         {
@@ -1163,12 +1215,24 @@ public sealed partial class Parser
             {
                 CType et = TupleElement(c, k, pos);
                 int lives = _lives;
-                Expr src = E();
-                if (!IsRef(v.Ty) || v.Ty.Kind == TypeKind.RRef) src = new Expr(ExprKind.Deref, src.Ty, pos) { A = AddrOf(src, pos), XVal = true };
-                Expr got = TupleGet(src, k, pos);
+                Expr Get()
+                {
+                    Expr src = E();
+                    if (!IsRef(v.Ty) || v.Ty.Kind == TypeKind.RRef) src = new Expr(ExprKind.Deref, src.Ty, pos) { A = AddrOf(src, pos), XVal = true };
+                    return TupleGet(src, k, pos);
+                }
+                if (global)
+                {
+                    var gr = new Var { Name = "part", Ty = et, Pos = pos, Global = true, Static = true, Defined = true, X = new VarInfo { Constexpr = s.Constexpr } };
+                    _prog.Globals.Add(gr);
+                    InitGlobal(gr, into, s.Constexpr, null, 0, Get);
+                    gr.X.Declared = et;
+                    parts.Add(new Sym { Kind = SK.Var, V = gr, User = !_lib });
+                    continue;
+                }
+                Expr got = Get();
                 CType rt = RefTo(et, !IsLv(got));
                 var r = new Var { Name = "part", Ty = rt, Pos = pos, X = new VarInfo { Owner = _fn, Declared = et } };
-                if (global) throw Unsupported(pos, "structured bindings of tuples with static storage yet (C# port)");
                 AddLocal(r, new Given { Form = Tok.Assign, E = got }, into!, pos, lives, false);
                 r.X.Declared = et;
                 parts.Add(new Sym { Kind = SK.Var, V = r, User = !_lib });

@@ -233,7 +233,7 @@ public sealed partial class Preprocessor
             if (Verbatim) _out.Add(new Token { Kind = Tok.Other, Flags = TokFlags.LineStart, Pos = d.Pos, Sym = _names.Intern("#pragma " + Spell(t.AsSpan(i, end - i))) });
             if (i < end && t[i].Sym == _onceName && t[i].Kind == Tok.Ident)
             {
-                if (_map.Find(d.Pos) is { } f) _once.Add(f.Path);
+                if (_map.Find(d.Pos) is { } f) _once.Add(Path.GetFullPath(f.Path));
             }
             else if (i < end && t[i].Sym == _pack && t[i].Kind == Tok.Ident) PragmaPack(t.AsSpan(i + 1, end - i - 1), d.Pos);
             else if (i + 2 < end && t[i].Kind == Tok.Ident && t[i + 1].Kind == Tok.LParen && t[i + 2].Kind == Tok.Str && _names.Name(t[i].Sym) is "push_macro" or "pop_macro")
@@ -347,7 +347,7 @@ public sealed partial class Preprocessor
         if (Resolve(name, angled, pos, next, out int dir) is { } path)
         {
             Followed?.Add((pos, path));
-            if (_once.Contains(path)) return;
+            if (_once.Contains(Path.GetFullPath(path))) return;
             byte[] text = _files.Read(path)!;
             SourceFile f = _map.Add(path, text, cxx: Cxx);
             (f.IncludedAt, f.Dir) = (pos, dir);
@@ -363,8 +363,8 @@ public sealed partial class Preprocessor
             _intrinsics = true;
             SourceFile f = _map.Add("<immintrin.h>", Encoding.UTF8.GetBytes(string.Join('\n', Resource.Lines("hdr/x86intrin").Where(l => !l.Contains("__bf16 "))
                 // Used there before they are declared.
-                // C++ has them as the classes that the text declares, with their operators.
-                .Select(l => Cxx ? l : GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
+                // In C++ too, where the text has classes: as in GCC, all operators of vectors work on them.
+                .Select(l => GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
                 .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " __m512 _mm512_set1_ps(float); __m512d _mm512_set1_pd(double);" : l))
                 // The program may not have the headers of these.
                 .Replace(" memcpy(", " __builtin_memcpy(").Replace(" free(p)", " __builtin_free(p)").Replace(" aligned_alloc(", " __builtin_aligned_alloc(")));
@@ -639,6 +639,18 @@ public sealed partial class Preprocessor
         return true;
     }
 
+    /// <summary>The year and month of a standard attribute, as __has_cpp_attribute and __has_c_attribute give it.</summary>
+    private static string StandardAttribute(string n, bool cxx) => (n, cxx) switch
+    {
+        ("nodiscard", true) => "201907L",
+        ("maybe_unused" or "fallthrough", true) => "201603L",
+        ("deprecated", true) => "201309L",
+        ("noreturn" or "carries_dependency", true) => "200809L",
+        ("likely" or "unlikely" or "no_unique_address", true) => "201803L",
+        ("assume", true) => "202207L",
+        ("nodiscard" or "maybe_unused" or "deprecated" or "fallthrough" or "noreturn" or "Noreturn" or "unsequenced" or "reproducible", false) => "202311L",
+        _ => "0",
+    };
     // ---- #if ----
 
     private bool Condition(ReadOnlySpan<Token> line, int pos) => Evaluate(line, pos) != 0;
