@@ -32,6 +32,10 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | `goto` out of the scope of a variable-length array never freed it | GCC tests | `bug_torture` |
 | Side effects lost in `va_end` and the second argument of `__builtin_expect`; `push_macro` ignored | GCC tests | `bug_torture` |
 | Decimal constants with thousands of digits | GCC tests | `bug_long_constants` |
+| `+=` on `_Atomic __int128` and `_Atomic long double`, and copies of atomic structs, were not atomic | by hand | `bug_atomic_objects` |
+| Reads of `_Atomic` objects were plain loads (ARM64 may reorder them; the optimizer may drop them) | reading | `bug_atomic_objects` |
+| A handler set with `SA_SIGINFO` was installed as `SIG_IGN` | by hand | `bug_signal_info_handler` |
+| A zero-width bit-field at the end of a struct did not count in its size | random structs | `bug_bitfield_zero_width_tail` |
 
 ## Bugs found in the original (`src/`, not fixed)
 
@@ -57,11 +61,15 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 
 4. `__attribute__((aligned(256)))` on a function and `ms_struct` are ignored without a word.
 5. Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
+6. On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
+   ABI, as Clang has it for `arm64-apple-macos`, does not do that: `struct { char a; int : 5; }` has size 2 there, not 4.
+7. `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
+   values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
-overflow, floating-point exceptions of folded operations. The searches covered C only: nothing is known about C++, ARM64,
-WebAssembly, Windows or macOS.
+overflow, floating-point exceptions of folded operations. The searches covered C only: nothing is known about C++,
+WebAssembly or Windows.
 
 ## Differences that are not bugs of FTLC
 
