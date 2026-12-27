@@ -13,4 +13,4 @@ typedef enum { D1 = 1 } __attribute__ ((mode(word))) D;
 #error
 #endif
 int main(void){ a++; b--; const int m = 3; struct { int i:3; } s = {3}; int k[2][2]={{1,2},{3,4}}; const int (*u)[2] = k; int (*v)[2] = k+1;
- printf("%d %d %d %d %zu %d %d %d\n", a, (int)b, c, s.i, sizeof(D), (*(m > 2 ? (const int (*)[2])u : (const int (*)[2])v))[1], 1, alignof(int)); j(0); }
+ printf("%d %d %d %d %zu %d %d %d\n", a, (int)b, c, s.i, sizeof(D) / sizeof(void *) * 8, (*(m > 2 ? (const int (*)[2])u : (const int (*)[2])v))[1], 1, alignof(int)); j(0); }
