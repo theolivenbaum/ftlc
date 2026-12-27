@@ -639,9 +639,10 @@ public sealed partial class Parser
                 List<Expr> a = Args(2, pos);
                 return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "round", I = ConstIntOf(a[1]), Args = [Cast(a[0], CType.Double)] };
             }
-            case "isa": Args(0, pos, true); return IntLit(0xa68ffff, pos, CType.Long);
+            case "isa": Args(0, pos, true); return IntLit(Isa.Bits, pos, CType.Long);
             case "x87_ld_used" or "written" or "threads_used" or "avx2": Args(0, pos, true); return IntLit(1, pos);
-            case "gfni" or "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
+            case "gfni": Args(0, pos, true); return IntLit(Isa.Has(33) ? 1 : 0, pos);
+            case "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
             case "vprefetch": Args(0, pos, true); return Cast(IntLit(0, pos), CType.Void);
         }
         throw Unsupported(pos, $"__builtin_ftl_{n} (C# port)");

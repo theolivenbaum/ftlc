@@ -72,6 +72,9 @@ public sealed class Preprocessor
         _vaOpt = names.Intern("__VA_OPT__"); _onceName = names.Intern("once"); _pack = names.Intern("pack");
         _push = names.Intern("push"); _pop = names.Intern("pop");
         DefineAll(Resource.Lines("hdr/predefined"));
+        if (Target.Current.Arch == Arch.X64)
+            foreach ((string name, bool on) in Isa.Macros())
+                if (on) DefineAll([name + " 1"]); else _macros.Remove(names.Intern(name));
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter),
                      ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin),
                      ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasAttribute),

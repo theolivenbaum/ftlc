@@ -48,6 +48,7 @@ public sealed class Compiler
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
     {
+        Isa.Check();
         try { return new Compiler(options).Run(sources); }
         catch (AggregateException e) when (e.InnerExceptions.OfType<CompileError>().FirstOrDefault() is { } first) { throw first; }
     }
