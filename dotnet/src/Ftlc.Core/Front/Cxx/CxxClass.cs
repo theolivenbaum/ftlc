@@ -181,7 +181,7 @@ public sealed partial class Parser
         _cLinkage = false;
         // Names of bases are looked up from inside, too: a template's own name.
         if (Accept(Tok.Colon)) do BaseClause(x, isClass); while (Accept(Tok.Comma));
-        if (x.Bases.Count > 0) x.Aggregate = !x.Bases.Exists(b => b.Access != 0 || b.Virtual);
+        if (x.Bases.Count > 0) x.Aggregate = !x.Bases.Exists(b => b.Access != 0 || b.Virtual || Info(b.Ty).VBases.Count > 0);
         _scope = x.Scope;
         _access = (byte)(isClass ? 2 : 0);
         Expect(Tok.LBrace);

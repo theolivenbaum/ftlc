@@ -519,10 +519,17 @@ public sealed partial class Parser
     private Scope ParamScopeOf(Template t, Scope bound) => At((t.Def ?? t).Decl, bound, () =>
     {
         _pat = false; _fn = null; _this = null;
-        XSpec s = t.Ctor && t.Owner != null ? ClassSpecs(t.Owner.Struct!.X!.Scope) : XSpecifiers();
-        var d = new XDecl();
-        XDeclarator(s.Ty, d);
-        return d.ParamScope ?? bound;
+        int before = _autoAt;
+        _autoAt = -1;
+        try
+        {
+            XSpec s = t.Ctor && t.Owner != null ? ClassSpecs(t.Owner.Struct!.X!.Scope) : XSpecifiers();
+            var d = new XDecl();
+            _autoAt = Array.Exists((t.Def ?? t).Params, p => p.Name <= AutoName(0)) ? 0 : -1;
+            XDeclarator(s.Ty, d);
+            return d.ParamScope ?? bound;
+        }
+        finally { _autoAt = before; }
     });
 
     /// <summary>A type-constraint at <paramref name="at"/> for a type (or value).</summary>
