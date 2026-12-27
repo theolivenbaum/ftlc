@@ -215,6 +215,9 @@ public class Folding
                 if (Can(u.A, u.Ty) && !_folded[u.B!.Id]) { (u.A, u.B) = (u.B, u.A); return u.B; }
                 return null;
             case Op.Sub or Op.FSub or Op.FDiv: return Can(u.B, u.Ty) ? u.B : null;
+            case >= Op.Eq and <= Op.Uge when Can(u.A, u.A!.Ty) && !Can(u.B, u.B!.Ty) && !_folded[u.B!.Id] && Value(u.B) == u.B:
+                (u.A, u.B, u.Op) = (u.B, u.A, Simplify.Mirror(u.Op));
+                return u.B;
             case >= Op.Eq and <= Op.Uge: return Can(u.B, u.B!.Ty) ? u.B : Can(u.A, u.A!.Ty) && u.B!.IsConst && Fits32(u.B) ? u.A : null;
             case Op.FEq or Op.FNe or Op.FSqrt: return u.Op == Op.FSqrt ? Can(u.A, u.Ty) ? u.A : null : Can(u.B, u.B!.Ty) ? u.B : null;
             case Op.SExt or Op.FExt: return Can(u.A, u.A!.Ty) ? u.A : null;

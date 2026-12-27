@@ -884,7 +884,12 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             {
                 Inst a = i.A!, b = i.B!;
                 int d = Dst(i);
-                if (b.IsConst && Folding.Fits32(b) && RegOf(a) is >= 0 and var ra && ra != d)
+                if (w && b.Op == Op.GlobalAddr && _fold.IsFolded(b))
+                {
+                    _a.Lea(d, new MemRef(Use(a, S0), b.Imm) { HasReloc = true, Kind = RelocKind.VarAbs, Sym = b.Sym });
+                    Done(i, d);
+                }
+                else if (b.IsConst && Folding.Fits32(b) && RegOf(a) is >= 0 and var ra && ra != d)
                 {
                     if (w) _a.Lea(d, new MemRef(ra, b.Imm)); else _a.Lea32(d, new MemRef(ra, b.Imm));
                     Done(i, d);

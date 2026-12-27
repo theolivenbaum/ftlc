@@ -56,6 +56,7 @@ public static class Optimizer
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         if (Threading.Dispatch(f)) { Verify(f, "dispatch"); Simplify.Run(f, late: true); }
         if (Memory.Merge(f)) Verify(f, "merge stores");
+        if (Advance.Run(f)) Verify(f, "advance");
         Passes.Tests(f);
         Passes.Dce(f); Verify(f, "dce");
         Passes.Cfg(f); Verify(f, "cfg");

@@ -582,7 +582,7 @@ public sealed class Simplify(Function f)
             {
                 // x - (x + bias & -m)
                 int k = BitOperations.Log2(m);
-                Inst bias = New(Op.Shr, t, New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
+                Inst bias = New(Op.Shr, t, k == 1 ? a : New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
                 return Become(i, Op.Sub, a, New(Op.And, t, New(Op.Add, t, a, bias), C(t, -(long)m)));
             }
             return Become(i, Op.Sub, a, New(Op.Mul, t, New(Op.SDiv, t, a, b), b));
@@ -591,7 +591,7 @@ public sealed class Simplify(Function f)
         if (BitOperations.IsPow2(mag))
         {
             int k = BitOperations.Log2(mag);
-            Inst bias = New(Op.Shr, t, New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
+            Inst bias = New(Op.Shr, t, k == 1 ? a : New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
             Inst q = New(Op.Sar, t, New(Op.Add, t, a, bias), C(Ty.I32, k));
             return s < 0 ? Become(i, Op.Neg, q) : q;
         }
