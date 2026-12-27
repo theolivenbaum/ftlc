@@ -3,7 +3,7 @@ using Ftlc.Front;
 namespace Ftlc.IR;
 
 /// <summary>Whole-program inlining, callees before callers.</summary>
-public sealed class Inliner(IReadOnlyList<Function> functions, int level)
+public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerable<Var> vars, int level)
 {
     private readonly Dictionary<Func, Function> _by = functions.ToDictionary(f => f.Source);
     private readonly Dictionary<Func, int> _refs = [];
@@ -11,6 +11,7 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
 
     public void Run()
     {
+        Constants();
         foreach (Function f in functions)
             foreach (Block b in f.Blocks)
                 foreach (Inst i in b.Insts)
@@ -56,14 +57,22 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
         return n;
     }
 
-    private bool Wanted(Function caller, Func callee, Dictionary<Func, int> state)
+    private bool Wanted(Function caller, Inst call, Dictionary<Func, int> state)
     {
+        Func callee = call.Fn!;
         if (callee == caller.Source || callee.NoInline || state.GetValueOrDefault(callee) != 2 || !_by.TryGetValue(callee, out Function? g)) return false;
         if (g.NoPromote || g.HasLabels || g.Blocks.Count > 200) return false;
         if (callee.AlwaysInline) return true;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
-        return n <= (level >= 3 ? 60 : callee.Inline ? 45 : 25);
+        int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
+        // The runtime was written with its calls in mind.
+        if (!caller.Source.Runtime || !callee.Runtime)
+        {
+            if (call.Block.LoopDepth > 0) limit += limit / 2;
+            foreach (Inst a in call.Args!) if (a.Op is Op.Const or Op.FuncAddr) limit += 6;
+        }
+        return n <= limit;
     }
 
     /// <summary>A call through a cast function pointer can have another signature than the function: it stays a call.</summary>
@@ -78,10 +87,11 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
     {
         bool any = false;
         int size = Size(f);
+        f.Dominators();
         for (int round = 0; round < 3; round++)
         {
             var sites = new List<Inst>();
-            foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i.Fn, state) && Matches(i, _by[i.Fn])) sites.Add(i);
+            foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i, state) && Matches(i, _by[i.Fn])) sites.Add(i);
             bool some = false;
             foreach (Inst c in sites)
             {
@@ -94,8 +104,11 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
             any = true;
             f.ResolveAll();
             f.Rebuild();
+            f.Dominators();
         }
         if (any) Optimizer.Clean(f);
+        Itself(f);
+        Guards(f);
         f.Rebuild();
         f.Dominators();
         Summaries.Of(f);

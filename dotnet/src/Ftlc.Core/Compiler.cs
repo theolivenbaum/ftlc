@@ -99,7 +99,7 @@ public sealed class Compiler
         {
             Each(functions, Optimizer.Early);
             Summaries.Globals(functions, _vars);
-            if (_o.Level > 1) new Inliner(functions, _o.Level).Run();
+            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level).Run();
             functions = Live(functions, main, exit);
             Summaries.Globals(functions, _vars);
             Each(functions, Optimizer.Late);

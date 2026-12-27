@@ -28,7 +28,7 @@ int main(void)
     for (int i = 0; i < 64; i++) d[i] = i * 0.25 - 3;
     printf("%d %d %d %d\n", early(a[7]), early(1000), middle(zero), middle(1000));
     printf("%u %d %d %d %d %d\n", shifts(0xA5), nest(), down(), never(), once(), wrap8());
-    for (int n = 0; n < 20; n++) printf("%u %u %u %u %u %.3f %d\n", sum(a, n), sumd(a, n), sumu(a, n & 3, 7 * n), suml(a + 9, -n, n), sumz(a, 1, n), dot(d, d + 3, n), last(n));
+    for (int n = 0; n < 20; n++) printf("%u %u %u %u %u %.3f %d\n", sum(a, n), sumd(a, n), sumu(a, n & 3, 7 * n), suml(a + 20, -n, n), sumz(a, 1, n), dot(d, d + 3, n), last(n));
     printf("%u %u %u\n", sumu(a, 9, 3), suml(a, 5, 4), sumz(a, 3, 3));
     for (int n = 0; n < 12; n++) { memset(out, n, sizeof out); copy(out + 1, (unsigned char *)a, n); for (int i = 0; i < 14; i++) h(out[i]); copy(out + 1, out, n); for (int i = 0; i < 14; i++) h(out[i]); }
     show("copy");
