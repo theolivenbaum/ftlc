@@ -214,6 +214,8 @@ public sealed partial class Parser
 
     private readonly List<Func> _checkLater = [];
 
+    private CType? _based;      // the class whose bases are being read: its name stands for it there already
+
     private void BaseClause(ClassInfo x, bool isClass)
     {
         int start = _i, end = _i;
@@ -241,7 +243,11 @@ public sealed partial class Parser
                 else break;
             }
             int pos = P;
-            NameRef r = ReadName(true, IsX(Kw.Typename) && AcceptX(Kw.Typename));
+            CType? based = _based;
+            _based = x.Ty;
+            NameRef r;
+            try { r = ReadName(true, IsX(Kw.Typename) && AcceptX(Kw.Typename)); }
+            finally { _based = based; }
             if (r.Ty == null || !IsClass(r.Ty)) throw Err(pos, $"base type '{(r.Ty != null ? TypeText(r.Ty) : _names.Name(r.Name))}' is not a class");
             CType b = Info(r.Ty).Ty;
             Complete(b);

@@ -666,7 +666,7 @@ public sealed partial class Parser
             Expr e = XExpression();
             if (e.Kind == ExprKind.Ovl) e = Single(e);
             Expect(Tok.RBrace);
-            if (AcceptX(Kw.Noexcept) && MayThrow(e)) return false;
+            if (AcceptX(Kw.Noexcept) && MightThrow(e)) return false;
             if (Accept(Tok.Arrow))
             {
                 // C<args>: of decltype((e)).

@@ -143,7 +143,7 @@ public sealed partial class Parser
     {
         if (op == "=") return XAssign(a, b, pos);
         if (op.Length > 1 && op[^1] == '=' && op is not ("==" or "!=" or "<=" or ">=")) return XCompound(op[..^1], a, b, pos);
-        if (op != ".*" && UserOp(op, [a, b], pos) is { } u) return u;
+        if (op != ".*" && !(_lib && op == ",") && UserOp(op, [a, b], pos) is { } u) return u;
         switch (op)
         {
             case ",":
@@ -382,8 +382,11 @@ public sealed partial class Parser
         string op = step > 0 ? "++" : "--";
         if (UserOp(op, post ? [l, IntLit(0, pos)] : [l], pos) is { } u) return u;
         if (l.Kind == ExprKind.Ovl || IsClass(l.Ty)) throw Err(pos, $"no match for 'operator{op}' (operand type is '{TypeText(l.Ty)}')");
+        // --v.end(), where the library's iterator is a pointer.
+        if (!post && l.Ty.IsPtr && !IsLv(l) && l is { Kind: ExprKind.Call, A.Fn.X.Lib: true }) return XBinaryOp(step > 0 ? "+" : "-", l, IntLit(1, pos, CType.Long), pos);
         CheckModifiable(l, pos, step > 0 ? "increment" : "decrement");
         l = Lvalued(l);
+        if (_lib && step > 0 && l.Ty.Kind == TypeKind.Bool) return XAssign(l, IntLit(1, pos, CType.Bool), pos);
         if (l.Ty.Kind == TypeKind.Bool || l.Ty.Enum != null) throw Err(pos, $"use of an operand of type '{TypeText(l.Ty)}' in 'operator{op}' is forbidden");
         if (l.Ty.IsPtr && IsClass(l.Ty.Base!)) Complete(l.Ty.Base!);
         Expr e = IncDec(l, step, post, pos);
@@ -608,7 +611,7 @@ public sealed partial class Parser
             {
                 Advance();
                 Expect(Tok.LParen);
-                bool r = Unevaluated(() => !MayThrow(Settled(Nested(XExpression))));
+                bool r = Unevaluated(() => !MightThrow(Settled(Nested(XExpression))));
                 Expect(Tok.RParen);
                 return IntLit(r ? 1 : 0, pos, CType.Bool);
             }
@@ -1399,7 +1402,7 @@ public sealed partial class Parser
     private bool MayThrow(Expr? e)
     {
         if (e == null) return false;
-        if (e.Throws || e.Kind == ExprKind.Unwind) return true;
+        if (e.Kind == ExprKind.Unwind || (e.Throws && !(_asked && QuietCall(e)))) return true;
         if (e.Kind == ExprKind.Ovl) return false;
         if (MayThrow(e.A) || MayThrow(e.B) || MayThrow(e.C)) return true;
         foreach (Expr a in e.Args) if (MayThrow(a)) return true;

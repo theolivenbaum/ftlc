@@ -400,8 +400,8 @@ public sealed partial class Parser
                 bool rv = K == Tok.AndAnd;
                 Advance();
                 Attributes(ref d.A);
-                if (t.Kind == TypeKind.Void) throw Err(pos, "forming a reference to void");
-                t = RefTo(t, rv);
+                if (t.Kind != TypeKind.Void) t = RefTo(t, rv);
+                else if (!_lib || _sfinae > 0) throw Err(pos, "forming a reference to void");
             }
             else if (IsMemberPointer(out int star))
             {
@@ -647,7 +647,15 @@ public sealed partial class Parser
             return next;
         }
         if (u.Kind is Tok.Star or Tok.Amp or Tok.AndAnd) { int m = Matching(end); return _t[m + 1].Kind is Tok.LParen or Tok.LBracket; }
-        if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma && _t[end + 3].Kind is not (Tok.Num or Tok.Str or Tok.Char);
+        if (u.Kind == Tok.RParen)
+        {
+            if (_t[end + 2].Kind != Tok.Comma || _t[end + 3].Kind == Tok.Ellipsis) return _t[end + 2].Kind is Tok.RParen or Tok.Comma;
+            int save4 = _i;
+            _i = end + 2;
+            bool next = LooksLikeParameters();
+            _i = save4;
+            return next;
+        }
         int save2 = _i;
         _i = end + 1;
         bool r = XStartsType();
@@ -1590,7 +1598,7 @@ public sealed partial class Parser
         {
             Name = _names.Name(name), Ty = t, Pos = pos, Inline = s.Inline || s.Constexpr || cls != null, Static = s.Static && cls == null,
             NoInline = s.A.NoInline, AlwaysInline = s.A.AlwaysInline, NoReturn = s.A.NoReturn, Align = s.A.Align,
-            X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
+            X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Lib = _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
         };
         _prog.Funcs.Add(f);
         return f;

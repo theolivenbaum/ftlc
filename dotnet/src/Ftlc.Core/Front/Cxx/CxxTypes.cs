@@ -101,7 +101,7 @@ public sealed class FuncInfo
     public Src[]? Defaults;             // default arguments, by parameter
     public Src NoexceptAt, ExplicitAt, ReqAt;
     public bool Ctor, Dtor, Virtual, Pure, Override, Final, Explicit, Deleted, Defaulted, Constexpr, Consteval, Static, Conv;
-    public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, ReqChecked, ReqOk, Broken, WasAuto;
+    public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, Lib, ReqChecked, ReqOk, Broken, WasAuto;
     public CType? RetWant;              // the result as declared, with 'auto'
     public byte Access;
     public int Name;                    // the interned name; of an operator its spelling

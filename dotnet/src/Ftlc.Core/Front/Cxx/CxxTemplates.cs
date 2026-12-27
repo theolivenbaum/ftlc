@@ -788,7 +788,7 @@ public sealed partial class Parser
                     // T(...) or T{...} may be a value; T alone, T*, T& and T(args) with types are not.
                     int e = SkipTypeWords();
                     if (_t[e].Kind == Tok.LBrace) type = false;
-                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) { _i = e + 1; type = XStartsType(); _i = save; if (!type && IsMemberPointerAt(e + 1)) type = true; }
+                    else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) { _i = e + 1; type = IsName && Find(_t[_i].Sym) is { Kind: SK.Pack } pack ? IsTypeSym(pack) : XStartsType(); _i = save; if (!type && IsMemberPointerAt(e + 1)) type = true; }
                     else if (_t[e].Kind == Tok.ColonColon && _t[e + 1].Kind != Tok.Star) type = false;
                 }
                 if (type)
@@ -902,6 +902,7 @@ public sealed partial class Parser
         TParam p = t.Params[k];
         if (p.Kind == 0)
         {
+            if (a.Ty == null && a.T != null && _based != null && Info(_based).Tmpl is { } own && (own == a.T || own.Def == a.T || a.T.Def == own)) return TArg.Of(_based);
             if (a.Ty == null) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' must be a type");
             return a;
         }

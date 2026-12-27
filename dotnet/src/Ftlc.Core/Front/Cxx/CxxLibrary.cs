@@ -174,7 +174,7 @@ public sealed class Library
             int start = i;
             var (section, c) = SectionAt(Tokens[i].Pos);
             LibSpace ns = into ?? (c ? Global : Std);
-            if (k == Tok.LBracket) { i = Balanced(i); if (Tokens[i].Kind == Tok.Semi) { i++; continue; } }
+            if (k == Tok.LBracket) { i = Balanced(i); if (Tokens[i].Kind == Tok.Semi) { i++; continue; } if (Is(i, Kw.Template)) start = i; }
             if (Is(i, Kw.Extern) && Tokens[i + 1].Kind == Tok.Str && Tokens[i + 2].Kind == Tok.LBrace) { int e = Balanced(i + 2); Index(i + 3, e - 1, ns); i = e; continue; }
             bool inline = Is(i, Kw.Inline) && Is(i + 1, Kw.Namespace);
             if (inline) i++;
@@ -404,7 +404,7 @@ public sealed class Library
         string s;
         if (t.Kind == Tok.LParen) { s = "()"; i += 2; }
         else if (t.Kind == Tok.LBracket) { s = "[]"; i += 2; }
-        else if (t.Kind == Tok.Str) { s = "\"\""; i++; if (Tokens[i].Kind == Tok.Ident) s += Names.Name(Tokens[i++].Sym); }
+        else if (t.Kind == Tok.Str) { s = "\"\"" + Names.Name(t.Sym)[2..]; i++; if (s.Length == 2 && Tokens[i].Kind == Tok.Ident) s += Names.Name(Tokens[i++].Sym); }
         else if (t.Kind == Tok.Ident)
         {
             s = Names.Name(t.Sym);

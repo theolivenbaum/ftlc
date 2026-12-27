@@ -100,7 +100,7 @@ public sealed partial class Parser
             Complete(from, soft: true);
             Complete(to, soft: true);
             if (!CvAtLeast(CvOf(to), CvOf(from)) && !cStyle) throw Err(pos, $"invalid 'static_cast' from type '{TypeText(s)}' to type '{TypeText(t)}'");
-            if (DerivedFrom(from, to)) return UpPtr(v, to, pos, true, !cStyle);
+            if (DerivedFrom(from, to)) return CastTo(UpPtr(v, to, pos, true, !cStyle), t, pos);
             if (DerivedFrom(to, from)) return DownPtr(v, to, pos, !IsThis(v));
             if (!cStyle) throw Err(pos, $"invalid 'static_cast' from type '{TypeText(s)}' to type '{TypeText(t)}'");
             return CastTo(v, t, pos);

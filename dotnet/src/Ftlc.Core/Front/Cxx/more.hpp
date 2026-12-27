@@ -6,3 +6,4 @@ inline void __ftl_str_from_ld(__ftl_string* p, long double v) { ::__ftl_str_from
 template <class Tr> basic_ostream<char, Tr>& operator<<(basic_ostream<char, Tr>& os, basic_string_view<char, Tr> s) {
   return os.__put(s.data(), (long)s.size());
 }
+//@drop template <class S> requires is_base_of_v<ios_base, S> void swap(S& a, S& b) { a.swap(b); }
