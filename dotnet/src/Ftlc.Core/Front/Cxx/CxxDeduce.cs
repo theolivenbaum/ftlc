@@ -834,8 +834,9 @@ public sealed partial class Parser
         switch (t.Kind)
         {
             case TypeKind.Auto: return AddQ(by, t.Q);
-            case TypeKind.Ptr: return HasAuto(t.Base!) ? AddQ(Replace(t.Base!, by).Ptr, t.Q) : t;
-            case TypeKind.Ref or TypeKind.RRef: return HasAuto(t.Base!) ? RefTo(Replace(t.Base!, by), t.Kind == TypeKind.RRef) : t;
+            case TypeKind.Ptr: return AutoIn(t.Base!) != null ? AddQ(Replace(t.Base!, by).Ptr, t.Q) : t;
+            case TypeKind.Ref or TypeKind.RRef: return AutoIn(t.Base!) != null ? RefTo(Replace(t.Base!, by), t.Kind == TypeKind.RRef) : t;
+            case TypeKind.MemPtr: return AutoIn(t.Base!) != null ? AddQ(MemPtrTo(t.X!.Class!, Replace(t.Base!, by)), t.Q) : t;
             case TypeKind.Array: return new CType(TypeKind.Array) { Base = Replace(t.Base!, by), Count = t.Count, VlaCount = t.VlaCount, X = t.X };
             case TypeKind.Func: return FnType(Replace(t.Base!, by), [.. t.Params.Select(p => Replace(p, by))], t.Variadic, t.X?.FnQ ?? 0, t.X?.FnRef ?? 0, t.X?.NoThrow ?? false);
             default: return t;
@@ -844,7 +845,7 @@ public sealed partial class Parser
 
     private static CType? AutoIn(CType t)
     {
-        while (t.Kind is TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Array or TypeKind.Func) t = t.Base!;
+        while (t.Kind is TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Array or TypeKind.Func or TypeKind.MemPtr) t = t.Base!;
         return t.Kind == TypeKind.Auto ? t : null;
     }
 
@@ -874,6 +875,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl && SingleMember(e) is { } mp) e = mp;
         else if (e.Kind == ExprKind.Ovl) e = Single(e);
         if (e.Ty.Kind == TypeKind.Void) throw Err(pos, $"variable has incomplete type 'void'");
+        if (e.Ty.Kind == TypeKind.Func && !IsRef(want)) e = XRvalue(e);
         var d = new Deduction(this, AutoTemplate);
         CType p = Replace(want, AutoParam);
         if (!d.FromArg(p, e) || d.Raw[0]?.Ty is not { } t) throw Err(pos, $"unable to deduce '{TypeText(want)}' from '{TypeText(e.Ty)}'");

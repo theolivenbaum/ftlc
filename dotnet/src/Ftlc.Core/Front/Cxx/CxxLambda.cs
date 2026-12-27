@@ -73,6 +73,7 @@ public sealed partial class Parser
             Expr e = NameVar(v, at);
             CType t = e.Ty;
             if (e.Kind is not (ExprKind.Var or ExprKind.Deref or ExprKind.Member)) return;       // a constant
+            if (t.VlaCount != null) throw Unsupported(at, "the capture of a variable length array");
             caps.Add(new Capture { V = v, Init = e, ByRef = byRef || t.Kind == TypeKind.Func, Ty = byRef || t.Kind == TypeKind.Func ? RefTo(t, false) : IsRef(v.X?.Declared ?? v.Ty) ? t : t });
         }
         // The tokens from here to the end of the body.
@@ -85,7 +86,8 @@ public sealed partial class Parser
             bool wantThis = false;
             // Names that parameters of the lambda hide.
             var own = new HashSet<int>();
-            for (int i = head; i < body; i++) if (_t[i].Kind == Tok.Ident && _t[i].Sym >= (int)Kw.CxxCount && _t[i + 1].Kind is Tok.Comma or Tok.RParen or Tok.Assign or Tok.LBracket && _t[i - 1].Kind is not (Tok.LParen or Tok.Comma or Tok.Lt)) own.Add(_t[i].Sym);
+            int ps = _t[head].Kind == Tok.Lt ? SkipAngles(head) : head, pe = _t[ps].Kind == Tok.LParen ? Matching(ps) + 1 : ps;
+            for (int i = head; i < pe; i++) if (_t[i].Kind == Tok.Ident && _t[i].Sym >= (int)Kw.CxxCount && _t[i + 1].Kind is Tok.Comma or Tok.RParen or Tok.Assign or Tok.LBracket && _t[i - 1].Kind is not (Tok.LParen or Tok.Comma or Tok.Lt)) own.Add(_t[i].Sym);
             for (int i = head; i < end; i++)
             {
                 if (_t[i].Kind != Tok.Ident) continue;
@@ -227,7 +229,7 @@ public sealed partial class Parser
             if (KwAt(i) == Kw.Requires)
             {
                 int save = _i;
-                _i = i + 1;
+                _i = i;
                 SkipConstraint();
                 l.AddRange(_t.AsSpan(i, _i - i));
                 i = _i;

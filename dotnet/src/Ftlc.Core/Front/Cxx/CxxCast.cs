@@ -52,7 +52,11 @@ public sealed partial class Parser
 
     private Expr Reinterpret(Expr e, CType t, int pos)
     {
-        if (e.Kind == ExprKind.Ovl) { if (Pick(e, t) is { } f) return FuncValue(f, t, pos); e = Single(e); }
+        if (e.Kind == ExprKind.Ovl)
+        {
+            if (Pick(e, t) is { } f) return FuncValue(f, t, pos);
+            e = Single(e);
+        }
         Expr v = XRvalue(e);
         CType s = v.Ty.Unq;
         CompileError Bad() => Err(pos, $"invalid cast from type '{TypeText(e.Ty)}' to type '{TypeText(t)}'");
@@ -60,6 +64,8 @@ public sealed partial class Parser
         if (t.IsPtr && (s.IsPtr || s.IsInteger) || (s.IsPtr && t.IsInteger)) { if (t.IsInteger && t.Size < 8) throw Err(pos, $"cast from '{TypeText(s)}' to '{TypeText(t)}' loses precision"); return CastTo(v, t, pos); }
         if (s.Kind == TypeKind.NullPtr && (t.IsInteger || t.IsPtr)) return CastTo(v, t, pos);
         if (s.Kind == TypeKind.MemPtr && t.Kind == TypeKind.MemPtr) return CastTo(v, t, pos);
+        // GCC's extension: the function that &C::f stands for.
+        if (t is { Kind: TypeKind.Ptr, Base.Kind: TypeKind.Func } && s is { Kind: TypeKind.MemPtr, Base.Kind: TypeKind.Func } && v is { Kind: ExprKind.Cast, A: { } fp }) return CastTo(fp, t, pos);
         throw Bad();
     }
 
@@ -79,6 +85,7 @@ public sealed partial class Parser
             if (x.Aggregate && !x.UserCtor && !(IsClass(e.Ty) && e.Kind != ExprKind.Ovl && (e.Ty.Struct == t.Struct || DerivedFrom(e.Ty, t))) && Implicit(e, t) == null) return ConstructObj(t, [e], pos, true);
             return Coerce(e, t, pos, true);
         }
+        if (t.Kind == TypeKind.Array && !cStyle) return ArrayTemp(t.Count < 0 ? CType.ArrayOf(t.Base!, 1) : t, new Expr(ExprKind.List, ListTy, pos) { Args = [e], X = new ExprInfo { Paren = true } }, pos);
         if (t.Kind is TypeKind.Array or TypeKind.Func) throw Err(pos, $"invalid cast to type '{TypeText(t)}'");
         if (e.Kind == ExprKind.Ovl)
         {
@@ -242,7 +249,7 @@ public sealed partial class Parser
     private bool HasCookie(CType el, Func? delete)
     {
         CType e = ElementOf(el);
-        return IsClass(e) && (!Info(e).TrivialDtor || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
+        return IsClass(e) && (!Info(e).TrivialDtor && Info(e).Dtor?.X!.Deleted != true || delete is { X.Cls: not null } && delete.Ty.Params.Length == 2 && delete.Ty.Params[1].IsInteger);
     }
 
     /// <summary>A class's operator delete[] that wants the size, when there is none that does not.</summary>

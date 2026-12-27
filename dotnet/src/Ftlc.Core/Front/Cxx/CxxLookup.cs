@@ -21,7 +21,7 @@ public sealed partial class Parser
     private struct Spot
     {
         public Token[] T;
-        public int I, Unevaluated, Loops, PatDepth;
+        public int I, Unevaluated, Loops, PatDepth, Sees;
         public Scope Scope;
         public bool Lib, Pat, Runtime;
         public Func? Fn;
@@ -34,13 +34,13 @@ public sealed partial class Parser
     private Spot Save() => new()
     {
         T = _t, I = _i, Unevaluated = _unevaluated, Loops = _loops, Scope = _scope, Lib = _lib, Pat = _pat, Runtime = _runtime, Fn = _fn, State = _state,
-        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth,
+        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, Sees = _sees,
     };
 
     private void Restore(in Spot p)
     {
         (_t, _i, _unevaluated, _loops, _scope, _lib, _pat, _runtime, _fn, _state) = (p.T, p.I, p.Unevaluated, p.Loops, p.Scope, p.Lib, p.Pat, p.Runtime, p.Fn, p.State);
-        (_this, _inFull, _flags, _noGt, _patDepth) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth);
+        (_this, _inFull, _flags, _noGt, _patDepth, _sees) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.Sees);
     }
 
     private void GoTo(Src s, Scope scope)
@@ -48,6 +48,21 @@ public sealed partial class Parser
         if (!ReferenceEquals(_t, s.T)) { _t = s.T!; _lib = ReferenceEquals(_t, _libTokens); }
         _i = s.I;
         _scope = scope;
+        _sees = int.MaxValue;
+    }
+
+    // In an instance of a template: functions declared after this are found by their arguments only.
+    private int _sees = int.MaxValue;
+
+    private static int SeesUpTo(Func f)
+    {
+        FuncInfo x = f.X!;
+        if (x.Sees != 0) return x.Sees;
+        if (x.Tmpl != null) return x.Tmpl.Lib ? int.MaxValue : x.Tmpl.Seq;
+        if (x.Cls == null) return int.MaxValue;
+        ClassInfo c = Info(x.Cls);
+        if (c.Lambda) return c.LambdaIn != null ? SeesUpTo(c.LambdaIn) : int.MaxValue;
+        return c.Tmpl is { Lib: false } t ? (c.Spec ?? t).Seq : int.MaxValue;
     }
 
     private Src Here => new(_t, _i);
@@ -353,6 +368,7 @@ public sealed partial class Parser
                 CType c = s.Cls!;
                 if (c.Struct == owner.Struct || (access == 1 && DerivedFrom(c, owner))) return true;
                 if (Befriended(o, c)) return true;
+                if (_fn?.X is { } me && me.Cls?.Struct == c.Struct && o.Friends?.Contains(_fn) == true) return true;
                 if (via != null && access == 1 && IsClass(via) && Befriended(Info(via), c)) return true;
             }
             else if (s.Kind == ScopeKind.Params && s.Fn is { } f)
@@ -394,6 +410,20 @@ public sealed partial class Parser
         if (d.Id?.In is { } home) _scope = home;
         foreach (var (owner, access, pos, name) in l) CheckAccess(owner, access, pos, name);
         _scope = at;
+    }
+
+    /// <summary>Whether a using-declaration in <paramref name="cls"/> or a base of it lets others use a base's member.</summary>
+    private static bool Opened(CType cls, Func f)
+    {
+        ClassInfo x = Info(cls);
+        if (x.Opened != null && (x.Opened.Contains(f) || f.X!.Tmpl is { } t && x.Opened.Contains(t))) return true;
+        foreach (BaseInfo b in x.Bases) if (Opened(b.Ty, f)) return true;
+        return false;
+    }
+
+    private void CheckAccess(Func f, CType? via, int pos)
+    {
+        if (f.X!.Access != 0 && !(via != null && IsClass(via) && Opened(via, f))) CheckAccess(f.X.Cls!, f.X.Access, pos, Pretty(f), via);
     }
 
     private void CheckAccess(CType owner, byte access, int pos, string name, CType? via = null)

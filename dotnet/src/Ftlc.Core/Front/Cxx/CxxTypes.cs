@@ -118,6 +118,8 @@ public sealed class FuncInfo
     public Stmt? BodyMaker;
     public Action<Func>? Make;          // builds the body of a synthesized function
     public Scope? DefaultScope;
+    public int Seq;                     // when it was declared, among templates and functions
+    public int Sees;                    // of an instance: up to when what its template can name was declared
 }
 
 public sealed class VarInfo
@@ -150,6 +152,7 @@ public sealed class FieldInfo
     public Src Init;
     public int Pos, Align;
     public bool IsVptr, Packed;
+    public string? Unnamed;             // the unnamed bit-fields before it
 }
 
 public sealed class BaseInfo
@@ -205,7 +208,7 @@ public sealed class ClassInfo
     public long EmptyTail;
     public Support.CompileError? Broken;
     public int Pos;
-    public List<Func>? Opened;          // using-declarations that gave more access
+    public HashSet<object>? Opened;          // using-declarations that gave more access
     public Can?[] Specials = new Can?[6];
     public Func? Deleting, CopyAssign, MoveAssign;
     public TArg[]? SpecArgs;            // of the specialization's own parameters

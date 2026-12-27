@@ -555,6 +555,7 @@ public sealed partial class Parser
         }
         else foreach (var (space, f) in _friendTemplates) if (space == to && f.Name == t.Name && f.Def == null && SameTemplate(f, t)) f.Def = t;
         if (y == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, User = !_lib, Access = _access });
+        if (outer.Kind == ScopeKind.Class && y.Tmpls != null) y.Tmpls.RemoveAll(o => o.Owner != null && o.Owner.Struct != outer.Cls!.Struct && SameHidden(o, t));      // hides one that 'using' brought
         (y.Tmpls ??= []).Add(t);
         if (!_lib) { y.User = true; y.Hidden = false; }
     }
@@ -567,11 +568,42 @@ public sealed partial class Parser
         if (a.Scope != b.Scope && !(a.Scope.Space == b.Scope.Space)) return false;
         if (a.Owner != b.Owner && (a.Owner != null && b.Owner != null)) return false;
         if (a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
-        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has || a.Params[k].Inner?.Length != b.Params[k].Inner?.Length) return false;
+        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has || !SameInner(a.Params[k].Inner, b.Params[k].Inner)) return false;
         for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
         if (a.RetPat != null && b.RetPat != null && !SameType(a.RetPat, b.RetPat)) return false;
         if (a.HeadReq.Has != b.HeadReq.Has || a.TrailReq.Has != b.TrailReq.Has) return false;
         return Constraints(a) == Constraints(b);
+    }
+
+    private static bool SameHidden(Template a, Template b)
+    {
+        if (!SameInner(a.Params, b.Params) || a.ParamPats.Length != b.ParamPats.Length || a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
+        for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
+        return true;
+    }
+
+    private static bool SameInner(TParam[]? a, TParam[]? b)
+    {
+        if (a == null || b == null) return a == b;
+        if (a.Length != b.Length) return false;
+        for (int k = 0; k < a.Length; k++) if (a[k].Kind != b[k].Kind || a[k].Pack != b[k].Pack || !SameInner(a[k].Inner, b[k].Inner)) return false;
+        return true;
+    }
+
+    /// <summary>Whether a template may stand for a template parameter: the arguments the parameter is given fit it.</summary>
+    private static bool Fits(TParam[] of, TParam[] want)
+    {
+        int k = 0;
+        foreach (TParam w in want)
+        {
+            if (k >= of.Length) return false;
+            if (of[k].Kind != w.Kind && !(of[k].Kind == 1 && w.Kind == 1)) return false;
+            if (w.Kind == 2 && w.Inner != null && of[k].Inner is { } i && !Fits(i, w.Inner)) return false;
+            if (w.Pack) { for (; k < of.Length; k++) if (of[k].Kind != w.Kind) return false; return true; }
+            if (!of[k].Pack) k++;
+        }
+        for (; k < of.Length; k++) if (!of[k].Pack && !of[k].Default.Has) return false;
+        return true;
     }
 
     private string Constraints(Template t)
@@ -694,7 +726,7 @@ public sealed partial class Parser
             t.Xobj = d.Params.Count > 0 && d.Params[0].This;
             if (t.Xobj) t.ParamPats = [.. d.Params.Select(p => p.Pack ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
             t.HasDefault = [.. d.Params.Select(p => p.Default.Has)];
-            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit };
+            t.Proto = new FuncInfo { Defaults = Array.Exists(t.HasDefault, x => x) ? [.. d.Params.Select(p => p.Default)] : null, ExplicitAt = s.ExplicitAt, Explicit = s.Explicit, ParamScope = d.ParamScope };
             t.PackLast = d.Params.Count > 0 && d.Params[^1].Pack;
             t.MinArgs = d.Params.Count(p => !p.Default.Has && !p.Pack);
             if (d.Id?.ConvTy is { } cv) t.RetPat = cv;
@@ -909,6 +941,7 @@ public sealed partial class Parser
         if (p.Kind == 2)
         {
             if (a.T == null && a.Ty is not { Kind: TypeKind.Dep or TypeKind.Expand }) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' must be a template");
+            if (a.T is { Kind: TK.Class or TK.Alias, Params: { } have } && p.Inner is { } inner && !Fits(have, inner)) throw Err(pos, $"template argument {k + 1} of '{_names.Name(t.Name)}' has other parameters");
             return a;
         }
         if (a.Pat != null) return a;
@@ -952,6 +985,7 @@ public sealed partial class Parser
         }
         if (t.Kind == TypeKind.Struct)
         {
+            if (!IsClass(e.Ty) || e.Ty.Struct != t.Struct) e = Coerce(e, t.Unq, pos, false);
             Var v = ConstObject(e, t, pos);
             return new TArg { VTy = t, C = new Const { Base = v } };
         }
@@ -1260,14 +1294,16 @@ public sealed partial class Parser
         TArg[]? given = d.Id?.Args;
         Template? best = null;
         TArg[] args = [];
-        foreach (Template q in y?.Tmpls ?? [])
+        CType? conv = d.Id?.ConvTy;
+        if (conv != null) t = FnType(conv, t.Params, false, d.ThisQ, d.ThisRef);
+        foreach (Template q in conv != null && home.Cls != null ? Info(home.Cls).ConvTmpls : y?.Tmpls ?? [])
         {
             var dd = new Deduction(this, q);
             if (given != null && !dd.Explicit(given)) continue;
             if (q.ParamPats.Length != t.Params.Length && !Array.Exists(q.ParamPats, p => p.Kind == TypeKind.Expand)) continue;
             if (!dd.Types(q.ParamPats, t.Params) || (q.RetPat is { Kind: not TypeKind.Auto } rp && !dd.Unify(rp, t.Base!))) continue;
             if (dd.Finish(d.Pos) is not { } a || !Constrained(q, a)) continue;
-            if (best == null || MoreSpecialized(q, best, t.Params.Length)) (best, args) = (q, a);
+            if (best == null || MoreSpecialized(q, best, t.Params.Length + (q.Owner != null && !q.Static && !q.Ctor ? 1 : 0))) (best, args) = (q, a);
         }
         if (best != null)
         {
@@ -1276,6 +1312,7 @@ public sealed partial class Parser
             x.Tmpl = best;
             x.Args = args;
             x.Static = best.Static;
+            x.Conv = conv != null;
             x.Access = best.Access;
             if (best.Owner == null) { f.Inline = s.Inline; f.X!.Pretty = LinkName(f, home, false) + ArgsText(args); }
             Finish(f, d);

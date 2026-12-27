@@ -150,6 +150,7 @@ public sealed partial class Parser
             bool cst = SourceConst(x, cls, Synth.CopyAssign);
             Func f = NewSpecial(cls, Synth.CopyAssign, FnType(RefTo(q, false), [cst ? cr : RefTo(q, false)], false));
             if (x.UserMove || x.UserMoveAssign || (x.Lambda && cls.Struct!.Fields.Count > 0)) f.X!.Deleted = true;
+            if (x.Bases.Count > 0 && Overridden(cls, f) != null) f.X!.Virtual = true;
             y.Fns.Add(f);
         }
         if (!userCopyAny && !x.UserDtor && !(x.Lambda && cls.Struct!.Fields.Count > 0)) y.Fns.Add(NewSpecial(cls, Synth.MoveAssign, FnType(RefTo(q, false), [rr], false)));
@@ -181,6 +182,7 @@ public sealed partial class Parser
         if (!x.DefaultDone) return;
         int eq = N("operator==");
         if (x.Scope.Find(eq) is { Kind: SK.Func, Fns.Count: > 0 }) return;
+        if (x.Friends?.Any(q => q is Func { X: { } qx } && qx.Name == eq || q is Template qt && qt.Name == eq) == true) return;
         var f = new Func
         {
             Name = "operator==", Ty = FnType(CType.Bool, [RefTo(x.Ty.With(Quals.Const), false)], false, Quals.Const), Pos = x.Pos, Inline = true, Static = true,
@@ -237,8 +239,8 @@ public sealed partial class Parser
             if (!a.Trivial) trivial = false;
             if (ctor && IsClass(e) && Info(e).Dtor is { X.Deleted: true }) ok = false;
         }
-        foreach (BaseInfo b in x.Bases) Sub(b.Ty, true, null);
-        bool anyInit = x.Union && cls.Struct!.Fields.Exists(m => m.X!.Init.Has);
+        foreach (BaseInfo b in x.Bases) if (!(b.Virtual && x.Abstract && ctor)) Sub(b.Ty, true, null);     // an abstract class makes no virtual bases
+        bool anyInit = x.Union && cls.Struct!.Fields.Exists(HasInit);
         foreach (Field m in cls.Struct!.Fields) if (!(anyInit && k == Synth.DefaultCtor)) Sub(m.Ty, false, m);
         if (anyInit && k == Synth.DefaultCtor) trivial = false;
         _ = copy;
@@ -254,6 +256,8 @@ public sealed partial class Parser
             case Synth.Dtor: x.TrivialDtor = trivial; break;
         }
     }
+
+    private static bool HasInit(Field m) => m.X?.Init.Has == true || (m.Name == 0 && m.Ty is { Kind: TypeKind.Struct, Struct: { } s } && s.Fields.Exists(HasInit));
 
     private static bool NoScalars(CType t) => t.Struct!.Fields.TrueForAll(f => f.X?.Init.Has == true || (IsClass(f.Ty) && NoScalars(f.Ty)));
 
@@ -348,7 +352,7 @@ public sealed partial class Parser
     }
 
     /// <summary>Destroys n objects at p, the last first.</summary>
-    private Expr DestroyMany(Expr p, Expr n, int pos)
+    private Expr DestroyMany(Expr p, Expr n, int pos, bool again = false)
     {
         CType e = p.Ty.Base!;
         var (s0, b) = Once(p);
@@ -356,7 +360,10 @@ public sealed partial class Parser
         Expr at = new(ExprKind.Deref, e, pos) { A = Binary(ExprKind.Add, VarRef(b, pos), VarRef(k, pos), pos) };
         var body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = IncDec(VarRef(k, pos), -1, false, pos) }, new Stmt(StmtKind.Expr, pos) { E = DtorCall(MakeAddr(at, pos), e, pos, true) }] };
         var loop = new Stmt(StmtKind.While, pos) { E = new Expr(ExprKind.Gt, CType.Int, pos) { A = VarRef(k, pos), B = IntLit(0, pos, CType.Long) }, Body = body };
-        return new Expr(ExprKind.StmtExpr, CType.Void, pos) { Body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = s0 }, new Stmt(StmtKind.Expr, pos) { E = s1 }, loop] } };
+        var items = new List<Stmt> { new(StmtKind.Expr, pos) { E = s0 }, new(StmtKind.Expr, pos) { E = s1 }, loop };
+        // One that throws does not spare the others.
+        if (!again && MayThrow(body)) items.Insert(2, new Stmt(StmtKind.Cleanup, pos) { E = DestroyMany(VarRef(b, pos), VarRef(k, pos), pos, true), Lo = 1 });
+        return new Expr(ExprKind.StmtExpr, CType.Void, pos) { Body = new Stmt(StmtKind.Block, pos) { Items = items } };
     }
 
     /// <summary>Makes elements from..n of an array of class type, one after the other; when one throws, those that are there go.</summary>

@@ -69,7 +69,7 @@ public sealed partial class Parser
                 if (b == "LINE") return IntLit(l.Line, pos);
                 if (b == "COLUMN") return IntLit(l.Column, pos);
                 if (b == "FILE") return new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = CString(file?.Path ?? "", pos) };
-                string s = caller == null || caller == _initFn ? "" : b == "FUNCTION" ? caller.X != null ? _names.Name(caller.X.Name) : caller.Name : Signature(caller);
+                string s = caller == null || caller == _initFn ? "" : b == "FUNCTION" ? caller.X is { } cx ? cx.Dtor || cx.Conv ? OwnName(caller) : _names.Name(cx.Name) : caller.Name : Signature(caller);
                 return new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = CString(s, pos) };
             }
             case "constant_p":
@@ -88,9 +88,7 @@ public sealed partial class Parser
             }
             case "is_corresponding_member" or "is_pointer_interconvertible_with_class":
             {
-                Advance();
-                foreach (Expr x in ArgsOf()) _ = x;
-                return BoolLit(true, pos);
+                return MemberPointerTrait(b == "is_corresponding_member");
             }
             case "offsetof": return OffsetofX(pos);
             case "types_compatible_p":

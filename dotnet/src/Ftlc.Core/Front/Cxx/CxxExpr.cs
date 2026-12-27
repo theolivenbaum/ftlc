@@ -105,7 +105,7 @@ public sealed partial class Parser
                 if (Peek() == Tok.Ge && (_t[_i + 1].Flags & TokFlags.Glued) != 0) return 0;
                 op = ">";
                 return 7;
-            case Tok.Ge: if (_noGt) return 0; op = ">="; return 7;
+            case Tok.Ge: if (_noGt && (_t[_i].Flags & TokFlags.Glued) != 0) return 0; op = ">="; return 7;
             case Tok.Spaceship: op = "<=>"; return 8;
             case Tok.Shl: op = "<<"; return 9;
             case Tok.Plus: op = "+"; return 10;
@@ -227,9 +227,18 @@ public sealed partial class Parser
             return x.IsPtr ? Binary(op, a, i, pos) : Binary(op, i, b, pos);
         }
         if (!x.IsArith || !y.IsArith) throw Bad();
+        if (op is ExprKind.Eq or ExprKind.Ne && (Never(a, b) || Never(b, a))) { Expr no = IntLit(op == ExprKind.Ne ? 1 : 0, pos, CType.Bool); return HasEffects(a) || HasEffects(b) ? Then2(a, Then2(b, no)) : no; }
         Expr r = Binary(op, Promo(a), Promo(b), pos);
         if (cmp) r.Ty = CType.Bool;
         return r;
+    }
+
+    /// <summary>Whether a narrow integer can never be equal to a constant.</summary>
+    private bool Never(Expr e, Expr k)
+    {
+        if (k.Kind != ExprKind.Int || e.Kind == ExprKind.Int || !e.Ty.IsInteger || e.Ty.Size > 2 || IsBits(e) || !k.Ty.IsInteger || (k.Ty.IsUnsigned && k.Ty.Size >= 4)) return false;
+        int bits = (int)e.Ty.Size * 8;
+        return e.Ty.IsUnsigned ? k.I < 0 || k.I >> bits != 0 : k.I < -1L << (bits - 1) || k.I >= 1L << (bits - 1);
     }
 
     private Expr Promo(Expr e) => e.Ty.IsInteger ? XCast(e, PromotedTy(e), e.Pos) : e;
@@ -741,7 +750,7 @@ public sealed partial class Parser
         while (el.Kind == TypeKind.Array) el = el.Base!;
         if (IsClass(el)) Complete(el);
         if (size && (t.Kind == TypeKind.Array && !t.IsVla && t.Count < 0)) throw Err(pos, $"invalid application of 'sizeof' to incomplete type '{TypeText(t)}'");
-        return size ? SizeOf(t, pos) : IntLit(Math.Max(al, Aligned(el)), pos, CType.ULong);
+        return size ? SizeOf(t, pos) : IntLit(Math.Max(al, Aligned(t)), pos, CType.ULong);
     }
 
     // ---- postfix ----
@@ -793,7 +802,7 @@ public sealed partial class Parser
                     var l = new List<Cand>();
                     Gather(l, m.Fns, m.Tmpls, i, e, null, pos, default);
                     Cand? c = BestOf(l, out bool amb);
-                    if (c != null) { CheckAccess(c.F.X!.Cls!, c.F.X.Access, pos, "operator[]"); return BuildCall(c.F, e, i, pos); }
+                    if (c != null) { CheckAccess(c.F, e.Ty, pos); return BuildCall(c.F, e, i, pos); }
                     if (amb) throw Err(pos, "ambiguous overload for 'operator[]'");
                     if (i.Count != 1 || !BuiltinFits([e])) throw Err(pos, $"no match for 'operator[]' (operand types are '{TypeText(e.Ty)}' and '{ArgTexts(i)}')");
                 }
@@ -977,7 +986,7 @@ public sealed partial class Parser
                 Advance();
                 Expr e = Nested(XExpression);
                 Expect(Tok.RParen);
-                if (e.Kind is not (ExprKind.Ovl or ExprKind.List)) { if (e.X == null) e.X = new ExprInfo { Paren = true }; else { e.X.Paren = true; e.X.IdExpr = false; e.X.NullLit = false; e.X.MemberOf = null; } }
+                if (e.Kind is not (ExprKind.Ovl or ExprKind.List)) { if (e.X == null) e.X = new ExprInfo { Paren = true }; else { e.X.Paren = true; e.X.IdExpr = false; e.X.MemberOf = null; } }
                 return e;
             }
             case Tok.LBracket: return Lambda();
@@ -1052,7 +1061,7 @@ public sealed partial class Parser
             if (K == Tok.LParen || (K == Tok.Lt && OpensAngle(_i)))
             {
                 // Found by its arguments, or C's, or not at all.
-                if (!r.Qualified && n.StartsWith("__builtin_", StringComparison.Ordinal) && _prog.Runtime.TryGetValue(n[10..], out Func? rf))
+                if (r.In is null or { Root: true } && n.StartsWith("__builtin_", StringComparison.Ordinal) && _prog.Runtime.TryGetValue(n[10..], out Func? rf))
                 {
                     rf.X ??= new FuncInfo { Scope = _root, CLinkage = true, Name = N(rf.Name) };
                     return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = [rf], Name = rf.X.Name, NoAdl = true } };
@@ -1085,6 +1094,12 @@ public sealed partial class Parser
                     }
                 }
                 else if (s.Owner.Kind == ScopeKind.Block) x.NoAdl = true;
+                else if (_sees != int.MaxValue && s.Fns is { Count: > 1 } && s.Fns.Exists(f => f.X!.Seq > _sees))
+                {
+                    var l = s.Fns.FindAll(f => f.X!.Seq <= _sees);
+                    if (l.Count > 0 || s.Tmpls is { Count: > 0 }) x.Fns = l;
+                }
+                else if (_sees != int.MaxValue && s.Fns is [{ X: { } x0 }] && x0.Seq > _sees && s.Tmpls is { Count: > 0 }) x.Fns = null;
                 return new Expr(ExprKind.Ovl, OvlTy, pos) { X = x };
             }
             case SK.Namespace: throw Err(pos, $"expected primary-expression; '{_names.Name(r.Name)}' is a namespace");
@@ -1138,7 +1153,7 @@ public sealed partial class Parser
     {
         if (IsClass(t))
         {
-            if (a.Count == 1) return ExplicitCast(a[0], t, pos, true);
+            if (a.Count == 1 && a[0].Kind != ExprKind.List) return ExplicitCast(a[0], t, pos, true);
             return ConstructObj(t, a, pos, true);
         }
         if (a.Count == 1) return ExplicitCast(a[0], t, pos, true);
@@ -1262,7 +1277,8 @@ public sealed partial class Parser
             break;
         }
         string num = s[..k], suf = s[k..];
-        if (suf.Length == 0 || Literals.ParseNumber(Encoding.ASCII.GetBytes(num)) is not { } n) throw Err(pos, $"invalid number '{s}'");
+        Number? parsed = Literals.ParseNumber(Encoding.ASCII.GetBytes(num));
+        if (suf.Length == 0) throw Err(pos, $"invalid number '{s}'");
         int name = N("operator\"\"" + suf);
         Sym? y = Find(name);
         if (y == null)
@@ -1270,13 +1286,13 @@ public sealed partial class Parser
             if (Literals.ParseNumber(Encoding.ASCII.GetBytes(s)) is { } plain) { _i--; Expr e = Primary(); return e; }
             throw Err(pos, $"unable to find numeric literal operator 'operator\"\"{suf}'");
         }
-        Expr v = flt ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = Exactly(num) } : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
+        Expr? v = parsed is not { } n ? null : flt ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = Exactly(num) } : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
         foreach (bool raw in (ReadOnlySpan<bool>)[false, true])
             foreach (Func f in y.Fns ?? [])
                 if (f.Ty.Params is [{ } p])
                 {
                     if (raw && p.IsPtr) return BuildCall(f, null, [MakeString([.. Encoding.ASCII.GetBytes(num), 0], CType.Char.With(Quals.Const), pos)], pos);
-                    if (!raw && p.Kind == (flt ? TypeKind.LDouble : TypeKind.ULLong)) return BuildCall(f, null, [v], pos);
+                    if (!raw && v != null && p.Kind == (flt ? TypeKind.LDouble : TypeKind.ULLong)) return BuildCall(f, null, [v], pos);
                 }
         if (y.Tmpls != null)
         {

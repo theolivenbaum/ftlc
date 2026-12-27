@@ -303,7 +303,7 @@ public sealed partial class Parser
                 Attributes(ref d.A);
                 t = Attributed(t, ref d.A, d.Pos);
                 if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
-                if (s.Typedef) { _scope = at; Typedef(d.Name, t, d.Pos); }
+                if (s.Typedef) { _scope = at; Typedef(d.Name, d.A.Align != 0 ? t.WithAlign(d.A.Align) : t, d.Pos); }
                 else if (t.Kind == TypeKind.Func)
                 {
                     if (d.Params == null) { d.Params = [.. t.Params.Select(p => new XParam { Ty = p, Pos = d.Pos })]; d.ParamScope = new Scope(ScopeKind.Params, _scope); d.ThisQ = t.X?.FnQ ?? 0; d.ThisRef = t.X?.FnRef ?? 0; d.NoThrow = t.X?.NoThrow ?? false; }
@@ -522,7 +522,9 @@ public sealed partial class Parser
 
     private Func FriendFunction(in XSpec s, XDecl d, CType t, Scope at)
     {
-        ClassInfo x = Info(_scopeClass(d));
+        Scope own = at;
+        while (own.Kind != ScopeKind.Class) own = own.Parent ?? throw Err(d.Pos, "expected a class");
+        ClassInfo x = Info(own.Cls!);
         if (d.Id is { In: { Kind: ScopeKind.Class } h })
         {
             // A member of another class.
@@ -599,7 +601,7 @@ public sealed partial class Parser
             Sym? y = x.Scope.Find(r.Name);
             if (y is not { Kind: SK.Func }) y = x.Scope.Put(r.Name, new Sym { Kind = SK.Func, User = true, Using = true });
             foreach (Func f in s.Fns ?? []) if (!(y.Fns ??= []).Exists(o => o == f || SameSig(o.Ty, f.Ty, false))) { y.Fns.Add(f); if (_access < f.X!.Access) (x.Opened ??= []).Add(f); }
-            foreach (Template t in s.Tmpls ?? []) if (!(y.Tmpls ??= []).Contains(t)) y.Tmpls.Add(t);
+            foreach (Template t in s.Tmpls ?? []) if (!(y.Tmpls ??= []).Contains(t)) { y.Tmpls.Add(t); if (_access < t.Access) (x.Opened ??= []).Add(t); }
             return;
         }
         x.Scope.Put(r.Name, new Sym { Kind = s.Kind, V = s.V, Ty = s.Ty, Val = s.Val, T = s.T, Fld = s.Fld, InClass = s.InClass ?? from, Access = _access, User = true, Using = true });
@@ -786,6 +788,8 @@ public sealed partial class Parser
         size = Math.Max(size, x.EmptyTail);
         d.Size = (size + align - 1) / align * align;
         d.Align = align;
+        string? unnamed = null;
+        foreach (Field f in d.Fields) if (f.Name == 0 && f.BitWidth != 0) unnamed += f.BitWidth + ","; else if (unnamed != null) { (f.X ??= new FieldInfo()).Unnamed = unnamed; unnamed = null; }
         d.Fields.RemoveAll(f => f.BitWidth < 0);
         foreach (Field f in d.Fields)
         {
@@ -803,7 +807,38 @@ public sealed partial class Parser
             f.UnitSize = (int)unit;
         }
         d.Fields.RemoveAll(f => f.Name == 0 && f.BitWidth > 0);
+        x.StdLayout = IsStandard(cls, x);
         BuildSlots(cls, x);
+    }
+
+    private static bool IsStandard(CType cls, ClassInfo x)
+    {
+        if (x.Polymorphic || x.VBases.Count > 0) return false;
+        List<Field> own = Members(cls);
+        int holders = own.Count > 0 || cls.Struct!.Fields.Exists(f => f.X?.Unnamed != null) ? 1 : 0;
+        foreach (BaseInfo b in x.Bases)
+        {
+            if (!Info(b.Ty).StdLayout) return false;
+            if (Members(Holder(b.Ty)).Count > 0) holders++;
+            if (own.Count > 0 && HasFirst(own[0].Ty, b.Ty)) return false;
+        }
+        if (holders > 1) return false;
+        foreach (Field f in own)
+        {
+            CType e = ElementOf(f.Ty);
+            if (IsRef(f.Ty) || f.X?.Access != own[0].X?.Access || (IsClass(e) && !Info(e).StdLayout)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Whether an object of type t begins with one of the class b, at the same address.</summary>
+    private static bool HasFirst(CType t, CType b)
+    {
+        t = ElementOf(t);
+        if (!IsClass(t)) return false;
+        if (t.Struct == b.Struct) return true;
+        List<Field> m = Members(t);
+        return m.Count > 0 && (t.Struct!.IsUnion ? m.Exists(f => HasFirst(f.Ty, b)) : HasFirst(m[0].Ty, b));
     }
 
     private static bool Clashes(CType t, long at, HashSet<(StructDef, long)> set)

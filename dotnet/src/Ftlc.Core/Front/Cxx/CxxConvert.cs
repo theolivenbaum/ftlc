@@ -319,7 +319,8 @@ public sealed partial class Parser
             if (best == null) { (best, second, self) = (f, s, o); continue; }
             int c = CompareIcs(o, self!);
             if (c == 0) c = CompareIcs(s, second!);
-            if (c == 0 && best.X!.Tmpl == null != (f.X.Tmpl == null)) c = f.X.Tmpl == null ? -1 : 1;
+            if (c == 0 && best.X!.Tmpl is { Conv: true } bt && f.X.Tmpl is { Conv: true } ft && bt != ft) c = MoreSpecialized(ft, bt, 0) ? -1 : MoreSpecialized(bt, ft, 0) ? 1 : 0;
+            else if (c == 0 && best.X!.Tmpl == null != (f.X.Tmpl == null)) c = f.X.Tmpl == null ? -1 : 1;
             if (c < 0) { (best, second, self) = (f, s, o); amb = false; }
             else if (c == 0) amb = true;
         }
@@ -367,7 +368,7 @@ public sealed partial class Parser
         if (!SameType(x, y))
         {
             if (a.Ref == b.Ref && BoundTie(x, y) is not 0 and var bound) return bound;
-            if (a.Ref && !a.IsFunc && SameUnq(x, y))
+            if (a.Ref && b.Ref && !a.IsFunc && SameUnq(x, y))
             {
                 Quals qx = CvOf(x), qy = CvOf(y);
                 if (qx != qy && CvAtLeast(qy, qx)) return -1;
@@ -379,7 +380,7 @@ public sealed partial class Parser
                 if (a.Ref && x.Kind == TypeKind.Array && y.IsPtr && !SameType(y.Base!, b.From.Base ?? y)) return -1;
                 if (b.Ref && y.Kind == TypeKind.Array && x.IsPtr && !SameType(x.Base!, a.From.Base ?? x)) return 1;
             }
-            if (x.IsPtr && y.IsPtr && a.Rank == b.Rank && Similar(x, y))
+            if (x.IsPtr && y.IsPtr && a.Rank == b.Rank && Similar(x, y) && !SameType(x.Unq, y.Unq))
             {
                 if (QualConv(x.Base!, y.Base!)) return -1;
                 if (QualConv(y.Base!, x.Base!)) return 1;
