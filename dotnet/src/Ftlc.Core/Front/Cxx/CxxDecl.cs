@@ -609,7 +609,7 @@ public sealed partial class Parser
                 if (IsX(Kw.Requires)) { d.ReqAt = new Src(_t, _i + 1); SkipConstraint(); }
             }
             else _autoAt = autos;
-            CType[] pt = [.. ps.Where(p => !p.This).Select(p => p.Pack && _pat ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
+            CType[] pt = [.. ps.Select(p => p.Pack && _pat ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
             return FnType(ret, pt, variadic, fq, rq, nt);
         }
         return t;
@@ -636,9 +636,18 @@ public sealed partial class Parser
         // T(*x)(..), T(&x)[..]: a declarator; T(a) or T(1): a value, unless T(name) and a function's body follows.
         Token u = _t[end + 1];
         if (KwAt(end + 1) == Kw.Attribute) return true;
-        if (u.Kind == Tok.Ident && u.Sym >= (int)Kw.CxxCount && _t[end + 2].Kind == Tok.RParen && _t[end + 3].Kind is Tok.RParen or Tok.Comma) return true;
+        if (u.Kind == Tok.Ident && u.Sym >= (int)Kw.CxxCount && _t[end + 2].Kind == Tok.RParen && _t[end + 3].Kind is Tok.RParen or Tok.Comma)
+        {
+            // T(a), U b declares a function; T(a), b has an argument.
+            if (_t[end + 3].Kind == Tok.RParen || _t[end + 4].Kind == Tok.Ellipsis) return true;
+            int save3 = _i;
+            _i = end + 3;
+            bool next = LooksLikeParameters();
+            _i = save3;
+            return next;
+        }
         if (u.Kind is Tok.Star or Tok.Amp or Tok.AndAnd) { int m = Matching(end); return _t[m + 1].Kind is Tok.LParen or Tok.LBracket; }
-        if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma;
+        if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma && _t[end + 3].Kind is not (Tok.Num or Tok.Str or Tok.Char);
         int save2 = _i;
         _i = end + 1;
         bool r = XStartsType();
@@ -1676,7 +1685,6 @@ public sealed partial class Parser
     {
         for (int k = 0, n = 0; k < d.Params!.Count; k++)
         {
-            if (d.Params[k].This) continue;
             if (d.Params[k].Default.Has) (o.X!.Defaults ??= new Src[d.Params.Count])[n] = d.Params[k].Default;
             n++;
         }

@@ -76,7 +76,7 @@ public sealed partial class Parser
         _why = "";
         if (Hopeless(e)) { _why = "it depends on what is known only when the program runs"; return false; }
         Const r = default;
-        if (!RunConst(() => { r = Ev(e); if (r.O is { Heap: true }) throw new NotConstant("a pointer to allocated storage"); })) return false;
+        if (!RunConst(() => { r = Ev(e); if (r.O is { Heap: true }) throw new NotConstant("a pointer to allocated storage"); if (_heapC != 0) throw new NotConstant("allocated storage is not deallocated"); })) return false;
         if (!ToStatic(ref r)) return false;
         c = r;
         return true;
@@ -98,14 +98,15 @@ public sealed partial class Parser
         long steps = _steps;
         Stmt? seek = _seek;
         int heap = _heapC;
-        if (_depthC == 0) { _steps = MaxSteps; _heapC = 0; }
+        if (_depthC == 0) _steps = MaxSteps;
+        _heapC = 0;
         _seek = null;
         _depthC++;
         _frame = new Frame();
         _threw = false;
         try { run(); RunDue(0); return true; }
         catch (NotConstant n) { _why = n.Why; _threw = n.Thrown; return false; }
-        finally { _frame = old; _depthC--; _seek = seek; if (_depthC > 0) _steps = Math.Min(steps, _steps); else _heapC = heap; }
+        finally { _frame = old; _depthC--; _seek = seek; if (_depthC > 0) _steps = Math.Min(steps, _steps); _heapC = heap; }
     }
 
     private bool ConstTrue(Expr e)

@@ -864,11 +864,12 @@ public sealed partial class Parser
             CType? el = null;
             foreach (Expr x in e.Args)
             {
+                if (x.Kind == ExprKind.List) continue;
                 CType xt = Decayed(x.Kind == ExprKind.Ovl ? Single(x).Ty : x.Ty);
                 if (el != null && !SameType(el, xt)) throw Err(pos, $"deducing from a braced list found inconsistent types '{TypeText(el)}' and '{TypeText(xt)}'");
                 el = xt;
             }
-            return Replace(want, InitListOf(el!, pos));
+            return Replace(want, InitListOf(el ?? throw Err(pos, "cannot deduce 'auto' from nested braced lists"), pos));
         }
         if (e.Kind == ExprKind.Ovl && SingleMember(e) is { } mp) e = mp;
         else if (e.Kind == ExprKind.Ovl) e = Single(e);

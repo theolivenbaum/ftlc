@@ -732,9 +732,8 @@ public sealed partial class Parser
             int pos = P;
             switch (K)
             {
-                case Tok.LBracket:
+                case Tok.LBracket when Peek() != Tok.LBracket:
                 {
-                    if (Peek() == Tok.LBracket && (_t[_i + 1].Flags & TokFlags.Glued) != 0) return e;
                     Advance();
                     List<Expr> i = Nested(() => ListOf(Tok.RBracket, InitClause));
                     e = Subscript(e, i, pos);

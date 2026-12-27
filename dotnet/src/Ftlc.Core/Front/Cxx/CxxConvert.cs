@@ -201,7 +201,7 @@ public sealed partial class Parser
         if (!rr && !constRef) return null;
         if (t.Kind is TypeKind.Func) return null;
         Ics? c = t.Kind == TypeKind.Array ? null : Implicit(e, t.Unq, user);
-        if (c == null) return null;
+        if (c == null || (rr && c is { User: { X.Conv: true } uf } && uf.Ty.Base!.Kind == TypeKind.Ref && Related(t, uf.Ty.Base.Base!, out _))) return null;      // an lvalue does not bind
         return new Ics { Ref = true, RRef = rr, FromRvalue = true, Rank = c.Rank, From = c.From, To = c.Rank < 3 ? t.Unq : c.To, User = c.User, ByCtor = c.ByCtor, Second = c.Second, Ambiguous = c.Ambiguous, PtrBool = c.PtrBool, ToInitList = c.ToInitList };
     }
 
@@ -879,7 +879,7 @@ public sealed partial class Parser
             if (n != 1) f = null;
         }
         if (f == null) throw Err(e.Pos, x.Fns == null && x.Tmpls == null ? "invalid use of a member function" : $"overloaded function '{_names.Name(x.Name)}' with no contextual type information");
-        if (f.X!.Cls != null && !f.X.Static) throw Err(e.Pos, "invalid use of a non-static member function");
+        if (f.X!.Cls != null && !f.X.Static && !f.X.Xobj) throw Err(e.Pos, "invalid use of a non-static member function");
         if (f.X.AutoRet) NeedType(f);
         return new Expr(ExprKind.FuncRef, f.Ty, e.Pos) { Fn = f };
     }
