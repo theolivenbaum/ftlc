@@ -873,6 +873,7 @@ public sealed partial class Parser
         if (o.Kind == ExprKind.List) throw Err(pos, "a member of a braced list");
         o = Lvalued(o);
         bool tmpl = AcceptX(Kw.Template);
+        if (o.Ty.IsVector && IsName && _names.Name(_t[_i].Sym) is "__ftl_v" or "__ftl_vy" or "__ftl_vz") return MakeMember(o, Ident(), pos);
         if (!IsClass(o.Ty)) return o.Ty.IsPtr && XKw == Kw.Operator ? PointerOperator(o, pos) : PseudoDtor(o, pos);
         Complete(o.Ty);
         if (o.Kind == ExprKind.Obj) o = Materialize(o);
@@ -1017,6 +1018,7 @@ public sealed partial class Parser
         switch (K)
         {
             case Tok.Num or Tok.Char or Tok.Str: return XLiteral();
+            case Tok.EmbedData: ExpandEmbed(); return XLiteral();
             case Tok.LParen:
             {
                 if (Peek() == Tok.LBrace)

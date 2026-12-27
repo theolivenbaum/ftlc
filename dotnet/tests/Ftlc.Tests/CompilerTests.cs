@@ -63,6 +63,16 @@ public sealed class CompilerTests
         Assert.Equal(await File.ReadAllTextAsync(Path.ChangeExtension(path, ".expected"), TestContext.Current.CancellationToken), o.Text);
     }
 
+    /// <summary>Programs of C that are C++ as well: the header of the intrinsics, GNU vectors.</summary>
+    [Theory, InlineData("x86_intrinsics"), InlineData("x86_memory"), InlineData("x86_gnu_vectors"), InlineData("vec_reductions")]
+    public async Task CorpusOfCIsTheSameInCxx(string name)
+    {
+        string path = Path.Combine(Corpus, name);
+        Outcome o = await RunAsync(Compile(path + ".cpp", await File.ReadAllTextAsync(path + ".c", TestContext.Current.CancellationToken), 2));
+        Assert.True(o.Ok, o.Text);
+        Assert.Equal(await File.ReadAllTextAsync(path + ".expected", TestContext.Current.CancellationToken), o.Text);
+    }
+
     /// <summary>Random programs print the same at every level. (The fuzzer itself also asks GCC and Clang.)</summary>
     [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5), InlineData(6), InlineData(7), InlineData(8), InlineData(100227)]
     public async Task RandomProgramsAgreeAcrossLevels(int seed)

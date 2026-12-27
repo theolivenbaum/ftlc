@@ -29,11 +29,11 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
   `std::ranges::x` is `std::__ranges_x`, `std::views::x` is `std::__views_x` (`Scope.Prefix`).
   A library name that the user's headers do not show gives way to the program's own declaration in `std` (`Sym.Soft`).
 - **Order of evaluation**: f(a, b) with effects in both goes from right to left on x86-64, as with GCC and the original, but
-  not constructors, operators or braces (`FromRight` in `CxxOverload.cs` and `Lower.cs`).
+  not constructors, operators or braces, nor where more than one argument builds an object (`FromRight` in `CxxOverload.cs` and `Lower.cs`).
 - **Thread-local objects** are initialized at first use (`OfThread` in `CxxNames.cs`).
 - **Driver**: `UnitOptions.Cxx` (from `-x` or the extension) and `StdCxx`; the diagnostic engine shows the error.
 - **ABI**: a class parameter is the address of the caller's temporary; `this` first; a class result through a hidden pointer.
-  No mangling: functions are objects; `CxxUnit.LinkUnits` binds several source files by signature.
+  No mangling: functions are objects; `CxxLink.cs` binds several source files by signature.
 - **Coroutines**: `CxxCoroutine.cs` makes two functions: the one that is called (allocates the frame, copies the parameters,
   makes the promise and the result) and an actor (`F.resume`, `FuncInfo.Actor`) with the body, where a suspension is a
   builtin. `IR/Coroutines.cs` splits the actor before any pass runs: what lives across a suspension moves to the frame, and the
@@ -63,13 +63,15 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxTemplates, CxxDeduce | declaring and instantiating; deduction, constraints, ordering, CTAD |
 | CxxConst, CxxLibrary | constant evaluation; the library |
 | CxxContract, CxxModule | contracts; `import std;` |
+| CxxLink, CxxMemberTraits, CxxVector | binding several files by signature; `is_corresponding_member` and its like; GNU vectors and complex numbers |
 | CxxRecover, CxxDebug, CxxWarnings | going on after an error; names for `-g`; warnings |
 | IR/Coroutines, IR/LowerCoroutine | the split into states and a frame; lowering of suspensions |
 
 ## Working on it
 
 `FTLC_WHY=1` explains each rejected candidate of a failing call, `FTLC_WHY=2` prints every failed constraint, `FTLC_STACK=1`
-shows where in the compiler an error comes from. `--emit-ir=NAME` prints a function. `dotnet/tests/expect.sh 'cxx/*.cpp'` writes the
+shows where in the compiler an error comes from. `--emit-ir=NAME` prints a function. `ftlc-fuzz --cxx` compares random C++ programs with
+other compilers. `dotnet/tests/expect.sh 'cxx/*.cpp'` writes the
 expected output of the corpus.
 
 ## State
@@ -116,15 +118,14 @@ fault found there goes into the list below with a small program. Nor `src/`, nor
   `-Wpadding`, `-Wunused-private-field`, `-Wunused-field`, `-Wunused-function`, `-Wunused-raii`, `-Wbad-comparator`,
   `-Wnoexcept-move`, `-Wrange-loop-copy`, `-Wcontainer-size-empty`, `-Wuse-contains`, `-Wperf`; unused variables in templates;
   a deprecated class.
-- `char* p = "abc";` is an error (the original: `-Wwrite-strings`).
 - `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
+- Deducing a class's arguments through a constructor with a pack (`std::scoped_lock l(m)`), and the library's guides for
+  `std::array{1, 2}`: with the library's work (area B).
 - The library's containers do not call a program's own global `operator new` (nor do the original's).
-- Bodies of members and of functions declared in the class are read even when unused, where the original waits: more errors and
-  warnings than the original gives for unused code.
-- Constant evaluation: reads of uninitialized objects, the active member of a union, constants that own memory at run time.
-- Destructors of the main thread's thread-local objects run through `atexit`; their order among statics is approximate.
-- A variadic virtual function of a second base; bit-fields wider than their type; VLAs of class type.
-- `friend` operators declared `operator ->*`, specialized member functions defined after use as `template<> void S::f(T*)`,
-  template template parameters that differ in arity, `A<bool(1)>`, partial specialization on `-N`, a throwing destructor of a
-  returned object, an implicit `operator=` that overrides a virtual one.
-- Targets other than x86-64 Linux (an error).
+- Constant evaluation: a string longer than 22 characters or a vector that owns memory at run time is an error, as the
+  standard has it for `constexpr` variables; some reads of uninitialized objects are not noticed.
+- Destructors of the main thread's thread-local objects run through `atexit`, not before all those of statics.
+- A variadic virtual function of a second base; VLAs of class type.
+- A destructor that throws while a function returns leaks the object already returned; one that throws in an aggregate.
+- Tests in `g++.dg` that the original passes and the port does not: `regparm1`, `ucnid-2/3`, a program's own `std::source_location` (`srcloc15/16`), `bindings1`, `implicit2`, `vla4`,
+  `eh/return1`, `temp-extend1`, `thunk1`, `aggr7-eh`, `pr19650`, `pr23478`, `cv1`, `builtins3/6/7/8`.

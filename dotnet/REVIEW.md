@@ -49,6 +49,17 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Bit-fields of `_BitInt` types beyond 64 bits were laid out as if aligned to their size | random structs | `bitint_field_layout` |
 | A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
 | The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
+| C++: virtual bases leaked when a constructor threw | reading | `cxx/virtual_base_unwinding` |
+| C++: temporaries bound to `static` references, and arrays of a `static initializer_list`, dangled | GCC tests | `cxx/static_temporaries` |
+| C++: inline functions and variables of several files were not merged; a destructor defined in another file was not found; `const` arrays in headers were defined twice | by hand | `cxx/units_inline`, `cxx/destructor_in_other_file`, `cxx/const_arrays_in_header` |
+| C++, WebAssembly 32: the exception flag was read as 8 bytes; offsets in coroutine frames were those of 64 bits | corpus | `cxx/exceptions_in_handlers_and_arrays`, `cxx/coroutine_*` |
+| C++: `const` variables used in a lambda by address or reference were not captured | GCC tests | `cxx/constants_captured` |
+| C++: access rights of the surrounding class were lost after an instantiation in between | cereal | `cxx/access_after_instantiation` |
+| C++: `std::function<R(A...)>` with an empty `A` took `R()` for a value | whole programs | `cxx/empty_pack_in_function_type` |
+| C++: `std::cout << 0` was ambiguous (0 as `nullptr_t` counted as an exact match) | whole programs | `cxx/inline_namespace_defined_outside` |
+| C++: templates of a namespace, and functions of its inline namespaces, defined outside it were taken for others | whole programs | `cxx/template_defined_outside`, `cxx/inline_namespace_defined_outside` |
+| C++: `f(A auto)` and `f(B auto)` were one template; `using B::B` with a parameter or alias `B` was an error | whole programs | `cxx/abbreviated_by_concept`, `cxx/inherit_by_parameter` |
+| Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 
 ## Bugs found in the original (`src/`, not fixed)
 
@@ -99,8 +110,11 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
-overflow, floating-point exceptions of folded operations. The searches covered C only: nothing is known about C++,
-WebAssembly or Windows.
+overflow, floating-point exceptions of folded operations. These searches covered C only.
+
+Real C++ libraries that the original rejects: `{fmt}` and spdlog (`fmt/format.h:958`: "~format_error() is declared but never
+defined"), range-v3 (`random.hpp:122`: no matching `operator()`), robin-map ("call to 'erase' is ambiguous"). In
+`g++.old-deja` it passes 21 tests fewer than the port.
 
 ## Diagnostics against the original
 
@@ -120,8 +134,9 @@ GCC accepts: `ifunc`, constants computed by calls of the math library, overflow 
 ## Differences that are not bugs of FTLC
 
 **Order of arguments.** The language leaves it open. On x86-64 the original, GCC and the port evaluate the arguments of a call
-from right to left when at least two of them have effects (or one has and another reads memory; the port only if no argument builds an
-object, otherwise it goes from left to right); Clang goes from left to right,
+from right to left when at least two of them have effects (or one has and another reads memory). In C++ the original and the port go
+from left to right if more than one argument builds an object or an argument is of a class with effects, where GCC still goes from
+the right. Clang goes from left to right,
 and so does FTLC for ARM64. Operators, constructors' braces and `this` keep the order that C++ prescribes. The port went from
 left to right at first, which was no error but made the FTLC it compiles differ from the original's output by 173 bytes.
 `cxx/argument-order` and `cxx/eval-order` hold what must stay in the prescribed order.

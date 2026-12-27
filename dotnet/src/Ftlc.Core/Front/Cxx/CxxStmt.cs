@@ -1216,7 +1216,7 @@ public sealed partial class Parser
             Expr? code = null;
             if (i != null) code = MemberCode(m, place, GivenAt(i), pos);
             else if (m.Name == 0 && IsClass(m.Ty)) { AnonParts(m.Ty, place, l, to, pos); continue; }
-            else if (m.X!.Init.Has && !given) { Given g = At(m.X.Init, Info(u).Scope, ReadInit); code = MemberCode(m, place, g, pos); }
+            else if (m.X!.Init.Has && !given) { Given g = At(m.X.Init, Info(u).Scope, () => ReadInit(m.Ty)); code = MemberCode(m, place, g, pos); }
             else if (!u.Struct.IsUnion) code = DefaultInit(m.Ty.Unq, place, pos);
             if (code != null) to.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
         }

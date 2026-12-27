@@ -40,6 +40,7 @@ public sealed partial class Parser
                 Expect(Tok.Assign);
                 a.Add(InitClause());
             }
+            else if (K == Tok.EmbedData) { EmbeddedNumbers(a); if (desig != null) while (desig.Count < a.Count) desig.Add(0); }
             else { Element(a, InitClause); if (desig != null) while (desig.Count < a.Count) desig.Add(0); }
             if (!Accept(Tok.Comma)) break;
         }
@@ -551,9 +552,10 @@ public sealed partial class Parser
         public readonly bool None => E == null && Args == null;
     }
 
-    private Given ReadInit()
+    private Given ReadInit(CType? t = null)
     {
         var g = new Given();
+        if (t is { Kind: TypeKind.Array } && EmbeddedArray(t) is { } whole) { g.Form = Tok.LBrace; g.E = whole; return g; }
         switch (K)
         {
             case Tok.Assign: g.Form = K; Advance(); g.E = InitClause(); break;
@@ -668,7 +670,7 @@ public sealed partial class Parser
         if (!isAuto) at.Put(d.Name, sym);
         if (t.IsVla) { at.Put(d.Name, sym); LocalVla(v, t, into, pos); return; }
         int lives = _lives;
-        Given g = ReadInit();
+        Given g = ReadInit(t);
         t = Settle(t, g, s.Ctad, pos);
         if (s.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;
@@ -945,7 +947,7 @@ public sealed partial class Parser
         if (into == null) { _fn = owner; _state = _initState ??= new FnState(); _initState.F = owner; }
         int lives = _lives;
         bool lib = _lib;
-        Given g = from != null ? new Given { Form = Tok.Assign, E = from() } : ReadInit();
+        Given g = from != null ? new Given { Form = Tok.Assign, E = from() } : ReadInit(v.Ty);
         CType t = from != null ? RefTo(v.Ty, !IsLv(g.E!)) : Settle(v.Ty, g, x.CtadOf, pos);
         if (x.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;
@@ -1112,7 +1114,7 @@ public sealed partial class Parser
         else
         {
             int lives = _lives;
-            Given g = from != null ? new Given { Form = Tok.Assign, E = from } : ReadInit();
+            Given g = from != null ? new Given { Form = Tok.Assign, E = from } : ReadInit(t);
             bool direct = g.Form is Tok.LBrace or Tok.LParen;
             if (direct) { Expr one = g.Form == Tok.LBrace ? g.E!.Args.Length == 1 ? g.E.Args[0] : throw Err(pos, "a structured binding takes one initializer") : g.Args is [{ } o] ? o : throw Err(pos, "a structured binding takes one initializer"); g = new Given { Form = Tok.Assign, E = one }; }
             // An array is copied element by element.
