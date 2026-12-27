@@ -470,6 +470,14 @@ public sealed partial class Parser
     private Stmt Labelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
+        if (IsKw(Kw.Attribute))
+        {
+            var a = new Attrs();
+            int at = _i;
+            Attributes(ref a);
+            if (Accept(Tok.Semi)) return new Stmt(StmtKind.Empty, P);
+            _i = at;
+        }
         if (!(K == Tok.Ident && Peek() == Tok.Colon) && StartsType())
         {
             var b = new Stmt(StmtKind.Block, P) { Items = [] };
