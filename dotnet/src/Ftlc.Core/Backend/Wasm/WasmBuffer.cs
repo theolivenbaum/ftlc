@@ -66,6 +66,24 @@ public sealed class WasmBuffer
         Encoding.UTF8.GetBytes(s, Grow(Encoding.UTF8.GetByteCount(s)));
     }
 
+    /// <summary>Between what a caller passes and what the function takes, when a cast or a missing prototype made them
+    /// differ; only the bits matter.</summary>
+    public void Convert(char from, char to)
+    {
+        if (from == to) return;
+        switch (from)
+        {
+            case 'f': Byte(Wop.I32FromF32); Convert('i', to); return;
+            case 'd': Byte(Wop.I64FromF64); Convert('l', to); return;
+            case 'i' when to == 'f': Byte(Wop.F32FromI32); return;
+            case 'i': Byte(Wop.I64ExtendS); Convert('l', to); return;
+            case 'l' when to == 'd': Byte(Wop.F64FromI64); return;
+            default: Byte(Wop.I32Wrap); Convert('i', to); return;
+        }
+    }
+
+    public void Zero(char type) => Append(type switch { 'i' => [Wop.I32Const, 0], 'l' => [Wop.I64Const, 0], 'f' => [Wop.F32Const, 0, 0, 0, 0], _ => [Wop.F64Const, 0, 0, 0, 0, 0, 0, 0, 0] });
+
     /// <summary>A section or another part whose length goes first.</summary>
     public void Sized(WasmBuffer part) { Uleb(part.Length); Append(part.Bytes); }
 

@@ -366,8 +366,7 @@ public sealed partial class WasmCodegen
     {
         if (a == null)
         {
-            _c.Byte(want switch { 'i' => Wop.I32Const, 'l' => Wop.I64Const, 'f' => Wop.F32Const, _ => Wop.F64Const });
-            if (want == 'f') _c.F32(0); else if (want == 'd') _c.F64(0); else _c.Byte(0);
+            _c.Zero(want);
             return;
         }
         if (want == 'i' && a.Ty == Ty.I64) { Low(a); return; }
@@ -375,20 +374,7 @@ public sealed partial class WasmCodegen
         Convert(Wop.Char(a.Ty), want);
     }
 
-    /// <summary>Between what a caller without a prototype passes and what the function takes; only the bits matter.</summary>
-    private void Convert(char from, char to)
-    {
-        if (from == to) return;
-        switch (from)
-        {
-            case 'f': _c.Byte(Wop.I32FromF32); Convert('i', to); return;
-            case 'd': _c.Byte(Wop.I64FromF64); Convert('l', to); return;
-            case 'i' when to == 'f': _c.Byte(Wop.F32FromI32); return;
-            case 'i': _c.Byte(Wop.I64ExtendS); Convert('l', to); return;
-            case 'l' when to == 'd': _c.Byte(Wop.F64FromI64); return;
-            default: _c.Byte(Wop.I32Wrap); Convert('i', to); return;
-        }
-    }
+    private void Convert(char from, char to) => _c.Convert(from, to);
 
     private void Call(Inst i, bool tail)
     {
@@ -414,6 +400,10 @@ public sealed partial class WasmCodegen
             sig = string.Concat(args.Select(a => Wop.Char(a.Ty))) + ">" + (i.Ty == Ty.None ? "" : Wop.Char(i.Ty));
             int t = _types.IndexOf(sig);
             if (t < 0) { t = _types.Count; _types.Add(sig); }
+            // Every type has its own part of the table, where functions of similar types are adapted to it.
+            _c.Byte(Wop.I32Const);
+            Reloc(RelocKind.TypeTable, addend: t);
+            _c.Byte(Wop.I32Add);
             _c.Byte(tail ? Wop.ReturnCallIndirect : Wop.CallIndirect);
             Reloc(RelocKind.TypeIndex, addend: t);
             _c.Byte(0);

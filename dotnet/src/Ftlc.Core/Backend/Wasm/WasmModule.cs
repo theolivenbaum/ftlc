@@ -19,6 +19,7 @@ public sealed class WasmModule
     private readonly List<Func> _table = [];
     private readonly Dictionary<string, int> _typeIndex = [];
     private readonly List<string> _types = [];
+    private readonly Dictionary<string, int> _part = [];        // of the table, by the type that a call names
     private long _tcb;
 
     /// <param name="maxMemory">In bytes; 0: no limit.</param>
@@ -51,6 +52,7 @@ public sealed class WasmModule
             }
         }
         for (int k = 0; k < code.Count; k++) if (code[k].Fn is { } f) _index[f] = imports.Count + k;
+        int[] table = Adapt(code, imports.Count);
 
         // Data: constants, variables, thread-locals and the block after them, zeroed variables with the big ones last.
         long at = StackTop;
@@ -116,8 +118,8 @@ public sealed class WasmModule
         Section(3);
         s.Uleb(1);
         s.Append([0x70, 1]);
-        s.Uleb(_table.Count + 1);
-        s.Uleb(_table.Count + 1);
+        s.Uleb(table.Length);
+        s.Uleb(table.Length);
         Section(4);
         s.Uleb(1);
         s.Byte((PtrSize == 8 ? 4 : 0) | (maxMemory > 0 ? 1 : 0));
@@ -147,9 +149,21 @@ public sealed class WasmModule
         Section(7);
         if (_table.Count > 0)
         {
-            s.Append([1, 0, Wop.I32Const, 1, Wop.End]);
-            s.Uleb(_table.Count);
-            foreach (Func f in _table) s.Uleb(IndexOf(f));
+            // Without the empty entries.
+            var runs = new List<(int From, int To)>();
+            for (int k = 1; k < table.Length; k++)
+                if (table[k] < 0) continue;
+                else if (runs.Count > 0 && runs[^1].To == k) runs[^1] = (runs[^1].From, k + 1);
+                else runs.Add((k, k + 1));
+            s.Uleb(runs.Count);
+            foreach (var (from, to) in runs)
+            {
+                s.Append([0, Wop.I32Const]);
+                s.Sleb(from);
+                s.Byte(Wop.End);
+                s.Uleb(to - from);
+                for (int k = from; k < to; k++) s.Uleb(table[k]);
+            }
             Section(9);
         }
         o2.Byte(10);
@@ -171,6 +185,78 @@ public sealed class WasmModule
             Section(0);
         }
         return o2.Bytes.ToArray();
+    }
+
+    /// <summary>The function table: one part with every function whose address is taken, and one more for each type that
+    /// calls name while there are functions of a similar type: C programs do call through cast pointers. There such
+    /// functions stand behind an adapter; what is of a quite different type stays a trap. The runtime's own calls of its own
+    /// functions have the right types.</summary>
+    private int[] Adapt(List<FuncCode> code, int imports)
+    {
+        int size = _table.Count + 1;
+        var table = new List<int>(size) { -1 };
+        foreach (Func f in _table) table.Add(IndexOf(f));
+        var calls = new List<string>();
+        var user = new HashSet<string>();
+        foreach (FuncCode c in code)
+            foreach (string t in ((WasmCode)c).Types)
+            {
+                if (_part.TryAdd(t, 0)) calls.Add(t);
+                if (c.Fn is { Runtime: false }) user.Add(t);
+            }
+        var made = new Dictionary<(string, Func), int>();
+        foreach (string t in calls)
+        {
+            int[]? part = null;
+            for (int k = 0; k < _table.Count; k++)
+            {
+                Func f = _table[k];
+                string own = WasmSig.Of(f);
+                if (own == t || (f.Runtime && !user.Contains(t)) || !Similar(own, t)) continue;
+                if (part == null)
+                {
+                    part = new int[size];
+                    Array.Fill(part, -1);
+                    for (int j = 0; j < _table.Count; j++) if (WasmSig.Of(_table[j]) == t) part[j + 1] = IndexOf(_table[j]);
+                }
+                part[k + 1] = imports + code.Count;
+                code.Add(Adapter(t, own, f));
+            }
+            if (part == null) continue;
+            _part[t] = table.Count;
+            table.AddRange(part);
+        }
+        return [.. table];
+    }
+
+    /// <summary>One takes the first parameters of the other, up to the width of integers.</summary>
+    private static bool Similar(string x, string y)
+    {
+        for (int k = 0; x[k] != '>' && y[k] != '>'; k++)
+            if (x[k] is 'f' or 'd' ? x[k] != y[k] : y[k] is 'f' or 'd') return false;
+        return true;
+    }
+
+    private static WasmCode Adapter(string from, string to, Func f)
+    {
+        var c = new WasmBuffer();
+        c.Byte(0);
+        int n = from.IndexOf('>'), m = to.IndexOf('>');
+        for (int k = 0; k < m; k++)
+        {
+            if (k >= n) { c.Zero(to[k]); continue; }
+            c.Byte(Wop.LocalGet);
+            c.Uleb(k);
+            c.Convert(from[k], to[k]);
+        }
+        c.Byte(Wop.Call);
+        var call = new CodeReloc { At = c.Length, Kind = RelocKind.Call, Fn = f };
+        bool gives = to.Length > m + 1, wants = from.Length > n + 1;
+        if (gives && wants) c.Convert(to[m + 1], from[n + 1]);
+        else if (gives) c.Byte(Wop.Drop);
+        else if (wants) c.Zero(from[n + 1]);
+        c.Byte(Wop.End);
+        return new WasmCode { Name = f.Name + "." + from, Sig = from, Code = c.Bytes.ToArray(), Relocs = [call] };
     }
 
     private static long Align(long v, long a) => (v + a - 1) / a * a;
@@ -222,6 +308,7 @@ public sealed class WasmModule
                         RelocKind.Call => IndexOf(r.Fn!),
                         RelocKind.FuncAbs => _slot[r.Fn!.Resolved],
                         RelocKind.HeapBase => heap,
+                        RelocKind.TypeTable => _part[c.Types[(int)r.Addend]],
                         _ => r.Sym == null ? _tcb : _at[r.Sym.Resolved] + r.Addend,
                     };
                     o.Sleb(narrow ? (int)v : v);
