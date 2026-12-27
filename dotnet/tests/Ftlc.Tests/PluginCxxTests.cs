@@ -153,6 +153,16 @@ public sealed class PluginCxxTests
         ("a.json", """{"name": "Tea", "c": "x", "lvl": "dark-green", "r": [1.5, -0.0], "servers": [{"host": "x", "port": 1}, {"host": "y", "port": 2, "weight": 1}]}"""),
         ("i.csv", "title,price,stock\nTea,4.5,12\nCoffee,7.25,\n"), ("n.toml", "x = 2\ny = 0\n"), ("b.bin", "abc\n"))));
 
+    [Fact]
+    public async Task ALoadInAHeaderIsOneVariable() => Assert.Equal("1 2 2\n", await RunAsync(Build("""
+        #include "h.h"
+        extern "C" int printf(const char*, ...);
+        const s* other();
+        int main() { printf("%d %d %ld\n", other() == &a, a.v[1], b.v[1]); }
+        """,
+        ("h.h", "#include <array>\n#include <span>\nstruct s { std::span<const int> v; };\ninline constexpr s a = __load(\"s.json\");\ninline constexpr auto b = __load(\"s.json\");\n"),
+        ("s.json", """{"v": [1, 2, 3]}"""), ("q.cpp", "#include \"h.h\"\nconst s* other() { return &a; }\n"))));
+
     [Theory]
     [InlineData("struct a { short port; const char* lvl; } v = __load(\"p.json\");", "p.json:1:10: error: in v.port: 70000 is out of the range of 'short int' (-32768 .. 32767)")]
     [InlineData("struct a { int port; enum class e { red } lvl; } v = __load(\"p.json\");", "p.json:1:24: error: in v.lvl: 'gren' is not an enumerator of 'a::e'")]
