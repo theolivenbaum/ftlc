@@ -13,6 +13,7 @@
     <!-- Run as a program: a process compiles for one target. -->
     <ProjectReference Include="../../src/Ftlc/Ftlc.csproj" />
     <Content Include="../wasi.mjs" Link="wasi.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../macho.c" Link="macho.c" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../corpus/**" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

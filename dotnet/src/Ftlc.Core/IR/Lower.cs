@@ -7,7 +7,7 @@ namespace Ftlc.IR;
 
 /// <summary>Typed trees to IR, one function at a time. Locals are allocas; memory-class values (structs, long double,
 /// __int128) are represented by their address.</summary>
-public sealed class Lower
+public sealed partial class Lower
 {
     private readonly SourceMap _map;
     private readonly Func<string, Func> _runtime;
@@ -86,6 +86,7 @@ public sealed class Lower
 
     private Inst Load(Inst addr, CType t, long off = 0)
     {
+        if (Atomic(t)) return AtomicLoad(Offset(addr, off), t);
         if (t.IsMemory) return Offset(addr, off);
         if (t.IsPtr) return LoadPtr(addr, off, t.Volatile);
         Inst i = Emit(Op.Load, TyOf(t), addr, imm: off);
@@ -124,6 +125,9 @@ public sealed class Lower
     }
 
     private Inst Temp(CType t) => Alloca(t.Size, t.Align);
+
+    private static bool HasLabel(Stmt? s) => s != null && (s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default
+        || HasLabel(s.Init) || HasLabel(s.Body) || HasLabel(s.Else) || (s.Items != null && s.Items.Exists(HasLabel)));
 
     // ---- functions ----
 
@@ -231,12 +235,11 @@ public sealed class Lower
             {
                 if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
                 {
-                    // Both arms may hold labels: the one not taken is reached only through them.
+                    // The arm not taken is reached only through labels in it.
+                    Block after = NewBlock(), dead = NewBlock();
                     Stmt? live = s.E.I != 0 ? s.Body : s.Else, other = s.E.I != 0 ? s.Else : s.Body;
                     if (live != null) Statement(live);
-                    // The runtime calls functions there that only other targets have.
                     if (!HasLabel(other)) return;
-                    Block after = NewBlock(), dead = NewBlock();
                     Go(after);
                     Start(dead);
                     if (other != null) Statement(other);
@@ -530,9 +533,6 @@ public sealed class Lower
         Value(e);
     }
 
-    private static bool HasLabel(Stmt? s) => s != null && (s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default
-        || HasLabel(s.Body) || HasLabel(s.Else) || HasLabel(s.Init) || (s.Items?.Exists(HasLabel) ?? false));
-
     private void Branch(Expr c, Block t, Block f)
     {
         switch (c.Kind)
@@ -750,8 +750,8 @@ public sealed class Lower
     /// <summary>An I32 to the canonical form of a type of at most 32 bits.</summary>
     private Inst Narrow(Inst v, CType to) => to.Kind switch
     {
+        TypeKind.UChar or TypeKind.Char when to.IsUnsigned => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Char or TypeKind.SChar => Emit(Op.SExt8, Ty.I32, v),
-        TypeKind.UChar => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Short => Emit(Op.SExt16, Ty.I32, v),
         TypeKind.UShort => Emit(Op.ZExt16, Ty.I32, v),
         _ => v,
@@ -989,6 +989,7 @@ public sealed class Lower
             // The value may be the address of something that computing the target changes: no such C is defined.
             Inst from = Value(e.B!);
             Inst to = Addr(l);
+            if (Atomic(t)) { AtomicStore(to, from, t); return from; }
             Copy(to, from, t.Size);
             return to;
         }
@@ -1036,6 +1037,7 @@ public sealed class Lower
         }
         Inst a = Addr(l);
         if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
+        if (Atomic(t) && t.IsMemory) return AtomicMemoryStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
         Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
         Store(a, v, t);
         return v;
@@ -1097,6 +1099,11 @@ public sealed class Lower
         if (IsAtomic(t))
         {
             var (o, n) = AtomicStep(a, t, Next);
+            return post ? o : n;
+        }
+        if (Atomic(t) && t.IsMemory)
+        {
+            var (o, n) = AtomicMemoryStep(a, t, Next);
             return post ? o : n;
         }
         if (t.IsMemory)

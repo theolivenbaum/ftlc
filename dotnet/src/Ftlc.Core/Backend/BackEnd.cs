@@ -22,7 +22,12 @@ public abstract class BackEnd
         ?? throw new Support.CompileError($"error: FTLC does not support the target {Target.Current.Name} yet (C# port)");
 
     /// <summary>The one place that knows which targets exist; null: not ported yet.</summary>
-    private static BackEnd? For(Target t) => t == Target.X64Linux ? new X64LinuxBackEnd() : t == Target.X64Windows ? new Windows.WindowsBackEnd() : t.Arch == Arch.Wasm ? new Wasm.WasmBackEnd() : null;
+    private static BackEnd? For(Target t) => t.Arch switch
+    {
+        Arch.A64 => new A64BackEnd(t.Os),
+        Arch.Wasm => new Wasm.WasmBackEnd(),
+        _ => t.Os switch { Os.Linux => new X64LinuxBackEnd(), Os.Windows => new Windows.WindowsBackEnd(), _ => null },
+    };
 
     public abstract ICodeGen NewGenerator();
 

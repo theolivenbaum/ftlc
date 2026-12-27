@@ -21,6 +21,7 @@ public sealed partial class Parser
     private static long Wrap(long v, CType t) => t.Kind switch
     {
         TypeKind.Bool => v != 0 ? 1 : 0,
+        TypeKind.Char when !Target.Current.CharSigned => (byte)v,
         TypeKind.Char or TypeKind.SChar => (sbyte)v,
         TypeKind.UChar => (byte)v,
         TypeKind.Short => (short)v,

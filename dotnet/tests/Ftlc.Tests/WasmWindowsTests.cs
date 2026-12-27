@@ -14,7 +14,7 @@ public sealed class WasmWindowsTests
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there.</summary>
-    private static readonly string[] NotWasi = ["threads", "bug_signal_info_handler", "bug_long_constants", "float_ops", "bug_torture"];
+    private static readonly string[] NotWasi = ["threads", "bug_atomic_objects", "bug_signal_info_handler", "bug_long_constants", "float_ops", "bug_torture"];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler.
 

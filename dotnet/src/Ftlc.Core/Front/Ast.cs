@@ -37,7 +37,7 @@ public sealed class CType
     };
     public int Align => Kind switch
     {
-        TypeKind.Struct => Struct!.Align,
+        TypeKind.Struct => (Q & Quals.Atomic) != 0 && Size is 2 or 4 or 8 or 16 ? Math.Max((int)Size, Struct!.Align) : Struct!.Align,
         TypeKind.Array => Base!.Align,
         _ => _align,
     };
@@ -52,7 +52,7 @@ public sealed class CType
     public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex || IsX87;
     /// <summary>An 80-bit long double. On other targets long double is computed as double.</summary>
     public bool IsX87 => Kind == TypeKind.LDouble && Target.Current.X87;
-    public bool IsUnsigned => Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
+    public bool IsUnsigned => (Kind == TypeKind.Char && !Target.Current.CharSigned) || Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
         or TypeKind.ULLong or TypeKind.UInt128 or TypeKind.Ptr;
     /// <summary>A variable size anywhere in the type, such as behind a pointer.</summary>
     public bool IsVariable => IsVla || (Kind is TypeKind.Ptr or TypeKind.Array or TypeKind.Func && Base!.IsVariable);

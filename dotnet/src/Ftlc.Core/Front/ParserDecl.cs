@@ -322,11 +322,13 @@ public sealed partial class Parser
         return t;
     }
 
-    /// <summary>Offsets, by the System V rules as GCC applies them.</summary>
+    /// <summary>Offsets, by the System V rules as GCC applies them; on ARM64 (AAPCS64) bit-fields without a name align the
+    /// struct too.</summary>
     private static void Layout(StructDef d, List<(int Align, bool Packed)> aligns, Attrs a, int pack)
     {
         long bits = 0, size = 0;
         int align = 1;
+        bool aapcs = Target.Current is { Arch: Arch.A64, Os: Os.Linux };       // Apple keeps to System V
         for (int k = 0; k < d.Fields.Count; k++)
         {
             Field f = d.Fields[k];
@@ -341,6 +343,8 @@ public sealed partial class Parser
                 if (f.BitWidth < 0)
                 {
                     bits = (bits + unit - 1) / unit * unit;
+                    size = Math.Max(size, bits / 8);
+                    if (aapcs) align = Math.Max(align, f.Ty.Align);
                     continue;
                 }
                 if (!packed && pack == 0)
@@ -350,7 +354,7 @@ public sealed partial class Parser
                 else if (aligns[k].Align > 0) bits = (bits + al * 8 - 1) / (al * 8) * (al * 8);
                 f.Offset = bits;    // in bits, until the size is known
                 bits += f.BitWidth;
-                if (f.Name != 0) align = Math.Max(align, al);
+                if (f.Name != 0 || aapcs) align = Math.Max(align, al);
             }
             else
             {
@@ -652,7 +656,7 @@ public sealed partial class Parser
                 Func f = DeclareFunction(d, s, t);
                 if (K == Tok.LBrace)
                 {
-                    // A system's own file replaces functions of the common runtime.
+                    // In the runtime, macOS's and Windows's definitions replace Linux's.
                     if (f.HasBody && !_runtime) throw Err(d.Pos, $"redefinition of '{f.Name}'");
                     // The definition's own parameters, whatever declarations came before.
                     f.Ty = t;
