@@ -26,6 +26,7 @@ public sealed partial class Parser
         _i = 0;
         _lib = _runtime = false;
         _pack = 0;
+        _warnOn = Engine is { Warnings.None: false };
         _packStack.Clear();
         while (K == Tok.PragmaPack) ApplyPack(_t[_i++].Sym);
         while (K != Tok.Eof)
@@ -35,6 +36,9 @@ public sealed partial class Parser
             GuardedX(null);
         }
         Drain();
+        UnitWarnings();
+        _warnOn = false;
+        _poison.Clear();
         _cxx = false;
     }
 

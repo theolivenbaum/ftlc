@@ -143,6 +143,7 @@ public sealed partial class Parser
         x.Completing = false;
         cls.Struct.Complete = true;
         DeclareSpecials(cls);
+        if (!_lib && !_pat && _sfinae + _trial + _unevaluated == 0 && (_fn == null || !IsInstance(_fn))) _checkLater.AddRange(x.Bodies);
         Restore(p);
         _access = access;
         _i = end;

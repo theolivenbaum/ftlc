@@ -32,6 +32,7 @@ public sealed partial class Parser
             Restore(p);
             (_lives, _noAbstract, _noAccess, _nest, _cLinkage, _externBlock, _access, _contract, _pendingVla, _autoAt, _late) = (lives, noabs, noacc, nest, c, ext, access, contract, null, -1, null);
             Report(e, start);
+            if (block != null) _errorsBefore = -1;      // the function has a hole: nothing is said about all of it
             if (block != null) block.Items!.RemoveRange(items, block.Items.Count - items);
             int end = SkipX(start, block == null);
             if (end == start && _t[end].Kind != Tok.Eof) end++;

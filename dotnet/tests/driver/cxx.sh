@@ -28,3 +28,39 @@ try -std=c++23 b.cpp
 try -std=c++26 -fcontract-evaluation-semantic=maybe b.cpp
 printf 'import foo;\n' > m.cpp
 try m.cpp
+
+cat > warn.cpp <<'EOF'
+#include <cstdio>
+#include <string>
+#include <vector>
+struct Base { virtual ~Base() = default; virtual int f(int) const; virtual void g(); };
+struct D : Base {
+    int a, b;
+    D() : b(1), a(b) { h(); }
+    int f(long) const;
+    void g();
+    virtual void h();
+    ~D() override;
+};
+struct D2 : D { void h() override; };
+struct NoVirt { virtual void g(); };
+struct [[nodiscard]] Status { int v; };
+Status check();
+int& local() { int l = 1; return l; }
+std::string_view view() { return std::string("abc"); }
+double third(int a) { return a / 3; }
+void all(NoVirt* p, const std::vector<int>& v) {
+    delete p;
+    check();
+    v.empty();
+    for (int i = 0; i < v.size(); i++) printf("%s\n", v[i]);
+    auto k = [](int q) { int w; return q; };
+    try { k(1); } catch (D d) { }
+}
+template <class T> T instance(T t) { if (t < 0) return 1; return t; }
+unsigned ok = instance(3u);
+int main() { D d; }
+EOF
+try -Wall -c warn.cpp -o warn.o
+try -Wall -Werror=reorder -Wno-missing-override -c warn.cpp -o warn.o
+try -w -c warn.cpp -o warn.o

@@ -69,3 +69,142 @@ m.cpp:1:1: error: FTLC does not support modules (only 'import std;' and 'import 
 
 1 error
 exit 1
+$ ftlc -Wall -c warn.cpp -o warn.o
+warn.cpp:8:9: warning: 'f' hides 'Base::f' instead of overriding it: parameter 1 is 'int' there, 'long int' here [-Wmissing-override]
+  4 │ struct Base { virtual ~Base() = default; virtual int f(int) const; virtual void g(); };
+    │                                                      - the virtual function
+    ⋮
+  8 │     int f(long) const;
+    │         ^
+
+warn.cpp:9:10: warning: 'g' overrides 'Base::g' but is not marked 'override' [-Wmissing-override]
+  9 │     void g();
+    │          ^
+    help: mark it 'override'
+
+warn.cpp:17:34: warning: returning a reference to local variable 'l' [-Wreturn-local-addr]
+ 17 │ int& local() { int l = 1; return l; }
+    │                    -             ^ dangles: 'l' is destroyed when 'local' returns
+    │                    declared here
+
+warn.cpp:18:34: warning: returning a view of a temporary [-Wreturn-local-addr]
+ 18 │ std::string_view view() { return std::string("abc"); }
+    │                                  ^^^^^^^^^^^^^^^^^^ this temporary is destroyed at the end of the return statement
+    help: the caller gets a dangling view; return by value instead
+
+warn.cpp:19:30: warning: 'a / 3' is integer division, then converted to 'double' [-Wint-division]
+ 19 │ double third(int a) { return a / 3; }
+    │                              ^^^^^
+    help: '(double)a / 3'
+
+warn.cpp:21:5: warning: deleting an object of polymorphic class type 'NoVirt' which has a non-virtual destructor [-Wdelete-non-virtual-dtor]
+ 21 │     delete p;
+    │     ^^^^^^^^ if this points to a class derived from 'NoVirt', its destructor does not run
+    help: declare it virtual in 'NoVirt': 'virtual ~NoVirt() = default;'
+
+warn.cpp:22:5: warning: ignoring returned value of type 'Status', declared with attribute 'nodiscard' [-Wunused-result]
+ 22 │     check();
+    │     ^^^^^^^ result discarded
+    help: use it, or cast to '(void)' if dropping it is intended
+
+warn.cpp:23:5: warning: ignoring return value of 'v.empty()', declared with attribute 'nodiscard' [-Wunused-result]
+ 23 │     v.empty();
+    │     ^^^^^^^^^
+
+warn.cpp:24:21: warning: comparison of integers of different signs: 'int' and 'unsigned long' [-Wsign-compare]
+ 24 │     for (int i = 0; i < v.size(); i++) printf("%s\n", v[i]);
+    │                     ^ 'i' counts up from 0 as 'int'
+    help: declare the counter as 'size_t i'
+    note: the comparison is right while 'i' >= 0, but 'v.size()' can exceed INT_MAX and then 'i' overflows
+
+warn.cpp:24:56: warning: format '%s' expects argument of type 'char*', but argument 2 has type 'int' [-Wformat]
+ 24 │     for (int i = 0; i < v.size(); i++) printf("%s\n", v[i]);
+    │                                                --      ^ 'int'
+    │                                                expects 'char*'
+
+warn.cpp:25:30: warning: unused variable 'w' [-Wunused-variable]
+ 25 │     auto k = [](int q) { int w; return q; };
+    │                              ^
+
+warn.cpp:26:26: warning: catching 'D' by value slices derived exceptions and copies it [-Wcatch-value]
+ 26 │     try { k(1); } catch (D d) { }
+    │                          ^^^
+    help: catch by const reference: 'const D& d'
+
+warn.cpp:7:17: warning: 'a' is initialized from 'b' before 'b' is initialized [-Wreorder]
+  7 │     D() : b(1), a(b) { h(); }
+    │           ----  ^^^^ runs first: members initialize in declaration order (a, then b)
+    │           runs second
+    help: reorder the members, or the initializers to match
+
+warn.cpp:7:25: warning: 'h' is virtual, but in 'D's constructor it calls 'D::h', never an override [-Wvirtual-in-ctor]
+  7 │     D() : b(1), a(b) { h(); }
+    │                         ^
+    help: call it after construction, or qualify it as 'D::h()' if that is intended
+
+14 warnings
+$ ftlc -Wall -Werror=reorder -Wno-missing-override -c warn.cpp -o warn.o
+warn.cpp:17:34: warning: returning a reference to local variable 'l' [-Wreturn-local-addr]
+ 17 │ int& local() { int l = 1; return l; }
+    │                    -             ^ dangles: 'l' is destroyed when 'local' returns
+    │                    declared here
+
+warn.cpp:18:34: warning: returning a view of a temporary [-Wreturn-local-addr]
+ 18 │ std::string_view view() { return std::string("abc"); }
+    │                                  ^^^^^^^^^^^^^^^^^^ this temporary is destroyed at the end of the return statement
+    help: the caller gets a dangling view; return by value instead
+
+warn.cpp:19:30: warning: 'a / 3' is integer division, then converted to 'double' [-Wint-division]
+ 19 │ double third(int a) { return a / 3; }
+    │                              ^^^^^
+    help: '(double)a / 3'
+
+warn.cpp:21:5: warning: deleting an object of polymorphic class type 'NoVirt' which has a non-virtual destructor [-Wdelete-non-virtual-dtor]
+ 21 │     delete p;
+    │     ^^^^^^^^ if this points to a class derived from 'NoVirt', its destructor does not run
+    help: declare it virtual in 'NoVirt': 'virtual ~NoVirt() = default;'
+
+warn.cpp:22:5: warning: ignoring returned value of type 'Status', declared with attribute 'nodiscard' [-Wunused-result]
+ 22 │     check();
+    │     ^^^^^^^ result discarded
+    help: use it, or cast to '(void)' if dropping it is intended
+
+warn.cpp:23:5: warning: ignoring return value of 'v.empty()', declared with attribute 'nodiscard' [-Wunused-result]
+ 23 │     v.empty();
+    │     ^^^^^^^^^
+
+warn.cpp:24:21: warning: comparison of integers of different signs: 'int' and 'unsigned long' [-Wsign-compare]
+ 24 │     for (int i = 0; i < v.size(); i++) printf("%s\n", v[i]);
+    │                     ^ 'i' counts up from 0 as 'int'
+    help: declare the counter as 'size_t i'
+    note: the comparison is right while 'i' >= 0, but 'v.size()' can exceed INT_MAX and then 'i' overflows
+
+warn.cpp:24:56: warning: format '%s' expects argument of type 'char*', but argument 2 has type 'int' [-Wformat]
+ 24 │     for (int i = 0; i < v.size(); i++) printf("%s\n", v[i]);
+    │                                                --      ^ 'int'
+    │                                                expects 'char*'
+
+warn.cpp:25:30: warning: unused variable 'w' [-Wunused-variable]
+ 25 │     auto k = [](int q) { int w; return q; };
+    │                              ^
+
+warn.cpp:26:26: warning: catching 'D' by value slices derived exceptions and copies it [-Wcatch-value]
+ 26 │     try { k(1); } catch (D d) { }
+    │                          ^^^
+    help: catch by const reference: 'const D& d'
+
+warn.cpp:7:17: error: 'a' is initialized from 'b' before 'b' is initialized [-Werror=reorder]
+  7 │     D() : b(1), a(b) { h(); }
+    │           ----  ^^^^ runs first: members initialize in declaration order (a, then b)
+    │           runs second
+    help: reorder the members, or the initializers to match
+
+warn.cpp:7:25: warning: 'h' is virtual, but in 'D's constructor it calls 'D::h', never an override [-Wvirtual-in-ctor]
+  7 │     D() : b(1), a(b) { h(); }
+    │                         ^
+    help: call it after construction, or qualify it as 'D::h()' if that is intended
+
+1 error, 11 warnings
+ftlc: some warnings being treated as errors
+exit 1
+$ ftlc -w -c warn.cpp -o warn.o

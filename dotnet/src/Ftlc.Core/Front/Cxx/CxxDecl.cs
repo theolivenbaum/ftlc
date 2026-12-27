@@ -19,7 +19,7 @@ public sealed partial class Parser
         public CType Ty = null!;
         public int Name, Pos;
         public Src Default;
-        public bool Pack, This;
+        public bool Pack, This, Unused;
     }
 
     private sealed class XDecl
@@ -769,6 +769,7 @@ public sealed partial class Parser
         p.Ty = t;
         p.Name = d.Name;
         p.Pack = d.Pack;
+        p.Unused = d.A.Unused || s.A.Unused;
         if (d.Pos != 0) p.Pos = d.Pos;
         if (K == Tok.Assign)
         {
@@ -1554,6 +1555,7 @@ public sealed partial class Parser
             }
             else v = new Var { Name = "", Ty = p.Ty, Pos = p.Pos };
             v.Ty = p.Ty;
+            v.MaybeUnused = p.Unused;
             v.X ??= new VarInfo();
             v.X.Owner = f;
             l.Add(v);
@@ -1694,6 +1696,7 @@ public sealed partial class Parser
     private void Finish(Func f, XDecl d)
     {
         FuncInfo x = f.X!;
+        if (_warn) NoteFunction(f, d.A);
         MoreDefaults(f, d);
         x.ParamScope = d.ParamScope;
         if (d.ParamScope != null) { d.ParamScope.Fn = f; x.Scope = d.ParamScope.Parent!; }

@@ -27,7 +27,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     public async Task<Outcome> RunAsync()
     {
         o.Diagnostics.Color = color;
-        o.Diagnostics.Warnings.Resolve(cxx: false);
+        o.Diagnostics.Warnings.Resolve(cxx: o.Inputs.Exists(f => LangOf(f) == Lang.Cxx));
         foreach (string w in o.Warnings) _r.Err.Append(Message(false, w));
         try { await CompileAsync(); }
         catch (Fatal e)

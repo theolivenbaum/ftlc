@@ -204,6 +204,8 @@ public sealed partial class Parser
         x.Completing = false;
         cls.Struct!.Complete = true;
         DeclareSpecials(cls);
+        if (_warn && attrs.NoDiscard != null) _noDiscard.Add(cls.Struct);
+        if (_warn && x.Tmpl == null) ClassWarnings(cls, x);
         _scope = outer;
         _access = access;
         _noGt = nogt;
