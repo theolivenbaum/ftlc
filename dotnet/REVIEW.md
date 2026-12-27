@@ -124,8 +124,9 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
     differs from GCC's); `_Generic(1.0f64x, long double: 1, default: 0)` is 1, as `_Float64x` is the same type as `long double`;
     (fixed by the same commit: an error) `#pragma scalar_storage_order` is ignored without a word.
 13. (Fixed: "Atomic objects of several words are read and written in one piece") `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. (Fixed: "Inline assembly: the x87 constraints t and u and a register variable on rsp") x87 constraints `t` and `u` are rejected.
-14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
-    `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
+14. (Fixed: "C: a tag declared in the condition of a statement is local to it") A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
+    `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an
+    `#include` (kept: the library is one image, and it does not know which header a macro belongs to; `docs/differences.md` has this of types).
 15. (Fixed: "std::pow and its kin for the types of <stdfloat>") C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
     itself for types without an overload of their own. (Fixed: "using std::ranges::name for an unknown name, #embed in a list of C++") `using std::ranges::blah;` with an unknown name is accepted.
     (Fixed: "using std::ranges::name for an unknown name, #embed in a list of C++") `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.

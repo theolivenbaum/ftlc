@@ -3146,7 +3146,12 @@ Stmt* Parser::statement_scoped() {
     usize mark = temps_.size();
     usize saved_mark = stmt_temp_mark_;
     stmt_temp_mark_ = mark;
+    // Since C99 a tag declared in the condition of a statement is local to the statement.
+    Tok k = peek().kind;
+    bool own = !cxx() && c_stdc_version >= 199901 && (k == Tok::KwIf || k == Tok::KwWhile || k == Tok::KwDo || k == Tok::KwSwitch);
+    if (own) push_scope();
     Stmt* s = statement_inner();
+    if (own) s = close_scope_after(s, s->loc);
     stmt_temp_mark_ = saved_mark;
     Var* keep = nullptr;
     if (stmt_expr_level_ == int(nest_depth_) && s->kind == StmtKind::Expr && s->expr
