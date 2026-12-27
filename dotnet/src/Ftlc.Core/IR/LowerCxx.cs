@@ -82,7 +82,7 @@ public sealed partial class Lower
 
     private void Unwinding()
     {
-        if (!_b.Closed) { if (Escapes(_due)) _f.Throws = true; Go(PadOf(_due)); }
+        if (!_b.Closed) { if (Escapes(_due)) (_f.Throwing ??= []).Add(_b); Go(PadOf(_due)); }
         Dead();
     }
 
@@ -285,31 +285,5 @@ public sealed partial class Lower
                 return I32(0);
         }
         throw new InvalidOperationException("not an expression to compile: " + e.Kind);
-    }
-
-    /// <summary>Decides which tests of the exception flag are needed: a function throws when one it calls does and
-    /// nothing inside stops that.</summary>
-    public static void PruneChecks(List<Function> fs)
-    {
-        if (!fs.Exists(f => f.Checks != null)) return;
-        var of = new Dictionary<Func, Function>();
-        foreach (Function f in fs) of[f.Source!] = f;
-        bool Throws(Inst call) => call.Fn == null || (of.TryGetValue(call.Fn, out Function? g) ? g.Throws || g.Source!.X == null && Backend.MachineCode.Is(call.Fn) : call.Fn.X != null);
-        for (bool more = true; more;)
-        {
-            more = false;
-            foreach (Function f in fs)
-            {
-                if (f.Throws || f.Checks == null) continue;
-                foreach (ExcCheck c in f.Checks) if (c.Escapes && Throws(c.Call)) { f.Throws = more = true; break; }
-            }
-        }
-        foreach (Function f in fs)
-        {
-            if (f.Checks == null) continue;
-            foreach (ExcCheck c in f.Checks)
-                if (c.Test != c.Call && !Throws(c.Call)) { c.Test.Op = Op.Const; c.Test.A = c.Test.B = null; c.Test.Imm = 0; }
-            f.Checks = null;
-        }
     }
 }

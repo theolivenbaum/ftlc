@@ -35,7 +35,13 @@ internal sealed class Gates(Front.Program program, bool all, Action<Block> refs)
         _work.Push(f.Entry);
         while (_work.TryPop(out Block? b))
         {
-            if (!_seen.Add(b)) continue;
+            if (_seen.Contains(b)) continue;
+            if (Hook(b) is { } hook && !IsOpen(hook))
+            {
+                (System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_waiting, hook, out _) ??= []).Add(b);
+                continue;
+            }
+            _seen.Add(b);
             foreach (Inst i in b.Insts)
             {
                 Use(i.B);
@@ -53,7 +59,17 @@ internal sealed class Gates(Front.Program program, bool all, Action<Block> refs)
             else for (int k = b.Succs.Length - 1; k >= 0; k--) _work.Push(b.Succs[k]);
         }
 
-        void Use(Inst? x) { if (x is { Op: Op.GlobalAddr or Op.TlsAddr, Sym: { Runtime: true, Written: false } v }) Written(v); }
+        void Use(Inst? x) { if (x is { Op: Op.GlobalAddr or Op.TlsAddr, Sym: { } v }) Written(v.Resolved); }
+    }
+
+    /// <summary>The runtime calls a function that something else may have put in a variable, after a look that it is not null: where
+    /// nothing did, the block is not reached.</summary>
+    private static Var? Hook(Block b)
+    {
+        foreach (Inst i in b.Insts)
+            if (i is { Op: Op.Call, Fn: null, A: { Op: Op.Load, Imm: 0, A: { Op: Op.GlobalAddr or Op.TlsAddr, Imm: 0, Sym.Resolved: { Gate: null, Relocs.Count: 0, Defined: true } v } } }
+                && (v.Runtime || v.Library) && v.Ty.Size == Target.Current.PtrSize) return v;
+        return null;
     }
 
     /// <summary>A branch on a question whose answer is no, as far as is known.</summary>
@@ -75,6 +91,7 @@ internal sealed class Gates(Front.Program program, bool all, Action<Block> refs)
         foreach (Function f in functions)
         {
             bool cut = false;
+            foreach (Block b in f.Blocks) if (Hook(b) is { } hook && !IsOpen(hook)) { foreach (Inst i in b.Insts) i.Block = null!; b.Insts.Clear(); b.Add(new Inst(Op.Unreachable, Ty.None)); cut = true; }
             foreach (Block b in f.Blocks)
                 if (b.Insts.Count > 0 && Closed(b.Term, out _, out int no)) { (b.Term.Op, b.Term.A, b.Term.Targets) = (Op.Br, null, [b.Term.Targets![no]]); cut = true; }
             foreach (Block b in f.Blocks)

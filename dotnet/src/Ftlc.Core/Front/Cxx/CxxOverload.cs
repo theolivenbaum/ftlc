@@ -338,7 +338,7 @@ public sealed partial class Parser
                 if (!(IsThis(p) || (p is { Kind: ExprKind.Var } && !p.V!.Global) || IsSimple(p))) { var (set, v) = Once(p); before = set; p = VarRef(v, pos); }
                 CType ct = CallTyOf(f);
                 Expr table = new(ExprKind.Cast, ct.Ptr.Ptr, pos) { A = VptrOf(p, x.Cls, pos) };
-                callee = new Expr(ExprKind.Deref, ct.Ptr, pos) { A = PtrAdd(table, x.VSlot * 8, ct.Ptr.Ptr, pos) };
+                callee = SlotOf(table, f, ct, pos);
             }
             a.Add(SameType(p.Ty.Unq, x.This!.Ty.Unq) ? AsValueOf(p) : new Expr(ExprKind.Cast, x.This.Ty.Unq, pos) { A = p });
             if (NeedsComplete(f)) a.Add(new Expr(ExprKind.Int, CType.Void.Ptr, pos) { I = 1 });

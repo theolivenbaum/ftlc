@@ -234,6 +234,7 @@ public sealed class Var
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
     public bool AddrTaken, Destroyed;   // Destroyed: a constant that its destructor writes to
+    public bool Library;            // of the C++ library
     public int Align;               // 0: the type's
     public byte[]? Data;            // a global's initial bytes; null: zeros
     public List<Reloc> Relocs = [];
@@ -255,7 +256,7 @@ public sealed class Var
 }
 
 /// <summary>An address stored in static data: of one of a variable, a function, or a string; plus an addend.</summary>
-public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null);
+public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null, Func? Slot = null);
 
 public sealed class Func
 {

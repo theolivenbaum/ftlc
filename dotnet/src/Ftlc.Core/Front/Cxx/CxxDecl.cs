@@ -1845,7 +1845,7 @@ public sealed partial class Parser
             _prog.Globals.Add(v);
             at.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = !_lib });
         }
-        if (_lib) v.Runtime = false;
+        if (_lib) (v.Runtime, v.Library) = (false, true);
         v.Align = Math.Max(v.Align, d.A.Align);
         v.X!.Constexpr |= s.Constexpr;
         v.Tls |= s.Tls;

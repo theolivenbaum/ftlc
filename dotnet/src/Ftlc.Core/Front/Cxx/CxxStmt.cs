@@ -1290,7 +1290,7 @@ public sealed partial class Parser
                 Expr table = new(ExprKind.Cast, ct.Ptr.Ptr, pos) { A = VptrOf(This(), x.Cls!, pos) };
                 var a = new List<Expr> { This() };
                 foreach (Var p in f.Params) if (p != x.This) a.Add(HandOn(p, pos));
-                PassCall(f, new Expr(ExprKind.Deref, ct.Ptr, pos) { A = PtrAdd(table, g.X!.VSlot * 8, ct.Ptr.Ptr, pos) }, a, g.Ty.Base!, to, !IsNoThrow(g), null, pos);
+                PassCall(f, SlotOf(table, g, ct, pos), a, g.Ty.Base!, to, !IsNoThrow(g), null, pos);
                 break;
             }
             case Synth.Body:

@@ -54,6 +54,7 @@ public sealed partial class Parser
         if (_root == null!) return;
         _cxx = true;
         LinkUnits();
+        SettleAtExit();
         if (_libInits.Count + _inits.Count + _early.Count > 0 && _prog.Main is { } main)
         {
             Func init = InitFn;

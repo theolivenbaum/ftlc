@@ -1472,6 +1472,7 @@ public sealed partial class Lower
         Inst call = Emit(Op.Call, ret.IsMemory ? Ty.None : TyOf(ret), callee);
         call.Fn = direct;
         call.Args = [.. a];
+        if (e.A is { Kind: ExprKind.Deref, Fn: { } slot }) (_f.Virtual ??= []).Add((call, slot, null));
         if (e.Throws) CheckExc(call, direct is { NoReturn: true });
         if (direct is { NoReturn: true })
         {

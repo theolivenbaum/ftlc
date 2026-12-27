@@ -955,7 +955,7 @@ public sealed partial class Parser
         {
             if (IsRef(t) && code!.B is { } p) foreach (Var tmp in Temps(p)) Immortal(code, tmp);
             if (code != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
-            if (drop != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = AtExit(v, drop, pos) });
+            if (drop != null) DropAtExit(v, t, drop, before, pos);
             UseVar(v);
             x.DynInit = true;
             if (into != null)
@@ -989,7 +989,12 @@ public sealed partial class Parser
         f.Body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = drop }] };
         Walk(drop, x => { if (x.V is { Global: false } l && _fn!.Locals.Remove(l)) f.Locals.Add(l); });
         _prog.Funcs.Add(f);
-        if (!v.Tls) return RuntimeCall("atexit", pos, FuncPtr(f, pos));
+        if (!v.Tls)
+        {
+            Var record = NewStatic("drop", InSpace(_std, N("__ftl_drop"))!.Ty!, pos);
+            record.Runtime = false;
+            return LibCall("__ftl_drop_at_exit", pos, AddrOfVar(record, pos), FuncPtr(f, pos));
+        }
         if (_prog.Runtime.TryGetValue("__ftl_tls_fini", out Func? fini)) fini.Fallback ??= LibFunc("__ftl_tls_run", pos);
         return LibCall("__ftl_tls_atexit", pos, FuncPtr(f, pos));
     }

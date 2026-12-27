@@ -111,6 +111,7 @@ public sealed partial class Compiler
     private readonly HashSet<Func> _seen = [];
     private readonly HashSet<Var> _vars = [];
     private readonly Gates _gates;
+    private readonly Virtuals _virtuals;
 
     private Compiler(CompileOptions o, bool cxx)
     {
@@ -122,6 +123,7 @@ public sealed partial class Compiler
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
         _gates = new Gates(_prog, o.WholeRuntime, Refs);
+        _virtuals = new Virtuals(_prog, o.WholeRuntime || o.Listing, Reach);
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -264,10 +266,12 @@ public sealed partial class Compiler
             if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
             _gates.Follow(ir);
+            _virtuals.Follow();
         }
         _gates.Decide(functions, _vars);
+        _virtuals.Decide(functions, _vars, _o.Level > 0);
 
-        Lower.PruneChecks(functions);
+        Exceptions.Prune(functions);
         UndefinedVars(lower);
         if (_o.Level > 0)
         {
@@ -395,7 +399,8 @@ public sealed partial class Compiler
         if (v.Runtime && (v.Relocs.Count > 0 || v.Data != null && v.Data.AsSpan().ContainsAnyExcept((byte)0))) _gates.Written(v);
         foreach (Reloc r in v.Relocs)
         {
-            if (r.Fn != null) Reach(r.Fn);
+            if (r.Slot != null) _virtuals.Slot(r);
+            else if (r.Fn != null) Reach(r.Fn);
             if (r.Label != null) Reach(r.Label.Owner!);
             if (r.Target != null) { _gates.Written(r.Target.Resolved); ReachVar(r.Target); }
         }

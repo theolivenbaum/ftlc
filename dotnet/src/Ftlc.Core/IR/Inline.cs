@@ -63,6 +63,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         if (callee == caller.Source || callee.NoInline || state.GetValueOrDefault(callee) != 2 || !_by.TryGetValue(callee, out Function? g)) return false;
         if (g.NoPromote || g.HasLabels || g.Blocks.Count > 200) return false;
         if (callee.AlwaysInline) return true;
+        // The length of what the caller was given is often known where the caller goes.
+        if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < 1000) return false;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
         int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
@@ -103,6 +105,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
             if (!some) break;
             any = true;
             f.ResolveAll();
+            Calls.Run(f);
             f.Rebuild();
             f.Dominators();
         }

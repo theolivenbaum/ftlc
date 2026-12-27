@@ -7,6 +7,7 @@ public sealed class Program
 {
     public List<Func> Funcs = [];
     public List<Var> Globals = [];
+    public HashSet<Func> Slots = [];    // of tables of virtual functions, that something calls through: see SlotKey
     public Func? Main;
     /// <summary>may_alias was seen: no accesses are told apart by their types.</summary>
     public bool AnyAlias;

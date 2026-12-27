@@ -215,7 +215,10 @@ public sealed class Function
     public int NextBlock;
     public List<Loop> Loops = [];       // outer ones first
     public List<ExcCheck>? Checks;      // C++: the tests of the exception flag, until it is known which are needed
+    public List<Block>? Throwing;       // C++: those from which an exception leaves the function
     public bool Throws;
+    /// <summary>C++: calls through a table of virtual functions, the slot, and what can be in it.</summary>
+    public List<(Inst Call, Func Slot, List<Func>? To)>? Virtual;
     public FunctionFacts? Facts;        // --facts
     public bool Rounding;               // -frounding-math
     public bool Debug;                  // -g: instructions get positions

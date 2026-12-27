@@ -499,7 +499,7 @@ public sealed partial class Parser
             else if (f.X.Pure && !f.X.Body.Has && !f.HasBody) { t = LibFunc("__ftl_pure_virtual", pos); at = off; }
             else t = f;
             t = Thunk(t, at - off, f.X.Dtor || t != f ? null : RetFix(slots[k], f), pos);
-            v.Relocs.Add(new Reloc(16 + 8 * k, null, t, 0));
+            v.Relocs.Add(new Reloc(16 + 8 * k, null, t, 0, Slot: SlotKey(s, k)));
         }
         return v;
     }
@@ -568,7 +568,7 @@ public sealed partial class Parser
         var (set, v) = Once(p);
         CType ct = CallTyOf(DeletingOf(cls));
         Expr table = new(ExprKind.Deref, ct.Ptr.Ptr, pos) { A = new Expr(ExprKind.Cast, ct.Ptr.Ptr.Ptr, pos) { A = VarRef(v, pos) } };
-        Expr callee = new(ExprKind.Deref, ct.Ptr, pos) { A = PtrAdd(table, d.X!.VSlot * 8, ct.Ptr.Ptr, pos) };
+        Expr callee = SlotOf(table, d, ct, pos);
         return Then(set, new Expr(ExprKind.Call, CType.Void, pos) { A = callee, Args = [new Expr(ExprKind.Cast, Info(cls).Ty.Ptr, pos) { A = VarRef(v, pos) }, IntLit(op, pos)], Throws = !IsNoThrow(d) });
     }
 
