@@ -16,6 +16,7 @@ public sealed class FuncCode
     public int[][] Tables = [];         // jump tables: offsets into the code
     public int[] Labels = [];           // of blocks whose address is taken, by AddrId
     public long Address;
+    public FuncDebug? Debug;
 }
 
 /// <summary>x86-64 code for one function, for a CPU with AVX2, BMI2 and FMA.</summary>
@@ -32,6 +33,11 @@ public sealed class Codegen
     private readonly List<Block[]> _tables = [];
     private int _slotBase, _frame, _saveAt;
     private bool _realign;
+    /// <summary>-g</summary>
+    public bool Debug { get; init; }
+    private FuncDebug? _dbg;
+    private bool _marker;               // rbp is saved first, for a debugger
+    private readonly List<int> _dbgLines = [], _dbgFrame = [];    // jumps before each row
 
     public FuncCode Run(Function f, bool optimize)
     {
@@ -39,12 +45,18 @@ public sealed class Codegen
         _a.Reset();
         _jumps.Clear();
         _tables.Clear();
+        _dbg = Debug ? new FuncDebug() : null;
+        _dbgLines.Clear();
+        _dbgFrame.Clear();
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
         _ra = new RegAlloc(f, _fold);
         _ra.Run();
+        _marker = Debug && !optimize && f.Debug;
+        if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
         Layout();
+        if (_dbg != null && f.Debug) Line(f.Source.Pos);
         Prologue();
         _blockAt = new int[f.Blocks.Count];
         _blockJump = new int[f.Blocks.Count];
@@ -59,11 +71,39 @@ public sealed class Codegen
             for (int m = k + 1; m < f.Blocks.Count && next == null; m++) if (_final[m] == f.Blocks[m]) next = f.Blocks[m];
             foreach (Inst i in b.Insts)
             {
+                if (_dbg != null && i.Pos != _dbgPos && i.Pos != 0 && i.Op is not (Op.Phi or Op.Arg or Op.Alloca) && !_fold.IsFolded(i)) Line(i.Pos);
                 if (i.IsTerm) Terminator(b, i, next);
                 else if (!_fold.IsFolded(i) && i.Op is not (Op.Phi or Op.Arg) && (i.Uses > 0 || i.HasEffect)) Emit(i);
             }
         }
         return Finish();
+    }
+
+    // ---- for debuggers ----
+
+    private int _dbgPos;
+
+    private void Line(int pos)
+    {
+        _dbg!.Lines.Add((_a.Pos, _dbgPos = pos));
+        _dbgLines.Add(_jumps.Count);
+    }
+
+    /// <summary>From here on the frame's address is reg + off; below 0: see <see cref="FuncDebug.Frame"/>.</summary>
+    private void Frame(int reg, int off, int extra, int saved)
+    {
+        if (_dbg == null) return;
+        _dbg.Frame.Add((_a.Pos, reg, off, extra, saved));
+        _dbgFrame.Add(_jumps.Count);
+    }
+
+    private static int DwarfReg(int r) => r < 8 ? ((ReadOnlySpan<int>)[0, 2, 1, 3, 7, 6, 4, 5])[r] : r;
+
+    /// <summary>The state between the prologue and the epilogue.</summary>
+    private void FrameOfBody()
+    {
+        int n = BitOperations.PopCount(_ra.UsedSaved);
+        if (_realign) Frame(7, -_saveAt - 1, 8 + 8 * n, n); else Frame(7, 8 + 8 * n + _frame, 0, n);
     }
 
     // ---- frame ----
@@ -120,16 +160,21 @@ public sealed class Codegen
 
     private void Prologue()
     {
-        for (int r = 0; r < 16; r++) if ((_ra.UsedSaved >> r & 1) != 0) _a.Push(r);
+        if (_marker) Save(R.Rbp);
+        // A debugger knows the end of the prologue by this.
+        if (_marker) _a.MovRR(R.Rbp, R.Rsp);
+        for (int r = 0; r < 16; r++) if ((_ra.UsedSaved >> r & 1) != 0 && !(_marker && r == R.Rbp)) Save(r);
         int pushed = 8 * BitOperations.PopCount(_ra.UsedSaved);
         if (_realign)
         {
             _a.MovRR(S1, R.Rsp);
+            Frame(11, 8 + pushed, 0, pushed / 8);
             _a.AluRI(5, R.Rsp, _frame, true);
             _a.AluRI(4, R.Rsp, -_align, true);
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
         else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
+        if (_frame > 0) FrameOfBody();
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
         foreach (Inst i in _f.Entry.Insts)
@@ -159,12 +204,25 @@ public sealed class Codegen
         }
     }
 
+    private void Save(int r)
+    {
+        _a.Push(r);
+        if (_dbg == null) return;
+        _dbg.Saves.Add(DwarfReg(r));
+        Frame(7, 8 + 8 * _dbg.Saves.Count, 0, _dbg.Saves.Count);
+    }
+
     private void Epilogue()
     {
+        int saved = BitOperations.PopCount(_ra.UsedSaved);
+        void Restore(int r) { _a.Pop(r); Frame(7, 8 * saved, 0, --saved); }
         if (_realign) _a.RM(0x8B, R.Rsp, new MemRef(R.Rsp, _saveAt), true);
         else if (_frame > 0) _a.AluRI(0, R.Rsp, _frame, true);
-        for (int r = 15; r >= 0; r--) if ((_ra.UsedSaved >> r & 1) != 0) _a.Pop(r);
+        if (_frame > 0) Frame(7, 8 + 8 * saved, 0, saved);
+        for (int r = 15; r >= 0; r--) if ((_ra.UsedSaved >> r & 1) != 0 && !(_marker && r == R.Rbp)) Restore(r);
+        if (_marker) Restore(R.Rbp);
         _a.Byte(0xC3);
+        if (_dbg != null) FrameOfBody();
     }
 
     // ---- where values are ----
@@ -1309,6 +1367,13 @@ public sealed class Codegen
             Tables = [.. _tables.Select(t => t.Select(Place).ToArray())],
             Labels = [.. _f.LabelBlocks.Select(b => b == null ? 0 : Place(b))],
         };
+        if (_dbg != null)
+        {
+            for (int k = 0; k < _dbg.Lines.Count; k++) _dbg.Lines[k] = (_dbg.Lines[k].At + shift[_dbgLines[k]], _dbg.Lines[k].Pos);
+            for (int k = 0; k < _dbg.Frame.Count; k++) _dbg.Frame[k] = _dbg.Frame[k] with { At = _dbg.Frame[k].At + shift[_dbgFrame[k]] };
+            if (_f.DebugVars != null) foreach (var (v, slot, indirect) in _f.DebugVars) if (_allocaAt.TryGetValue(slot, out long off)) _dbg.Vars.Add((v, off, indirect));
+            result.Debug = _dbg;
+        }
         ArrayPool<int>.Shared.Return(shift);
         return result;
     }

@@ -114,7 +114,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private CompileOptions Core(int level) => new()
     {
-        Level = level, Symbols = o.Debug, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
+        Level = level, Debug = o.Debug, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
 
     private async Task CompileAsync()
@@ -269,7 +269,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         SelectMembers(sources);
         int level = o.Level;
         if (!o.LevelGiven && sources.Exists(s => s.U != null)) level = sources.Where(s => s.U != null).Max(s => s.U!.Level);
-        CompileOptions c = Core(level) with { Symbols = o.Debug || sources.Exists(s => s.U?.Flags.Contains("-g") == true) };
+        CompileOptions c = Core(level) with { Debug = o.Debug || sources.Exists(s => s.U?.Flags.Contains("-g") == true) };
         if (!sources.Exists(s => s.From != null)) o.Diagnostics.Warnings.None = true;     // they were reported at -c
         else c = c with { QuietSources = [.. sources.Where(s => s.U != null).Select(s => s.S.Path)] };
         var ir = new StringBuilder();

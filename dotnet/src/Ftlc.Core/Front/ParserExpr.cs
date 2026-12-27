@@ -406,6 +406,7 @@ public sealed partial class Parser
             case Tok.Char:
             {
                 Advance();
+                if (!_runtime && _names.Bytes(t.Sym)[^2] == '\'' && _names.Bytes(t.Sym).IndexOf((byte)'\'') == _names.Bytes(t.Sym).Length - 2) throw Err(pos, "empty character constant");
                 int v = Literals.CharValue(_names.Bytes(t.Sym), out char prefix);
                 CType ty = prefix switch { 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Int };
                 return IntLit(Wrap(v, ty), pos, ty);
@@ -449,7 +450,11 @@ public sealed partial class Parser
         if (y == null)
         {
             string plain = name.StartsWith("__builtin_", StringComparison.Ordinal) ? name[10..] : name;
-            if ((plain != name || !_prog.Runtime.ContainsKey(name)) && RuntimeNamed(plain) is { } rf) return new Expr(ExprKind.FuncRef, rf.Ty, pos) { Fn = rf };
+            if ((plain != name || !_prog.Runtime.ContainsKey(name)) && RuntimeNamed(plain) is { } rf)
+            {
+                if (plain == name) CheckIncluded(name, pos);
+                return new Expr(ExprKind.FuncRef, rf.Ty, pos) { Fn = rf };
+            }
             if (K == Tok.LParen)
             {
                 _i--;
@@ -469,6 +474,7 @@ public sealed partial class Parser
             return new Expr(ExprKind.FuncRef, f.Ty, pos) { Fn = f };
         }
         if (y == null) throw Undeclared(t.Sym, pos);
+        if (y is { Kind: SymKind.Func, F.Runtime: true }) CheckIncluded(name, pos);
         return y.Kind switch
         {
             SymKind.EnumConst => IntLit(y.Value, pos, Plain(y.Ty!)),

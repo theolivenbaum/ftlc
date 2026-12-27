@@ -46,6 +46,7 @@ public sealed partial class Preprocessor : IMacroTrace
 
     private bool Strict => _macros.ContainsKey(_names.Intern("__STRICT_ANSI__"));
     private readonly HashSet<string> _builtinRead = [];
+    public IReadOnlySet<string> Included => _builtinRead;
 
     private void NoteHeader(string path, bool system) { if (_readSet.Add(path)) _read.Add((path, system)); }
 

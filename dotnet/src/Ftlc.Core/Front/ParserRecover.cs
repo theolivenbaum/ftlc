@@ -19,15 +19,15 @@ public sealed partial class Parser
 
     private void GuardedItem(Stmt block)
     {
-        int start = _i, marks = _marks.Count, loops = _loops, unevaluated = _unevaluated, switches = _switches.Count, items = block.Items!.Count;
+        int start = _i, marks = _marks.Count, loops = _loops, unevaluated = _unevaluated, paramDepth = _paramDepth, switches = _switches.Count, items = block.Items!.Count;
         Func? fn = _fn;
         try { BlockItem(block); }
         catch (CompileError e)
         {
             Failed(e, start);
             block.Items.RemoveRange(items, block.Items.Count - items);
-            (_loops, _unevaluated, _fn, _pendingVla) = (loops, unevaluated, fn, null);
-            while (_switches.Count > switches) { _switches.Pop(); _switchTypes.Pop(); }
+            (_loops, _unevaluated, _fn, _pendingVla, _paramDepth) = (loops, unevaluated, fn, null, paramDepth);
+            while (_switches.Count > switches) { _switches.Pop(); _switchTypes.Pop(); _switchScopes.Pop(); }
             Resume(start, marks, false);
         }
     }
@@ -44,7 +44,7 @@ public sealed partial class Parser
         {
             Failed(e, start);
             _poison.RemoveRange(poison, _poison.Count - poison);
-            (_loops, _unevaluated, _fn, _pendingVla) = (0, 0, null, null);
+            (_loops, _unevaluated, _fn, _pendingVla, _paramDepth) = (0, 0, null, null, -1);
             Resume(start, marks, true);
         }
     }

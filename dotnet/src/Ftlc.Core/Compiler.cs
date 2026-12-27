@@ -15,6 +15,8 @@ public sealed record CompileOptions
     /// <summary>With it, <see cref="Compiler.Build"/> reports every error, and warnings.</summary>
     public DiagnosticOptions? Diagnostics { get; init; }
     public bool Symbols { get; init; }
+    /// <summary>-g: DWARF, and at level 0 also where variables are.</summary>
+    public bool Debug { get; init; }
     public int Threads { get; init; } = Environment.ProcessorCount;
     /// <summary>Gets each function's IR before code generation: for --emit-ir.</summary>
     public Action<Function>? Dump { get; init; }
@@ -153,6 +155,7 @@ public sealed class Compiler
     private string Preprocessed(IReadOnlyList<Source> sources, bool macros, bool noMarkers)
     {
         var o = new System.Text.StringBuilder();
+        _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {
             Preprocessor pp = NewPreprocessor(s, true);
@@ -167,15 +170,20 @@ public sealed class Compiler
     {
         if (!Target.Current.Supported) throw new CompileError($"error: FTLC does not support the target {Target.Current.Name} yet (C# port)");
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
+        _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {
-            Token[] t = Tokens(NewPreprocessor(s, false), s);
+            Preprocessor pp = NewPreprocessor(s, false);
+            Token[] t = Tokens(pp, s);
+            _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
             _parser.ParseUser(t);
         }
         _parser.WrapMain();
     }
+
+    private string _input = "";
 
     private byte[] Link()
     {
@@ -191,7 +199,7 @@ public sealed class Compiler
         ReachVar("environ");
         ReachVar("__ftl_envp");
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction);
+        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0 };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -219,11 +227,11 @@ public sealed class Compiler
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        ForEach(functions.Count, () => new Codegen(), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        ForEach(functions.Count, () => new Codegen { Debug = _o.Debug }, (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));
-        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols);
+        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols, _o.Debug ? new Dwarf(_map, _names.Name, _input) : null);
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };

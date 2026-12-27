@@ -159,6 +159,8 @@ public sealed partial class Parser
                     if (K != Tok.RParen) Expect(Tok.RParen);
                     break;
                 }
+                case Kw.Struct or Kw.Union or Kw.Enum when ty != null && !_runtime:
+                    throw Err(ty is { Struct: { } sd } ? $"expected ';' after the definition of '{(sd.IsUnion ? "union" : "struct")} {sd.Name}'" : "invalid combination of type specifiers");
                 case Kw.Struct or Kw.Union: ty = StructSpecifier(k == Kw.Union); continue;
                 case Kw.Enum: ty = EnumSpecifier(); continue;
                 default: goto done;
@@ -166,6 +168,7 @@ public sealed partial class Parser
             Advance();
         }
     done:
+        if (!_runtime && BadWords(longs, uns, sgn, shrt, isInt, chr, dbl, flt, ty != null, pos) is { } bad) throw bad;
         if (ty == null)
         {
             if (bitInt > 0)
@@ -229,6 +232,7 @@ public sealed partial class Parser
         int pack = _pack;
         Advance();
         var aligns = new List<(int Align, bool Packed)>();
+        var places = new List<int>();
         while (!Accept(Tok.RBrace))
         {
             if (Accept(Tok.Semi)) continue;
@@ -237,7 +241,7 @@ public sealed partial class Parser
             a.Packed |= s.A.PackStruct;
             if (Accept(Tok.Semi))
             {
-                if (s.Ty.Kind == TypeKind.Struct) { d.Fields.Add(new Field { Ty = s.Ty }); aligns.Add((s.A.Align, s.A.Packed)); }
+                if (s.Ty.Kind == TypeKind.Struct) { d.Fields.Add(new Field { Ty = s.Ty }); aligns.Add((s.A.Align, s.A.Packed)); places.Add(P); }
                 continue;
             }
             do
@@ -258,11 +262,13 @@ public sealed partial class Parser
                 Attributes(ref n.A);
                 f.Ty = TypeAttributes(ft, ref n.A, from);
                 d.Fields.Add(f);
+                places.Add(n.Pos == 0 ? from : n.Pos);
                 aligns.Add((n.A.Align, n.A.Packed));
             } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
         }
         Attributes(ref a);
+        CheckFields(d, places);
         Layout(d, aligns, a, pack);
         _defining.Remove(d);
         if (a.Transparent) Transparent(t, pos);
@@ -365,6 +371,7 @@ public sealed partial class Parser
         while (K != Tok.RBrace)
         {
             int n = Ident();
+            CheckNew(n, PosOf(_i - 1));
             Attributes(ref a);
             v = unchecked(v + 1);
             CType vt = last;

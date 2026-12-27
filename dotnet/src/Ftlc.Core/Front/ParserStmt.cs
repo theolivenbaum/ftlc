@@ -28,6 +28,11 @@ public sealed partial class Parser
         CType ret = f.Ty.Base!;
         if (ret.Kind != TypeKind.Void && !ret.IsComplete) throw Err(f.Pos, $"'{f.Name}' returns the incomplete type '{ret}'");
         Enter();
+        _paramDepth = Depth;
+        _vlaScope = null;
+        _gotos.Clear();
+        _labelScopes.Clear();
+        _switchScopes.Clear();
         foreach (Var p in f.Params)
         {
             if (!p.Ty.IsComplete) throw Err(p.Pos, $"parameter '{p.Name}' has incomplete type '{p.Ty}'");
@@ -49,9 +54,12 @@ public sealed partial class Parser
         int open = _i;
         if (_warn) BeginFunctionWarnings();
         f.Body.Items!.Add(Block());
+        f.End = PosOf(_i - 1);
         if (_warn) FunctionWarnings(f, open);
         Leave();
         foreach (LabelDef l in _labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+        CheckJumps();
+        _paramDepth = -1;
         _fn = null;
     }
 
@@ -64,6 +72,7 @@ public sealed partial class Parser
         Enter();
         Stmt? outer = _block;
         _block = b;
+        VlaScope? vla = _vlaScope;
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
@@ -73,6 +82,7 @@ public sealed partial class Parser
             if (_warn) UnreachableAfter(at);
         }
         _block = outer;
+        _vlaScope = vla;
         Leave();
         Advance();
         return b;
@@ -126,6 +136,7 @@ public sealed partial class Parser
             t = TypeAttributes(t, ref d.A, d.Pos);
             FlushVla(b);
             string name = _names.Name(d.Name);
+            if (!s.Typedef && !s.Extern && t.Kind != TypeKind.Func) CheckNew(d.Name, d.Pos);
             if (s.Typedef) { DeclareTypedef(ref d, t); continue; }
             if (t.Kind == TypeKind.Func)
             {
@@ -181,6 +192,7 @@ public sealed partial class Parser
             if (d.A.Cleanup is { } cf) AddCleanup(b, st, cf);
             if (t.IsVla)
             {
+                _vlaScope = new VlaScope(v, _vlaScope);
                 b.HasVla = true;
                 _fn.UsesVla = true;
                 st.E = SizeOf(t, d.Pos);
@@ -252,6 +264,7 @@ public sealed partial class Parser
             LabelDef l = LabelNamed(Ident(), pos);
             if (l.Defined) throw Err(pos, $"duplicate label '{l.Name}'");
             l.Defined = true;
+            _labelScopes[l] = _vlaScope;
             Advance();
             var a = new Attrs();
             Attributes(ref a);
@@ -382,6 +395,7 @@ public sealed partial class Parser
                 {
                     LabelDef l = LabelNamed(Ident(), pos);
                     Expect(Tok.Semi);
+                    _gotos.Add((l, _vlaScope, pos));
                     return new Stmt(StmtKind.Goto, pos) { Label = l };
                 }
             case Kw.Switch:
@@ -398,9 +412,11 @@ public sealed partial class Parser
                 var s = new Stmt(StmtKind.Switch, pos) { E = e, Cases = [] };
                 _switches.Push(s);
                 _switchTypes.Push(e.Ty.Unq);
+                _switchScopes.Push(_vlaScope);
                 s.Body = Statement();
                 _switches.Pop();
                 _switchTypes.Pop();
+                _switchScopes.Pop();
                 if (_warn) SwitchWarnings(s, type, c0, c1);
                 return s;
             }
@@ -408,6 +424,7 @@ public sealed partial class Parser
             {
                 int at = _i;
                 if (_switches.Count == 0) throw Err("'case' label not within a switch statement");
+                CheckCase(pos);
                 Advance();
                 CType t = _switchTypes.Peek();
                 long lo = Wrap(ConstInt(), t), hi = lo;
@@ -428,6 +445,7 @@ public sealed partial class Parser
             case Kw.Default:
             {
                 if (_switches.Count == 0) throw Err("'default' label not within a switch statement");
+                CheckCase(pos);
                 Advance();
                 Expect(Tok.Colon);
                 var s = new Stmt(StmtKind.Default, pos);
