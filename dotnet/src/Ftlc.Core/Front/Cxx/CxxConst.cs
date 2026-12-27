@@ -627,7 +627,7 @@ public sealed partial class Parser
         else Store(at, l.Ty.Unq, v);
     }
 
-    private static Const Conv(Const a, CType f, CType t)
+    private Const Conv(Const a, CType f, CType t)
     {
         if (a.IsAddress && a.O != null && (t.IsPtr || t.Kind is TypeKind.MemPtr or TypeKind.NullPtr || (t.IsInteger && t.Size == 8 && t.Kind != TypeKind.Bool))) return a;
         if (t.Kind is TypeKind.MemPtr or TypeKind.NullPtr || f.Kind is TypeKind.MemPtr or TypeKind.NullPtr) return t.Kind == TypeKind.Bool ? new Const { I = Truthful(a) ? 1 : 0 } : a;
@@ -635,7 +635,7 @@ public sealed partial class Parser
         return c;
     }
 
-    private static Const Bin(ExprKind op, in Const x, in Const y, CType t)
+    private Const Bin(ExprKind op, in Const x, in Const y, CType t)
     {
         if (x.O != null && y.O != null && x.O != y.O && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
         if (x.IsAddress && y.IsAddress && (x.Fn != y.Fn) && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };

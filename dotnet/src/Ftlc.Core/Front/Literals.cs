@@ -123,7 +123,7 @@ public static class Literals
         else if (suf.Length > 0 && (suf[^1] | 0x20) is 'i' or 'j') { imag = true; suf = suf[..^1]; }
         if (Suffix(suf) is not { } ty) return null;
         exp = Math.Clamp(exp, -100000, 100000);
-        if (!hex && ty.Size <= 8 && !ty.IsHalf || ty is { Kind: TypeKind.LDouble, IsLd80: false })
+        if (!hex && ty.Size <= 8 && !ty.IsHalf || ty is { Kind: TypeKind.LDouble, IsX87: false })
         {
             if (hex) return Exact(CType.Double);
             ReadOnlySpan<byte> text = t[..end];
@@ -196,10 +196,11 @@ public static class Literals
             if (t[0] == '\\') c = Escape(ref t, out _);
             else if (prefix is 'L' or 'u' or 'U') c = Utf8(ref t);
             else { c = t[0]; t = t[1..]; }
-            v = prefix is 'L' or 'u' or 'U' ? (int)c : count == 0 ? Target.Current.CharSigned ? (sbyte)c : (byte)c : v << 8 | (byte)c;
+            v = prefix is 'L' or 'u' or 'U' ? (int)c : v << 8 | (byte)c;
             count++;
         }
-        return v;
+        // One character has the sign of char.
+        return count == 1 && prefix == '\0' && Target.Current.CharSigned ? (sbyte)v : v;
     }
 
     private static uint Utf8(ref ReadOnlySpan<byte> t)
@@ -209,7 +210,7 @@ public static class Literals
         return (uint)r.Value;
     }
 
-    private static uint Escape(ref ReadOnlySpan<byte> t, out bool codePoint)
+    internal static uint Escape(ref ReadOnlySpan<byte> t, out bool codePoint)
     {
         codePoint = false;
         byte c = t.Length > 1 ? t[1] : (byte)'\\';
@@ -227,15 +228,22 @@ public static class Literals
             case (byte)'x':
             {
                 uint v = 0;
+                if (Delimited(ref t, 16, ref v)) return v;
                 while (t.Length > 0 && Digit(t[0]) >= 0) { v = v << 4 | (uint)Digit(t[0]); t = t[1..]; }
                 return v;
             }
             case (byte)'u' or (byte)'U':
             {
                 uint v = 0;
-                for (int k = c == 'u' ? 4 : 8; k > 0 && t.Length > 0 && Digit(t[0]) >= 0; k--) { v = v << 4 | (uint)Digit(t[0]); t = t[1..]; }
                 codePoint = true;
+                if (c == 'u' && Delimited(ref t, 16, ref v)) return v;
+                for (int k = c == 'u' ? 4 : 8; k > 0 && t.Length > 0 && Digit(t[0]) >= 0; k--) { v = v << 4 | (uint)Digit(t[0]); t = t[1..]; }
                 return v;
+            }
+            case (byte)'o':
+            {
+                uint v = 0;
+                return Delimited(ref t, 8, ref v) ? v : c;
             }
             case >= (byte)'0' and <= (byte)'7':
             {
@@ -247,19 +255,32 @@ public static class Literals
         }
     }
 
-    public static char StringPrefix(ReadOnlySpan<byte> s) => s[0] == '"' ? '\0' : s[0] == 'u' && s[1] == '8' ? '8' : (char)s[0];
+    /// <summary>{digits}: the value and the rest of the text.</summary>
+    private static bool Delimited(ref ReadOnlySpan<byte> t, uint radix, ref uint v)
+    {
+        if (t.Length < 3 || t[0] != '{') return false;
+        int e = 1;
+        for (; e < t.Length && Digit(t[e]) is >= 0 and var d && d < radix; e++) v = v * radix + (uint)d;
+        if (e == 1 || e >= t.Length || t[e] != '}') { v = 0; return false; }
+        t = t[(e + 1)..];
+        return true;
+    }
+
+    public static char StringPrefix(ReadOnlySpan<byte> s) => s[0] == '"' ? '\0' : s[0] == 'u' && s[1] == '8' ? '8' : s[0] == 'R' ? '\0' : (char)s[0];
 
     /// <summary>Appends one string literal's units, each of <paramref name="width"/> bytes, without a terminator.</summary>
     public static void DecodeString(ReadOnlySpan<byte> s, int width, List<byte> o)
     {
         ReadOnlySpan<byte> t = s[(s.IndexOf((byte)'"') + 1)..];
         if (t.Length > 0 && t[^1] == '"') t = t[..^1];
+        bool raw = Lexer.RawText(s, out ReadOnlySpan<byte> inside);
+        if (raw) t = inside;
         Span<byte> u8 = stackalloc byte[4];
         while (t.Length > 0)
         {
             bool code = false;
             uint c;
-            if (t[0] == '\\') c = Escape(ref t, out code);
+            if (t[0] == '\\' && !raw) c = Escape(ref t, out code);
             else if (width > 1) { c = Utf8(ref t); code = true; }
             else { o.Add(t[0]); t = t[1..]; continue; }
             if (width == 1)

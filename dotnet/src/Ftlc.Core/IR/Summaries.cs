@@ -77,7 +77,7 @@ public static class Summaries
         foreach (Var v in vars)
         {
             all.Add(v);
-            v.Hidden = v is { Defined: true, Tls: false } && v.Name is not ("environ" or "__ftl_envp" or "__ftl_tls_info") && /* the linker writes these */ !v.Ty.Volatile;
+            v.Hidden = v is { Defined: true, Tls: false, InAsm: false, Host: null, Section: null } && v.Name is not ("environ" or "__ftl_envp" or "__ftl_tls_info") && /* the linker writes these */ !v.Ty.Volatile;
             v.ReadOnly = v.Hidden;
         }
         foreach (Var v in all) foreach (Reloc r in v.Relocs) if (r.Target?.Resolved is { } t) t.Hidden = t.ReadOnly = false;

@@ -1,0 +1,805 @@
+fixed nop 90
+fixed pause F390
+fixed mfence 0FAEF0
+fixed lfence 0FAEE8
+fixed sfence 0FAEF8
+fixed cpuid 0FA2
+fixed rdtsc 0F31
+fixed rdtscp 0F01F9
+fixed xgetbv 0F01D0
+fixed xsetbv 0F01D1
+fixed syscall 0F05
+fixed cld FC
+fixed std FD
+fixed clc F8
+fixed stc F9
+fixed cmc F5
+fixed cltd 99
+fixed cdq 99
+fixed cqto 4899
+fixed cqo 4899
+fixed cltq 4898
+fixed cdqe 4898
+fixed cwtl 98
+fixed cwde 98
+fixed cbtw 6698
+fixed cwtd 6699
+fixed leave C9
+fixed ret C3
+fixed retq C3
+fixed hlt F4
+fixed ud2 0F0B
+fixed int3 CC
+fixed pushfq 9C
+fixed pushf 9C
+fixed popfq 9D
+fixed popf 9D
+fixed lahf 9F
+fixed sahf 9E
+fixed movsb A4
+fixed movsw 66A5
+fixed movsl A5
+fixed movsq 48A5
+fixed stosb AA
+fixed stosw 66AB
+fixed stosl AB
+fixed stosq 48AB
+fixed lodsb AC
+fixed lodsw 66AD
+fixed lodsl AD
+fixed lodsq 48AD
+fixed scasb AE
+fixed scasw 66AF
+fixed scasl AF
+fixed scasq 48AF
+fixed cmpsb A6
+fixed cmpsw 66A7
+fixed cmpsl A7
+fixed cmpsq 48A7
+fixed emms 0F77
+fixed vzeroupper C5F877
+fixed vzeroall C5FC77
+fixed serialize 0F01E8
+fixed rdpkru 0F01EE
+fixed wrpkru 0F01EF
+fixed xtest 0F01D6
+fixed xend 0F01D5
+fixed endbr64 F30F1EFA
+fixed wbnoinvd F30F09
+fixed clui F30F01EE
+fixed stui F30F01EF
+fixed testui F30F01ED
+fixed xsusldtrk F20F01E8
+fixed xresldtrk F20F01E9
+fixed fninit DBE3
+fixed fnclex DBE2
+fixed fwait 9B
+fixed lock F0
+fixed rep F3
+fixed repe F3
+fixed repz F3
+fixed repne F2
+fixed repnz F2
+fixed data16 66
+fixed saveprevssp F30F01EA
+fixed setssbsy F30F01E8
+fixed pconfig 0F01C5
+fixed finit 9BDBE3
+fixed fclex 9BDBE2
+fixed wait 9B
+fixed fld1 D9E8
+fixed fldl2t D9E9
+fixed fldl2e D9EA
+fixed fldpi D9EB
+fixed fldlg2 D9EC
+fixed fldln2 D9ED
+fixed fldz D9EE
+fixed fchs D9E0
+fixed fabs D9E1
+fixed ftst D9E4
+fixed fxam D9E5
+fixed f2xm1 D9F0
+fixed fyl2x D9F1
+fixed fptan D9F2
+fixed fpatan D9F3
+fixed fxtract D9F4
+fixed fprem1 D9F5
+fixed fdecstp D9F6
+fixed fincstp D9F7
+fixed fprem D9F8
+fixed fyl2xp1 D9F9
+fixed fsqrt D9FA
+fixed fsincos D9FB
+fixed frndint D9FC
+fixed fscale D9FD
+fixed fsin D9FE
+fixed fcos D9FF
+fixed fnop D9D0
+fixed fcompp DED9
+fixed fucompp DAE9
+ext fxsave 0FAE 0 0 1
+ext fxrstor 0FAE 0 1 1
+ext ldmxcsr 0FAE 0 2 1
+ext stmxcsr 0FAE 0 3 1
+ext xsave 0FAE 0 4 1
+ext xrstor 0FAE 0 5 1
+ext xsaveopt 0FAE 0 6 1
+ext clflush 0FAE 0 7 1
+ext clflushopt 0FAE 102 7 1
+ext clwb 0FAE 102 6 1
+ext xsavec 0FC7 0 4 1
+ext xsaves 0FC7 0 5 1
+ext xrstors 0FC7 0 3 1
+ext fxsave64 0FAE 0 0 5
+ext fxrstor64 0FAE 0 1 5
+ext xsave64 0FAE 0 4 5
+ext xrstor64 0FAE 0 5 5
+ext xsaveopt64 0FAE 0 6 5
+ext xsavec64 0FC7 0 4 5
+ext xsaves64 0FC7 0 5 5
+ext xrstors64 0FC7 0 3 5
+ext prefetchnta 0F18 0 0 1
+ext prefetcht0 0F18 0 1 1
+ext prefetcht1 0F18 0 2 1
+ext prefetcht2 0F18 0 3 1
+ext prefetchw 0F0D 0 1 1
+ext prefetchit1 0F18 0 6 1
+ext prefetchit0 0F18 0 7 1
+ext cldemote 0F1C 0 0 1
+ext cmpxchg8b 0FC7 0 1 1
+ext nop 0F1F 0 0 0
+ext cmpxchg16b 0FC7 0 1 5
+ext rdrand 0FC7 0 6 2
+ext rdseed 0FC7 0 7 2
+ext rdfsbase 0FAE 243 0 2
+ext rdgsbase 0FAE 243 1 2
+ext wrfsbase 0FAE 243 2 2
+ext wrgsbase 0FAE 243 3 2
+ext rdpid 0FC7 243 7 10
+ext fldcw D9 0 5 1
+ext fnstcw D9 0 7 1
+ext fnstenv D9 0 6 1
+ext fldenv D9 0 4 1
+ext fnstsw DD 0 7 1
+ext umonitor 0FAE 243 6 10
+ext umwait 0FAE 242 6 2
+ext tpause 0FAE 102 6 2
+ext rdsspq 0F1E 243 1 2
+ext rdsspd 0F1E 243 1 2
+ext incsspq 0FAE 243 5 2
+ext incsspd 0FAE 243 5 2
+ext rstorssp 0F01 243 5 1
+ext clrssbsy 0FAE 243 6 1
+ext senduipi 0FC7 243 6 10
+reg bsf 0FBC 0
+reg bsr 0FBD 0
+reg popcnt 0FB8 243
+reg lzcnt 0FBD 243
+reg tzcnt 0FBC 243
+reg adcx 0F38F6 102
+reg adox 0F38F6 243
+reg lar 0F02 0
+reg lsl 0F03 0
+x87 flds 217 0 m
+x87 fldl 221 0 m
+x87 fldt 219 5 m
+x87 fsts 217 2 m
+x87 fstl 221 2 m
+x87 fstps 217 3 m
+x87 fstpl 221 3 m
+x87 fstpt 219 7 m
+x87 filds 223 0 m
+x87 fildl 219 0 m
+x87 fildll 223 5 m
+x87 fildq 223 5 m
+x87 fists 223 2 m
+x87 fistl 219 2 m
+x87 fistps 223 3 m
+x87 fistpl 219 3 m
+x87 fistpll 223 7 m
+x87 fistpq 223 7 m
+x87 fisttps 223 1 m
+x87 fisttpl 219 1 m
+x87 fisttpll 221 1 m
+x87 fisttpq 221 1 m
+x87 fbld 223 4 m
+x87 fbstp 223 6 m
+x87 frstor 221 4 m
+x87 fnsave 221 6 m
+x87 fld 217 0 1
+x87 fst 221 2 1
+x87 fstp 221 3 1
+x87 ffree 221 0 1
+x87 ffreep 223 0 1
+x87 fxch 217 1 0
+x87 fcom 216 2 0
+x87 fcomp 216 3 0
+x87 fucom 221 4 0
+x87 fucomp 221 5 0
+x87 fcomi 219 6 c
+x87 fcomip 223 6 c
+x87 fcompi 223 6 c
+x87 fucomi 219 5 c
+x87 fucomip 223 5 c
+x87 fucompi 223 5 c
+x87 fcmovb 218 0 v
+x87 fcmovnae 218 0 v
+x87 fcmove 218 1 v
+x87 fcmovbe 218 2 v
+x87 fcmovna 218 2 v
+x87 fcmovu 218 3 v
+x87 fcmovnb 219 0 v
+x87 fcmovae 219 0 v
+x87 fcmovne 219 1 v
+x87 fcmovnbe 219 2 v
+x87 fcmova 219 2 v
+x87 fcmovnu 219 3 v
+x87 fadd 216 0 a
+x87 fmul 216 1 a
+x87 fsub 216 4 a
+x87 fsubr 216 5 a
+x87 fdiv 216 6 a
+x87 fdivr 216 7 a
+x87 faddp 222 0 p
+x87 fmulp 222 1 p
+x87 fsubp 222 4 p
+x87 fsubrp 222 5 p
+x87 fdivp 222 6 p
+x87 fdivrp 222 7 p
+vec movaps 0 1 40 41 0
+vec movups 0 1 16 17 0
+vec movapd 1 1 40 41 0
+vec movupd 1 1 16 17 0
+vec movdqa 1 1 111 127 0
+vec movdqu 2 1 111 127 0
+vec movss 2 1 16 17 0
+vec movsd 3 1 16 17 0
+vec movlps 0 1 18 19 0
+vec movhps 0 1 22 23 0
+vec movlpd 1 1 18 19 0
+vec movhpd 1 1 22 23 0
+vec movhlps 0 1 18 0 0
+vec movlhps 0 1 22 0 0
+vec movntps 0 1 43 43 0
+vec movntpd 1 1 43 43 0
+vec movntdq 1 1 231 231 0
+vec movntdqa 1 2 42 0 0
+vec lddqu 3 1 240 0 0
+vec movddup 3 1 18 0 0
+vec movshdup 2 1 22 0 0
+vec movsldup 2 1 18 0 0
+vec ucomiss 0 1 46 0 0
+vec ucomisd 1 1 46 0 0
+vec comiss 0 1 47 0 0
+vec comisd 1 1 47 0 0
+vec shufps 0 1 198 0 1
+vec shufpd 1 1 198 0 1
+vec cmpps 0 1 194 0 1
+vec cmppd 1 1 194 0 1
+vec cmpss 2 1 194 0 1
+vec cmpsd 3 1 194 0 1
+vec unpcklps 0 1 20 0 0
+vec unpckhps 0 1 21 0 0
+vec unpcklpd 1 1 20 0 0
+vec unpckhpd 1 1 21 0 0
+vec cvtsi2ss 2 1 42 0 8
+vec cvtsi2sd 3 1 42 0 8
+vec cvttss2si 2 1 44 0 8
+vec cvttsd2si 3 1 44 0 8
+vec cvtss2si 2 1 45 0 8
+vec cvtsd2si 3 1 45 0 8
+vec cvtss2sd 2 1 90 0 0
+vec cvtsd2ss 3 1 90 0 0
+vec cvtps2pd 0 1 90 0 0
+vec cvtpd2ps 1 1 90 0 0
+vec cvtdq2ps 0 1 91 0 0
+vec cvtps2dq 1 1 91 0 0
+vec cvttps2dq 2 1 91 0 0
+vec cvtdq2pd 2 1 230 0 0
+vec cvttpd2dq 1 1 230 0 0
+vec cvtpd2dq 3 1 230 0 0
+vec movmskps 0 1 80 0 0
+vec movmskpd 1 1 80 0 0
+vec pmovmskb 1 1 215 0 0
+vec haddps 3 1 124 0 0
+vec haddpd 1 1 124 0 0
+vec hsubps 3 1 125 0 0
+vec hsubpd 1 1 125 0 0
+vec addsubps 3 1 208 0 0
+vec addsubpd 1 1 208 0 0
+vec punpcklbw 1 1 96 0 0
+vec punpcklwd 1 1 97 0 0
+vec punpckldq 1 1 98 0 0
+vec packsswb 1 1 99 0 0
+vec pcmpgtb 1 1 100 0 0
+vec pcmpgtw 1 1 101 0 0
+vec pcmpgtd 1 1 102 0 0
+vec packuswb 1 1 103 0 0
+vec punpckhbw 1 1 104 0 0
+vec punpckhwd 1 1 105 0 0
+vec punpckhdq 1 1 106 0 0
+vec packssdw 1 1 107 0 0
+vec punpcklqdq 1 1 108 0 0
+vec punpckhqdq 1 1 109 0 0
+vec pshufd 1 1 112 0 1
+vec pshufhw 2 1 112 0 1
+vec pshuflw 3 1 112 0 1
+vec pcmpeqb 1 1 116 0 0
+vec pcmpeqw 1 1 117 0 0
+vec pcmpeqd 1 1 118 0 0
+vec psrlw 1 1 209 0 0
+vec psrld 1 1 210 0 0
+vec psrlq 1 1 211 0 0
+vec paddq 1 1 212 0 0
+vec pmullw 1 1 213 0 0
+vec psubusb 1 1 216 0 0
+vec psubusw 1 1 217 0 0
+vec pminub 1 1 218 0 0
+vec pand 1 1 219 0 0
+vec paddusb 1 1 220 0 0
+vec paddusw 1 1 221 0 0
+vec pmaxub 1 1 222 0 0
+vec pandn 1 1 223 0 0
+vec pavgb 1 1 224 0 0
+vec psraw 1 1 225 0 0
+vec psrad 1 1 226 0 0
+vec pavgw 1 1 227 0 0
+vec pmulhuw 1 1 228 0 0
+vec pmulhw 1 1 229 0 0
+vec psubsb 1 1 232 0 0
+vec psubsw 1 1 233 0 0
+vec pminsw 1 1 234 0 0
+vec por 1 1 235 0 0
+vec paddsb 1 1 236 0 0
+vec paddsw 1 1 237 0 0
+vec pmaxsw 1 1 238 0 0
+vec pxor 1 1 239 0 0
+vec psllw 1 1 241 0 0
+vec pslld 1 1 242 0 0
+vec psllq 1 1 243 0 0
+vec pmuludq 1 1 244 0 0
+vec pmaddwd 1 1 245 0 0
+vec psadbw 1 1 246 0 0
+vec psubb 1 1 248 0 0
+vec psubw 1 1 249 0 0
+vec psubd 1 1 250 0 0
+vec psubq 1 1 251 0 0
+vec paddb 1 1 252 0 0
+vec paddw 1 1 253 0 0
+vec paddd 1 1 254 0 0
+vec pinsrw 1 1 196 0 1
+vec pextrw 1 1 197 0 1
+vec pshufb 1 2 0 0 0
+vec phaddw 1 2 1 0 0
+vec phaddd 1 2 2 0 0
+vec pmaddubsw 1 2 4 0 0
+vec phsubw 1 2 5 0 0
+vec phsubd 1 2 6 0 0
+vec psignb 1 2 8 0 0
+vec psignw 1 2 9 0 0
+vec psignd 1 2 10 0 0
+vec pmulhrsw 1 2 11 0 0
+vec ptest 1 2 23 0 0
+vec pabsb 1 2 28 0 0
+vec pabsw 1 2 29 0 0
+vec pabsd 1 2 30 0 0
+vec pmovsxbw 1 2 32 0 0
+vec pmovsxbd 1 2 33 0 0
+vec pmovsxbq 1 2 34 0 0
+vec pmovsxwd 1 2 35 0 0
+vec pmovsxwq 1 2 36 0 0
+vec pmovsxdq 1 2 37 0 0
+vec pmuldq 1 2 40 0 0
+vec pcmpeqq 1 2 41 0 0
+vec packusdw 1 2 43 0 0
+vec pmovzxbw 1 2 48 0 0
+vec pmovzxbd 1 2 49 0 0
+vec pmovzxbq 1 2 50 0 0
+vec pmovzxwd 1 2 51 0 0
+vec pmovzxwq 1 2 52 0 0
+vec pmovzxdq 1 2 53 0 0
+vec pcmpgtq 1 2 55 0 0
+vec pminsb 1 2 56 0 0
+vec pminsd 1 2 57 0 0
+vec pminuw 1 2 58 0 0
+vec pminud 1 2 59 0 0
+vec pmaxsb 1 2 60 0 0
+vec pmaxsd 1 2 61 0 0
+vec pmaxuw 1 2 62 0 0
+vec pmaxud 1 2 63 0 0
+vec pmulld 1 2 64 0 0
+vec aesimc 1 2 219 0 0
+vec aesenc 1 2 220 0 0
+vec aesenclast 1 2 221 0 0
+vec aesdec 1 2 222 0 0
+vec aesdeclast 1 2 223 0 0
+vec roundps 1 3 8 0 1
+vec roundpd 1 3 9 0 1
+vec roundss 1 3 10 0 1
+vec roundsd 1 3 11 0 1
+vec blendps 1 3 12 0 1
+vec blendpd 1 3 13 0 1
+vec pblendw 1 3 14 0 1
+vec palignr 1 3 15 0 1
+vec pextrb 1 3 20 0 5
+vec pextrd 1 3 22 0 5
+vec pextrq 1 3 22 0 7
+vec extractps 1 3 23 0 5
+vec pinsrb 1 3 32 0 1
+vec insertps 1 3 33 0 1
+vec pinsrd 1 3 34 0 1
+vec pinsrq 1 3 34 0 3
+vec dpps 1 3 64 0 1
+vec dppd 1 3 65 0 1
+vec mpsadbw 1 3 66 0 1
+vec pclmulqdq 1 3 68 0 1
+vec pcmpestrm 1 3 96 0 1
+vec pcmpestri 1 3 97 0 1
+vec pcmpistrm 1 3 98 0 1
+vec pcmpistri 1 3 99 0 1
+vec aeskeygenassist 1 3 223 0 1
+vec sha1nexte 0 2 200 0 0
+vec sha1msg1 0 2 201 0 0
+vec sha1msg2 0 2 202 0 0
+vec sha256rnds2 0 2 203 0 0
+vec sha256msg1 0 2 204 0 0
+vec sha256msg2 0 2 205 0 0
+vec sha1rnds4 0 3 204 0 1
+vec gf2p8affineqb 1 3 206 0 17
+vec gf2p8affineinvqb 1 3 207 0 17
+vec gf2p8mulb 1 2 207 0 0
+vex broadcastss 1 2 24 0 0
+vex broadcastsd 1 2 25 0 0
+vex broadcastf128 1 2 26 0 0
+vex pbroadcastb 1 2 120 0 0
+vex pbroadcastw 1 2 121 0 0
+vex pbroadcastd 1 2 88 0 0
+vex pbroadcastq 1 2 89 0 0
+vex broadcasti128 1 2 90 0 0
+vex permd 1 2 54 0 0
+vex permps 1 2 22 0 0
+vex permq 1 3 0 0 3
+vex permpd 1 3 1 0 3
+vex pblendd 1 3 2 0 1
+vex permilps 1 3 4 0 1
+vex permilpd 1 3 5 0 1
+vex perm2f128 1 3 6 0 1
+vex insertf128 1 3 24 0 1
+vex extractf128 1 3 25 0 5
+vex inserti128 1 3 56 0 1
+vex extracti128 1 3 57 0 5
+vex perm2i128 1 3 70 0 1
+vex psllvd 1 2 71 0 0
+vex psllvq 1 2 71 0 2
+vex psrlvd 1 2 69 0 0
+vex psrlvq 1 2 69 0 2
+vex psravd 1 2 70 0 0
+vex cvtph2ps 1 2 19 0 0
+vex cvtps2ph 1 3 29 0 5
+vex testps 1 2 14 0 0
+vex testpd 1 2 15 0 0
+vex maskmovps 1 2 44 46 0
+vex maskmovpd 1 2 45 47 0
+vex pmaskmovd 1 2 140 142 0
+vex pmaskmovq 1 2 140 142 2
+evex vaddpd R 1 1 88 0 1 0 8 0 1
+evex vaddps R 1 0 88 0 0 0 4 0 1
+evex vandnpd R 1 1 85 0 1 0 8 0 1
+evex vandnps R 1 0 85 0 0 0 4 0 1
+evex vandpd R 1 1 84 0 1 0 8 0 1
+evex vandps R 1 0 84 0 0 0 4 0 1
+evex vcmppd I 1 1 194 0 1 0 8 1 1
+evex vcmpps I 1 0 194 0 0 0 4 1 1
+evex vcompresspd S 2 1 138 0 1 8 0 0 0
+evex vcompressps S 2 1 138 0 0 4 0 0 0
+evex vdivpd R 1 1 94 0 1 0 8 0 1
+evex vdivps R 1 0 94 0 0 0 4 0 1
+evex vexpandpd 2 2 1 136 0 1 8 0 0 0
+evex vexpandps 2 2 1 136 0 0 4 0 0 0
+evex vfmadd132pd R 2 1 152 0 1 0 8 0 2
+evex vfmadd132ps R 2 1 152 0 0 0 4 0 1
+evex vfmadd213pd R 2 1 168 0 1 0 8 0 2
+evex vfmadd213ps R 2 1 168 0 0 0 4 0 1
+evex vfmadd231pd R 2 1 184 0 1 0 8 0 2
+evex vfmadd231ps R 2 1 184 0 0 0 4 0 1
+evex vfmaddsub132pd R 2 1 150 0 1 0 8 0 2
+evex vfmaddsub132ps R 2 1 150 0 0 0 4 0 1
+evex vfmaddsub213pd R 2 1 166 0 1 0 8 0 2
+evex vfmaddsub213ps R 2 1 166 0 0 0 4 0 1
+evex vfmaddsub231pd R 2 1 182 0 1 0 8 0 2
+evex vfmaddsub231ps R 2 1 182 0 0 0 4 0 1
+evex vfmsub132pd R 2 1 154 0 1 0 8 0 2
+evex vfmsub132ps R 2 1 154 0 0 0 4 0 1
+evex vfmsub213pd R 2 1 170 0 1 0 8 0 2
+evex vfmsub213ps R 2 1 170 0 0 0 4 0 1
+evex vfmsub231pd R 2 1 186 0 1 0 8 0 2
+evex vfmsub231ps R 2 1 186 0 0 0 4 0 1
+evex vfmsubadd132pd R 2 1 151 0 1 0 8 0 2
+evex vfmsubadd132ps R 2 1 151 0 0 0 4 0 1
+evex vfmsubadd213pd R 2 1 167 0 1 0 8 0 2
+evex vfmsubadd213ps R 2 1 167 0 0 0 4 0 1
+evex vfmsubadd231pd R 2 1 183 0 1 0 8 0 2
+evex vfmsubadd231ps R 2 1 183 0 0 0 4 0 1
+evex vfnmadd132pd R 2 1 156 0 1 0 8 0 2
+evex vfnmadd132ps R 2 1 156 0 0 0 4 0 1
+evex vfnmadd213pd R 2 1 172 0 1 0 8 0 2
+evex vfnmadd213ps R 2 1 172 0 0 0 4 0 1
+evex vfnmadd231pd R 2 1 188 0 1 0 8 0 2
+evex vfnmadd231ps R 2 1 188 0 0 0 4 0 1
+evex vfnmsub132pd R 2 1 158 0 1 0 8 0 2
+evex vfnmsub132ps R 2 1 158 0 0 0 4 0 1
+evex vfnmsub213pd R 2 1 174 0 1 0 8 0 2
+evex vfnmsub213ps R 2 1 174 0 0 0 4 0 1
+evex vfnmsub231pd R 2 1 190 0 1 0 8 0 2
+evex vfnmsub231ps R 2 1 190 0 0 0 4 0 1
+evex vgf2p8affineinvqb I 3 1 207 0 1 0 8 0 2
+evex vgf2p8affineqb I 3 1 206 0 1 0 8 0 2
+evex vgf2p8mulb R 2 1 207 0 0 0 0 0 1
+evex vmaxpd R 1 1 95 0 1 0 8 0 1
+evex vmaxps R 1 0 95 0 0 0 4 0 1
+evex vminpd R 1 1 93 0 1 0 8 0 1
+evex vminps R 1 0 93 0 0 0 4 0 1
+evex vmovapd 2 1 1 40 0 1 0 0 0 1
+evex vmovapd S 1 1 41 0 1 0 0 0 1
+evex vmovaps 2 1 0 40 0 0 0 0 0 1
+evex vmovaps S 1 0 41 0 0 0 0 0 1
+evex vmovdqa32 2 1 1 111 0 0 0 0 0 0
+evex vmovdqa32 S 1 1 127 0 0 0 0 0 0
+evex vmovdqa64 2 1 1 111 0 1 0 0 0 0
+evex vmovdqa64 S 1 1 127 0 1 0 0 0 0
+evex vmovdqu16 2 1 3 111 0 1 0 0 0 0
+evex vmovdqu16 S 1 3 127 0 1 0 0 0 0
+evex vmovdqu32 2 1 2 111 0 0 0 0 0 0
+evex vmovdqu32 S 1 2 127 0 0 0 0 0 0
+evex vmovdqu64 2 1 2 111 0 1 0 0 0 0
+evex vmovdqu64 S 1 2 127 0 1 0 0 0 0
+evex vmovdqu8 2 1 3 111 0 0 0 0 0 0
+evex vmovdqu8 S 1 3 127 0 0 0 0 0 0
+evex vmovupd 2 1 1 16 0 1 0 0 0 1
+evex vmovupd S 1 1 17 0 1 0 0 0 1
+evex vmovups 2 1 0 16 0 0 0 0 0 1
+evex vmovups S 1 0 17 0 0 0 0 0 1
+evex vmulpd R 1 1 89 0 1 0 8 0 1
+evex vmulps R 1 0 89 0 0 0 4 0 1
+evex vorpd R 1 1 86 0 1 0 8 0 1
+evex vorps R 1 0 86 0 0 0 4 0 1
+evex vpabsb 2 2 1 28 0 0 0 0 0 1
+evex vpabsd 2 2 1 30 0 0 0 4 0 1
+evex vpabsq 2 2 1 31 0 1 0 8 0 0
+evex vpabsw 2 2 1 29 0 0 0 0 0 1
+evex vpackssdw R 1 1 107 0 0 0 4 0 1
+evex vpacksswb R 1 1 99 0 0 0 0 0 1
+evex vpackusdw R 2 1 43 0 0 0 4 0 1
+evex vpackuswb R 1 1 103 0 0 0 0 0 1
+evex vpaddb R 1 1 252 0 0 0 0 0 1
+evex vpaddd R 1 1 254 0 0 0 4 0 1
+evex vpaddq R 1 1 212 0 1 0 8 0 1
+evex vpaddsb R 1 1 236 0 0 0 0 0 1
+evex vpaddsw R 1 1 237 0 0 0 0 0 1
+evex vpaddusb R 1 1 220 0 0 0 0 0 1
+evex vpaddusw R 1 1 221 0 0 0 0 0 1
+evex vpaddw R 1 1 253 0 0 0 0 0 1
+evex vpalignr I 3 1 15 0 0 0 0 0 1
+evex vpandd R 1 1 219 0 0 0 4 0 0
+evex vpandnd R 1 1 223 0 0 0 4 0 0
+evex vpandnq R 1 1 223 0 1 0 8 0 0
+evex vpandq R 1 1 219 0 1 0 8 0 0
+evex vpavgb R 1 1 224 0 0 0 0 0 1
+evex vpavgw R 1 1 227 0 0 0 0 0 1
+evex vpcmpb I 3 1 63 0 0 0 0 1 0
+evex vpcmpd I 3 1 31 0 0 0 4 1 0
+evex vpcmpeqb R 1 1 116 0 0 0 0 1 1
+evex vpcmpeqd R 1 1 118 0 0 0 4 1 1
+evex vpcmpeqq R 2 1 41 0 1 0 8 1 1
+evex vpcmpeqw R 1 1 117 0 0 0 0 1 1
+evex vpcmpgtb R 1 1 100 0 0 0 0 1 1
+evex vpcmpgtd R 1 1 102 0 0 0 4 1 1
+evex vpcmpgtq R 2 1 55 0 1 0 8 1 1
+evex vpcmpgtw R 1 1 101 0 0 0 0 1 1
+evex vpcmpq I 3 1 31 0 1 0 8 1 0
+evex vpcmpub I 3 1 62 0 0 0 0 1 0
+evex vpcmpud I 3 1 30 0 0 0 4 1 0
+evex vpcmpuq I 3 1 30 0 1 0 8 1 0
+evex vpcmpuw I 3 1 62 0 1 0 0 1 0
+evex vpcmpw I 3 1 63 0 1 0 0 1 0
+evex vpcompressb S 2 1 99 0 0 1 0 0 0
+evex vpcompressd S 2 1 139 0 0 4 0 0 0
+evex vpcompressq S 2 1 139 0 1 8 0 0 0
+evex vpcompressw S 2 1 99 0 1 2 0 0 0
+evex vpconflictd 2 2 1 196 0 0 0 4 0 0
+evex vpconflictq 2 2 1 196 0 1 0 8 0 0
+evex vpdpbusd R 2 1 80 0 0 0 4 0 0
+evex vpdpbusds R 2 1 81 0 0 0 4 0 0
+evex vpdpwssd R 2 1 82 0 0 0 4 0 0
+evex vpdpwssds R 2 1 83 0 0 0 4 0 0
+evex vpermb R 2 1 141 0 0 0 0 0 0
+evex vpermi2b R 2 1 117 0 0 0 0 0 0
+evex vpermi2d R 2 1 118 0 0 0 4 0 0
+evex vpermi2pd R 2 1 119 0 1 0 8 0 0
+evex vpermi2ps R 2 1 119 0 0 0 4 0 0
+evex vpermi2q R 2 1 118 0 1 0 8 0 0
+evex vpermi2w R 2 1 117 0 1 0 0 0 0
+evex vpermt2b R 2 1 125 0 0 0 0 0 0
+evex vpermt2d R 2 1 126 0 0 0 4 0 0
+evex vpermt2pd R 2 1 127 0 1 0 8 0 0
+evex vpermt2ps R 2 1 127 0 0 0 4 0 0
+evex vpermt2q R 2 1 126 0 1 0 8 0 0
+evex vpermt2w R 2 1 125 0 1 0 0 0 0
+evex vpermw R 2 1 141 0 1 0 0 0 0
+evex vpexpandb 2 2 1 98 0 0 1 0 0 0
+evex vpexpandd 2 2 1 137 0 0 4 0 0 0
+evex vpexpandq 2 2 1 137 0 1 8 0 0 0
+evex vpexpandw 2 2 1 98 0 1 2 0 0 0
+evex vplzcntd 2 2 1 68 0 0 0 4 0 0
+evex vplzcntq 2 2 1 68 0 1 0 8 0 0
+evex vpmadd52huq R 2 1 181 0 1 0 8 0 0
+evex vpmadd52luq R 2 1 180 0 1 0 8 0 0
+evex vpmaddubsw R 2 1 4 0 0 0 0 0 1
+evex vpmaddwd R 1 1 245 0 0 0 0 0 1
+evex vpmaxsb R 2 1 60 0 0 0 0 0 1
+evex vpmaxsd R 2 1 61 0 0 0 4 0 1
+evex vpmaxsq R 2 1 61 0 1 0 8 0 0
+evex vpmaxsw R 1 1 238 0 0 0 0 0 1
+evex vpmaxub R 1 1 222 0 0 0 0 0 1
+evex vpmaxud R 2 1 63 0 0 0 4 0 1
+evex vpmaxuq R 2 1 63 0 1 0 8 0 0
+evex vpmaxuw R 2 1 62 0 0 0 0 0 1
+evex vpminsb R 2 1 56 0 0 0 0 0 1
+evex vpminsd R 2 1 57 0 0 0 4 0 1
+evex vpminsq R 2 1 57 0 1 0 8 0 0
+evex vpminsw R 1 1 234 0 0 0 0 0 1
+evex vpminub R 1 1 218 0 0 0 0 0 1
+evex vpminud R 2 1 59 0 0 0 4 0 1
+evex vpminuq R 2 1 59 0 1 0 8 0 0
+evex vpminuw R 2 1 58 0 0 0 0 0 1
+evex vpmuldq R 2 1 40 0 1 0 8 0 1
+evex vpmulhrsw R 2 1 11 0 0 0 0 0 1
+evex vpmulhuw R 1 1 228 0 0 0 0 0 1
+evex vpmulhw R 1 1 229 0 0 0 0 0 1
+evex vpmulld R 2 1 64 0 0 0 4 0 1
+evex vpmullq R 2 1 64 0 1 0 8 0 0
+evex vpmullw R 1 1 213 0 0 0 0 0 1
+evex vpmultishiftqb R 2 1 131 0 1 0 8 0 0
+evex vpmuludq R 1 1 244 0 1 0 8 0 1
+evex vpopcntb 2 2 1 84 0 0 0 0 0 0
+evex vpopcntd 2 2 1 85 0 0 0 4 0 0
+evex vpopcntq 2 2 1 85 0 1 0 8 0 0
+evex vpopcntw 2 2 1 84 0 1 0 0 0 0
+evex vpord R 1 1 235 0 0 0 4 0 0
+evex vporq R 1 1 235 0 1 0 8 0 0
+evex vprold H 1 1 114 1 0 0 4 0 0
+evex vprolq H 1 1 114 1 1 0 8 0 0
+evex vprolvd R 2 1 21 0 0 0 4 0 0
+evex vprolvq R 2 1 21 0 1 0 8 0 0
+evex vprord H 1 1 114 0 0 0 4 0 0
+evex vprorq H 1 1 114 0 1 0 8 0 0
+evex vprorvd R 2 1 20 0 0 0 4 0 0
+evex vprorvq R 2 1 20 0 1 0 8 0 0
+evex vpshldd I 3 1 113 0 0 0 4 0 0
+evex vpshldq I 3 1 113 0 1 0 8 0 0
+evex vpshldvd R 2 1 113 0 0 0 4 0 0
+evex vpshldvq R 2 1 113 0 1 0 8 0 0
+evex vpshldvw R 2 1 112 0 1 0 0 0 0
+evex vpshldw I 3 1 112 0 1 0 0 0 0
+evex vpshrdd I 3 1 115 0 0 0 4 0 0
+evex vpshrdq I 3 1 115 0 1 0 8 0 0
+evex vpshrdvd R 2 1 115 0 0 0 4 0 0
+evex vpshrdvq R 2 1 115 0 1 0 8 0 0
+evex vpshrdvw R 2 1 114 0 1 0 0 0 0
+evex vpshrdw I 3 1 114 0 1 0 0 0 0
+evex vpshufb R 2 1 0 0 0 0 0 0 1
+evex vpslld R 1 1 242 0 0 16 0 0 1
+evex vpslld H 1 1 114 6 0 0 4 0 1
+evex vpsllq R 1 1 243 0 1 16 0 0 1
+evex vpsllq H 1 1 115 6 1 0 8 0 1
+evex vpsllvd R 2 1 71 0 0 0 4 0 1
+evex vpsllvq R 2 1 71 0 1 0 8 0 2
+evex vpsllvw R 2 1 18 0 1 0 0 0 0
+evex vpsllw R 1 1 241 0 0 16 0 0 1
+evex vpsllw H 1 1 113 6 0 0 0 0 1
+evex vpsrad R 1 1 226 0 0 16 0 0 1
+evex vpsrad H 1 1 114 4 0 0 4 0 1
+evex vpsraq R 1 1 226 0 1 16 0 0 0
+evex vpsraq H 1 1 114 4 1 0 8 0 0
+evex vpsravd R 2 1 70 0 0 0 4 0 1
+evex vpsravq R 2 1 70 0 1 0 8 0 0
+evex vpsravw R 2 1 17 0 1 0 0 0 0
+evex vpsraw R 1 1 225 0 0 16 0 0 1
+evex vpsraw H 1 1 113 4 0 0 0 0 1
+evex vpsrld R 1 1 210 0 0 16 0 0 1
+evex vpsrld H 1 1 114 2 0 0 4 0 1
+evex vpsrlq R 1 1 211 0 1 16 0 0 1
+evex vpsrlq H 1 1 115 2 1 0 8 0 1
+evex vpsrlvd R 2 1 69 0 0 0 4 0 1
+evex vpsrlvq R 2 1 69 0 1 0 8 0 2
+evex vpsrlvw R 2 1 16 0 1 0 0 0 0
+evex vpsrlw R 1 1 209 0 0 16 0 0 1
+evex vpsrlw H 1 1 113 2 0 0 0 0 1
+evex vpsubb R 1 1 248 0 0 0 0 0 1
+evex vpsubd R 1 1 250 0 0 0 4 0 1
+evex vpsubq R 1 1 251 0 1 0 8 0 1
+evex vpsubsb R 1 1 232 0 0 0 0 0 1
+evex vpsubsw R 1 1 233 0 0 0 0 0 1
+evex vpsubusb R 1 1 216 0 0 0 0 0 1
+evex vpsubusw R 1 1 217 0 0 0 0 0 1
+evex vpsubw R 1 1 249 0 0 0 0 0 1
+evex vpternlogd I 3 1 37 0 0 0 4 0 0
+evex vpternlogq I 3 1 37 0 1 0 8 0 0
+evex vptestmb R 2 1 38 0 0 0 0 1 0
+evex vptestmd R 2 1 39 0 0 0 4 1 0
+evex vptestmq R 2 1 39 0 1 0 8 1 0
+evex vptestmw R 2 1 38 0 1 0 0 1 0
+evex vptestnmb R 2 2 38 0 0 0 0 1 0
+evex vptestnmd R 2 2 39 0 0 0 4 1 0
+evex vptestnmq R 2 2 39 0 1 0 8 1 0
+evex vptestnmw R 2 2 38 0 1 0 0 1 0
+evex vpunpckhbw R 1 1 104 0 0 0 0 0 1
+evex vpunpckhdq R 1 1 106 0 0 0 4 0 1
+evex vpunpckhqdq R 1 1 109 0 1 0 8 0 1
+evex vpunpckhwd R 1 1 105 0 0 0 0 0 1
+evex vpunpcklbw R 1 1 96 0 0 0 0 0 1
+evex vpunpckldq R 1 1 98 0 0 0 4 0 1
+evex vpunpcklqdq R 1 1 108 0 1 0 8 0 1
+evex vpunpcklwd R 1 1 97 0 0 0 0 0 1
+evex vpxord R 1 1 239 0 0 0 4 0 0
+evex vpxorq R 1 1 239 0 1 0 8 0 0
+evex vshufpd I 1 1 198 0 1 0 8 0 1
+evex vshufps I 1 0 198 0 0 0 4 0 1
+evex vsqrtpd 2 1 1 81 0 1 0 8 0 1
+evex vsqrtps 2 1 0 81 0 0 0 4 0 1
+evex vsubpd R 1 1 92 0 1 0 8 0 1
+evex vsubps R 1 0 92 0 0 0 4 0 1
+evex vunpckhpd R 1 1 21 0 1 0 8 0 1
+evex vunpckhps R 1 0 21 0 0 0 4 0 1
+evex vunpcklpd R 1 1 20 0 1 0 8 0 1
+evex vunpcklps R 1 0 20 0 0 0 4 0 1
+evex vxorpd R 1 1 87 0 1 0 8 0 1
+evex vxorps R 1 0 87 0 0 0 4 0 1
+shift psrlw 113 2
+shift psraw 113 4
+shift psllw 113 6
+shift psrld 114 2
+shift psrad 114 4
+shift pslld 114 6
+shift psrlq 115 2
+shift psrldq 115 3
+shift psllq 115 6
+shift pslldq 115 7
+arith sqrt 81 0
+arith rsqrt 82 0
+arith rcp 83 0
+arith and 84 1
+arith andn 85 1
+arith or 86 1
+arith xor 87 1
+arith add 88 0
+arith mul 89 0
+arith sub 92 0
+arith min 93 0
+arith div 94 0
+arith max 95 0
+bmi shlx 1 2 247 0
+bmi sarx 2 2 247 0
+bmi shrx 3 2 247 0
+bmi bzhi 0 2 245 0
+bmi bextr 0 2 247 0
+bmi pdep 3 2 245 1
+bmi pext 2 2 245 1
+bmi andn 0 2 242 1
+bmi mulx 3 2 246 1
+bmi rorx 3 3 240 2
+bmi blsr 0 2 243 3
+bmi blsmsk 0 2 243 4
+bmi blsi 0 2 243 5
+store movdiri 0 249
+store aadd 0 252
+store aand 102 252
+store aor 242 252
+store axor 243 252
+store wrssd 0 246
+store wrssq 0 246
+store wrussd 102 245
+store wrussq 102 245
+load movdir64b 102 248
+load enqcmd 242 248
+load enqcmds 243 248

@@ -9,7 +9,6 @@ UINT64_C(__x) __x ## UL
 UINT8_C(__x) __x
 UINTMAX_C(__x) __x ## UL
 _LP64 1
-_Noreturn __attribute__((noreturn))
 _POSIX_ARG_MAX 4096
 _POSIX_PIPE_BUF 512
 __ATOMIC_ACQUIRE 2

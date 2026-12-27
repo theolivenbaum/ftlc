@@ -115,7 +115,7 @@ public static class Bytes
             for (int j = k; j >= 0 && n < 8; j--)
             {
                 if (Narrow(l[j]) && l[j].A == l[k].A) at[n++] = j;
-                else if (l[j].Op == Op.Load || l[j].WritesMemory || l[j].Op == Op.Trap) break;
+                else if (l[j].TouchesMemory || l[j].Op == Op.Trap) break;
             }
             foreach (int size in (ReadOnlySpan<int>)[8, 4, 2])
             {

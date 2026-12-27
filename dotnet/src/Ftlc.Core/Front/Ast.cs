@@ -23,6 +23,7 @@ public sealed class CType
     public Var? VlaCount;           // of a variable-length array: a local that holds the element count
     public CType[] Params = [];
     public bool Variadic, NoProto;
+    public bool OldStyle;           // of a definition f(a, b) int a, b; {...}: calls convert nothing, as without a prototype
     public StructDef? Struct;
     public EnumDef? Enum;
     public CType Unq;               // without qualifiers
@@ -43,9 +44,9 @@ public sealed class CType
         TypeKind.Array => Count < 0 ? 0 : Count * Base!.Size,
         _ => _size,
     };
-    public int Align => OwnAlign != 0 ? OwnAlign : Kind switch
+    public int Align => OwnAlign != 0 ? OwnAlign : (Q & Quals.Atomic) != 0 && Size is 2 or 4 or 8 or 16 ? Math.Max((int)Size, Unq.Align) : Kind switch
     {
-        TypeKind.Struct => (Q & Quals.Atomic) != 0 && Size is 2 or 4 or 8 or 16 ? Math.Max((int)Size, Struct!.Align) : Struct!.Align,
+        TypeKind.Struct => Struct!.Align,
         TypeKind.Array => Base!.Align,
         _ => _align,
     };
@@ -58,10 +59,9 @@ public sealed class CType
     public bool Is128 => Kind is TypeKind.Int128 or TypeKind.UInt128;
     /// <summary>Lives in memory in the IR: a struct, or a number the machine has no register for.</summary>
     public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex
-        or TypeKind.Vector or TypeKind.Float128 || IsLd80;
-    /// <summary>A long double that is wider than double.</summary>
-    public bool IsLd80 => Kind == TypeKind.LDouble && Target.Current.X87;
-    public bool IsX87 => IsLd80;
+        or TypeKind.Vector or TypeKind.Float128 || IsX87;
+    /// <summary>An 80-bit long double. On other targets long double is computed as double.</summary>
+    public bool IsX87 => Kind == TypeKind.LDouble && Target.Current.X87;
     /// <summary>A half: in the IR a float, rounded when stored, passed or converted.</summary>
     public bool IsHalf => Kind is TypeKind.Float16 or TypeKind.BFloat16;
     public bool IsVector => Kind == TypeKind.Vector;
@@ -159,6 +159,8 @@ public sealed class CType
         // What the runtime's functions take for long double _Complex: two doubles.
         ComplexRt = new(TypeKind.Complex, 16, 8) { Base = Double };
 
+    public static readonly CType NullptrT = new(TypeKind.Ptr, Target.Current.PtrSize, Target.Current.PtrSize) { Base = Void, Variant = 9 };
+
     public static bool Same(CType a, CType b, bool quals = false)
     {
         if (ReferenceEquals(a, b)) return true;
@@ -176,6 +178,7 @@ public sealed class CType
             case TypeKind.Func:
                 if (!Same(a.Base!, b.Base!)) return false;
                 if (a.NoProto || b.NoProto) return true;
+                if (a.OldStyle != b.OldStyle) return a.OldStyle ? AsOldStyle(b, a) : AsOldStyle(a, b);
                 if (a.Variadic != b.Variadic || a.Params.Length != b.Params.Length) return false;
                 for (int k = 0; k < a.Params.Length; k++) if (!Same(a.Params[k], b.Params[k])) return false;
                 return true;
@@ -183,11 +186,24 @@ public sealed class CType
         }
     }
 
+    /// <summary>Whether a prototype declares what an old-style definition defines: its parameters are what the default argument
+    /// promotions make of the definition's (as GCC, also the same types before promotion).</summary>
+    private static bool AsOldStyle(CType proto, CType old)
+    {
+        if (proto.Params.Length != old.Params.Length) return false;
+        for (int k = 0; k < old.Params.Length; k++)
+        {
+            CType p = proto.Params[k], o = old.Params[k];
+            if (!Same(p, o) && !(o.Kind == TypeKind.Double && p.Kind == TypeKind.Float) && !(o.Kind == TypeKind.Int && p.IsInteger && p.Size < 4)) return false;
+        }
+        return true;
+    }
+
     public override string ToString()
     {
         string q = ((Q & Quals.Const) != 0 ? "const " : "") + ((Q & Quals.Volatile) != 0 ? "volatile " : "") + ((Q & Quals.Atomic) != 0 ? "_Atomic " : "");
         if (Bits != 0) return $"{q}{(IsUnsigned ? "unsigned " : "")}_BitInt({Bits})";
-        if (Variant != 0) return q + (Kind switch { TypeKind.Float => "_Float32", TypeKind.Double => Variant == 1 ? "_Float32x" : "_Float64", _ => "_Float64x" });
+        if (Variant != 0) return q + (Kind switch { TypeKind.Ptr => "nullptr_t", TypeKind.Float => "_Float32", TypeKind.Double => Variant == 1 ? "_Float32x" : "_Float64", _ => "_Float64x" });
         return Kind switch
         {
             >= TypeKind.NullPtr => Parser.TypeText(this),
@@ -223,6 +239,7 @@ public sealed class StructDef
     public List<Field> Fields = [];
     public long Size;
     public int Align = 1;
+    public int Unit;                // the file it is from
     public ClassInfo? X;            // C++
 }
 
@@ -236,12 +253,18 @@ public sealed class Var
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
     public bool AddrTaken;
     public int Align;               // 0: the type's
+    public bool StackPointer;       // register long sp asm("rsp")
+    public Expr? Init;              // of a const local scalar: what static initializers may take for it
+    public bool IsConstexpr;
+    public Expr? Value;             // of a constexpr scalar
+    public Var? Shadow;             // what holds the bytes of a constexpr object that is not static
     public byte[]? Data;            // a global's initial bytes; null: zeros
     public List<Reloc> Relocs = [];
     public int GlobalIndex = -1;    // in the module
     public IR.Inst? Slot;           // a local's
     public bool Hidden;             // no pointer to it exists: all accesses name it (found by the optimizer)
     public bool ReadOnly;           // never written
+    public bool InAsm;              // inline asm names it
     public Var? Fallback;           // the runtime's variable that a declaration without a definition means
     public bool Written;           // something else than a load uses its address
     public object? Gate;           // what a question of the runtime about the program is about, see Gates; not a variable then
@@ -251,7 +274,8 @@ public sealed class Var
     public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
-    public Var? AliasTo;
+    public Var? AliasTo, Host;      // Host: the asm data that it is a part of
+    public long HostAt;
     /// <summary>
     /// Its declared type says that its initial bytes never change. A C++ constant that code initializes or destroys is
     /// written then, and a mutable member at any time.
@@ -261,6 +285,7 @@ public sealed class Var
         get
         {
             if (IsString) return true;
+            if (Host != null) return false;
             CType t = Ty;
             while (t.Kind == TypeKind.Array) { if (t.Volatile) return false; t = t.Base!; }
             return (t.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && X is not { DynInit: true } && !HasMutable(t);
@@ -277,7 +302,7 @@ public sealed class Var
 }
 
 /// <summary>An address stored in static data: of one of a variable, a function, or a string; plus an addend.</summary>
-public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null);
+public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null, LabelDef? Minus = null, int Size = 8);
 
 public sealed class Func
 {
@@ -287,10 +312,14 @@ public sealed class Func
     public int End;                 // of the body: its closing brace
     public int Align;               // of its code, when an attribute asks for more
     public bool Runtime, Static, Inline, NoInline, AlwaysInline, NoReturn, Referenced;
-    public bool HasBody => Body != null || LazyStart >= 0;
+    public bool HasBody => Body != null || LazyStart >= 0 || Asm != null || Host != null;
+    public AsmCode? Asm;            // its code, when it is written in assembly
+    public Func? Host;              // whose code it is part of, when file-scope asm defines it
+    public int HostAt;
     public List<Var> Params = [];
     public List<Var> Locals = [];
     public Stmt? Body;
+    public Token[]? LazyTokens;
     public int LazyStart = -1;      // the token of the body's '{', until it is parsed
     public int[] ParamNames = [];
     public Var? VaPtr;              // the hidden parameter of a variadic function: its arguments' slots
@@ -339,7 +368,8 @@ public sealed class Expr(ExprKind kind, CType ty, int pos)
     public Expr[] Args = [];
     public long Hi;                 // Int of 128 bits, in C++: the high half
     public long I;                  // Int: the value (sign- or zero-extended from its type); IncDec: the step
-    public bool Post;               // IncDec: the value before; Add: of &a[i], where i may be the number of elements; Call: the arguments after the first I from right to left
+    public bool Post;               // IncDec: the value before; a float comparison: quiet, a NaN raises nothing; Add: of &a[i], where i
+                                    // may be the number of elements; Call: the arguments after the first I from right to left
     public double F;
     public Ld80 L;
     public CType? Calc;             // AssignOp, IncDec: the type to compute in; Add: the array of a[i], with checks
