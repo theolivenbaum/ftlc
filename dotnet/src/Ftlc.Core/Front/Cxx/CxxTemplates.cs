@@ -196,8 +196,11 @@ public sealed partial class Parser
             Token k = _t[i];
             if (k.Kind is Tok.Semi or Tok.Eof or Tok.LBrace or Tok.Assign) break;
             if (k.Kind == Tok.Colon && prev >= 0) break;
+            if (k.Kind == Tok.RParen) break;
             if (k.Kind == Tok.LParen)
             {
+                // int (*A<T>::p)(int)
+                if (_t[i + 1].Kind is Tok.Star or Tok.Amp && _t[i + 2].Kind == Tok.Ident && _t[i + 3].Kind is Tok.Lt or Tok.ColonColon) { prev = -1; i++; continue; }
                 if (prev < 0 || KwAt(i - 1) is Kw.Decltype or Kw.Alignas or Kw.Attribute or Kw.Noexcept or Kw.Explicit) { i = Matching(i); continue; }
                 break;
             }

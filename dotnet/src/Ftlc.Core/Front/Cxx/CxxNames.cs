@@ -25,8 +25,13 @@ public sealed partial class Parser
     private NameRef PeekName(bool typename = false)
     {
         int save = _i;
-        try { return ReadName(true, typename); }
-        catch (CompileError) when (_sfinae == 0 && false) { return new NameRef(); }
+        try
+        {
+            NameRef r = ReadName(true, typename);
+            // A variable or function hides the class of the same name.
+            if (!typename && r.S is { Tag: not null, Kind: not (SK.Type or SK.Tag or SK.Template) }) r.Ty = null;
+            return r;
+        }
         finally { _i = save; }
     }
 

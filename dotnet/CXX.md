@@ -52,9 +52,32 @@ expected output of the corpus.
 
 ## State
 
-See the end of this file for the measured numbers and what is open.
+Measured on the execution tests of GCC 13's `g++.dg` and `g++.old-deja` (the ones the original can be asked: no plugins,
+sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original passes 2109.
+
+| Suite | Tests | Original | Port |
+| --- | --- | --- | --- |
+| g++.old-deja | 862 | 798 | 781 |
+| g++.dg (first 1120 by name) | 1120 | 868 | 711 (127 of the difference are coroutines) |
+
+### Areas that someone else can take now
+
+Each has its own files and its own measure; none needs changes in the others.
+
+| Area | Where | Reference | Measure |
+| --- | --- | --- | --- |
+| **Coroutines** (not started) | `CxxCoroutine.cs` (new), `IR/Coroutines.cs` (new); `XItem` reports the keywords | `src/front/sema_coro*`, `src/ir/coroutines.cpp`, `prelude/coroutine.hpp` | `g++.dg/coroutines` (127) |
+| **Contracts** (not started) | `CxxContract.cs` (new), called where attributes and function bodies are read | `grep -n contract src/front` | `g++.dg/contracts` |
+| **`import std`, modules** (not started) | `CxxUnit.cs`, `CxxTokens.cs` | `src/front/*module*` | own programs |
+| **Library: formatting** | `chrono`, `format`, `locale`, `wide_*` | `prelude/*.hpp`, compile-time parts in `sema_*` | programs against g++-14 |
+| **Library: text** | `regex*`, `codecvt`, `filesystem` | same | same |
+| **Library: containers** | `map_set`, `unordered`, `sequences`, `alloc_*`, `mdspan_flat`, `ranges`, `adaptors` | same | same |
+| **Constant evaluation** | `CxxConst.cs` alone: reads of uninitialized objects, active union member, constants that own memory | `src/front/sema_const*` | `g++.dg/cpp1y`, `cpp2a` `constexpr-*` |
 
 ### Open
 
 - Coroutines, contracts, `import std`, modules.
-- `__ftl_tls_atexit` (destructors of thread-local objects).
+- `__ftl_tls_atexit` (destructors of thread-local objects), dynamic initialization of thread-locals on first use from another file.
+- A variadic virtual function of a second base; a label on a declaration of a class object; bit-fields wider than their type.
+- Structured bindings of tuples with static storage.
+- Targets other than x86-64 Linux.
