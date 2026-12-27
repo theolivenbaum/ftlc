@@ -175,6 +175,7 @@ public sealed class Block
     internal int Next;               // (Rebuild) the successor to go on with, then the predecessors seen
     internal Block? From;           // (Rebuild) where the walk came from
     public bool Vector;             // of a loop that LoopVectorizer made
+    public long Count = -1;         // how often it ran, with a profile; -1: not known
 
     public Inst Term => Insts[^1];
     public bool Closed => Insts.Count > 0 && Insts[^1].IsTerm;
@@ -245,6 +246,7 @@ public sealed class Function
     public List<(Inst Call, Func Slot, List<Func>? To)>? Virtual;
     public FunctionFacts? Facts;        // --facts
     public bool Rounding;               // -frounding-math
+    public bool Profiled;               // blocks have counts, see Profile
     public bool Debug;                  // -g: instructions get positions
     public int Pos;
     /// <summary>The named locals that are in memory, for a debugger; indirect: their address is.</summary>
@@ -271,12 +273,12 @@ public sealed class Function
         while (true)
         {
             ReadOnlySpan<Block> s = at.Succs;
-            // Last successor first, so that the first one follows its block.
-            int n = at.Next;
-            while (n < s.Length && s[s.Length - 1 - n].Mark) n++;
+            // Last successor first, so that the first one follows its block; or with a profile the one that runs more often.
+            int n = at.Next, turn = Profiled && s.Length == 2 && s[0].Count >= 0 && s[1].Count > s[0].Count ? 0 : s.Length - 1;
+            while (n < s.Length && s[Math.Abs(turn - n)].Mark) n++;
             if (n < s.Length)
             {
-                Block t = s[s.Length - 1 - n];
+                Block t = s[Math.Abs(turn - n)];
                 at.Next = n + 1;
                 (t.Mark, t.Next) = (true, 0);
                 if (t.From != at) t.From = at;

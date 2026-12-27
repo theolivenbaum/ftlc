@@ -60,6 +60,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _bare = false;
         f.Rebuild();
         f.Dominators();
+        if (f.Profiled) { Profile.Fill(f); Profile.ColdLast(f); }
         Block? main = optimize ? Split.EarlyExit(f) : null;
         Allocate(f, optimize, main != null);
         if (optimize && Split.Reload(f, _fold, _ra)) Allocate(f, optimize, true);

@@ -33,7 +33,7 @@ public sealed class BuildCache
     /// <summary>The cache for a command; null when it is off or the command's result is not one to keep.</summary>
     public static BuildCache? For(CommandLine o, IReadOnlyList<string> args, bool color)
     {
-        if (o.Cache != true || o.EmitIr || o.SyntaxOnly || o.Preprocess || o.Assembly || o.Time || o.TimeJson || o.Facts != null
+        if (o.Cache != true || o.EmitIr || o.SyntaxOnly || o.Preprocess || o.Assembly || o.Time || o.TimeJson || o.Facts != null || o.Profile != IR.ProfileUse.None
             || o.Diagnostics.Fix != Support.FixMode.Off || o.Inputs.Exists(f => f.Path == "-") || DirectoryFor(Environment.GetEnvironmentVariable) is not { } dir) return null;
         if (o.CompileOnly && o.Inputs.Count(f => !CommandLine.IsObject(f.Path)) != 1) return null;
         string? exe = Environment.ProcessPath;

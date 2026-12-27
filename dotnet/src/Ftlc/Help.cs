@@ -184,6 +184,10 @@ public static class Help
             -Os, -Oz	optimize for size: -O3 without loop unrolling,
             	large inlining or alignment padding
             -j <n>	use <n> threads (default: one per core)
+            --pgo-train=<cmd>	profile-guided build: build, run <cmd> ({exe}
+            	is the program), rebuild with what it measured
+            -fprofile-generate	build a program that records its profile
+            -fprofile-use	build with the recorded profile
             --time	print how long each phase took
             --diff-opt <file> [args]
             	build at -O0 and -O3, run both, compare their

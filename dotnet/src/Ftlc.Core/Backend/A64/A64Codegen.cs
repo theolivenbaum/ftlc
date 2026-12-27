@@ -36,6 +36,7 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
         _f = f;
         f.Rebuild();
         f.Dominators();
+        if (f.Profiled) { Profile.Fill(f); Profile.ColdLast(f); }
         _fold = new A64Folding(f, optimize);
         _ra = new RegAlloc(f, _fold, A64Registers.Instance);
         _ra.Run();

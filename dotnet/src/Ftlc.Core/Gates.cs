@@ -15,6 +15,9 @@ internal sealed class Gates(Front.Program program, bool all, Action<Block> refs)
 
     private bool IsOpen(object of) => all || _open.Contains(of) || of switch { Var v => v.Written, "long double" => program.LongDoubles, _ => false };
 
+    /// <summary>Whether the program starts threads, or on Windows the system may.</summary>
+    public bool Threads => IsOpen("threads") || Target.Current.Os == Os.Windows;
+
     public void Open(object of)
     {
         if (!_open.Add(of) || !_waiting.Remove(of, out List<Block>? l)) return;
@@ -87,7 +90,7 @@ internal sealed class Gates(Front.Program program, bool all, Action<Block> refs)
     /// <summary>Everything is known: puts the answers in. Without threads, thread-local variables are plain ones.</summary>
     public void Decide(List<Function> functions, HashSet<Var> vars)
     {
-        bool plain = !IsOpen("threads") && Target.Current.Os != Os.Windows;     // (Windows calls back in threads of its own.)
+        bool plain = !Threads;      // (Windows calls back in threads of its own.)
         foreach (Function f in functions)
         {
             bool cut = false;

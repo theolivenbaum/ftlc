@@ -286,12 +286,18 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         if (o.Assembly) c = c with { Listing = true };
         string? facts = null;
         if (o.Facts != null) c = c with { Facts = t => facts = t };
+        string profile = o.ProfilePath.Length > 0 ? o.ProfilePath : (o.Output ?? o.DefaultOutput) + ".ftlprof";
+        if (o.Profile != IR.ProfileUse.None) c = c with { Profile = o.Profile, ProfilePath = Path.GetFullPath(profile), ProfileData = o.Profile == IR.ProfileUse.Use && File.Exists(profile) ? await File.ReadAllBytesAsync(profile, ct) : [] };
         var ir = new StringBuilder();
         if (o.EmitIr) c = c with { Dump = f => { if (o.EmitIrOf == null || f.Name == o.EmitIrOf) ir.Append(f).Append('\n'); } };
         long start = Stopwatch.GetTimestamp();
         CompileResult r = await BuildAsync([.. sources.Select(s => s.S)], c, o.Diagnostics.Fix != FixMode.Off ? Stage.Check : Stage.Link);
         foreach (SourceFiles f in recorded) _r.Asked.AddRange(f.Asked);
         await FixAsync(r);
+        if (o.Profile == IR.ProfileUse.Use && r.Errors == 0 && Environment.GetEnvironmentVariable("FTLC_PGO_DEBUG") != null)
+            _r.Err.Append($"ftlc: profile {c.ProfilePath}: {(r.ProfileUsed ? "used" : c.ProfileData.Length == 0 ? "absent" : "ignored (not this program's)")}\n");
+        if (o.Profile == IR.ProfileUse.Use && r is { Errors: 0, ProfileUsed: false })
+            Warn($"-fprofile-use: {profile}: " + (c.ProfileData.Length == 0 ? "no profile: the result is the plain build" : "the profile does not match this program (its source or the compiler changed since it was recorded): ignored; record it again with -fprofile-generate"));
         if (o.EmitIr) _r.Out.Write(Encoding.UTF8.GetBytes(ir.ToString()));
         if (r.Errors > 0 || o.Diagnostics.Fix != FixMode.Off) return;
         if (facts != null && r.Image != null) Put(o.Facts, Encoding.UTF8.GetBytes(facts));

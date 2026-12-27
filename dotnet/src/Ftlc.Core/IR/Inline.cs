@@ -15,6 +15,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     public void Run()
     {
         Constants();
+        _hot = Profile.Hot(functions);
         foreach (Function f in functions)
             foreach (Block b in f.Blocks)
                 foreach (Inst i in b.Insts)
@@ -69,7 +70,8 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         }
     }
 
-    private const int ColdLimit = 8;
+    private const int ColdLimit = 8, HotLimit = 200;
+    private long _hot;                                      // see Profile
     private readonly HashSet<Block> _cold = [];             // of the function at hand: those that end the program, or leave it by an exception
 
     private void Cold(Function f)
@@ -106,8 +108,11 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < Taken) return false;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
+        long ran = caller.Profiled ? call.Block.Count : -1;
+        if (ran == 0) return n <= ColdLimit;
         if (forSize) return n <= 8 + (_refs.GetValueOrDefault(callee) == 1 ? 300 : call.Args!.Length);
         if (_cold.Contains(call.Block) && call.Block.LoopDepth == 0) return n <= ColdLimit;
+        if (ran >= _hot && n <= HotLimit) return true;
         int limit = level >= 3 ? 60 : callee.Inline ? 45 : 25;
         // The runtime was written with its calls in mind.
         if (!caller.Source.Runtime || !callee.Runtime)
@@ -166,13 +171,15 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         Block at = call.Block;
         int k = at.Insts.IndexOf(call);
         Block cont = f.NewBlock();
+        cont.Count = at.Count;
+        double scale = f.Profiled && g.Profiled && at.Count >= 0 && g.Entry.Count > 0 ? (double)at.Count / g.Entry.Count : -1;
         for (int n = k + 1; n < at.Insts.Count; n++) cont.Add(at.Insts[n]);
         at.Insts.RemoveRange(k, at.Insts.Count - k);
         foreach (Block s in cont.Succs)
             for (int n = 0; n < s.Preds.Count; n++) if (s.Preds[n] == at) s.Preds[n] = cont;
         // By number: its blocks, its instructions.
         var blocks = new Block[g.Blocks.Count];
-        for (int n = 0; n < blocks.Length; n++) { g.Blocks[n].Order = n; blocks[n] = f.NewBlock(); }
+        for (int n = 0; n < blocks.Length; n++) { g.Blocks[n].Order = n; blocks[n] = f.NewBlock(); if (scale >= 0 && g.Blocks[n].Count >= 0) blocks[n].Count = (long)Math.Min(g.Blocks[n].Count * scale, long.MaxValue / 64); }
         int count = 0;
         foreach (Block b in g.Blocks) foreach (Inst i in b.Insts) i.Num = count++;
         var map = new Inst[count];
