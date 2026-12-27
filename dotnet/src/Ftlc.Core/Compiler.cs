@@ -50,6 +50,8 @@ public sealed record CompileOptions
     public IReadOnlyList<string> Exports { get; init; } = [];
     /// <summary>-mwindows: a Windows program without a console.</summary>
     public bool WindowsGui { get; init; }
+    /// <summary>-Os: no copies of loops and calls that make the program larger, no padding.</summary>
+    public bool ForSize { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -180,6 +182,7 @@ public sealed partial class Compiler
         var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
+        if (_o.ForSize) pp.Define("__OPTIMIZE_SIZE__");
         foreach (string d in (IEnumerable<string>)[.. _o.Defines, .. u.Defines])
             if (d.StartsWith('-')) pp.Undefine(d[1..]);
             else pp.Define(d);
@@ -295,10 +298,10 @@ public sealed partial class Compiler
         {
             Each(functions, Optimizer.Early);
             Summaries.Globals(functions, _vars);
-            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level).Run();
+            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level, _o.ForSize).Run();
             functions = Live(functions, main, exit);
             Summaries.Globals(functions, _vars);
-            Each(functions, f => Optimizer.Late(f, _o.Level));
+            Each(functions, f => Optimizer.Late(f, _o.Level, _o.ForSize));
             functions = Live(functions, main, exit);
         }
         UndefinedFuncs(lower);
@@ -317,11 +320,11 @@ public sealed partial class Compiler
             if (f.Asm is { } asm) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = asm.Bytes, Relocs = asm.Relocs, Align = asm.Align });
             else if (f.Host == null && back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
         if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
-        if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
+        if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = Target.Current.Arch == Arch.X64 ? [0x0F, 0x0B] : [0, 0, 0, 0] });
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
         return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
-            Gui = _o.WindowsGui, Reactor = _o.Reactor, Exports = exports,
+            Gui = _o.WindowsGui, Packed = _o.ForSize, Reactor = _o.Reactor, Exports = exports,
             Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) { Names = _parser, Cxx = _cxx } : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
         });
     }

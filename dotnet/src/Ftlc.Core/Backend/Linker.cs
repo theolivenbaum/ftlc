@@ -11,6 +11,7 @@ public class Linker
 
     private List<Var> _globals = [];
 
+    public bool Packed { get; init; }
     protected virtual long Page => 4096;
     protected virtual int Machine => 62;
 
@@ -37,7 +38,7 @@ public class Linker
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
         {
-            at = Align(at, Math.Max(16, Math.Max(c.Align, c.Fn?.Align ?? 0)));
+            at = Align(at, Math.Max(Packed ? Machine == 62 ? 1 : 4 : 16, Math.Max(c.Align, c.Fn?.Align ?? 0)));
             c.Address = at;
             at += c.Code.Length;
         }

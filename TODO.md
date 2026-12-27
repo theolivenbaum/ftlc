@@ -40,14 +40,14 @@
 
 ## 3. Around the compiler
 
-- [x] Command line, response files, `-E`, `-M*`, `-S`, `-c` and archives of FTLC's objects, `ftlc run`, cache, `-Winclude`, `--facts`
+- [x] Command line, response files, `-E`, `-M*`, `-S` (x86-64 and ARM64 Linux), `-Os`, `-c` and archives of FTLC's objects, `ftlc run`, cache, `-Winclude`, `--facts`
 - [x] Diagnostics: carets, notes, fix-its (`--fix`), JSON, recovery; the C warnings and lints
 - [x] `-g` (DWARF 4: lines, types, variables at `-O0`) on x86-64 Linux; on other targets a symbol table at most
 - [x] `-fsanitize=undefined`, `-fstack-protector*` (x86-64), `-fhardened`, `-ftrapv`, `-fwrapv`
 - [x] Plugins: `__load` with JSON, CSV and TOML (`dotnet/PLUGINS.md`)
 - [ ] Plugins of C++: tagged literals, `__import`, `__collect`
-- [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`; `-Os` is `-O2`
-- [ ] `-S` for ARM64 Linux
+- [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`
+- [ ] `-S` for Windows, macOS and WebAssembly, as in the original
 
 ## 3a. C++ (x86-64 Linux; see `dotnet/CXX.md` for what is open)
 

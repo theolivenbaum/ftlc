@@ -7,7 +7,7 @@ namespace Ftlc.Cli;
 
 /// <summary>-S: the machine code of a program's functions, as GNU objdump decodes it, with labels and names in place of
 /// addresses (src/driver/asm_listing.cpp).</summary>
-public sealed class AsmListing
+public sealed partial class AsmListing
 {
     private sealed record Insn(long At, string Text);
     private sealed record Listed(string Name, long End, List<Insn> Code);
@@ -19,18 +19,21 @@ public sealed class AsmListing
     private byte[] _image = [];
     private int _tableCount;
 
+    private static readonly bool Arm = Ftlc.Target.Current.Arch == Arch.A64;
+    private static readonly string Tool = Arm ? "aarch64-linux-gnu-objdump" : "objdump";
+
     private static async Task<string> ObjdumpAsync(string exe, IEnumerable<string> more, CancellationToken ct)
     {
         try
         {
-            using Process p = Process.Start(new ProcessStartInfo("objdump", ["-d", "-w", "--no-show-raw-insn", "-M", "att,suffix", .. more, exe]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+            using Process p = Process.Start(new ProcessStartInfo(Tool, ["-d", "-w", "--no-show-raw-insn", .. Arm ? (string[])[] : ["-M", "att,suffix"], .. more, exe]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
             Task<string> err = p.StandardError.ReadToEndAsync(ct);
             string o = await p.StandardOutput.ReadToEndAsync(ct);
             await p.WaitForExitAsync(ct);
             await err;
-            return p.ExitCode == 0 ? o : throw new Driver.Fatal($"-S: 'objdump' (GNU binutils) could not be run (exit status {p.ExitCode}): it decodes the machine code");
+            return p.ExitCode == 0 ? o : throw new Driver.Fatal($"-S: '{Tool}' (GNU binutils) could not be run (exit status {p.ExitCode}): it decodes the machine code");
         }
-        catch (System.ComponentModel.Win32Exception) { throw new Driver.Fatal("-S: 'objdump' (GNU binutils) could not be run (not found): it decodes the machine code"); }
+        catch (System.ComponentModel.Win32Exception) { throw new Driver.Fatal($"-S: '{Tool}' (GNU binutils) could not be run (not found): it decodes the machine code"); }
     }
 
     /// <param name="names">The functions to show.</param>
@@ -43,11 +46,12 @@ public sealed class AsmListing
         {
             await File.WriteAllBytesAsync(exe, image, ct);
             Parse(await ObjdumpAsync(exe, ["-t"], ct), [.. names], listed);
-            foreach (Listed f in listed) await FindTablesAsync(exe, f, ct);
+            if (!Arm) foreach (Listed f in listed) await FindTablesAsync(exe, f, ct);
         }
         finally { File.Delete(exe); }
         foreach (Listed f in listed)
             f.Code.RemoveAll(i => i.At >= f.End);     // what is between functions
+        if (Arm) foreach (Listed f in listed) { FindData(f.Code); NamePages(f.Code); }
         return Print(listed, header);
     }
 
@@ -198,7 +202,7 @@ public sealed class AsmListing
         HashSet<string> shown = [.. listed.Select(f => f.Name)];
         foreach (Listed f in listed)
             foreach (Insn i in f.Code)
-                if (Target(i.Text, out long to) && shown.Contains(FunctionAt(to, out long off)) && off != 0) _labels[to] = 0;
+                if ((Arm ? ArmTarget(i.Text, out long to, out _) : Target(i.Text, out to)) && shown.Contains(FunctionAt(to, out long off)) && off != 0) _labels[to] = 0;
         foreach (var (at, targets) in _tables)
         {
             _labels[at] = 0;
@@ -209,14 +213,15 @@ public sealed class AsmListing
         foreach (Listed f in listed)
         {
             string q = Quoted(f.Name);
-            o.Append($"\n\t.globl\t{q}\n\t.type\t{q}, @function\n{q}:\n");
+            o.Append($"\n\t.globl\t{q}\n\t.type\t{q}, {(Arm ? '%' : '@')}function\n{q}:\n");
             for (int k = 0; k < f.Code.Count; k++)
             {
                 Insn i = f.Code[k];
                 if (i.Text.Length == 0) { Table(o, i.At); continue; }
                 if (_labels.TryGetValue(i.At, out int l)) o.Append($".L{l}:\n");
                 var (name, _) = Split(i.Text);
-                if (name.EndsWith("nop") || name.EndsWith("nopw") || name.EndsWith("nopl")) o.Append($"\t.nops\t{(k + 1 < f.Code.Count ? f.Code[k + 1].At - i.At : 1)}\n");
+                if (Arm) o.Append('\t').Append(RewriteArm(i.Text)).Append('\n');
+                else if (name.EndsWith("nop") || name.EndsWith("nopw") || name.EndsWith("nopl")) o.Append($"\t.nops\t{(k + 1 < f.Code.Count ? f.Code[k + 1].At - i.At : 1)}\n");
                 else o.Append('\t').Append(Rewrite(i.Text)).Append('\n');
             }
             o.Append($"\t.size\t{q}, .-{q}\n");

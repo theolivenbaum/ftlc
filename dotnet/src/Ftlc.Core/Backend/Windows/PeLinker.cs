@@ -58,7 +58,7 @@ public sealed class WindowsBackEnd : BackEnd
             exports.Add((name, c));
         }
         exports.Sort((x, y) => string.CompareOrdinal(x.Item1, y.Item1));
-        return new PeLinker(p.Runtime("__ftl_host_init")) { First = p.First, Gui = p.Gui, Exports = exports, OutputName = p.OutputName }.Link(code, p.Main, p.Exit, p.Extra, p.Symbols);
+        return new PeLinker(p.Runtime("__ftl_host_init")) { First = p.First, Packed = p.Packed, Gui = p.Gui, Exports = exports, OutputName = p.OutputName }.Link(code, p.Main, p.Exit, p.Extra, p.Symbols);
     }
 }
 
