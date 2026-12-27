@@ -27,6 +27,7 @@ constexpr i64 dependent_value_mark = value_param_base - 0x10000;
 constexpr i64 value_param(usize i) { return value_param_base - i64(i); }
 constexpr bool is_value_param(i64 v) { return v <= value_param_base && v > dependent_value_mark; }
 constexpr usize value_param_index(i64 v) { return usize(value_param_base - v); }
+bool expr_mentions(const Expr* e, const Var* v);
 inline bool is_pack_param(const Type* t) { return t && t->kind == TypeKind::TParam && t->pack && t->count >= 0; }
 [[gnu::always_inline]] inline bool is_arg_pack(const Type* t) {
     return t && t->kind == TypeKind::TParam && t->pack && t->count == Type::unknown_count;
@@ -5104,6 +5105,12 @@ class Parser {
     bool elides(Type* st, Expr* e);
     bool ctor_slot(Type* st);
     void apply_desig(Type* ty, Expr* r, Expr* d, Vec<Expr*>* L = nullptr, usize* li = nullptr);
+    void fill_whole(Type* ty, Expr* r, Vec<Expr*>& L, bool paren = false);
+    Expr* slot_list(Expr* r, usize i, Type* st, SrcLoc loc);
+    Expr* evaluate_once(Expr* v);
+    void bind_range_values(Expr* r);
+    Vec<Pair<Var*, Expr*>> range_values_;
+    u32 init_depth_ = 0;
     Expr* finish_slots(Type* ty, Expr* r);
     Expr* elem_init(Type* st, Expr* e, bool paren = false);
     i64 init_count(Type* ty, Expr* list);
