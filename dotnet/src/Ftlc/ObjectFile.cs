@@ -77,7 +77,7 @@ public static class ObjectFile
         var files = new Dictionary<string, byte[]>();
         string path = "", target = "", file = "";
         byte[] source = [];
-        int[] mode = [0, 0, 0, 0, 0, 0, 0];
+        int[] mode = new int[8];
         while (b.Length > 0)
         {
             int sp = b.IndexOf((byte)' '), nl = b.IndexOf((byte)'\n');

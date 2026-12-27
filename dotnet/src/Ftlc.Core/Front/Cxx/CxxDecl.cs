@@ -1589,6 +1589,13 @@ public sealed partial class Parser
     {
         to.Lazy?.Load(this, to, d.Name);
         Sym? y = to.Find(d.Name);
+        if (s.NoType && y is { Kind: SK.Template, T: { Kind: TK.Class } of })
+        {
+            Func guide = NewFn(d.Name, t, d.Pos, s, _scope, null);
+            Finish(guide, d);
+            (of.PlainGuides ??= []).Add(guide);
+            return guide;
+        }
         if (y != null && y.Kind is SK.Tag or SK.Type) { Sym n = new() { Kind = SK.Func, Fns = [], Tag = y.Ty, User = !_lib }; y = to.Put(d.Name, n); }
         if (y != null && y.Kind != SK.Func) throw Err(d.Pos, $"'{_names.Name(d.Name)}' redeclared as a different kind of symbol");
         bool c = _cLinkage || _externBlock && _cLinkage;

@@ -32,7 +32,7 @@ public sealed partial class Parser
         {
             case "__func__" or "__FUNCTION__" when _fn != null: Advance(); return CString(_fn.X?.Cls is { } lc && Info(lc).Lambda ? "operator()" : OwnName(_fn), pos);
             case "__PRETTY_FUNCTION__": Advance(); return CString(_fn == null || _fn == _initFn ? "top level" : Signature(_fn), pos);
-            case "__null": Advance(); return new Expr(ExprKind.Int, CType.Long, pos) { X = new ExprInfo { NullLit = true } };
+            case "__null" when !_lib: Advance(); return new Expr(ExprKind.Int, CType.Long, pos) { X = new ExprInfo { NullLit = true } };
             case "__integer_pack": return null;
         }
         if (Peek() != Tok.LParen && Peek() != Tok.Lt) return null;
