@@ -1,6 +1,7 @@
 using System.Text;
 using Ftlc.Front;
 using Ftlc.Fuzz;
+using Ftlc.Support;
 using Xunit;
 
 namespace Ftlc.Tests;
@@ -22,6 +23,20 @@ public sealed class PluginCxxTests
         var all = new Dictionary<string, string>();
         foreach (var (path, text) in files) all.Add(path, text);
         return Compiler.Build([new Source("p.cpp", Encoding.UTF8.GetBytes(source)), .. all.Where(f => f.Key.EndsWith(".cpp", StringComparison.Ordinal)).Select(f => new Source(f.Key, Encoding.UTF8.GetBytes(f.Value)))], new CompileOptions { Level = 1, Files = new Files(all) });
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("other", true)]
+    [InlineData("cli", false)]
+    public void WarningsOfOnePlugin(string? off, bool shown)
+    {
+        var w = new WarningOptions();
+        if (off != null) Assert.True(w.Set("plugin-" + off, false));
+        var o = new CompileOptions { Level = 1, Diagnostics = new DiagnosticOptions { Warnings = w } };
+        CompileResult r = Compiler.Build([new Source("p.cpp", "[[cli::command]] int a(cli::context&) { return 0; }\nint main() { return (int)__collect(cli::command).size() - 1; }\n"u8.ToArray())], o);
+        Assert.NotNull(r.Image);
+        Assert.Equal(shown, r.Diagnostics.Contains("warning: 'a' has no help [-Wplugin-cli]"));
     }
 
     private static async Task<string> RunAsync(CompileResult r)
@@ -158,7 +173,7 @@ public sealed class PluginCxxTests
     [InlineData("[[cli::command]] int f(int); int main() {}", "p.cpp:1:22: error: 'f' must take a cli::context&")]
     [InlineData("[[cli::command(f)]] int f(cli::context&); int main() {}", "p.cpp:1:16: error: the argument of plugin attribute 'cli::command' is not a constant expression")]
     [InlineData("[[cli::command(\"\")]] static int f(cli::context&) { return 0; } int main() {}", "p.cpp:1:3: error: '[[cli::command]]' on 'f', which has internal linkage")]
-    [InlineData("[[cli::command]] int f(cli::context&); int main() {}", "p.cpp:1:3: warning: 'f' has no help [-Wplugin]")]
+    [InlineData("[[cli::command]] int f(cli::context&); int main() {}", "p.cpp:1:3: warning: 'f' has no help [-Wplugin-cli]")]
     [InlineData("__import(\"a.typ\"); int main() {}", "a.typ:2:1: error: no field starts with '!'")]
     public void MistakesOfTables(string source, string error) => Assert.StartsWith(error, Build(source + "\n", ("a.typ", "int a\n!")).Diagnostics);
 

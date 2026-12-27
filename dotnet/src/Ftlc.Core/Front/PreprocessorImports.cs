@@ -162,7 +162,7 @@ public sealed partial class Preprocessor
             Reject(x);
             return new Provided { Failed = true };
         }
-        foreach (var (k, w) in o.Warnings) Engine?.Warning(Warn.Plugin, new Diagnostic(Pos(k), w));
+        foreach (var (k, w) in o.Warnings) Engine?.PluginWarning(plugin.Name, new Diagnostic(Pos(k), w));
         Trace?.Invoke($"{_map.Describe(at)}: plugin {plugin.Name}: provider {path} -> {o.Show(p => bytes.AsMemory(p.At..p.End))}");
         // What it includes has to be there: a plugin lists what it needs.
         for (int k = 0; k < o.Pieces.Count; k++)

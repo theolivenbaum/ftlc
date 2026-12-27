@@ -142,6 +142,8 @@ public class Node(NodeKind kind, int pos, int len = 0)
     public ReadOnlyMemory<byte> Key { get; set; }
     public int KeyPos { get; set; }
     public List<Node> Items { get; init; } = [];
+    /// <summary>For auto, of an Arr that may be empty: what an item would be like.</summary>
+    public Node? Item { get; init; }
     /// <summary>Of a cell: the name of its column, for messages.</summary>
     public string? Label { get; set; }
     /// <summary>An error of the file that counts only if this value is used: before its items are, or after.</summary>

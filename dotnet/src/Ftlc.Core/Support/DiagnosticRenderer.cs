@@ -305,7 +305,7 @@ public sealed partial class DiagnosticEngine
         string color = error ? S.Red : S.Yellow;
         o.Append(S.Bold).Append(head.Line > 0 ? $"{head.File}:{head.Line}:{head.Column}:" : "ftlc:").Append(S.Reset).Append(' ')
             .Append(color).Append(error ? "error:" : "warning:").Append(S.Reset).Append(' ').Append(S.Bold).Append(d.Message).Append(S.Reset);
-        if (d.Warning is { } w) o.Append(' ').Append(S.Dim).Append(error ? "[-Werror=" : "[-W").Append(WarningOptions.Name(w)).Append(']').Append(S.Reset);
+        if (d.Warning != null) o.Append(' ').Append(S.Dim).Append(error ? "[-Werror=" : "[-W").Append(d.Flag).Append(']').Append(S.Reset);
         o.Append('\n');
         int width = 1;
         Spot? main = SpotOf(d.SpanPos != 0 ? d.SpanPos : d.Pos);
@@ -392,7 +392,7 @@ public sealed partial class DiagnosticEngine
         JsonPlace(o, Head(d));
         o.Append(",\"message\":");
         JsonString(o, d.Message);
-        if (d.Warning is { } w) o.Append($",\"flag\":\"-W{WarningOptions.Name(w)}\"");
+        if (d.Warning != null) o.Append($",\"flag\":\"-W{d.Flag}\"");
         Text("label", d.Label);
         Text("help", d.Help);
         o.Append(",\"notes\":[");

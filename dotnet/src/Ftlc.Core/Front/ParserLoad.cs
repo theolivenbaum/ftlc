@@ -17,8 +17,10 @@ public sealed partial class Parser
 
     private const string LoadPlace = "'__load' can only initialize a variable (as the whole initializer)";
 
+    private bool IsLoad(int name) => _names.Bytes(name) is var b && b.StartsWith("__load"u8) && (b.Length == 6 || b[6..].SequenceEqual("_lax"u8));
+
     private bool AtLoad => K == Tok.Ident && !_runtime && Peek() == Tok.LParen && _t[_i].Sym >= (int)Kw.Count
-        && _names.Name(_t[_i].Sym) is "__load" or "__load_lax" && Lookup(_t[_i].Sym) == null;
+        && IsLoad(_t[_i].Sym) && Lookup(_t[_i].Sym) == null;
 
     /// <summary>A variable of the program with static storage.</summary>
     private void Load(Var v, bool auto) => new Loader(this, _t[_i].Pos, v.Name).Run(v, auto);
@@ -652,6 +654,7 @@ public sealed partial class Parser
             switch (v.Kind)
             {
                 case NodeKind.Arr:
+                    if (v.Items.Count == 0 && v.Item != null) return new Inferred(NodeKind.Arr, v.Pos) { Elem = Infer(v.Item) };
                     if (v.Items.Count == 0) throw CannotInfer(v.Pos, "an empty array");
                     Inferred? e = null;
                     for (int k = 0; k < v.Items.Count; k++)

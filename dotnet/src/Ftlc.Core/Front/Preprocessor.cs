@@ -116,6 +116,7 @@ public sealed partial class Preprocessor
         if (Cxx) CxxMacros();
         foreach (SourceFile f in files) ProcessFile(f);
         if (!Verbatim && !Cxx) Demote(_out);
+        if (Cxx && _names.Find("__load"u8) >= 0 | _names.Find("__load_lax"u8) >= 0) foreach (string h in (ReadOnlySpan<string>)["string_view", "array", "optional", "span"]) SupportHeader(h);
         if (Cxx) { Imports(); if (Plugin.AnyCollects) Collects(); else NoCollects(); }
         if (_plugins != null) AddSupport();
         _out.Add(new Token { Kind = Tok.Eof, Flags = TokFlags.LineStart, Pos = files[^1].Base + files[^1].Text.Length });

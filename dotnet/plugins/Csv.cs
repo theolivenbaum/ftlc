@@ -85,6 +85,7 @@ public sealed class Csv : Plugin
         if (doc.Items.Count == 0) throw new PluginError(0, "cannot infer a type from an empty file; declare one");
         List<Node> head = doc.Items[0].Items;
         var rows = doc.Items.Skip(1).Select(r => new Node(NodeKind.Obj, r.Pos)).ToList();
+        var none = new Node(NodeKind.Obj, 0);
         var names = new HashSet<string>();
         for (int k = 0; k < head.Count; k++)
         {
@@ -108,14 +109,16 @@ public sealed class Csv : Plugin
             }
             if (any && integer && large && negative) throw new PluginError(head[k].Pos, "cannot infer a type; declare one (integers beyond both the i64 and the u64 range)");
             NodeKind kind = !any ? NodeKind.Str : integer ? large ? NodeKind.UInt : NodeKind.Int : number ? NodeKind.Float : boolean ? NodeKind.Bool : NodeKind.Str;
+            Node Typed(NodeKind type, int at) => new(type, at) { Key = Encoding.UTF8.GetBytes(name), KeyPos = head[k].Pos };
+            none.Items.Add(Typed(kind, 0));
             for (int r = 0; r < rows.Count; r++)
             {
                 List<Node> cells = doc.Items[r + 1].Items;
                 bool empty = k >= cells.Count || cells[k].Text.Length == 0;
-                rows[r].Items.Add(new Node(empty && kind != NodeKind.Str ? NodeKind.Null : kind, rows[r].Pos) { Key = Encoding.UTF8.GetBytes(name), KeyPos = head[k].Pos });
+                rows[r].Items.Add(Typed(empty && kind != NodeKind.Str ? NodeKind.Null : kind, rows[r].Pos));
             }
         }
-        return new Node(NodeKind.Arr, 0) { Items = rows };
+        return new Node(NodeKind.Arr, 0) { Items = rows, Item = none };
     }
 
     private static string RowLength(int n, long want) => $"row has {n} cells, expected {want}";

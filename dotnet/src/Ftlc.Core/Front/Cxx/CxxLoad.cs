@@ -20,7 +20,7 @@ public sealed partial class Parser
         return At(new Src(init, 0), _scope, () => ReadInit(t));
     }
 
-    private bool AtLoadInit => K == Tok.Assign && !_lib && _t[_i + 1].Kind == Tok.Ident && _names.Name(_t[_i + 1].Sym) is "__load" or "__load_lax" && LoadFollows();
+    private bool AtLoadInit => K == Tok.Assign && !_lib && _t[_i + 1].Kind == Tok.Ident && IsLoad(_t[_i + 1].Sym) && LoadFollows();
 
     private bool LoadFollows()
     {

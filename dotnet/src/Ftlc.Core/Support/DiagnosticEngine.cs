@@ -117,6 +117,14 @@ public sealed partial class DiagnosticEngine(SourceMap map, DiagnosticOptions op
         Add(d, w, error ? -1 : (int)w);
     }
 
+    /// <summary>A warning of a plugin: -Wno-plugin-NAME turns it off.</summary>
+    public void PluginWarning(string plugin, Diagnostic d)
+    {
+        if (!_o.Warnings.OnFor(plugin)) return;
+        d.Plugin = plugin;
+        Warning(Warn.Plugin, d);
+    }
+
     /// <summary>A warning that no option names; only -w turns it off.</summary>
     public bool ImplicitCalls => _o.ImplicitCalls;
 

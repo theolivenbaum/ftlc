@@ -304,8 +304,8 @@ public sealed partial class Parser
                 var o = new Code();
                 try { p.Collect(program, attribute, o); }
                 catch (PluginError e) { Complain(Err(e.Place?.Pos ?? at, e.Message)); continue; }
-                foreach (var (place, w) in o.PlacedWarnings) Engine?.Warning(Warn.Plugin, new Diagnostic(place.Pos, w));
-                foreach (var (_, w) in o.Warnings) Engine?.Warning(Warn.Plugin, new Diagnostic(at, w));
+                foreach (var (place, w) in o.PlacedWarnings) Engine?.PluginWarning(p.Name, new Diagnostic(place.Pos, w));
+                foreach (var (_, w) in o.Warnings) Engine?.PluginWarning(p.Name, new Diagnostic(at, w));
                 if (home == null)
                 {
                     PluginTrace?.Invoke($"plugin {p.Name}: collect {attribute} ({marked.Count} marked): not used by '__collect'");

@@ -125,8 +125,13 @@ public sealed partial class Preprocessor
 
         if (!quiet)
         {
-            if (mixed) Engine?.Warning(plugin == null ? Warn.TemplateString : Warn.Plugin, new Diagnostic(at, "block literal indentation mixes tabs and spaces: only the common prefix is stripped"));
-            foreach (var (k, w) in o.Warnings) Engine?.Warning(Warn.Plugin, new Diagnostic(Pos(From(k)), w));
+            if (mixed)
+            {
+                var d = new Diagnostic(at, "block literal indentation mixes tabs and spaces: only the common prefix is stripped");
+                if (plugin == null) Engine?.Warning(Warn.TemplateString, d);
+                else Engine?.PluginWarning(plugin.Name, d);
+            }
+            foreach (var (k, w) in o.Warnings) Engine?.PluginWarning(plugin!.Name, new Diagnostic(Pos(From(k)), w));
             Trace?.Invoke($"{_map.Describe(at)}: {(plugin == null ? "template string" : $"plugin {plugin.Name}: literal {tag}")} -> {o.Show(p => s.AsMemory(From(p.At)..From(p.End)))}");
             if (plugin != null) Uses(plugin);
             else foreach (string h in (ReadOnlySpan<string>)["string", "format"]) SupportHeader(h);

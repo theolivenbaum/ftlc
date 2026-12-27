@@ -44,6 +44,8 @@ public sealed class Diagnostic(int pos, string message)
     public int Pos = pos;
     public string Message = message;
     public Warn? Warning;               // null: an error
+    public string? Plugin;              // whose warning it is
+    public string Flag => Plugin != null ? "plugin-" + Plugin : WarningOptions.Name(Warning!.Value);
     public string Kind = "generic";     // for tools: the JSON form
     public string Label = "", Help = "";
     public int SpanPos, SpanLen;        // what to mark, when it is not the token at Pos
