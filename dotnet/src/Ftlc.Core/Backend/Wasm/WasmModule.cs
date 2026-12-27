@@ -75,7 +75,13 @@ public sealed class WasmModule
             Span<byte> o = data.AsSpan((int)(_at[v] - StackTop));
             v.Data?.CopyTo(o);
             foreach (Reloc r in v.Relocs)
-                Pointer(o[(int)r.Offset..], (r.Label != null ? r.Label.AddrId + 1 : r.Fn != null ? _slot[r.Fn.Resolved] : _at[r.Target!.Resolved]) + r.Addend);
+                if (r.Minus is { } m)
+                {
+                    long d = r.Label!.AddrId - m.AddrId + r.Addend;
+                    if (r.Size == 8) BinaryPrimitives.WriteInt64LittleEndian(o[(int)r.Offset..], d);
+                    else BinaryPrimitives.WriteInt32LittleEndian(o[(int)r.Offset..], (int)d);
+                }
+                else Pointer(o[(int)r.Offset..], (r.Label != null ? r.Label.AddrId + 1 : r.Fn != null ? _slot[r.Fn.Resolved] : _at[r.Target!.Resolved]) + r.Addend);
         }
         Pointer(data.AsSpan((int)(_tcb - StackTop)), _tcb);
 

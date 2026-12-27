@@ -122,8 +122,14 @@ public sealed class MachO
             v.Data?.CopyTo(o);
             foreach (Reloc r in v.Relocs)
             {
-                long a = r.Label is { } l ? _code[l.Owner!].Address + _code[l.Owner!].Labels[l.AddrId]
-                    : r.Fn != null ? AddressOf(r.Fn) : _at[r.Target!.Resolved];
+                if (r.Minus is { } m)
+                {
+                    long d = LabelAt(r.Label!) - LabelAt(m) + r.Addend;
+                    if (r.Size == 8) BinaryPrimitives.WriteInt64LittleEndian(o[(int)r.Offset..], d);
+                    else BinaryPrimitives.WriteInt32LittleEndian(o[(int)r.Offset..], (int)d);
+                    continue;
+                }
+                long a = r.Label is { } l ? LabelAt(l) : r.Fn != null ? AddressOf(r.Fn) : _at[r.Target!.Resolved];
                 Pointer(_at[v] + r.Offset, a + r.Addend);
                 if (v.Tls) _pointers.Add(_at[v] + r.Offset + 64 + tlsInit);
             }
@@ -271,6 +277,8 @@ public sealed class MachO
         if (Linker.AlignOf(v) > Page) throw new CompileError($"error: '{v.Name}' is aligned to more than {Page} bytes");
         _at[v] = to.Reserve(Math.Max(Linker.SizeOf(v), 1), Linker.AlignOf(v));
     }
+
+    private long LabelAt(LabelDef l) => _code[l.Owner!].Address + _code[l.Owner!].Labels[l.AddrId];
 
     private long AddressOf(Func f)
     {

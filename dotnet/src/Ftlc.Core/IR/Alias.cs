@@ -177,6 +177,8 @@ public sealed class Alias
     public static int SizeOf(Mem m) => Passes.SizeOf(m);
     private static Place Masked(Inst m) => new(m.A!, m.Imm, 32, 0);
 
+    /// <summary>With <paramref name="types"/>: whether a load may see what a store before it wrote. A store may give memory a new type,
+    /// so types say nothing about two stores, or about a store that follows a load.</summary>
     public bool MayOverlap(in Place x, in Place y, bool types = true)
     {
         int a = Class(x.Addr), b = Class(y.Addr);

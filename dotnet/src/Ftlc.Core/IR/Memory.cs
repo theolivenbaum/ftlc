@@ -101,7 +101,7 @@ public static class Memory
                     run.Add(new Piece(off, size, i.B.Imm, i));
                     continue;
                 }
-                if (run.Count == 0 || (i.Op != Op.Load && !i.WritesMemory && !i.IsTerm && i.Op != Op.Trap)) continue;
+                if (run.Count == 0 || (!i.TouchesMemory && !i.IsTerm && i.Op != Op.Trap)) continue;
                 if (run.Count > 1 && !i.IsTerm && i.Op is Op.Load or Op.Store)
                 {
                     alias ??= new Alias(f);

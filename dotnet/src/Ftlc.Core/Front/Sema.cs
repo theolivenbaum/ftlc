@@ -11,7 +11,7 @@ public struct Const
     public Ld80 L;
     public Var? Base;
     public Func? Fn;
-    public LabelDef? Label;
+    public LabelDef? Label, Minus;  // Minus: the label whose address is subtracted
     public CObj? O;                 // C++: an object of the constant evaluator
     public readonly bool IsAddress => Base != null || Fn != null || Label != null || O != null;
 }
@@ -74,6 +74,9 @@ public sealed partial class Parser
     private Expr Rvalue(Expr e)
     {
         if (e.Ty.Kind == TypeKind.Array) return new Expr(ExprKind.Decay, e.Ty.Base!.Ptr, e.Pos) { A = e };
+        if ((e.Ty.Q & Quals.Const) != 0 && e.IsLvalue && ConstexprValue(e) is { } known) return known;
+        if (e.Kind == ExprKind.Var && e.V!.StackPointer) return Cast(Asm(AsmKind.FrameAddr, 1, e.Pos), e.Ty.Unq);
+        if (e.Ty.Q != 0 && IsLockedAtomic(e)) return AtomicRead(e);
         if (e is { Kind: ExprKind.CompoundLit, Ty: { IsVector: true } or { IsComplex: true } }) return ConstantLiteral(e) ?? e;
         if (e.Ty.Kind == TypeKind.Func) return e.Kind == ExprKind.Deref ? e.A! : FuncPtr(e.Fn!, e.Pos);
         return e;
@@ -148,7 +151,7 @@ public sealed partial class Parser
         {
             if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
             if (Rounding && to.IsFloat && !to.IsMemory && Int128.Abs(from.IsUnsigned ? (ulong)e.I : e.I) > (to.Kind == TypeKind.Double ? 1L << 53 : 1 << 24) && Modal) return new Expr(ExprKind.Cast, to, e.Pos) { A = e };
-            if (to.Kind == TypeKind.Double) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
+            if (to.Kind is TypeKind.Double or TypeKind.LDouble && !to.IsX87) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
             if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
         }
         return to.IsPtr || (Rounding && e.Kind == ExprKind.Float && to.Kind == TypeKind.Float && (float)e.F != e.F && Modal) ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });
@@ -197,7 +200,7 @@ public sealed partial class Parser
 
     private static bool IsNull(Expr e)
     {
-        while (e is { Kind: ExprKind.Cast, Ty.Kind: TypeKind.Ptr }) e = e.A!;
+        while (e is { Kind: ExprKind.Cast, Ty: { Kind: TypeKind.Ptr, Base: { Kind: TypeKind.Void, Q: Quals.None } } }) e = e.A!;
         return e is { Kind: ExprKind.Int, I: 0 } && (e.Ty.IsInteger || e.Ty.Base!.Kind == TypeKind.Void);
     }
 
@@ -288,6 +291,7 @@ public sealed partial class Parser
             double r = op switch { ExprKind.Add => a.F + b.F, ExprKind.Sub => a.F - b.F, ExprKind.Mul => a.F * b.F, _ => a.F / b.F };
             // An invalid operation keeps the machine's sign of the NaN.
             if (!double.IsNaN(r) && !Inexact(op, a.F, b.F, r, t)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
+            if (double.IsNaN(r)) return Fold(new Expr(op, rt, pos) { A = a, B = b });
         }
         return t.IsMemory ? Fold(new Expr(op, rt, pos) { A = a, B = b }) : new Expr(op, rt, pos) { A = a, B = b };
     }
@@ -368,6 +372,8 @@ public sealed partial class Parser
                 if (_runtime || a.Kind == TypeKind.Void || b.Kind == TypeKind.Void || CType.Same(a, b) || IsNull(e)
                     || (a.IsInteger && b.IsInteger && a.Size == b.Size && Rank(a) == Rank(b))
                     || (a.Kind == TypeKind.Array && b.Kind == TypeKind.Array && CType.Same(a.Base!.Unq, b.Base!.Unq))) return Cast(e, t);
+                // As the original: a handler without parameters, an address of code as one of data.
+                if (b.Kind == TypeKind.Func && (a.Kind != TypeKind.Func || (b.Params.Length == 0 && CType.Same(a.Base!, b.Base!)))) return Cast(e, t);
                 if (PermitsPointer(e, to)) return Cast(e, t);
                 throw Err(pos, $"incompatible pointer types: '{e.Ty}' to '{to}'");
             }
@@ -383,7 +389,7 @@ public sealed partial class Parser
         throw Err(pos, $"cannot convert '{e.Ty}' to '{to}'");
     }
 
-    private Expr MakeAssign(Expr l, Expr r, int pos) =>
+    private Expr MakeAssign(Expr l, Expr r, int pos) => l.Ty.Q != 0 && IsLockedAtomic(l) ? AtomicWrite(l, r, pos) :
         new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = AssignedTo(r, l.Ty, pos) };
 
     private Expr AssignedTo(Expr r, CType to, int pos)
@@ -396,6 +402,11 @@ public sealed partial class Parser
     {
         CheckAssignable(l);
         r = Rvalue(r);
+        if (l.Ty.Q != 0 && IsLockedAtomic(l))
+        {
+            var (set, v) = Once(r);
+            return Then(set, AtomicUpdate(l, old => Binary(op, old, VarRef(v, pos), pos), false, pos));
+        }
         if (l.Ty.IsPtr)
         {
             if (op is not (ExprKind.Add or ExprKind.Sub) || !r.Ty.IsInteger) throw Err(pos, $"invalid operands '{l.Ty}' and '{r.Ty}' to binary '{Spelling(op)}'");
@@ -416,6 +427,7 @@ public sealed partial class Parser
     private Expr IncDec(Expr l, int step, bool post, int pos)
     {
         CheckAssignable(l, step > 0 ? "increment" : "decrement");
+        if (l.Ty.Q != 0 && IsLockedAtomic(l)) return AtomicUpdate(l, old => Binary(step > 0 ? ExprKind.Add : ExprKind.Sub, old, IntLit(1, pos), pos), post, pos);
         if (l.Ty.IsVector || l.Ty.IsComplex) return IncDecThrough(l, step, post, pos);
         if (!l.Ty.IsScalar) throw Err(pos, $"invalid operand '{l.Ty}'");
         if (l.Ty.IsPtr)
@@ -452,6 +464,14 @@ public sealed partial class Parser
 
     private Expr MakeMember(Expr s, int name, int pos)
     {
+        // The array that the header of the intrinsics names a vector's elements by.
+        if (s.Ty.IsVector && _names.Name(name) is "__ftl_v" or "__ftl_vy" or "__ftl_vz")
+        {
+            CType to = CType.ArrayOf(s.Ty.Base!.With(s.Ty.Q), s.Ty.Count).Ptr;
+            if (s.IsLvalue) return MakeDeref(Cast(MakeAddr(s, pos), to, true), pos);
+            var (set, v) = Once(s);
+            return Then(set, Cast(MakeAddr(VarRef(v, pos), pos), to.Base!.Base!.Ptr, true));
+        }
         if (s.Ty.Kind != TypeKind.Struct) throw Err(pos, $"request for member '{_names.Name(name)}' in an expression of non-struct/union type '{s.Ty}'");
         if (!s.Ty.Struct!.Complete) throw Err(pos, $"member access into incomplete type '{s.Ty}'");
         Field f = FindField(s.Ty, name) ?? throw NoMember(s.Ty, name, pos);
@@ -475,13 +495,16 @@ public sealed partial class Parser
             Quals q = (x.Q | y.Q) & ~Quals.Restrict;
             if (IsNull(a) && !IsNull(b)) t = b.Ty.Unq;
             else if (IsNull(b)) t = a.Ty.Unq;
-            else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 ? y : x).With(q).Ptr;
-            else if (x.Kind == TypeKind.Void || y.Kind == TypeKind.Void || _runtime) t = CType.Void.With(q).Ptr;
-            else if (x.Kind == TypeKind.Array && y.Kind == TypeKind.Array && CType.Same(x.Base!.Unq, y.Base!.Unq)) t = CType.Void.With(q | x.Base.Q | y.Base.Q).Ptr;
-            else throw Err(pos, $"operands to '?:' have different types '{a.Ty}' and '{b.Ty}'");
+            else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 && !x.IsVla ? y : x).With(q).Ptr;
+            // The qualifiers of an array are its elements'.
+            else if (x.Kind == TypeKind.Array && y.Kind == TypeKind.Array && !x.IsVla && !y.IsVla && CType.Same(x.Base!.Unq, y.Base!.Unq) && (x.Count == y.Count || x.Count < 0 || y.Count < 0))
+                t = CType.ArrayOf(x.Base.With(x.Base.Q | y.Base.Q), Math.Max(x.Count, y.Count)).Ptr;
+            else if (x.Kind == TypeKind.Func && y.Kind == TypeKind.Func) t = b.Ty.Unq;
+            // Of unrelated types too, as GCC does it (with a warning).
+            else t = CType.Void.With((q | ElementQuals(x) | ElementQuals(y)) & ~Quals.Restrict).Ptr;
         }
-        else if (a.Ty.IsPtr && (IsNull(b) || (_runtime && b.Ty.IsInteger))) t = a.Ty.Unq;
-        else if (b.Ty.IsPtr && (IsNull(a) || (_runtime && a.Ty.IsInteger))) t = b.Ty.Unq;
+        else if (a.Ty.IsPtr && b.Ty.IsInteger) t = a.Ty.Unq;
+        else if (b.Ty.IsPtr && a.Ty.IsInteger) t = b.Ty.Unq;
         else if (CType.Same(a.Ty, b.Ty)) t = a.Ty.Unq;
         else throw Err(pos, $"operands to '?:' have different types '{a.Ty}' and '{b.Ty}'");
         a = Cast(a, t);
@@ -513,6 +536,23 @@ public sealed partial class Parser
     }
 
     private bool _strict;   // no values of const variables
+
+    private static Quals ElementQuals(CType t)
+    {
+        while (t.Kind == TypeKind.Array) t = t.Base!;
+        return t.Q;
+    }
+
+    /// <summary>The width of a bit-field, which GCC also takes from a const variable.</summary>
+    private long BitWidth(Expr e)
+    {
+        if (TryConstInt(e, out long v)) return v;
+        bool outer = _static;
+        _static = true;
+        bool ok = e.Ty.IsInteger && Eval(e, out Const c) && !c.IsAddress && (v = c.I) == c.I;
+        _static = outer;
+        return ok ? v : throw Err(e.Pos, "expression is not an integer constant");
+    }
 
     /// <summary>The address an lvalue denotes, when it is a link-time constant.</summary>
     private bool EvalAddr(Expr e, out Const c)
@@ -546,13 +586,20 @@ public sealed partial class Parser
             case ExprKind.FuncRef: c.Fn = e.Fn; return true;
             case ExprKind.LabelAddr: c.Label = e.Label; return true;
             case ExprKind.Decay or ExprKind.AddrOf: return EvalAddr(e.A!, out c);
+            case ExprKind.Var when _static && e.V is { Global: false, Init: { } init } && (e.Ty.Q & (Quals.Const | Quals.Volatile)) == Quals.Const: return Eval(init, out c);
+            case ExprKind.CompoundLit:
+                if (_strict || t.IsMemory || !t.IsScalar || e.V is not { Data: { } bytes } made) return false;
+                if (made.Relocs.Count == 0) return Read(bytes, t, ref c);
+                Reloc r0 = made.Relocs[0];
+                c = new Const { Base = r0.Target, Fn = r0.Fn, I = r0.Addend, Label = r0.Label, Minus = r0.Minus };
+                return true;
             case ExprKind.Var:
                 return !_strict && e.V is { Global: true, Data: { } d, Relocs.Count: 0 } && (e.Ty.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && t.IsScalar
                     && !t.IsMemory && Read(d, t, ref c);
             case ExprKind.Member or ExprKind.Deref:
             {
                 if (_strict || t.IsMemory || e.Fld is { BitWidth: > 0 } || !EvalAddr(e, out Const a) || a.Base is not { Data: { } b, Relocs.Count: 0 } g
-                    || !(g.Ty.Kind == TypeKind.Array ? g.Ty.Base! : g.Ty).Q.HasFlag(Quals.Const) || a.I < 0 || a.I + t.Size > b.Length) return false;
+                    || !g.IsString && !(g.Ty.Kind == TypeKind.Array ? g.Ty.Base! : g.Ty).Q.HasFlag(Quals.Const) || a.I < 0 || a.I + t.Size > b.Length) return false;
                 return Read(b.AsSpan((int)a.I), t, ref c);
             }
             case ExprKind.Cond:
@@ -580,12 +627,14 @@ public sealed partial class Parser
             }
             case ExprKind.Cast: return EvalCast(e, t, out c);
             case ExprKind.StmtExpr: return false;
+            case ExprKind.Call: return EvalCall(e, t, out c);
+            case ExprKind.Builtin when e is { Name: "as", Args: [{ Kind: ExprKind.Call } call] }: return EvalCall(call, t, out c);
         }
         if (e.Kind is < ExprKind.Add or > ExprKind.Ge) return false;
         return Eval(e.A!, out Const x) && Eval(e.B!, out Const y) && EvalBinary(e.Kind, x, y, e.A!.Ty.Unq, out c);
     }
 
-    private static bool EvalBinary(ExprKind kind, in Const x, in Const y, CType ot, out Const c)
+    private bool EvalBinary(ExprKind kind, in Const x, in Const y, CType ot, out Const c)
     {
         c = default;
         if (x.IsAddress || y.IsAddress)
@@ -598,6 +647,20 @@ public sealed partial class Parser
                 if (kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
             }
             if (kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = kind == ExprKind.Ne ? 1 : 0; return true; }
+            if (_static && kind is >= ExprKind.Eq and <= ExprKind.Ge && x.IsAddress != y.IsAddress && (x.IsAddress ? y.I : x.I) == 0)
+            {
+                c.I = Compare(kind, x.IsAddress ? 1u : 0, y.IsAddress ? 1u : 0) ? 1 : 0;
+                return true;
+            }
+            // Two objects have two addresses.
+            if (kind is ExprKind.Eq or ExprKind.Ne && x is { Base: { Weak: false, AliasName: null } o1, Minus: null } && y is { Base: { Weak: false, AliasName: null } o2, Minus: null } && o1 != o2 && (o1.Defined || o1.Static) && (o2.Defined || o2.Static)
+                && x.I >= 0 && y.I >= 0 && x.I < o1.Ty.Size && y.I < o2.Ty.Size && !o1.IsString && !o2.IsString) { c.I = kind == ExprKind.Ne ? 1 : 0; return true; }
+            if (kind == ExprKind.Sub && x is { Label: not null, Minus: null } && y is { Label: not null, Minus: null })
+            {
+                c = x;
+                (c.I, c.Minus) = (x.I - y.I, y.Label);
+                return true;
+            }
             return false;
         }
         if (ot.IsMemory && ot.IsFloat)
@@ -671,7 +734,7 @@ public sealed partial class Parser
     private static bool Read(ReadOnlySpan<byte> d, CType t, ref Const c)
     {
         if (t.Kind == TypeKind.Float) c.F = BinaryPrimitives.ReadSingleLittleEndian(d);
-        else if (t.Kind == TypeKind.Double || t is { Kind: TypeKind.LDouble, IsLd80: false }) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
+        else if (t.Kind == TypeKind.Double || t is { Kind: TypeKind.LDouble, IsX87: false }) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
         else if (t.Kind == TypeKind.Float16) c.F = (double)BinaryPrimitives.ReadHalfLittleEndian(d);
         else if (t.Kind == TypeKind.BFloat16) c.F = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(d) << 16);
         else
@@ -691,14 +754,14 @@ public sealed partial class Parser
         return Eval(e.A!, out Const a) && ConvertConst(a, e.A!.Ty.Unq, t, out c);
     }
 
-    private static bool ConvertConst(Const a, CType f, CType t, out Const c)
+    private bool ConvertConst(Const a, CType f, CType t, out Const c)
     {
         c = default;
         if (a.IsAddress)
         {
             c = a;
             if (t.Kind == TypeKind.Bool) { c = new Const { I = 1 }; return true; }
-            return t.IsPtr || (t.IsInteger && t.Size == 8);
+            return t.IsPtr || (t.IsInteger && (t.Size == 8 || (t.Size == 4 && a.Minus != null)));
         }
         if (f.IsFloat)
         {
@@ -707,7 +770,13 @@ public sealed partial class Parser
             else if (t.Kind == TypeKind.Bool) c.I = FloatFormat.IsZero(a, f) ? 0 : 1;
             else
             {
-                if (!FloatFormat.ToInt(a, f, t, out Int128 n)) return false;
+                if (!FloatFormat.ToInt(a, f, t, out Int128 n))
+                {
+                    if (!_static) return false;
+                    // Out of range: undefined; GCC and Clang take the nearest value.
+                    int w = Width(t);
+                    n = FloatFormat.IsNaN(a, f) ? 0 : FloatFormat.IsNegative(a, f) ? t.IsUnsigned ? 0 : -(Int128.One << w - 1) : (Int128)((UInt128.One << (t.IsUnsigned ? w : w - 1)) - 1);
+                }
                 Set(ref c, n, t);
             }
             return true;

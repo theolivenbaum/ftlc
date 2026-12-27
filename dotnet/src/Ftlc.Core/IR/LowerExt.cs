@@ -34,7 +34,7 @@ public sealed partial class Lower
         string n = to.Kind == TypeKind.Float16 ? "f16" : "bf16";
         Inst r;
         if (from.Is128) r = CallRuntime("__ftl_u128_to_" + n, v, I32(from.IsUnsigned ? 0 : 1))!;
-        else if (from.IsLd80) r = CallRuntime("__ftl_f128_to_" + n, CallRuntime("__ftl_f128_from_ld", v)!)!;
+        else if (from.IsX87) r = CallRuntime("__ftl_f128_to_" + n, CallRuntime("__ftl_f128_from_ld", v)!)!;
         else if (from.Kind == TypeKind.Float128) r = CallRuntime("__ftl_f128_to_" + n, v)!;
         else if (from.IsFloat) r = CallRuntime($"__ftl_{n}_from_{(v.Ty == Ty.F32 ? "f32" : "f64")}", v)!;
         else
@@ -53,13 +53,13 @@ public sealed partial class Lower
     {
         if (to.Kind == TypeKind.Float128)
         {
-            if (from.IsLd80) return CallRuntime("__ftl_f128_from_ld", v)!;
+            if (from.IsX87) return CallRuntime("__ftl_f128_from_ld", v)!;
             if (from.Is128) return CallRuntime("__ftl_u128_to_f128", v, I32(from.IsUnsigned ? 0 : 1))!;
             if (from.IsFloat) return CallRuntime("__ftl_f128_from_f64", v.Ty == Ty.F32 ? Emit(Op.FExt, Ty.F64, v) : v)!;
             if (v.Ty == Ty.I32) v = Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
             return CallRuntime(from.IsUnsigned && from.Size == 8 ? "__ftl_f128_from_u64" : "__ftl_f128_from_i64", v)!;
         }
-        if (to.IsLd80) return CallRuntime("__ftl_f128_to_ld", v)!;
+        if (to.IsX87) return CallRuntime("__ftl_f128_to_ld", v)!;
         if (to.Is128) return CallRuntime("__ftl_f128_to_u128", v)!;
         if (to.IsFloat) return CallRuntime(TyOf(to) == Ty.F32 ? "__ftl_f128_to_f32" : "__ftl_f128_to_f64", v)!;
         if (to.Kind == TypeKind.Bool)
@@ -154,6 +154,7 @@ public sealed partial class Lower
         CType x = e.A!.Ty.Unq, el = x.Base!, r = e.Ty.Unq, be = e.B!.Ty.Base!, calc = Wider(el);
         bool cmp = e.Kind is >= ExprKind.Eq and <= ExprKind.Ge, shift = e.Kind is ExprKind.Shl or ExprKind.Shr;
         Inst to = Temp(r);
+        if (BinaryInRegisters(e, a, b, to)) return to;
         if (e.Kind is ExprKind.BitAnd or ExprKind.BitOr or ExprKind.BitXor)
         {
             Op op = e.Kind == ExprKind.BitAnd ? Op.And : e.Kind == ExprKind.BitOr ? Op.Or : Op.Xor;
@@ -197,6 +198,7 @@ public sealed partial class Lower
     {
         CType t = e.Ty.Unq, el = t.Base!, calc = Wider(el);
         Inst a = Value(e.A!), to = Temp(t);
+        if (UnaryInRegisters(e.Kind, t, a, to)) return to;
         if (e.Kind == ExprKind.BitNot)
         {
             Pieces(t.Size, (off, m, ty) => Emit(Op.Store, Ty.None, to, Emit(Op.Not, ty, Emit(Op.Load, ty, a, imm: off).With(m)), imm: off).With(m));
@@ -205,7 +207,7 @@ public sealed partial class Lower
         for (long k = 0; k < t.Count; k++)
         {
             Inst v = ConvertScalar(Load(a, el, k * el.Size), el, calc);
-            v = calc.Is128 ? Arith128(ExprKind.Sub, Pair(I64(0), I64(0)), v, calc, e.Pos) : calc.IsLd80 ? LdNeg(v) : calc.Kind == TypeKind.Float128 ? QuadNeg(v)
+            v = calc.Is128 ? Arith128(ExprKind.Sub, Pair(I64(0), I64(0)), v, calc, e.Pos) : calc.IsX87 ? LdNeg(v) : calc.Kind == TypeKind.Float128 ? QuadNeg(v)
                 : Emit(calc.IsFloat ? Op.FNeg : Op.Neg, v.Ty, v);
             Store(to, ConvertScalar(v, calc, el), el, k * el.Size);
         }
@@ -222,6 +224,7 @@ public sealed partial class Lower
             case "splat":
             {
                 Inst to = Temp(t);
+                if (SplatInRegisters(t, a, to)) return to;
                 for (long k = 0; k < t.Count; k++) Store(to, a, el, k * el.Size);
                 return to;
             }
@@ -229,6 +232,7 @@ public sealed partial class Lower
             {
                 Inst to = Temp(t);
                 CType from = x[0].Ty.Base!;
+                if (ConvertInRegisters(x[0].Ty.Unq, t, a, to)) return to;
                 for (long k = 0; k < t.Count; k++) Store(to, ConvertScalar(Load(a, from, k * from.Size), from, el), el, k * el.Size);
                 return to;
             }
@@ -237,6 +241,7 @@ public sealed partial class Lower
                 Inst b = Value(x[1]), c = Value(x[2]);
                 CType mask = x[0].Ty.Base!, bits = el.Size switch { 1 => CType.UChar, 2 => CType.UShort, 4 => CType.UInt, _ => CType.ULong };
                 Inst to = Temp(t);
+                if (SelectInRegisters(e, a, b, c, to)) return to;
                 for (long k = 0; k < t.Count; k++)
                 {
                     Inst m = Load(a, mask, k * mask.Size);

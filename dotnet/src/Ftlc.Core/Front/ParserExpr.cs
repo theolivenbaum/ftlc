@@ -160,10 +160,22 @@ public sealed partial class Parser
             int pos = P;
             Advance();
             CType t = TypeName(out var sizes);
+            Spec spec = _typeSpec;
             Expect(Tok.RParen);
             if (K == Tok.LBrace)
             {
-                if (sizes != null) throw Unsupported(pos, "a compound literal of variably modified type (C# port)");
+                if (_fn != null && (spec.Static || spec.Tls))
+                {
+                    // One object, initialized once.
+                    Func fn = _fn;
+                    _fn = null;
+                    Expr one = CompoundLiteral(t, pos);
+                    _fn = fn;
+                    one.V!.Tls = spec.Tls;
+                    return Postfix(one);
+                }
+                if (sizes != null && t.IsVla) throw Err(pos, "a compound literal of variable-length array type");
+                if (sizes != null) return Postfix(MakeDeref(After(sizes, MakeAddr(CompoundLiteral(t, pos), pos)), pos));
                 return Postfix(CompoundLiteral(t, pos));
             }
             Expr e = Rvalue(CastExpr());
@@ -179,6 +191,8 @@ public sealed partial class Parser
         return Unary();
     }
 
+    private int _staticLiterals;    // in the initializer of a static object of a function
+
     private Expr CompoundLiteral(CType t, int pos)
     {
         var items = new List<InitItem>();
@@ -189,7 +203,7 @@ public sealed partial class Parser
 
     private Expr MakeCompound(CType t, List<InitItem> items, int pos)
     {
-        if (_fn == null)
+        if (_fn == null || (_staticLiterals > 0 && items.TrueForAll(i => i.Value.Kind == ExprKind.Str || Eval(i.Value, out _))))
         {
             Var g = NewStatic("compound", t, pos);
             StaticInit(g, items);
@@ -208,6 +222,7 @@ public sealed partial class Parser
         int pos = P;
         switch (K)
         {
+            case Tok.LParen when StartsType(1): return CastExpr();   // a compound literal
             case Tok.PlusPlus: Advance(); return Prefix(IncDec(Unary(), 1, false, pos));
             case Tok.MinusMinus: Advance(); return Prefix(IncDec(Unary(), -1, false, pos));
             case Tok.Amp: Advance(); return Prefix(MakeAddr(CastExpr(), pos));
@@ -356,7 +371,18 @@ public sealed partial class Parser
         callee = Rvalue(callee);
         if (!callee.Ty.IsPtr || callee.Ty.Base!.Kind != TypeKind.Func) throw Err(callee.Pos, "called object is not a function");
         CType ft = callee.Ty.Base!;
-        if (!ft.NoProto && (args.Count < ft.Params.Length || (args.Count > ft.Params.Length && !ft.Variadic)))
+        if (ft.OldStyle)
+        {
+            for (int k = 0; k < Math.Min(args.Count, ft.Params.Length); k++)
+                if (args[k].Ty.IsScalar && ft.Params[k] is { IsScalar: true } p && args[k].Ty.IsPtr | p.IsPtr && !args[k].Ty.IsFloat && !p.IsFloat) args[k] = Cast(args[k], p, true);
+            for (int k = args.Count; k < ft.Params.Length; k++)
+                if (ft.Params[k].IsScalar) args.Add(Cast(IntLit(0, pos), ft.Params[k], true));
+        }
+        // The library's functions take any pointer to data, as the original has it: comparisons for qsort above all.
+        if (!_runtime && callee is { Kind: ExprKind.FuncRef, Fn: { } lib } && (lib.Runtime || lib.Fallback is { Runtime: true }))
+            for (int k = 0; k < Math.Min(args.Count, ft.Params.Length); k++)
+                if (args[k].Ty.IsPtr && ft.Params[k].IsPtr && !CType.Same(args[k].Ty, ft.Params[k])) args[k] = Cast(args[k], ft.Params[k], true);
+        if (!ft.NoProto && (args.Count < ft.Params.Length || (args.Count > ft.Params.Length && !ft.Variadic && !ft.OldStyle)))
             throw ArgumentCount(callee, ft, args.Count, pos);
         for (int k = 0; k < args.Count; k++)
         {
@@ -408,7 +434,7 @@ public sealed partial class Parser
         var bytes = new List<byte>();
         for (; K == Tok.Str; Advance()) Literals.DecodeString(_names.Bytes(_t[_i].Sym), width, bytes);
         for (int k = 0; k < width; k++) bytes.Add(0);
-        CType e = prefix switch { 'L' => Target.Current.WcharSigned ? CType.Int : CType.UInt, 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Char };
+        CType e = prefix switch { 'L' => Target.Current.WcharSigned ? CType.Int : CType.UInt, 'U' => CType.UInt, 'u' => CType.UShort, '8' when StdC >= 202311 => CType.UChar, _ => CType.Char };
         return MakeString([.. bytes], e, pos);
     }
 
@@ -426,6 +452,7 @@ public sealed partial class Parser
         Token t = _t[_i];
         switch (K)
         {
+            case Tok.EmbedData: ExpandEmbed(); return Primary();
             case Tok.Num:
             {
                 Advance();
@@ -459,7 +486,7 @@ public sealed partial class Parser
             case Kw.Count: break;
             case Kw.True: Advance(); return IntLit(1, pos, CType.Bool);
             case Kw.False: Advance(); return IntLit(0, pos, CType.Bool);
-            case Kw.Nullptr: Advance(); return IntLit(0, pos, CType.Void.Ptr);
+            case Kw.Nullptr: Advance(); return IntLit(0, pos, CType.NullptrT);
             case Kw.Generic: return GenericSelection();
             default: throw Err(pos, $"expected an expression but found {Shown()}");
         }
@@ -582,10 +609,16 @@ public sealed partial class Parser
         Stmt b = Block();
         _pendingVla = outer;
         Expr? value = null;
-        if (b.Items is { Count: > 0 } l && l[^1] is { Kind: StmtKind.Expr } last)
+        if (b.Items is { Count: > 0 } l)
         {
-            value = last.E!;
-            l.RemoveAt(l.Count - 1);
+            // ({ ...; label: value; }) too.
+            Stmt? outside = null, last = l[^1];
+            while (last is { Kind: StmtKind.Label, Body: { } inner }) (outside, last) = (last, inner);
+            if (last is { Kind: StmtKind.Expr })
+            {
+                value = last.E!;
+                if (outside == null) l.RemoveAt(l.Count - 1); else outside.Body = new Stmt(StmtKind.Empty, last.Pos);
+            }
         }
         CType t = value?.Ty.Unq ?? CType.Void;
         return new Expr(ExprKind.StmtExpr, t, pos) { Body = b, A = value };
