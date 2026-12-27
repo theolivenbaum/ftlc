@@ -1828,6 +1828,19 @@ class_ref:
                     softly([&] { return (f = instantiate_func(td, bound)) != nullptr; }, true);
                     if (!f || f->is_explicit) continue;
                 }
+                // A "const It<!C>&" whose C has a default shows only now what it is.
+                if (Type* p0 = td->pattern && td->pattern->kind == TypeKind::Func && !td->pattern->params.empty()
+                        ? unref(td->pattern->params[0]) : nullptr;
+                    p0 && p0->vkind() == TypeKind::Dep && !at->is_class() && conv_ctor_depth_ <= 3) {
+                    Func* f = nullptr;
+                    softly([&] { return (f = instantiate_func(td, bound)) != nullptr; }, true);
+                    usize first = f ? (f->ty->base->kind == TypeKind::Void ? 0 : sret_count(f)) + 1 : 0;
+                    if (!f || f->ty->params.size() <= first) continue;
+                    ++conv_ctor_depth_;
+                    bool std = conv_seq(nullptr, f->ty->params[first], a, false, true).kind == ConvSeq::Standard;
+                    --conv_ctor_depth_;
+                    if (!std) continue;
+                }
                 return seq(ConvSeq::User, ConvSeq::Exact);
             }
             return conversion_fn();
