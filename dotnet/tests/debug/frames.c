@@ -11,11 +11,11 @@ __attribute__((noinline)) int f(big b, int n, int a3, int a4, int a5, int a6, in
 {
     _Alignas(64) int local[4] = { n };
     int vla[n + 1];
-    vla[n] = a8;
+    vla[0] = vla[1] = vla[2] = vla[3] = vla[4] = 0, vla[n] = a8;
     int s = 0;
     for (int i = 0; i < 4; i++) s += b.v[i] + local[i];
     switch (s) { case 1: s = 9; break; case 100: s = 3; break; case 2: s = 4; break; case 3: s = 5; case 4: s++; }
-    if (s < 0) { int s = 77; return s; }
+    { int s = 77; if (n < 0) return s; }
     return s + vla[n] + inh(n);
 }
 int main(void)

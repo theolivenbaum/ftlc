@@ -8,6 +8,11 @@
 - [x] Parser and types; constant evaluation; builtins; the embedded runtime parses unchanged
 - [x] IR and lowering, verifier (`FTLC_VERIFY=1`)
 - [x] Passes: SROA and mem2reg, simplify, GVN, DCE, CFG clean-up, LICM, inlining, tail recursion, switch lowering
+- [x] Scalar optimizer: alias classes, load and store forwarding, dead and merged stores, ranges, jump threading, unrolling,
+  unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
+  a function after every pass
+- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`,
+  `reassoc`, `narrow`, math functions of constants, profiles, alignment of loops
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
 - [x] SIMD intrinsics (`<immintrin.h>` and the like, without MMX and AVX-512); `-march=`: AVX2, FMA, BMI2, LZCNT are required

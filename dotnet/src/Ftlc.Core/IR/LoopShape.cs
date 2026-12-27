@@ -1,7 +1,7 @@
 namespace Ftlc.IR;
 
 /// <summary>A natural loop with one way in, one back edge and one way out.</summary>
-public sealed class Loop
+public sealed class LoopShape
 {
     public required Block Head, Latch, Pre;
     /// <summary>The block that leaves, and where to.</summary>
@@ -11,7 +11,7 @@ public sealed class Loop
     public bool Innermost;
 
     /// <summary>The loop at a header, or null when it has another shape. After Dominators.</summary>
-    public static Loop? At(Function f, Block h)
+    public static LoopShape? At(Function f, Block h)
     {
         Block? latch = null, pre = null;
         foreach (Block p in h.Preds)
@@ -35,7 +35,7 @@ public sealed class Loop
                 if (!inside.Contains(s)) { if (exit != null) return null; (exit, after) = (b, s); }
         }
         if (exit == null || !exit.Dominates(latch)) return null;
-        return new Loop { Head = h, Latch = latch, Pre = pre, Exit = exit, After = after!, Body = body, In = inside, Innermost = inner };
+        return new LoopShape { Head = h, Latch = latch, Pre = pre, Exit = exit, After = after!, Body = body, In = inside, Innermost = inner };
     }
 }
 

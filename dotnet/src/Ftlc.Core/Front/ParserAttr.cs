@@ -126,6 +126,7 @@ public sealed partial class Parser
             case "noinline" or "noipa": a.NoInline = true; break;
             case "always_inline": a.AlwaysInline = true; break;
             case "gnu_inline": a.GnuInline = true; break;
+            case "may_alias": _prog.AnyAlias = true; break;
             case "noreturn": a.NoReturn = true; break;
             case "no_sanitize" or "no_sanitize_undefined": a.NoSanitize = true; break;
             case "returns_nonnull": a.ReturnsNonnull = true; break;
@@ -210,6 +211,7 @@ public sealed partial class Parser
         };
         if (r != null)
         {
+            _prog.LongDoubles |= !_runtime && !_lib && r.Kind == TypeKind.LDouble;
             if (!t.IsFloat && !t.IsComplex) throw Err(pos, $"mode '{m}' on a '{t}'");
             return (cplx || t.IsComplex ? r.Complex : r).With(t.Q);
         }
