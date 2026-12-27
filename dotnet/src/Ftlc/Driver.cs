@@ -109,27 +109,23 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     private UnitOptions UnitFor(SourceFiles files) => new()
     {
         IncludeDirs = o.IncludeDirs, QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, OldC = o.OldC,
-        StdC = o.StdC, Files = files,
+        StdC = o.StdC, Gnu89Inline = o.Gnu89Inline, Common = o.Common, PrefixMap = o.PrefixMap, Files = files,
     };
 
     private CompileOptions Core(int level) => new()
     {
-        Level = level, Debug = o.Debug, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
-        MaxMemory = MaxMemory(), OutputName = Path.GetFileName(o.Output ?? "a.out"),
+        Level = level, Debug = o.Debug && Ftlc.Target.Current == Ftlc.Target.X64Linux, Symbols = o.Debug, MaxMemory = o.MaxMemory, WindowsGui = o.WindowsGui, OutputName = Path.GetFileName(o.Output ?? o.DefaultOutput), Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
+        Wrapv = o.Wrapv, AnyAlias = !o.StrictAliasing, Rounding = o.RoundingMath,
+        FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
-
-    private long MaxMemory()
-    {
-        if (o.MaxMemory is not { } a) return 0;
-        Target t = Ftlc.Target.Current;
-        if (t.Arch != Arch.Wasm) throw new UsageError($"-Wl,--max-memory={a}: only a WebAssembly target has a memory limit");
-        if (!long.TryParse(a, out long n) || n <= 0 || n % 65536 != 0 || (t.PtrSize == 4 && n > 1L << 32))
-            throw new UsageError($"-Wl,--max-memory={a}: expected a number of bytes that is a multiple of 65536");
-        return n;
-    }
 
     private async Task CompileAsync()
     {
+        if (o.Assembly && !o.Preprocess && !o.CompileOnly && !o.SyntaxOnly && o.For.Name != "x64-linux")
+        {
+            if (o.For.Name == "a64-linux") throw new Fatal("FTLC does not support -S for a64-linux yet (C# port)");
+            throw new Fatal($"-S: no listing for target {o.For.Name} yet ({(o.For.Arch != Arch.Wasm ? $"objdump -d shows an executable's code{(o.For.Os == Os.MacOS ? "; -g adds a symbol table" : "")}" : "wasm2wat prints the module ftlc writes")})");
+        }
         CheckMachine();
         if (o.Preprocess) { await PreprocessAsync(); return; }
         if (o.CompileOnly || o.SyntaxOnly) { await ObjectsAsync(); return; }
@@ -138,9 +134,10 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private void CheckMachine()
     {
-        const Isa Needed = Isa.Avx2 | Isa.Bmi2 | Isa.Fma | Isa.Bmi | Isa.Lzcnt | Isa.Popcnt;
+        const IsaBits Needed = IsaBits.Avx2 | IsaBits.Bmi2 | IsaBits.Fma | IsaBits.Bmi | IsaBits.Lzcnt | IsaBits.Popcnt;
         if (Ftlc.Target.Current.Arch == Arch.X64 && (o.Machine.Bits & Needed) != Needed)
             throw new Fatal("FTLC does not support CPUs without AVX2, BMI2 and FMA (x86-64-v3) yet (C# port)");
+        Isa.Select(o.Machine);
     }
 
     /// <summary>The compiler, on sources that were read; what it says goes to the outcome.</summary>
@@ -230,7 +227,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     {
         Path = name, Text = text, Files = files.Asked.Where(a => a.Text != null).ToDictionary(a => a.Path, a => a.Text!), IncludeDirs = o.IncludeDirs,
         QuoteCount = o.QuoteCount, SystemFrom = o.SystemFrom, Defines = o.Defines, Forced = o.Forced, Level = o.Level, OldC = o.OldC, StdC = o.StdC,
-        Defined = r.Defined, Undefined = r.Undefined, Flags = o.Debug ? ["-g"] : [],
+        Defined = r.Defined, Undefined = r.Undefined, Flags = o.CodeFlags,
     };
 
     // ---- the program ----
@@ -280,10 +277,14 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         SelectMembers(sources);
         int level = o.Level;
         if (!o.LevelGiven && sources.Exists(s => s.U != null)) level = sources.Where(s => s.U != null).Max(s => s.U!.Level);
-        CompileOptions c = Core(level) with { Debug = o.Debug || sources.Exists(s => s.U?.Flags.Contains("-g") == true) };
+        foreach (var s in sources) if (s.U != null) o.Adopt(s.U.Options);
+        CheckChar(sources);
+        CompileOptions c = Core(level);
         if (!sources.Exists(s => s.From != null)) o.Diagnostics.Warnings.None = true;     // they were reported at -c
         else c = c with { QuietSources = [.. sources.Where(s => s.U != null).Select(s => s.S.Path)] };
         if (o.Assembly) c = c with { Listing = true };
+        string? facts = null;
+        if (o.Facts != null) c = c with { Facts = t => facts = t };
         var ir = new StringBuilder();
         if (o.EmitIr) c = c with { Dump = f => { if (o.EmitIrOf == null || f.Name == o.EmitIrOf) ir.Append(f).Append('\n'); } };
         long start = Stopwatch.GetTimestamp();
@@ -292,11 +293,12 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         await FixAsync(r);
         if (o.EmitIr) _r.Out.Write(Encoding.UTF8.GetBytes(ir.ToString()));
         if (r.Errors > 0 || o.Diagnostics.Fix != FixMode.Off) return;
+        if (facts != null && r.Image != null) Put(o.Facts, Encoding.UTF8.GetBytes(facts));
         if (o.Assembly) { await ListAsync(r, level); return; }
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (o.Time) _r.Err.Append(FormattableString.Invariant($"ftlc: {ms:F1} ms, {r.Image!.Length} bytes\n"));
         if (o.TimeJson) _r.Err.Append(FormattableString.Invariant($"{{\"total\": {ms / 1000:F6}, \"bytes\": {r.Image!.Length}}}\n"));
-        string output = o.Output ?? "a.out";
+        string output = o.Output ?? o.DefaultOutput;
         if (o.Deps && o.Inputs.Find(f => !CommandLine.IsObject(f.Path)) is { } first) WriteDeps(first, r.Headers, output);
         _r.Files.Add((output, r.Image!, true));
     }
@@ -307,6 +309,15 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         string header = $"# {first.Path}: FTLC {Help.PublicVersion} -O{level}, the machine code of the program's functions (decoded by objdump; not meant to be re-assembled)\n";
         Put(o.Output ?? Stem(first.Path) + ".s", Encoding.UTF8.GetBytes(await new AsmListing().MakeAsync(r.Image!, r.Functions, header, ct)));
         if (o.Deps) WriteDeps(first, r.Headers, o.Output is null or "-" ? null : o.Output);
+    }
+
+    private void CheckChar(List<(Input? From, Source S, Unit? U, bool Member)> l)
+    {
+        bool Unsigned(int k) => l[k].U is { Options: { CharGiven: true } u } ? u.UnsignedChar : l[k].U == null && o.CharGiven ? o.UnsignedChar : !Ftlc.Target.Of(Ftlc.Target.Current.Name).CharSigned;
+        for (int k = 1; k < l.Count; k++)
+            if (Unsigned(k) != Unsigned(0))
+                throw new Fatal($"'{l[Unsigned(k) ? k : 0].S.Path}' was compiled with -funsigned-char, '{l[Unsigned(k) ? 0 : k].S.Path}' without: FTLC links all units with one char signedness");
+        if (l.Count > 0) Ftlc.Target.SelectChar(!Unsigned(0));
     }
 
     private static Unit CheckTarget(Unit u, string path) => u.Target == Ftlc.Target.Current.Name ? u
@@ -362,22 +373,25 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         applier.Run();
         int n = applier.Files.SelectMany(f => f.Fixes).Distinct().Count();
         static string Count(int n, string what) => $"{n} {what}{(n == 1 ? "" : what.EndsWith('x') ? "es" : "s")}";
+        string done;
+        _r.Err.Append('\n');
         foreach (var (at, what, why) in applier.Refused) _r.Err.Append($"not fixed: {at.File}:{at.Line}:{at.Col}: {what} ({why})\n");
         if (o.Diagnostics.Fix == FixMode.DryRun)
         {
             foreach (FixApplier.Changed f in applier.Files) _r.Out.Write(Encoding.UTF8.GetBytes(FixApplier.Diff(f.Path, f.Before, f.After)));
-            _r.Err.Append($"ftlc --fix: {Count(n, "fix")} would be applied in {Count(applier.Files.Count, "file")}\n");
+            done = $"ftlc --fix-dry-run: {(n == 0 ? "no fixes to apply" : $"{Count(n, "fix")} to apply in {Count(applier.Files.Count, "file")}")}\n";
         }
         else
         {
             foreach (FixApplier.Changed f in applier.Files)
             {
                 foreach (int k in f.Fixes)
-                    if (r.Fixes[k].Edits[0] is var e && e.File == f.Path) _r.Err.Append($"fixed: {e.File}:{e.Line}:{e.Col}: {r.Fixes[k].What}\n");
+                    if (r.Fixes[k].Edits[0] is var e && e.File == f.Path) _r.Err.Append($"fixed: {e.File}:{e.Line}: {r.Fixes[k].What}\n");
                 await File.WriteAllBytesAsync(f.Path, f.After, ct);
             }
-            _r.Err.Append($"ftlc --fix: {Count(n, "fix")} applied in {Count(applier.Files.Count, "file")}\n");
+            done = $"ftlc --fix: {(n == 0 ? "no fixes to apply" : $"{Count(n, "fix")} applied in {Count(applier.Files.Count, "file")}")}\n";
         }
+        _r.Err.Append(done);
         if (r.Errors <= r.Fixes.Count && n == r.Fixes.Count) _r.Exit = 0;
     }
 

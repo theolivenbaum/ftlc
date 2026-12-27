@@ -19,10 +19,20 @@ public sealed partial class Preprocessor : IMacroTrace
     public int SystemFrom { get; init; } = int.MaxValue;
     /// <summary>__STDC_VERSION__; 0 for C90. Before C23 its new keywords are names like others, but for the macros of headers.</summary>
     public int StdC { get; init; } = 202311;
+    public IReadOnlyList<(string From, string To)> PrefixMap { get; init; } = [];
+
+    private string Mapped(string file)
+    {
+        for (int k = PrefixMap.Count - 1; k >= 0; k--)
+            if (file.StartsWith(PrefixMap[k].From, StringComparison.Ordinal)) return PrefixMap[k].To + file[PrefixMap[k].From.Length..];
+        return file;
+    }
     /// <summary>For -E: pragmas and built-in headers stay in the output.</summary>
     public bool Verbatim { get; init; }
     /// <summary>The header files that were read, in order.</summary>
     public IReadOnlyList<(string Path, bool System)> HeadersRead => _read;
+    /// <summary>For -Winclude: every #include of a file, also of one that is not read again.</summary>
+    public List<(int Pos, string Path)>? Followed { get; init; }
 
     private static readonly (string Word, int Since, string Header)[] LaterWords =
     [
@@ -135,8 +145,10 @@ public sealed partial class Preprocessor : IMacroTrace
         if (level < 0) return;
         var text = new StringBuilder();
         for (int k = at + 1; k < t.Length; k++) if (t[k].Kind == Tok.Str) text.Append(Literal(t[k]));
-        if (level == 2) { Report(t[at].Pos, text.ToString()); return; }
-        if (level == 1) Engine?.PlainWarning(new Diagnostic(t[at].Pos, text.ToString()));
+        int first = at;
+        for (int k = t.Length - 1; k > at; k--) if (t[k].Kind == Tok.Str) first = k;
+        if (level == 2) { Report(t[first].Pos, text.ToString()); return; }
+        if (level == 1) Engine?.PlainWarning(new Diagnostic(t[first].Pos, text.ToString()));
         else Engine?.ReportLine($"{_map.Describe(pos)}: note: '#pragma message: {text}'");
     }
 

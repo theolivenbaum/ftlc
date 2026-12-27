@@ -58,7 +58,7 @@ public sealed partial class Parser
         f.End = PosOf(_i - 1);
         if (_warn) FunctionWarnings(f, open);
         Leave();
-        foreach (LabelDef l in _labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+        foreach (LabelDef l in _labels.Values) if (!l.Defined) Soft(Err(l.Pos, $"label '{l.Name}' used but not defined"));
         CheckJumps();
         _paramDepth = -1;
         _fn = null;
@@ -122,7 +122,8 @@ public sealed partial class Parser
             return;
         }
         bool label = K == Tok.Ident && Peek() == Tok.Colon;
-        if (K == Tok.LBracket || CurKw == Kw.Attribute)
+        bool attributeOnly = K == Tok.LBracket || IsKw(Kw.Attribute);
+        if (attributeOnly)
         {
             var a = new Attrs();
             int at = _i;
@@ -187,7 +188,8 @@ public sealed partial class Parser
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
                 if (Accept(Tok.Assign))
                 {
-                    if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
+                    if (AtLoad) Load(v, s.AutoType);
+                    else if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
                     else
                     {
                         // Its compound literals are static too: they can only be constants.
@@ -203,7 +205,8 @@ public sealed partial class Parser
             if (s.AutoType)
             {
                 Expect(Tok.Assign);
-                Expr e = Rvalue(Assignment());
+                CType loaded = CType.Int;
+                Expr e = AtLoad ? LoadCopy(name, ref loaded, true, d.Pos) : Rvalue(Assignment());
                 v = new Var { Name = name, Ty = e.Ty.Unq.With(s.Ty.Q), Pos = d.Pos, Align = d.A.Align };
                 _fn!.Locals.Add(v);
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
@@ -232,7 +235,12 @@ public sealed partial class Parser
             }
             else if (Accept(Tok.Assign))
             {
-                if (t.Kind is TypeKind.Array or TypeKind.Struct || (t.IsVector && K == Tok.LBrace))
+                if (AtLoad)
+                {
+                    st.E = LoadCopy(name, ref t, false, d.Pos);
+                    v.Ty = t;
+                }
+                else if (t.Kind is TypeKind.Array or TypeKind.Struct || (t.IsVector && K == Tok.LBrace))
                 {
                     var items = new List<InitItem>();
                     long n = Initializer(t, items);
@@ -246,6 +254,7 @@ public sealed partial class Parser
                     var items = new List<InitItem>();
                     Initializer(t, items);
                     st.E = items[0].Value;
+                    if (Checks != 0) AtStore(st.E, d.Pos);
                     if ((t.Q & Quals.Const) != 0) v.Init = st.E;
                     if (s.Constexpr) RememberConstant(v, items);
                 }
@@ -413,7 +422,7 @@ public sealed partial class Parser
                         if (Rvalue(e).Ty.Kind != TypeKind.Void && !_runtime) throw Err(pos, "a void function returns a value");
                         s.E = Rvalue(e);
                     }
-                    else s.E = ConvertAssign(e, ret, pos);
+                    else s.E = ConvertAssign(e, ret, e.Pos);
                 }
                 else if (ret.Kind != TypeKind.Void && !_runtime) throw Err(pos, "'return' without a value in a function that returns one");
                 Expect(Tok.Semi);
@@ -474,7 +483,7 @@ public sealed partial class Parser
                 if (u ? (ulong)hi >= (ulong)lo : hi >= lo)
                 {
                     foreach (Stmt o in _switches.Peek().Cases!)
-                        if (o.Kind == StmtKind.Case && (u ? (ulong)o.Lo <= (ulong)hi && (ulong)o.Hi >= (ulong)lo : o.Lo <= hi && o.Hi >= lo)) throw Err(pos, "duplicate case value");
+                        if (o.Kind == StmtKind.Case && (u ? (ulong)o.Lo <= (ulong)hi && (ulong)o.Hi >= (ulong)lo : o.Lo <= hi && o.Hi >= lo)) Soft(Err(pos, "duplicate case value").Second(o.Pos, 0, "previously used here"));
                     _switches.Peek().Cases!.Add(s);
                 }
                 s.Body = Labelled();
@@ -512,7 +521,8 @@ public sealed partial class Parser
             var a = new Attrs();
             int at = _i;
             Attributes(ref a);
-            if (K != Tok.Semi && StartsType()) _i = at;
+            if (Accept(Tok.Semi)) return new Stmt(StmtKind.Empty, P);
+            if (StartsType()) _i = at;
         }
         if (!(K == Tok.Ident && Peek() == Tok.Colon) && StartsType())
         {

@@ -101,6 +101,7 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
 
     private static void Expand(Function f, Inst call, Function g)
     {
+        f.Facts?.Inlined.Add((g.Name, call.Pos));
         Block at = call.Block;
         int k = at.Insts.IndexOf(call);
         Block cont = f.NewBlock();
@@ -194,10 +195,26 @@ public static class Optimizer
         if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
     }
 
-    public static void Late(Function f)
+    public static void Late(Function f) => Late(f, 1);
+
+    public static void Late(Function f, int level)
     {
         if (Passes.Licm(f)) { Verify(f, "licm"); Passes.Gvn(f); Verify(f, "gvn"); }
+        if (level >= 2) { f.Dominators(); if (SinkStores.Run(f)) Verify(f, "sink stores"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
+        Simplify.Run(f, late: true); Verify(f, "late simplify");
+        Passes.Gvn(f); Verify(f, "gvn");
+        Passes.Licm(f); Verify(f, "licm");
+        Simplify.Run(f, late: true); Verify(f, "late simplify");
+        Passes.Dce(f); Verify(f, "dce");
+        Passes.Cfg(f); Verify(f, "cfg");
+        if (level < 2) return;
+        bool loops = LoopVectorizer.Run(f);
+        if (loops) Verify(f, "vectorize");
+        if (VectorSearch.Run(f)) { loops = true; Verify(f, "vector search"); }
+        bool lines = Slp.Run(f);
+        if (lines) Verify(f, "slp");
+        if (!loops && !lines) return;
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Passes.Gvn(f); Verify(f, "gvn");
         Passes.Licm(f); Verify(f, "licm");

@@ -13,6 +13,9 @@ public abstract class RegFile
     /// <summary>Registers an instruction destroys, besides writing its result.</summary>
     public abstract (uint Int, uint Float) Clobbers(Inst i);
 
+    /// <summary>What <paramref name="fl"/> of <see cref="Clobbers"/> means to a value of 16 bytes or more.</summary>
+    public virtual uint VectorClobbers(uint fl) => fl;
+
     /// <summary>The register that argument <paramref name="k"/> travels in; -1: the stack.</summary>
     public abstract int ArgReg(ReadOnlySpan<Ty> tys, int k);
 

@@ -27,6 +27,22 @@ public sealed class Simplify(Function f)
         return any;
     }
 
+    /// <summary>r is not what x op y is exactly.</summary>
+    public static bool Rounded(Op op, double x, double y, double r)
+    {
+        if (!double.IsFinite(r)) return double.IsFinite(x) && double.IsFinite(y) && !(op == Op.FDiv && y == 0);
+        if (r != 0 && Math.Abs(r) < 1e-290) return true;       // the test itself would not be exact
+        switch (op)
+        {
+            case Op.FMul: return Math.FusedMultiplyAdd(x, y, -r) != 0;
+            case Op.FDiv: return Math.FusedMultiplyAdd(r, y, -x) != 0;
+            default:
+                if (op == Op.FSub) y = -y;
+                double z = r - x;
+                return x - (r - z) + (y - z) != 0;
+        }
+    }
+
     private bool Once()
     {
         _changed = false;
@@ -346,7 +362,7 @@ public sealed class Simplify(Function f)
                     {
                         double x = Fl(a);
                         double r = i.Op switch { Op.FAdd => x + y, Op.FSub => x - y, Op.FMul => x * y, _ => x / y };
-                        if (!double.IsNaN(r)) return FC(t, r);
+                        if (!double.IsNaN(r) && !(_f.Rounding && ((t == Ty.F32 && (float)r != r) || Rounded(i.Op, x, y, r)))) return FC(t, r);
                         return i;
                     }
                     if (y == 1 && i.Op is Op.FMul or Op.FDiv) return a;
@@ -367,10 +383,10 @@ public sealed class Simplify(Function f)
                 return i;
             case Op.FExt: return a!.Op == Op.FConst && !double.IsNaN(Fl(a)) ? FC(t, Fl(a)) : i;
             case Op.FTrunc:
-                if (a!.Op == Op.FConst && !double.IsNaN(Fl(a))) return FC(t, Fl(a));
+                if (a!.Op == Op.FConst && !double.IsNaN(Fl(a)) && !(_f.Rounding && (float)Fl(a) != Fl(a))) return FC(t, Fl(a));
                 return a.Op == Op.FExt ? a.A! : i;
-            case Op.SIToF: return a!.IsConst ? (t == Ty.F32 ? FC(t, (float)a.Imm) : FC(t, a.Imm)) : i;
-            case Op.UIToF: return a!.IsConst ? (t == Ty.F32 ? FC(t, (float)(ulong)a.Imm) : FC(t, (ulong)a.Imm)) : i;
+            case Op.SIToF: return a!.IsConst && !(_f.Rounding && Int128.Abs(a.Imm) > (t == Ty.F32 ? 1 << 24 : 1L << 53)) ? (t == Ty.F32 ? FC(t, (float)a.Imm) : FC(t, a.Imm)) : i;
+            case Op.UIToF: return a!.IsConst && !(_f.Rounding && (ulong)a.Imm > (t == Ty.F32 ? 1UL << 24 : 1UL << 53)) ? (t == Ty.F32 ? FC(t, (float)(ulong)a.Imm) : FC(t, (ulong)a.Imm)) : i;
             case Op.FToSI:
                 if (a!.Op == Op.FConst && Fl(a) is var d && (t == Ty.I64 ? d >= -9.2e18 && d <= 9.2e18 : d > -2147483649.0 && d < 2147483648.0)) return C(t, (long)d);
                 return i;

@@ -16,7 +16,7 @@ public static class Help
         { Os: Os.Windows } => "x86_64-w64-mingw32", { PtrSize: 4 } => "wasm32-wasi", _ => "wasm64-wasi",
     };
 
-    public static string Plugins() => "";
+    public static string Plugins() => Ftlc.Plugins.Plugin.List();
 
     /// <summary>The topic that GCC's --help=NAME asks for.</summary>
     public static string GccTopic(string t) => t switch { "optimizers" => "speed", "common" or "params" or "others" => "all", "c" or "c++" => "language", _ => t };
@@ -76,7 +76,7 @@ public static class Help
         }
         o.Append($"{B}FTLC is a C compiler (C# port){R} {D}({PublicVersion}){R}\n\n");
         void Use(string first, string args, string what) => o.Append($"{H}{first}{R}{"ftlc " + args,-30}{D}{what}{R}\n");
-        Use("Usage:  ", "[options] <files>...", "compile and link a program (a.out)");
+        Use("Usage:  ", "[options] <files>...", $"compile and link a program ({(Ftlc.Target.Current.Os == Os.Windows ? "a.exe" : "a.out")})");
         Use("        ", "run <file> [args]...", "compile and run it (also a #! script)");
         Use("        ", "help [<topic>]", "more options and details");
         o.Append($"\n{H}Examples:{R}\n  ftlc hello.c && ./a.out\n  ftlc -Wall -o app main.c util.c\n\n{H}Common options:{R}\n").Append(Lines(Common, color));

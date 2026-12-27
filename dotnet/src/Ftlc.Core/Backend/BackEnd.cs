@@ -11,7 +11,20 @@ public interface ICodeGen
 
 /// <summary>What the linker gets. <paramref name="Runtime"/> finds a runtime function that is among <paramref name="Code"/>;
 /// <paramref name="Extra"/> are the variables of <see cref="BackEnd.RootVars"/>.</summary>
-public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exit, Func<string, Func> Runtime, Var[] Extra, bool Symbols, string OutputName, long MaxMemory = 0, Dwarf? Dwarf = null);
+public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exit, Func<string, Func> Runtime, Var[] Extra, bool Symbols, string OutputName, long MaxMemory = 0)
+{
+    public Dwarf? Debug { get; init; }
+    public bool Gui { get; init; }
+    /// <summary>A function that the entry code calls first.</summary>
+    public Func? First { get; init; }
+}
+
+/// <summary>-g, -fno-omit-frame-pointer and -fstack-protector, with the function that reports a broken guard;
+/// the pool of vector constants is shared by the threads of one compilation.</summary>
+public readonly record struct CodeOptions(bool Debug, bool FramePointer, int StackProtector, Func? StackCheckFailed, VectorPool Vectors)
+{
+    public Codegen X64() => new(Vectors) { Debug = Debug, FramePointer = FramePointer, StackProtector = StackProtector, StackCheckFailed = StackCheckFailed };
+}
 
 /// <summary>Everything the compiler needs from a target after the optimizer. The front end and the IR passes ask
 /// <see cref="Target.Current"/> instead.</summary>
@@ -29,7 +42,7 @@ public abstract class BackEnd
         _ => t.Os switch { Os.Linux => new X64LinuxBackEnd(), Os.Windows => new Windows.WindowsBackEnd(), _ => null },
     };
 
-    public abstract ICodeGen NewGenerator(bool debug);
+    public abstract ICodeGen NewGenerator(in CodeOptions o);
 
     /// <summary>A function without C code to compile: written in machine code here (its C body, if any, is ignored), or an
     /// import from the system.</summary>
@@ -53,9 +66,9 @@ public abstract class BackEnd
 
 public sealed class X64LinuxBackEnd : BackEnd
 {
-    public override ICodeGen NewGenerator(bool debug) => new Codegen { Debug = debug };
+    public override ICodeGen NewGenerator(in CodeOptions o) => o.X64();
     public override bool Provides(Func f) => MachineCode.Is(f);
     public override string[] Callees(Func f) => MachineCode.Callee(f) is { } c ? [c] : [];
     public override FuncCode Make(Func f, Func<string, Func> runtime) => MachineCode.Make(f, MachineCode.Callee(f) is { } c ? runtime(c) : null);
-    public override byte[] Link(LinkInput p) => new Linker().Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols, p.Dwarf);
+    public override byte[] Link(LinkInput p) => new Linker { Debug = p.Debug, First = p.First }.Link(p.Code, p.Main, p.Exit, p.Extra, p.Symbols);
 }

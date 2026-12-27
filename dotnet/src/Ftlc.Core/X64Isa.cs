@@ -4,7 +4,7 @@ namespace Ftlc;
 
 /// <summary>The extensions of x86-64 that a program may be compiled for (src/arch/x64/isa_bits.h).</summary>
 [Flags]
-public enum Isa : ulong
+public enum IsaBits : ulong
 {
     Sse2 = 1ul << 0, Sse3 = 1ul << 1, Ssse3 = 1ul << 2, Sse41 = 1ul << 3, Sse42 = 1ul << 4, Crc32 = 1ul << 5,
     Popcnt = 1ul << 6, Avx = 1ul << 7, Avx2 = 1ul << 8, Fma = 1ul << 9, F16c = 1ul << 10, Bmi = 1ul << 11,
@@ -21,10 +21,10 @@ public enum Isa : ulong
 /// <summary>-march= and -m options, and the macros they define (src/arch/x64/isa.h). The tables are the original's.</summary>
 public sealed class X64Isa
 {
-    private Isa _base = Isa.Haswell, _on, _off;
+    private IsaBits _base = IsaBits.Haswell, _on, _off;
     private ulong _extra;
 
-    public Isa Bits => (_base & ~_off) | _on;
+    public IsaBits Bits => (_base & ~_off) | _on;
 
     /// <summary>False when it is no such option.</summary>
     public bool Apply(string a)
@@ -34,7 +34,7 @@ public sealed class X64Isa
         {
             string m = a[7..];
             if (m == "native") { _base = Native(); return true; }
-            foreach (var (name, bits) in Arches) if (name == m) { _base = (Isa)bits; return true; }
+            foreach (var (name, bits) in Arches) if (name == m) { _base = (IsaBits)bits; return true; }
             return false;
         }
         if (!a.StartsWith("-m", StringComparison.Ordinal)) return false;
@@ -42,10 +42,10 @@ public sealed class X64Isa
         string n = a[(no ? 5 : 2)..];
         if (Array.Find(Flags, x => x.Name == n) is { Name: not null } f)
         {
-            if (!no) { Enable((Isa)f.Set); return true; }
-            _off |= (Isa)f.Unset;
-            _on &= ~(Isa)f.Unset;
-            for (int k = 0; k < Extras.Length; k++) if ((Implied(k) & (Isa)f.Unset) != 0) _extra &= ~(1ul << k);
+            if (!no) { Enable((IsaBits)f.Set); return true; }
+            _off |= (IsaBits)f.Unset;
+            _on &= ~(IsaBits)f.Unset;
+            for (int k = 0; k < Extras.Length; k++) if ((Implied(k) & (IsaBits)f.Unset) != 0) _extra &= ~(1ul << k);
             return true;
         }
         int e = Array.FindIndex(Extras, x => x.Name == n);
@@ -56,14 +56,14 @@ public sealed class X64Isa
         return true;
     }
 
-    private void Enable(Isa s) { _on |= s; _off &= ~s; }
+    private void Enable(IsaBits s) { _on |= s; _off &= ~s; }
 
     private static string[] Words(string s) => s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-    private static Isa Implied(int k)
+    private static IsaBits Implied(int k)
     {
-        Isa r = 0;
-        foreach (string n in Words(Extras[k].Implies)) r |= (Isa)Array.Find(Flags, f => f.Name == n).Set;
+        IsaBits r = 0;
+        foreach (string n in Words(Extras[k].Implies)) r |= (IsaBits)Array.Find(Flags, f => f.Name == n).Set;
         return r;
     }
 
@@ -71,16 +71,16 @@ public sealed class X64Isa
     public IEnumerable<string> Defines()
     {
         foreach (var (bit, names) in Macros)
-            if (((Bits ^ Isa.Haswell) & bit) != 0)
+            if (((Bits ^ IsaBits.Haswell) & bit) != 0)
                 foreach (string n in Words(names)) yield return (Bits & bit) != 0 ? n : "-" + n;
         var seen = new HashSet<string>();
         for (int k = 0; k < Extras.Length; k++)
             if ((_extra >> k & 1) != 0) foreach (string n in Words(Extras[k].Own)) if (seen.Add(n)) yield return n;
     }
 
-    private static Isa Native()
+    private static IsaBits Native()
     {
-        if (!X86Base.IsSupported) return Isa.Haswell;
+        if (!X86Base.IsSupported) return IsaBits.Haswell;
         Span<int> w = stackalloc int[10];
         var (max, _, _, _) = X86Base.CpuId(0, 0);
         (_, _, w[1], w[0]) = X86Base.CpuId(1, 0);
@@ -89,12 +89,12 @@ public sealed class X64Isa
         uint ext = (uint)X86Base.CpuId(unchecked((int)0x80000000), 0).Eax;
         if (ext >= 0x80000001) (_, _, w[3], w[6]) = X86Base.CpuId(unchecked((int)0x80000001), 0);
         if (ext >= 0x80000008) (_, w[7], _, _) = X86Base.CpuId(unchecked((int)0x80000008), 0);
-        Isa isa = 0, gone = 0;
+        IsaBits isa = 0, gone = 0;
         foreach (var (bit, word, at) in CpuidBits)
             if ((w[word] >> at & 1) != 0) isa |= bit; else gone |= bit;
         isa &= ~gone;
-        if (!Avx.IsSupported) isa &= ~(Isa.Avx | Isa.Fma | Isa.F16c | Isa.Avx2 | Isa.Vaes | Isa.Vpclmulqdq | Isa.AvxVnni);
-        if (!Avx512F.IsSupported || (isa & Isa.Avx512) == 0) isa &= ~(Isa.Avx512 | Isa.Avx512Icl | Isa.Avx512Vnni | Isa.Avx512Bf16);
+        if (!Avx.IsSupported) isa &= ~(IsaBits.Avx | IsaBits.Fma | IsaBits.F16c | IsaBits.Avx2 | IsaBits.Vaes | IsaBits.Vpclmulqdq | IsaBits.AvxVnni);
+        if (!Avx512F.IsSupported || (isa & IsaBits.Avx512) == 0) isa &= ~(IsaBits.Avx512 | IsaBits.Avx512Icl | IsaBits.Avx512Vnni | IsaBits.Avx512Bf16);
         return isa;
     }
 
@@ -205,38 +205,38 @@ public sealed class X64Isa
         ("xop", "__FMA4__ __XOP__", "avx sse4a"),
     ];
 
-    private static readonly (Isa Bit, string Names)[] Macros =
+    private static readonly (IsaBits Bit, string Names)[] Macros =
     [
-        (Isa.Sse2, "__MMX__ __SSE__ __SSE2__ __FXSR__ __SSE_MATH__ __SSE2_MATH__ __MMX_WITH_SSE__"),
-        (Isa.Sse3, "__SSE3__"), (Isa.Ssse3, "__SSSE3__"), (Isa.Sse41, "__SSE4_1__"), (Isa.Sse42, "__SSE4_2__"),
-        (Isa.Crc32, "__CRC32__"), (Isa.Popcnt, "__POPCNT__"), (Isa.Avx, "__AVX__"), (Isa.Avx2, "__AVX2__"),
-        (Isa.Fma, "__FMA__"), (Isa.F16c, "__F16C__"), (Isa.Bmi, "__BMI__"), (Isa.Bmi2, "__BMI2__"),
-        (Isa.Lzcnt, "__LZCNT__"), (Isa.Movbe, "__MOVBE__"), (Isa.Pclmul, "__PCLMUL__"), (Isa.Aes, "__AES__"),
-        (Isa.Sha, "__SHA__"), (Isa.Adx, "__ADX__"), (Isa.Rdrnd, "__RDRND__"), (Isa.Rdseed, "__RDSEED__"),
-        (Isa.Xsave, "__XSAVE__"), (Isa.Xsaveopt, "__XSAVEOPT__"), (Isa.Xsavec, "__XSAVEC__"),
-        (Isa.Xsaves, "__XSAVES__"), (Isa.Fsgsbase, "__FSGSBASE__"), (Isa.Prfchw, "__PRFCHW__"),
-        (Isa.Sahf, "__LAHF_SAHF__"), (Isa.Clflushopt, "__CLFLUSHOPT__"), (Isa.Clwb, "__CLWB__"),
-        (Isa.Sse4a, "__SSE4A__"), (Isa.Abm, "__ABM__"), (Isa.Vpclmulqdq, "__VPCLMULQDQ__"), (Isa.Gfni, "__GFNI__"),
-        (Isa.Vaes, "__VAES__"), (Isa.AvxVnni, "__AVXVNNI__"), (Isa.Rdpid, "__RDPID__"), (Isa.Pku, "__PKU__"),
-        (Isa.Movdiri, "__MOVDIRI__"), (Isa.Movdir64b, "__MOVDIR64B__"), (Isa.Serialize, "__SERIALIZE__"),
-        (Isa.Waitpkg, "__WAITPKG__"),
-        (Isa.Avx512, "__AVX512F__ __AVX512BW__ __AVX512CD__ __AVX512DQ__ __AVX512VL__ __EVEX256__"),
-        (Isa.Avx512Icl, "__AVX512VBMI__ __AVX512VBMI2__ __AVX512VPOPCNTDQ__ __AVX512BITALG__ __AVX512IFMA__"),
-        (Isa.Avx512Vnni, "__AVX512VNNI__"), (Isa.Avx512Bf16, "__AVX512BF16__"),
+        (IsaBits.Sse2, "__MMX__ __SSE__ __SSE2__ __FXSR__ __SSE_MATH__ __SSE2_MATH__ __MMX_WITH_SSE__"),
+        (IsaBits.Sse3, "__SSE3__"), (IsaBits.Ssse3, "__SSSE3__"), (IsaBits.Sse41, "__SSE4_1__"), (IsaBits.Sse42, "__SSE4_2__"),
+        (IsaBits.Crc32, "__CRC32__"), (IsaBits.Popcnt, "__POPCNT__"), (IsaBits.Avx, "__AVX__"), (IsaBits.Avx2, "__AVX2__"),
+        (IsaBits.Fma, "__FMA__"), (IsaBits.F16c, "__F16C__"), (IsaBits.Bmi, "__BMI__"), (IsaBits.Bmi2, "__BMI2__"),
+        (IsaBits.Lzcnt, "__LZCNT__"), (IsaBits.Movbe, "__MOVBE__"), (IsaBits.Pclmul, "__PCLMUL__"), (IsaBits.Aes, "__AES__"),
+        (IsaBits.Sha, "__SHA__"), (IsaBits.Adx, "__ADX__"), (IsaBits.Rdrnd, "__RDRND__"), (IsaBits.Rdseed, "__RDSEED__"),
+        (IsaBits.Xsave, "__XSAVE__"), (IsaBits.Xsaveopt, "__XSAVEOPT__"), (IsaBits.Xsavec, "__XSAVEC__"),
+        (IsaBits.Xsaves, "__XSAVES__"), (IsaBits.Fsgsbase, "__FSGSBASE__"), (IsaBits.Prfchw, "__PRFCHW__"),
+        (IsaBits.Sahf, "__LAHF_SAHF__"), (IsaBits.Clflushopt, "__CLFLUSHOPT__"), (IsaBits.Clwb, "__CLWB__"),
+        (IsaBits.Sse4a, "__SSE4A__"), (IsaBits.Abm, "__ABM__"), (IsaBits.Vpclmulqdq, "__VPCLMULQDQ__"), (IsaBits.Gfni, "__GFNI__"),
+        (IsaBits.Vaes, "__VAES__"), (IsaBits.AvxVnni, "__AVXVNNI__"), (IsaBits.Rdpid, "__RDPID__"), (IsaBits.Pku, "__PKU__"),
+        (IsaBits.Movdiri, "__MOVDIRI__"), (IsaBits.Movdir64b, "__MOVDIR64B__"), (IsaBits.Serialize, "__SERIALIZE__"),
+        (IsaBits.Waitpkg, "__WAITPKG__"),
+        (IsaBits.Avx512, "__AVX512F__ __AVX512BW__ __AVX512CD__ __AVX512DQ__ __AVX512VL__ __EVEX256__"),
+        (IsaBits.Avx512Icl, "__AVX512VBMI__ __AVX512VBMI2__ __AVX512VPOPCNTDQ__ __AVX512BITALG__ __AVX512IFMA__"),
+        (IsaBits.Avx512Vnni, "__AVX512VNNI__"), (IsaBits.Avx512Bf16, "__AVX512BF16__"),
     ];
 
-    private static readonly (Isa Bit, int Word, int At)[] CpuidBits =
+    private static readonly (IsaBits Bit, int Word, int At)[] CpuidBits =
     [
-        (Isa.Sse2, 0, 26), (Isa.Sse3, 1, 0), (Isa.Pclmul, 1, 1), (Isa.Ssse3, 1, 9), (Isa.Sse41, 1, 19),
-        (Isa.Sse42, 1, 20), (Isa.Crc32, 1, 20), (Isa.Movbe, 1, 22), (Isa.Popcnt, 1, 23), (Isa.Aes, 1, 25),
-        (Isa.Xsave, 1, 26), (Isa.Rdrnd, 1, 30), (Isa.Fsgsbase, 2, 0), (Isa.Bmi, 2, 3), (Isa.Bmi2, 2, 8),
-        (Isa.Rdseed, 2, 18), (Isa.Adx, 2, 19), (Isa.Clflushopt, 2, 23), (Isa.Clwb, 2, 24), (Isa.Sha, 2, 29),
-        (Isa.Pku, 4, 3), (Isa.Waitpkg, 4, 5), (Isa.Gfni, 4, 8), (Isa.Rdpid, 4, 22), (Isa.Movdiri, 4, 27),
-        (Isa.Movdir64b, 4, 28), (Isa.Serialize, 5, 14), (Isa.Xsaveopt, 8, 0), (Isa.Xsavec, 8, 1), (Isa.Xsaves, 8, 3),
-        (Isa.Sahf, 3, 0), (Isa.Lzcnt, 3, 5), (Isa.Abm, 3, 5), (Isa.Sse4a, 3, 6), (Isa.Prfchw, 3, 8), (Isa.Avx, 1, 28),
-        (Isa.Fma, 1, 12), (Isa.F16c, 1, 29), (Isa.Avx2, 2, 5), (Isa.Vaes, 4, 9), (Isa.Vpclmulqdq, 4, 10),
-        (Isa.AvxVnni, 9, 4), (Isa.Avx512, 2, 16), (Isa.Avx512, 2, 17), (Isa.Avx512, 2, 28), (Isa.Avx512, 2, 30),
-        (Isa.Avx512, 2, 31), (Isa.Avx512Icl, 2, 21), (Isa.Avx512Icl, 4, 1), (Isa.Avx512Icl, 4, 6),
-        (Isa.Avx512Icl, 4, 12), (Isa.Avx512Icl, 4, 14), (Isa.Avx512Vnni, 4, 11), (Isa.Avx512Bf16, 9, 5),
+        (IsaBits.Sse2, 0, 26), (IsaBits.Sse3, 1, 0), (IsaBits.Pclmul, 1, 1), (IsaBits.Ssse3, 1, 9), (IsaBits.Sse41, 1, 19),
+        (IsaBits.Sse42, 1, 20), (IsaBits.Crc32, 1, 20), (IsaBits.Movbe, 1, 22), (IsaBits.Popcnt, 1, 23), (IsaBits.Aes, 1, 25),
+        (IsaBits.Xsave, 1, 26), (IsaBits.Rdrnd, 1, 30), (IsaBits.Fsgsbase, 2, 0), (IsaBits.Bmi, 2, 3), (IsaBits.Bmi2, 2, 8),
+        (IsaBits.Rdseed, 2, 18), (IsaBits.Adx, 2, 19), (IsaBits.Clflushopt, 2, 23), (IsaBits.Clwb, 2, 24), (IsaBits.Sha, 2, 29),
+        (IsaBits.Pku, 4, 3), (IsaBits.Waitpkg, 4, 5), (IsaBits.Gfni, 4, 8), (IsaBits.Rdpid, 4, 22), (IsaBits.Movdiri, 4, 27),
+        (IsaBits.Movdir64b, 4, 28), (IsaBits.Serialize, 5, 14), (IsaBits.Xsaveopt, 8, 0), (IsaBits.Xsavec, 8, 1), (IsaBits.Xsaves, 8, 3),
+        (IsaBits.Sahf, 3, 0), (IsaBits.Lzcnt, 3, 5), (IsaBits.Abm, 3, 5), (IsaBits.Sse4a, 3, 6), (IsaBits.Prfchw, 3, 8), (IsaBits.Avx, 1, 28),
+        (IsaBits.Fma, 1, 12), (IsaBits.F16c, 1, 29), (IsaBits.Avx2, 2, 5), (IsaBits.Vaes, 4, 9), (IsaBits.Vpclmulqdq, 4, 10),
+        (IsaBits.AvxVnni, 9, 4), (IsaBits.Avx512, 2, 16), (IsaBits.Avx512, 2, 17), (IsaBits.Avx512, 2, 28), (IsaBits.Avx512, 2, 30),
+        (IsaBits.Avx512, 2, 31), (IsaBits.Avx512Icl, 2, 21), (IsaBits.Avx512Icl, 4, 1), (IsaBits.Avx512Icl, 4, 6),
+        (IsaBits.Avx512Icl, 4, 12), (IsaBits.Avx512Icl, 4, 14), (IsaBits.Avx512Vnni, 4, 11), (IsaBits.Avx512Bf16, 9, 5),
     ];
 }

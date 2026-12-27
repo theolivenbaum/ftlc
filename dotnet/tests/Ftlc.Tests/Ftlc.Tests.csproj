@@ -12,9 +12,11 @@
     <ProjectReference Include="../../tools/Ftlc.Fuzz/Ftlc.Fuzz.csproj" />
     <!-- Run as a program: a process compiles for one target. -->
     <ProjectReference Include="../../src/Ftlc/Ftlc.csproj" />
+    <ProjectReference Include="../../plugins/Ftlc.Plugins.csproj" />
+    <Content Include="../debug/**" LinkBase="debug" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../driver/**" LinkBase="driver" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../wasi.mjs" Link="wasi.mjs" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../macho.c" Link="macho.c" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../debug/**" LinkBase="debug" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../corpus/**" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

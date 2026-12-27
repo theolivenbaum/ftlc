@@ -16,16 +16,6 @@ public enum ColorMode : byte { Auto, Always, Never }
 
 public sealed record Input(string Path, Lang Lang);
 
-[Flags]
-public enum Checks : uint
-{
-    None = 0, SignedOverflow = 1, ShiftBase = 2, ShiftExponent = 4, DivZero = 8, Null = 16, Bounds = 32, VlaBound = 64, Return = 128,
-    Unreachable = 256, Bool = 512, Builtin = 1024, FloatCast = 2048, PointerOverflow = 4096, Nonnull = 8192, ReturnsNonnull = 16384,
-    Enum = 32768, Alignment = 65536,
-    Undefined = SignedOverflow | ShiftBase | ShiftExponent | DivZero | Null | Bounds | VlaBound | Return | Unreachable | Bool | Builtin
-        | PointerOverflow | Nonnull | ReturnsNonnull | Enum | Alignment,
-}
-
 /// <summary>What the arguments mean. <see cref="Parse"/> reads no files but @-files, prints nothing and does not exit: it can be
 /// tested. The options are GCC's (docs/command-line.md); errors and warnings have the original's words.</summary>
 public sealed class CommandLine
@@ -47,7 +37,13 @@ public sealed class CommandLine
     public string? VsCode { get; private set; }
     public bool Verbose { get; private set; }
     public string? Target { get; private set; }
-    public string? MaxMemory { get; private set; }
+    /// <summary>What <see cref="Target"/> names: some options depend on it. <see cref="Ftlc.Target.Current"/> is not chosen yet.</summary>
+    public Target For { get; private set; } = Ftlc.Target.X64Linux;
+    /// <summary>The program's file without -o.</summary>
+    public string DefaultOutput => For.Os == Os.Windows ? "a.exe" : "a.out";
+    /// <summary>-Wl,--max-memory=N, in bytes; 0: no limit.</summary>
+    public long MaxMemory { get; private set; }
+    public bool WindowsGui { get; private set; }
     /// <summary>--help, --version and others that answer a question: the text to print, and nothing else is done.</summary>
     public Func<bool, string>? Answer { get; private set; }
 
@@ -75,6 +71,7 @@ public sealed class CommandLine
     public bool Gnu89Inline { get; private set; }
     public List<(string From, string To)> PrefixMap { get; } = [];
     public bool UnsignedChar { get; private set; }
+    public bool CharGiven { get; private set; }
 
     // ---- code ----
     public int Level { get; private set; } = 3;
@@ -89,6 +86,24 @@ public sealed class CommandLine
     public bool Common { get; private set; }
     public bool FramePointer { get; private set; }
     public bool Hardened { get; private set; }
+    /// <summary>What an object must keep for the link, where its code is made: the -f options and -g.</summary>
+    public List<string> CodeFlags { get; } = [];
+
+    /// <summary>Takes over the options of an object that is linked.</summary>
+    public void Adopt(CommandLine unit)
+    {
+        Debug |= unit.Debug;
+        Wrapv |= unit.Wrapv;
+        StrictAliasing &= unit.StrictAliasing;
+        DeleteNullChecks &= unit.DeleteNullChecks;
+        RoundingMath |= unit.RoundingMath;
+        FramePointer |= unit.FramePointer;
+        Hardened |= unit.Hardened;
+        StackProtector = Math.Max(StackProtector, unit.StackProtector);
+        Sanitize |= unit.Sanitize;
+        SanitizeAborts |= unit.SanitizeAborts;
+        SanitizeTraps |= unit.SanitizeTraps;
+    }
     /// <summary>0 none, 1 -fstack-protector, 2 -strong, 3 -all.</summary>
     public int StackProtector { get; private set; }
     public Checks Sanitize { get; private set; }
@@ -104,7 +119,6 @@ public sealed class CommandLine
     public string? CacheCommand { get; private set; }
     public DiagnosticOptions Diagnostics { get; } = new();
     public ColorMode Color { get; private set; }
-    public string PgoTrain { get; private set; } = "";
     public List<(int At, string Name)> Libs { get; } = [];
     public List<string> LibDirs { get; } = [];
     public string PluginOut { get; private set; } = "";
@@ -178,6 +192,8 @@ public sealed class CommandLine
     {
         Lang lang = Lang.ByExtension;
         bool sspGiven = false, unknownOff = false;
+        if (args.FindLast(a => Starts(a, "--target=")) is { } target) For = Ftlc.Target.Of(target[9..]);
+        if (For.Arch == Arch.Wasm) args = [.. args.Where(a => !WasmFeature(a))];
         for (int i = 0; i < args.Count && Answer == null; i++)
         {
             string a = args[i];
@@ -188,7 +204,9 @@ public sealed class CommandLine
                 while (++i < args.Count) Inputs.Add(new Input(args[i], lang));
                 break;
             }
+            if (For.Name != "x64-linux" && TargetOption(a, args, ref i)) continue;
             bool more = i + 1 < args.Count;
+            if (a.StartsWith("-f") && !a.Contains("diagnostics") && a is not "-fsyntax-only" && !Starts(a, "-ferror") && !Starts(a, "-fmax")) CodeFlags.Add(a);
             if (TakesValue(a) && !more) throw new UsageError(a is "-D" or "-U" ? $"'{a}': missing macro name" : $"'{a}': missing argument");
             // The value of an option that may be joined to it.
             string Value(int n) => a.Length > n ? a[n..] : args[++i];
@@ -218,11 +236,14 @@ public sealed class CommandLine
                     continue;
                 case "-fstack-protector" or "-fstack-protector-strong" or "-fstack-protector-all" or "-fno-stack-protector":
                     sspGiven = true;
+                    if (!HasStackProtector && a[2] != 'n') AddOnce(_hardening, a);
                     StackProtector = a switch { "-fstack-protector" => 1, "-fstack-protector-strong" => 2, "-fstack-protector-all" => 3, _ => 0 };
                     continue;
                 case "-fhardened": Hardened = true; continue;
                 case "-ftrapv": Sanitize |= Checks.SignedOverflow; SanitizeAborts |= Checks.SignedOverflow; continue;
                 case "-fshort-enums" or "-fpack-struct": throw new UsageError($"FTLC does not support '{a}'");
+                case "-mexec-model=command" when For.Arch == Arch.Wasm: continue;
+                case "-mexec-model=reactor" when For.Arch == Arch.Wasm: throw new UsageError("FTLC does not support -mexec-model=reactor yet (C# port)");
                 case "-mexec-model=reactor" or "-mexec-model=command": throw new UsageError($"'{a}' is a WebAssembly option: this ftlc does not write WebAssembly");
                 case "-fx87-long-double" or "-fstrict-std" or "-fno-contracts" or "-fopenmp-simd" or "-fno-openmp-simd": continue;
                 case "-fno-x87-long-double": throw new UsageError("FTLC does not support -fno-x87-long-double yet (C# port)");
@@ -231,7 +252,7 @@ public sealed class CommandLine
                 case "--emit-ir": EmitIr = true; continue;
                 case "--time": Time = true; continue;
                 case "--time=json": TimeJson = true; continue;
-                case "--pgo-train": PgoTrain = args[++i]; continue;
+                case "--pgo-train": throw NoPgo();
                 case "-h" or "--help": Answer = c => Help.Text(null, c); continue;
                 case "--version" or "-V": Answer = _ => Help.Version(); continue;
                 case "-v": Verbose = true; continue;
@@ -287,7 +308,6 @@ public sealed class CommandLine
             else if (Starts(a, "-isystem")) _system.Add(Value(8));
             else if (Starts(a, "-iquote")) _quote.Add(Value(7));
             else if (Starts(a, "-idirafter")) _after.Add(Value(10));
-            else if (Starts(a, "-Wl,--max-memory=")) MaxMemory = a[17..];
             else if (Starts(a, "-Wl,") || Starts(a, "-Wa,")) LinkerOptions(a);
             else if (Starts(a, "-l")) Libs.Add((Inputs.Count, Value(2)));
             else if (Starts(a, "-L")) LibDirs.Add(Value(2));
@@ -298,6 +318,7 @@ public sealed class CommandLine
             {
                 if (!Starts(a, "-gz") && !Starts(a, "-gsplit") && !Starts(a, "-gcolumn") && !Starts(a, "-gno-") && !Starts(a, "-grecord") && !Starts(a, "-gstrict") && a != "-gpubnames")
                     Debug = a != "-g0";
+                    CodeFlags.Add(a);
             }
             else if (Starts(a, "-mtls-dialect=") || Starts(a, "-pedantic") || Starts(a, "-static") || Starts(a, "--param=") || Starts(a, "-mprefer-vector-width=")) { }
             else if (Starts(a, "-x"))
@@ -312,8 +333,9 @@ public sealed class CommandLine
             }
             else if (Starts(a, "-I")) IncludeDirs.Add(Value(2));
             else if (Starts(a, "-D") || Starts(a, "-U")) MacroOption(a, Value(2));
+            else if (Starts(a, "--cache=")) throw new UsageError($"'{a}': expected on, off, stats or clear");
             else if (Starts(a, "--facts=")) Facts = a[8..];
-            else if (Starts(a, "--pgo-train=")) PgoTrain = a[12..];
+            else if (Starts(a, "--pgo-train=")) throw NoPgo();
             else if (Starts(a, "--help=")) Answer = c => Help.Text(Help.GccTopic(a[7..]), c);
             else if (Starts(a, "--emit-vscode=")) VsCode = a[14..];
             else if (Starts(a, "--plugin-out=")) PluginOut = a[13..];
@@ -355,9 +377,69 @@ public sealed class CommandLine
             if (v.Length == 0) continue;
             if (kind == 'l') Libs.Add((Inputs.Count, v)); else LibDirs.Add(v);
         }
+        if (For.Arch == Arch.Wasm) { WasmLinker(a, w); return; }
         if (a.Contains(",--export=", StringComparison.Ordinal)) throw new UsageError($"'{a}' is a WebAssembly option: this ftlc does not write WebAssembly");
         if (a.Contains(",stack-size=", StringComparison.Ordinal))
             throw new UsageError($"FTLC does not support '{a}': the main thread's stack size comes from the system (ulimit -s)");
+    }
+
+    private bool HasStackProtector => For.Arch == Arch.X64;
+
+    /// <summary>Options that only the other targets have.</summary>
+    private bool TargetOption(string a, List<string> args, ref int i)
+    {
+        if (For.Arch != Arch.X64 && Starts(a, "-mbranch-protection="))
+        {
+            if (a != "-mbranch-protection=none") AddOnce(_hardening, a);
+            return true;
+        }
+        if (For.Arch == Arch.A64 && (Starts(a, "-march=") || Starts(a, "-mcpu=") || a.EndsWith("outline-atomics", StringComparison.Ordinal))) return true;
+        if (For.Os == Os.Windows && a is ("-mwindows" or "-mconsole")) { WindowsGui = a == "-mwindows"; return true; }
+        if (For.Os != Os.MacOS) return false;
+        if (Starts(a, "-mmacosx-version-min=")) return true;
+        if (a is not ("-arch" or "-isysroot")) return false;
+        if (++i >= args.Count) throw new UsageError($"'{a}': missing argument");
+        if (a == "-arch" && args[i] != "arm64") throw new UsageError($"'-arch {args[i]}': this ftlc builds arm64 programs only");
+        return true;
+    }
+
+    private void WasmLinker(string a, string[] w)
+    {
+        for (int k = 0; k < w.Length; k++)
+        {
+            if (Starts(w[k], "--export=")) throw new UsageError("FTLC does not support -Wl,--export yet (C# port)");
+            if (Starts(w[k], "--max-memory="))
+            {
+                if (!long.TryParse(w[k].AsSpan(13), System.Globalization.NumberStyles.None, null, out long n) || n == 0 || n % 65536 != 0 || (For.PtrSize == 4 && n > 1L << 32))
+                    throw new UsageError($"'{a}': the size must be a multiple of 65536 bytes{(For.PtrSize == 4 ? ", at most 4 GiB" : "")}", 1);
+                MaxMemory = n;
+            }
+            else if (w[k] == "-z" && k + 1 < w.Length && Starts(w[k + 1], "stack-size="))
+            {
+                if (!long.TryParse(w[++k].AsSpan(11), System.Globalization.NumberStyles.None, null, out long n) || n > 8 << 20)
+                    throw new UsageError($"'{a}': the stack of FTLC's WebAssembly modules is a fixed 8 MiB", 1);
+            }
+            else if (!Starts(w[k], "-l") && !Starts(w[k], "-L"))
+            {
+                string word = w[k] == "-z" && k + 1 < w.Length ? "-z " + w[++k] : w[k];
+                _noEffect.Add($"'{word}' in {a} is ignored: FTLC's WebAssembly linker acts on -l, -L, --export=NAME, --max-memory=N and -z stack-size=N");
+            }
+        }
+    }
+
+    /// <summary>-msimd128 and its like: true when the option changes nothing.</summary>
+    private bool WasmFeature(string a)
+    {
+        if (!Starts(a, "-m")) return false;
+        bool off = Starts(a, "-mno-");
+        string f = a[(off ? 5 : 2)..];
+        bool used = f is "simd128" or "bulk-memory" or "bulk-memory-opt" or "sign-ext" or "nontrapping-fptoint" or "multivalue" or "tail-call"
+            or "exception-handling" or "mutable-globals" || (f == "memory64" && For.PtrSize == 8);
+        if (!used && f is not ("memory64" or "relaxed-simd" or "reference-types" or "extended-const" or "multimemory" or "atomics" or "fp16" or "gc"
+            or "wide-arithmetic" or "call-indirect-overlong")) return false;
+        if (used && off) throw new UsageError($"'{a}': FTLC's WebAssembly modules may use {f}: it cannot be turned off", 1);
+        if (!used && !off) throw new UsageError($"'{a}': FTLC's WebAssembly modules do not use {f}", 1);
+        return true;
     }
 
     private void MacroOption(string a, string d)
@@ -410,7 +492,8 @@ public sealed class CommandLine
             string? s = WarningOptions.Suggestion(name);
             _unknown.Add($"unknown warning option '{a}'" + (s == null ? "" : $"; did you mean '{prefix}{s}'?"));
         }
-        if (Starts(a, "-Werror=")) { if (!w.SetError(a[8..], true)) Unknown("-Werror=", a[8..]); }
+        if (a is "-Wno-implicit-function-declaration" or "-Wno-error=implicit-function-declaration") Diagnostics.ImplicitCalls = true;
+        else if (Starts(a, "-Werror=")) { if (!w.SetError(a[8..], true)) Unknown("-Werror=", a[8..]); }
         else if (Starts(a, "-Wno-error=")) w.SetError(a[11..], false);
         else if (Starts(a, "-Wno-")) w.Set(a[5..], false);
         else if (!w.Set(a[2..], true) && a.Length > 2 && !WarningOptions.Known(a[2..])) Unknown("-W", a[2..]);
@@ -426,6 +509,8 @@ public sealed class CommandLine
         return true;
     }
 
+    private static UsageError NoPgo() => new("FTLC does not support --pgo-train yet (C# port)");
+
     private void FOption(string a)
     {
         bool aliasing = StrictAliasing, nulls = DeleteNullChecks, wrapv = Wrapv, rounding = RoundingMath, uchar = UnsignedChar, gnu89 = Gnu89Inline, common = Common;
@@ -433,6 +518,7 @@ public sealed class CommandLine
             || Switch(a, "strict-overflow", ref wrapv, false) || Switch(a, "rounding-math", ref rounding) || Switch(a, "unsigned-char", ref uchar)
             || Switch(a, "signed-char", ref uchar, false) || Switch(a, "gnu89-inline", ref gnu89) || Switch(a, "common", ref common))
         {
+            CharGiven |= a.EndsWith("signed-char");
             (StrictAliasing, DeleteNullChecks, Wrapv, RoundingMath, UnsignedChar, Gnu89Inline, Common) = (aliasing, nulls, wrapv, rounding, uchar, gnu89, common);
             return;
         }
@@ -562,11 +648,16 @@ public sealed class CommandLine
 
     private void Finish(bool sspGiven, bool unknownOff)
     {
-        if (Hardened && !sspGiven) StackProtector = 2;
+        if (Hardened && !sspGiven)
+        {
+            StackProtector = 2;
+            if (!HasStackProtector) _hardening.Add("-fstack-protector-strong (from -fhardened)");
+        }
+        if (!HasStackProtector) StackProtector = 0;
         if (!Diagnostics.Warnings.None)
         {
             if (!unknownOff) Warnings.AddRange(_unknown);
-            Warnings.AddRange(_hardening.Select(h => h + " is ignored: FTLC does not implement this hardening"));
+            Warnings.AddRange(_hardening.Select(h => h + " is ignored: " + (!HasStackProtector && Starts(h, "-fstack-protector") ? "stack canaries are not implemented for " + For.Name : "FTLC does not implement this hardening")));
             Warnings.AddRange(_noEffect);
         }
         if (Inputs.Count == 0)

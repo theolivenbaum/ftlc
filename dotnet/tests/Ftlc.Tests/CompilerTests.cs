@@ -23,7 +23,7 @@ public sealed class CompilerTests
     private static byte[] Compile(string path, string text, int level, int threads = 2, bool whole = false) =>
         Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text))], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole });
 
-    private static async Task<Outcome> RunAsync(byte[] image)
+    internal static async Task<Outcome> RunAsync(byte[] image)
     {
         string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N"));
         try

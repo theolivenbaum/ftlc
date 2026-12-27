@@ -1,0 +1,119 @@
+$ ftlc 
+FTLC is a C compiler (C# port) (0.4.25)
+
+Usage:  ftlc [options] <files>...     compile and link a program (a.out)
+        ftlc run <file> [args]...     compile and run it (also a #! script)
+        ftlc help [<topic>]           more options and details
+
+Examples:
+  ftlc hello.c && ./a.out
+  ftlc -Wall -o app main.c util.c
+
+Common options:
+  -o <file>             write the program to <file> (default: a.out)
+  -c                    compile only: one .o file per source file
+  -O0                   no optimization: the fastest build
+  -O3                   full optimization (the default)
+  -g                    add debug information (-O0 unless -O is given)
+  -std=<std>            language standard (default: gnu23)
+  -I <dir>              search <dir> for #include files
+  -D <name>[=<value>]   define a macro
+  -Wall                 more warnings; -Werror makes warnings errors
+  --fix                 apply the fixes the diagnostics suggest
+  -j <n>                use <n> threads (default: one per core)
+
+Topics (ftlc help <topic>):
+  output  language  warnings  diagnostics  speed  target  plugins  env  all
+$ ftlc nofile.c
+ftlc: error: cannot open 'nofile.c': No such file or directory
+
+1 error
+exit 1
+$ ftlc -c -o out.o a.c x.c
+ftlc: error: cannot specify '-o' with '-c' and several files
+exit 2
+$ ftlc -o
+ftlc: error: '-o': missing argument
+exit 2
+$ ftlc -std=c++99z a.c
+ftlc: error: '-std=c++99z': unknown language standard (for example c17, c23, c++20, c++23)
+exit 2
+$ ftlc -foo-bar a.c
+ftlc: error: '-foo-bar': not an option FTLC knows (FTLC accepts the -f options it implements and those that change nothing in its output)
+exit 2
+$ ftlc --colour a.c
+ftlc: error: --color expects auto, always or never, not a.c
+exit 2
+$ ftlc -Wbogus a.c -o a
+ftlc: warning: unknown warning option '-Wbogus'
+$ ftlc a.c -o a
+$ ./a
+exit 3
+$ ftlc -DX=5 -c x.c
+$ ftlc -E -P -DX=5 x.c
+int f(void) { return 5; }
+$ ftlc -MM inc.c
+inc.o: inc.c \
+ h1.h
+$ ftlc -MM -MT target inc.c
+target: inc.c \
+ h1.h
+$ ftlc -MMD -MP -c inc.c
+inc.o: inc.c \
+ h1.h
+
+h1.h:
+$ ftlc -include h1.h -E -P x.c
+int f(void) { return X; }
+$ ftlc -fsyntax-only x.c
+x.c:1:22: error: use of undeclared identifier 'X'
+  1 │ int f(void) { return X; }
+    │                      ^
+
+1 error
+exit 1
+$ ftlc -DX -fsyntax-only x.c
+$ ftlc -march=nonsense a.c
+ftlc: error: '-march=nonsense': unknown CPU (for example haswell, x86-64-v3, znver4, native)
+exit 2
+$ ftlc -fsanitize=address a.c
+ftlc: error: FTLC does not support '-fsanitize=address' (it has -fsanitize=undefined)
+exit 2
+$ ftlc -fsanitize=foo a.c
+ftlc: error: '-fsanitize=foo' is not supported by FTLC yet (FTLC has the -fsanitize=undefined checks)
+exit 2
+$ ftlc -shared a.c
+ftlc: error: '-shared': FTLC does not support shared libraries (it writes static executables)
+exit 2
+$ ftlc -m32 a.c
+ftlc: error: '-m32': this ftlc writes 64-bit programs only
+exit 2
+$ ftlc -x c a.c -o a2
+$ ftlc -x pascal a.c
+ftlc: error: '-x pascal': expected c, c++, assembler or assembler-with-cpp
+exit 2
+$ ftlc @resp
+inc.o
+x y.o
+x.o
+$ ftlc @nofile
+ftlc: error: cannot open '@nofile': No such file or directory
+
+1 error
+exit 1
+$ ftlc run a.c
+exit 3
+$ ftlc run args.c one two three
+one
+two three
+$ ftlc -ferror-limit=1 -fsyntax-only x.c
+x.c:1:22: error: use of undeclared identifier 'X'
+  1 │ int f(void) { return X; }
+    │                      ^
+
+1 error (error limit reached)
+exit 1
+$ ftlc -Werror -Wall -fsyntax-only args.c
+$ ftlc --cache=maybe a.c
+ftlc: error: '--cache=maybe': expected on, off, stats or clear
+exit 2

@@ -27,6 +27,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | `[0 ... 5].a[1 ... 2] = x` set only the first element | GCC tests | `bug_initializer_ranges` |
 | A `switch` on a constant above `INT_MAX` took the default | fuzzer | `bug_switch_constant_unsigned` |
 | A bit-field's promotion was lost through a comma, an assignment or `++` | Csmith | `bug_bitfield_promotion` |
+| ARM64 Linux, WebAssembly: `*` and `/` of `long double _Complex` read the imaginary part from the padding | corpus | `complex` |
 | The compiler did not end on a cycle of empty blocks | Csmith | `bug_empty_endless_loop` |
 | A crash on inlining a call through a cast function pointer | GCC tests | `bug_torture` |
 | `goto` out of the scope of a variable-length array never freed it | GCC tests | `bug_torture` |
@@ -36,6 +37,11 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Reads of `_Atomic` objects were plain loads (ARM64 may reorder them; the optimizer may drop them) | reading | `bug_atomic_objects` |
 | A handler set with `SA_SIGINFO` was installed as `SIG_IGN` | by hand | `bug_signal_info_handler` |
 | A zero-width bit-field at the end of a struct did not count in its size | random structs | `bug_bitfield_zero_width_tail` |
+| A value that a loop reads again and again was read as a byte at a wrong address by the vector loop | fuzzer | `vec_uniform_load` |
+| `abs` of -32768 from an `i16` array was negative when a vector loop used it as an int | fuzzer, WebAssembly | `vec_abs_widens` |
+| `_mm_insert_ps` took the first element when its operand was read from memory | GCC tests | `x86_insertps_memory` |
+| A loop that stores one `__m128i` again and again stored the wrong bytes | GCC tests | `x86_invariant_store` |
+| The compiler stopped on a gather whose base is a sum that nothing else uses | GCC tests | `x86_invariant_store` |
 
 ## Bugs found in the original (`src/`, not fixed)
 
@@ -66,10 +72,32 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 7. `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
    values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
 
+8. What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
+   `src/front/parse_exprs.cpp:36`), `switch` on a `double` (`parse_stmts.cpp:3767`), `1lul` and `1e` (`lexer_raw.cpp:1627`). Without a
+   word: `void g(void); void g(int);`, an enumerator defined twice, a pointer compared with an integer, arguments to `void f();` in C23.
+9. `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
+10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
+    the low 32 bits of a shift count, and misses `3 << 31` as a constant.
+
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
 overflow, floating-point exceptions of folded operations. The searches covered C only: nothing is known about C++,
 WebAssembly or Windows.
+
+## Diagnostics against the original
+
+`tests/compare-diagnostics.py PORT ORIGINAL DIRECTORY` compiles every file of a directory with both. With GCC's `gcc.dg` tests that carry
+`dg-warning` or `dg-error` (2,037 files), and its `gcc.c-torture/execute` (1,627 files):
+
+| | `gcc.dg` | `execute` |
+| --- | --- | --- |
+| Same verdict | 1,866 | 1,622 |
+| Only the port rejects / accepts | 104 / 58 | 2 / 3 |
+| Both reject: first error on the same line | 483 of 602 | 669 of 670 |
+| Warnings of both / only the original / only the port | 712 / 418 / 122 | 65 / 19 / 8 |
+
+Of the 418, 198 are in one file (`c90-intconst-1.c`) and 130 are about `_Complex` integers. About half of what only the port rejects
+GCC accepts: `ifunc`, constants computed by calls of the math library, overflow in some constant expressions.
 
 ## Differences that are not bugs of FTLC
 
@@ -89,7 +117,20 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 | GCC, process | 26 | 28 | 241 |
 | Clang, process | 48 | 51 | 126 |
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 1.89 times, original `-O2` 0.80, GCC
-without vectorizing 1.47, Clang 0.97. The port has no vectorizer.
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 1.02 times, original `-O2` 0.80, GCC
+without vectorizing 1.47, Clang 0.97. Before the port had a vectorizer it was 1.88.
+
+## Vectors
+
+`IR/Vectorize*.cs` (loops), `VectorSearch.cs` (loops that end at what they read), `Slp.cs` (straight code) and `SinkStores.cs`
+are written anew: the original recognizes patterns, these work on any loop whose operations have vector forms. Sums of
+floating-point numbers keep their order, as in the original. ARM64 (NEON) and WebAssembly (`simd128`) use the same passes with 16
+bytes; `Target` says which operations a back end has not. Checked by `tests/corpus/vec_*` and `x86_*` (every length,
+start and overlap; 1,375 calls of intrinsics; also with a single vector register for everything, so that all else is spilled), `ftlc-fuzz --loops`, GCC's `gcc.dg/vect` (807 tests pass, none gives a wrong result,
+the rest is rejected for GNU vector types or complex numbers) and GCC's run tests of the intrinsics.
+
+Still scalar where GCC has vectors: groups of 3 or 4 (`rgba`, points), minimum and maximum of floating-point numbers as a
+reduction, counters of 8 or 16 bits. Not there: `_m_*` of MMX (nor in the
+original), AVX-512, processors without AVX2, FMA, BMI2 and LZCNT (`-march=x86-64` is refused).
 
 NativeAOT works without warnings: one file of 4.9 MB with the runtime sources inside.

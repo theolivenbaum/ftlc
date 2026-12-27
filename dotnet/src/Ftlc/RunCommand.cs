@@ -63,7 +63,8 @@ public static class RunCommand
                 // "-o program": the cache must not see the name of the directory, which is another each time.
                 string[] all = [diff ? "--cache=off" : "--cache=on", .. opts, .. extra, "-o", "program", .. inputs];
                 CommandLine o = CommandLine.Parse(all);
-                if (o.Target != null) Ftlc.Target.Select(o.Target);
+                if (o.For.Name != "x64-linux")
+                    throw new UsageError($"{(diff ? "--diff-opt" : "run")}: not available for {o.For.Name}: compile with -o and run the {(o.For.Os is Os.MacOS or Os.Linux ? "executable there" : "module with wasmtime")}", 1);
                 bool color = Main.UseColor(o.Color, o.Diagnostics.Json);
                 Outcome r = await Main.BuildAsync(o, all, color, ct);
                 for (int f = 0; f < r.Files.Count; f++) if (r.Files[f].Path == "program") r.Files[f] = r.Files[f] with { Path = exe };

@@ -9,10 +9,14 @@ namespace Ftlc;
 public sealed partial class Compiler
 {
     private List<Func> _listed = [];
+    private List<string> _shown = [];
 
     private static bool Listed(Func f) => f is { Runtime: false, HasBody: true, AliasTo: null } && (!f.Inline || f.Exported) && !f.Static;
 
     private static bool Missing(Func f) => !f.HasBody && !f.Weak && !BackEnd.Current.Provides(f);
+
+    /// <summary>What the code of -fstack-protector calls.</summary>
+    private string[] Guard => _o.StackProtector == 0 ? [] : ["__stack_chk_fail", "__ftl_ssp_init"];
 
     private void Report(CompileError e)
     {

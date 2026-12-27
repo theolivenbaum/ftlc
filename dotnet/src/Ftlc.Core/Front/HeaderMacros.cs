@@ -43,6 +43,7 @@ public sealed partial class Preprocessor
             _ => null,
         };
         if (own == null || _headerMacros) return false;
+        if (header == "limits.h" && !Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
         DefineAll([.. TargetMacros.Headers.Where(l => own(l[..Math.Max(1, l.AsSpan().IndexOfAny(" ("))]))], keep: true);
         return true;
 

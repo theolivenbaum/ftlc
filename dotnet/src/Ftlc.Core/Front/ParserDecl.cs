@@ -516,7 +516,7 @@ public sealed partial class Parser
                 else
                 {
                     if (Depth == 0 || (_runtime ? Depth < 1 : Depth < 2)) throw Err(pos, "an array size at file scope must be a constant");
-                    vla = new Var { Name = "vla.n", Ty = CType.Long, Pos = pos };
+                    vla = new Var { Name = "vla.n", Ty = CType.Long, Pos = d.Name != 0 ? d.Pos : pos };
                     _fn?.Locals.Add(vla);
                     (_pendingVla ??= []).Add(new Stmt(StmtKind.Expr, pos) { E = MakeAssign(VarRef(vla, pos), e, pos) });
                 }
@@ -705,6 +705,7 @@ public sealed partial class Parser
                 string name = d.Name == 0 ? "" : _names.Name(d.Name);
                 if (ps.Find(p => p.Name == name) is not { } v) throw Err(d.Pos, $"'{name}' is not a parameter");
                 v.Ty = pt;
+                Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
             } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
         }
@@ -747,7 +748,11 @@ public sealed partial class Parser
         }
         else if (f.Ty.NoProto) f.Ty = t;
         f.Inline |= s.Inline;
-        f.Exported |= !s.Inline || s.Extern;
+        // GNU's older rule is the other way round: extern inline is the body for inlining alone.
+        bool gnuOnly = !_runtime && s.Inline && s.Extern && (Gnu89Inline || d.A.GnuInline);
+        f.Exported |= !_runtime && (Gnu89Inline || d.A.GnuInline) ? !gnuOnly : !s.Inline || s.Extern;
+        if (K == Tok.LBrace && f.GnuOnly && !gnuOnly) (f.Body, f.GnuOnly) = (null, false);
+        else if (K == Tok.LBrace && !f.HasBody) (f.GnuOnly, f.Pos) = (gnuOnly, d.Pos);
         FunctionAttributes(f, d);
         if (f.Fallback is { NoReturn: true }) f.NoReturn = true;
         if (_warn) NoteFunction(f, d.A);
@@ -808,13 +813,17 @@ public sealed partial class Parser
         if (Accept(Tok.Assign))
         {
             if (v.Data != null && !wasWeak) throw Err(d.Pos, $"redefinition of '{name}'");
+            v.Pos = d.Pos;
             v.Defined = true;
-            if (auto) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
+            if (AtLoad) Load(v, auto);
+            else if (auto) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
             else StaticInitializer(v, s.Constexpr);
         }
         else if (!s.Extern)
         {
+            if (!v.Defined) v.Pos = d.Pos;
             v.Defined = true;
+            v.Common = CommonVars && !v.Tls;
             if (!v.Ty.IsComplete && !(v.Ty.Kind == TypeKind.Array && v.Ty.Base!.IsComplete) && v.Ty.Kind != TypeKind.Struct)
                 throw Err(d.Pos, $"variable has incomplete type '{v.Ty}'");
         }
@@ -825,7 +834,10 @@ public sealed partial class Parser
     private void StaticInitializer(Var v, bool constant = false)
     {
         var items = new List<InitItem>();
+        bool outer = _constant;
+        _constant = true;
         long n = Initializer(v.Ty, items);
+        _constant = outer;
         if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = CType.ArrayOf(v.Ty.Base!, n);
         StaticInit(v, items);
         v.IsConstexpr = constant;
@@ -853,6 +865,13 @@ public sealed partial class Parser
         if (ty.Kind == TypeKind.Array)
         {
             if (IsStringFor(ty, 0)) return StringInit(ty, 0, items);
+            if (K == Tok.LParen && Peek() is Tok.Str or Tok.LParen)
+            {
+                Advance();
+                long inner = Initializer(ty, items);
+                Expect(Tok.RParen);
+                return inner;
+            }
             throw Err("an array's initializer must be in braces");
         }
         Element(ty, 0, items, null);

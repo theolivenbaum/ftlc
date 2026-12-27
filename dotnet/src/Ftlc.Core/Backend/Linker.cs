@@ -9,7 +9,6 @@ public class Linker
 {
     protected const long Base = 0x400000;
 
-    private Dwarf? _dwarf;
     private List<Var> _globals = [];
 
     protected virtual long Page => 4096;
@@ -20,12 +19,14 @@ public class Linker
     private readonly Dictionary<long, long> _pool = [];
     private long _tcb;
 
-    public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols, Dwarf? dwarf = null)
+    public Dwarf? Debug { get; init; }
+    public Func? First { get; init; }
+
+    public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols)
     {
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
         var hosted = new List<Var>();
         List<Var> globals = _globals = Reachable(code, extra, hosted);
-        _dwarf = dwarf;
 
         foreach (FuncCode c in code)
             foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) if (r.Kind == RelocKind.Import) Imported.Add(r.Fn!);
@@ -172,11 +173,11 @@ public class Linker
             (1, 6, s.RwOff, s.RwStart, s.RwEnd - s.RwStart, s.BssEnd - s.RwStart, Page),
             (0x6474E551, 6, 0, 0, 0, 0, 16),
         ]);
-        if (!symbols && _dwarf == null) return file;
+        if (!symbols && Debug == null) return file;
         var layout = new ImageLayout(start.Address, s.TextEnd, start.Address - Base, s.RoStart, s.RoEnd, s.RoOff, s.RwStart, s.RwEnd, s.BssEnd, s.RwOff);
         FuncCode[] all = [start, .. code];
         IEnumerable<(Var, long)> placed = _globals.Select(v => (v, _at[v]));
-        return ElfSections.Append(file, layout, all, placed, _dwarf?.Sections(all, start.Address, s.TextEnd, placed) ?? []);
+        return ElfSections.Append(file, layout, all, placed, Debug?.Sections(all, start.Address, s.TextEnd, placed) ?? []);
     }
 
     /// <summary>The variables that the code uses, and those that these point to; those that are parts of asm data apart.</summary>
@@ -236,11 +237,21 @@ public class Linker
         foreach (Var v in globals)
             if (v.Name is "environ" or "__ftl_envp" && v.Ty.Size == 8 && !v.Static)
                 a.RM(0x89, R.Rdx, new MemRef(R.None) { HasReloc = true, Kind = RelocKind.VarAbs, Sym = v }, true);
+        CallFirst(a);
         a.Call(main);
         a.MovRR(R.Rdi, R.Rax, true);
         a.Call(exit);
         a.Bytes([0x0F, 0x0B]);
         return new FuncCode { Name = "_start", Code = a.Code.AsSpan(0, a.Pos).ToArray(), Relocs = [.. a.Relocs] };
+    }
+
+    /// <summary>Calls it with main's arguments kept, in registers that a call may not change.</summary>
+    protected void CallFirst(Assembler a)
+    {
+        if (First == null) return;
+        a.MovRR(R.Rbx, R.Rdi); a.MovRR(R.R12, R.Rsi); a.MovRR(R.R13, R.Rdx);
+        a.Call(First);
+        a.MovRR(R.Rdi, R.Rbx); a.MovRR(R.Rsi, R.R12); a.MovRR(R.Rdx, R.R13);
     }
 
     /// <summary>Fills in a relocation of another machine; the result does not matter.</summary>

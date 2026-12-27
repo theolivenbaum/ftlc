@@ -17,11 +17,12 @@ public class FuncCode
     public int[] Labels = [];           // of blocks whose address is taken, by AddrId
     public int Align;
     public long Address;
+    public int Frame, Spills;           // bytes; slots
     public FuncDebug? Debug;
 }
 
 /// <summary>x86-64 code for one function, for a CPU with AVX2, BMI2 and FMA.</summary>
-public sealed class Codegen : ICodeGen
+public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 {
     private const int S0 = R.R10, S1 = R.R11, F0 = 14, F1 = 15;     // never allocated
 
@@ -34,6 +35,12 @@ public sealed class Codegen : ICodeGen
     private readonly List<Block[]> _tables = [];
     private int _slotBase, _frame, _saveAt;
     private bool _realign;
+    /// <summary>-fstack-protector (1), -strong (2), -all (3), and what is called when a frame was overwritten.</summary>
+    public int StackProtector { get; init; }
+    public Func? StackCheckFailed { get; init; }
+    private long _canary;               // -1: this function has none
+    /// <summary>-fno-omit-frame-pointer</summary>
+    public bool FramePointer { get; init; }
     /// <summary>-g</summary>
     public bool Debug { get; init; }
     private FuncDebug? _dbg;
@@ -52,9 +59,9 @@ public sealed class Codegen : ICodeGen
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold, X64Registers.Instance);
+        _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Reserved = FramePointer ? 1u << R.Rbp : 0 };
         _ra.Run();
-        _marker = Debug && !optimize && f.Debug;
+        _marker = FramePointer || (Debug && !optimize && f.Debug);
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
         Layout();
         if (_dbg != null && f.Debug) Line(f.Source.Pos);
@@ -112,6 +119,8 @@ public sealed class Codegen : ICodeGen
     private void Layout()
     {
         _allocaAt.Clear();
+        _canary = -1;
+        bool guarded = WantsCanary();
         int outgoing = 0, maxAlign = 16;
         long size = 0;
         foreach (Block b in _f.Blocks)
@@ -119,16 +128,32 @@ public sealed class Codegen : ICodeGen
                 if (i.Op == Op.Call) outgoing = Math.Max(outgoing, StackArgs(i.Args!));
         _slotBase = outgoing;
         size = outgoing + 8L * _ra.Slots;
+        if (_f.Blocks.Exists(b => b.Insts.Exists(i => i.Op is Op.VX86 or Op.VGather or Op.VStr))) { _parkAt = (int)size; size += 64; }
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Alloca && i.Uses > 0)
-                {
-                    int al = Math.Max(i.Align, 1);
-                    maxAlign = Math.Max(maxAlign, al);
-                    size = (size + al - 1) / al * al;
-                    _allocaAt[i] = size;
-                    size += i.Imm;
-                }
+                if (i.Op == Op.Alloca && i.Uses > 0 && (!guarded || !Array(i)))
+                    Place(i);
+        if (guarded)
+        {
+            // Arrays next to the canary: what runs over their end reaches it before anything else.
+            // Those of characters come last, as nearly all overruns are theirs.
+            var arrays = new List<Inst>();
+            foreach (Block b in _f.Blocks) arrays.AddRange(b.Insts.Where(i => i.Op == Op.Alloca && i.Uses > 0 && Array(i)));
+            foreach (Inst i in arrays) if (i.Align > 1) Place(i);
+            foreach (Inst i in arrays) if (i.Align <= 1) Place(i);
+            size = (size + 7) & ~7;
+            _canary = size;
+            size += 8;
+        }
+        static bool Array(Inst i) => i.Imm > 8 || (i.Align <= 1 && i.Imm > 1);
+        void Place(Inst i)
+        {
+            int al = Math.Max(i.Align, 1);
+            maxAlign = Math.Max(maxAlign, al);
+            size = (size + al - 1) / al * al;
+            _allocaAt[i] = size;
+            size += i.Imm;
+        }
         _realign = maxAlign > 16;
         if (_realign) { size = (size + 7) & ~7; _saveAt = checked((int)size); size += 8; }
         int pushes = BitOperations.PopCount(_ra.UsedSaved);
@@ -142,7 +167,14 @@ public sealed class Codegen : ICodeGen
     }
 
     private int _align;
+    private int _parkAt;        // where the registers wait that an instruction with fixed ones takes
     private readonly Dictionary<Inst, long> _allocaAt = [];
+
+    // The canary of the thread on Windows is set below the last four.
+    private bool WantsCanary() => StackProtector != 0 && !(_f.Source.Runtime && _f.Name is "__ftl_ssp_init" or "__ftl_host_init" or "__ftl_win_set_tcb" or "__ftl_host_thread" or "__ftl_host_attach") && (StackProtector == 3
+        || _f.Blocks.Exists(b => b.Insts.Exists(i => i.Op == Op.Alloca && i.Uses > 0 && (StackProtector == 2 || i is { Imm: >= 8, Align: <= 1 }))));
+
+    private void Canary(int op) => _a.RM(op, S1, Windows.Win64.Canary, true);
 
     private static int StackArgs(Inst[] args)
     {
@@ -176,11 +208,16 @@ public sealed class Codegen : ICodeGen
         }
         else if (_frame > 0) Windows.Win64.Grow(_a, _frame);
         if (_frame > 0) FrameOfBody();
+        if (_canary >= 0)
+        {
+            Canary(0x8B);
+            _a.RM(0x89, S1, new MemRef(R.Rsp, _canary), true);
+        }
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
         foreach (Inst i in _f.Entry.Insts)
             if (i.Op == Op.Arg && i.Uses > 0 && RegAlloc.ArgReg(_f.Params, (int)i.Imm) is >= 0 and var r)
-                moves.Add(new Move(LocOf(i), i.Ty is Ty.F32 or Ty.F64 ? 16 + r : r, null, i.Ty));
+                moves.Add(new Move(LocOf(i), RegAlloc.IsFloat(i.Ty) ? 16 + r : r, null, i.Ty));
         Parallel(moves);
         foreach (Inst i in _f.Entry.Insts)
         {
@@ -215,6 +252,13 @@ public sealed class Codegen : ICodeGen
 
     private void Epilogue()
     {
+        if (_canary >= 0)
+        {
+            _a.RM(0x8B, S1, new MemRef(R.Rsp, _canary), true);
+            Canary(0x33);
+            _a.Bytes([0x74, 5]);
+            _a.Call(StackCheckFailed!);
+        }
         int saved = BitOperations.PopCount(_ra.UsedSaved);
         void Restore(int r) { _a.Pop(r); Frame(7, 8 * saved, 0, --saved); }
         if (_realign) _a.RM(0x8B, R.Rsp, new MemRef(R.Rsp, _saveAt), true);
@@ -281,25 +325,33 @@ public sealed class Codegen : ICodeGen
         return scratch;
     }
 
-    private void IntoF(int r, Inst v)
+    private void IntoF(int r, Inst v) => IntoF(r, v, v.Ty);
+
+    private void IntoF(int r, Inst v, Ty t)
     {
         if (!_fold.IsFolded(v) && _ra.Of[v.Num]!.Reg is >= 0 and var s)
         {
-            if (s != r) _a.VexRR(1, 0, 0x28, r, 0, s);
+            if (s != r) _a.VexRR(1, 0, 0x28, r, 0, s, l: t == Ty.V256);
             return;
         }
+        if (v.Op == Op.VConst && _fold.IsFolded(v)) { Constant(r, v); return; }
         if (v is { Op: Op.FConst, Imm: 0 }) { _a.VexRR(1, 0, 0x57, r, r, r); return; }
-        LoadF(r, MemF(v), v.Ty);
+        LoadF(r, MemF(v), v.Op == Op.Load && _fold.IsFolded(v) && v.IsVec ? Moved(v) : t);
     }
+
+    /// <summary>What a load of a vector moves: all of it, or a scalar that leaves the rest zero.</summary>
+    private static Ty Moved(Inst load) => load.Mem switch { Mem.V256 => Ty.V256, Mem.V128 => Ty.V128, Mem.I64 or Mem.F64 => Ty.F64, _ => Ty.F32 };
 
     private void LoadF(int r, in MemRef m, Ty t)
     {
+        if (t >= Ty.V128) { _a.VexRM(1, 0, 0x10, r, 0, m, l: t == Ty.V256); return; }
         if (m.Tls) { TlsF(0x10, r, m, t); return; }
         _a.VexRM(1, t == Ty.F64 ? 3 : 2, 0x10, r, 0, m);
     }
 
     private void StoreF(int r, in MemRef m, Ty t)
     {
+        if (t >= Ty.V128) { _a.VexRM(1, 0, 0x11, r, 0, m, l: t == Ty.V256); return; }
         if (m.Tls) { TlsF(0x11, r, m, t); return; }
         _a.VexRM(1, t == Ty.F64 ? 3 : 2, 0x11, r, 0, m);
     }
@@ -316,11 +368,12 @@ public sealed class Codegen : ICodeGen
     private MemRef MemF(Inst v)
     {
         if (!_fold.IsFolded(v)) return SlotMem(_ra.Of[v.Num]!.Slot);
+        if (v.Op == Op.VConst) return Pool(v.Bits!, v.Ty);
         if (v.Op == Op.FConst) return new MemRef(R.None) { HasReloc = true, Kind = RelocKind.PoolAbs, Disp = v.Imm };
         return Address(v.A!, v.Imm);
     }
 
-    private bool InMemory(Inst v) => _fold.IsFolded(v) ? v.Op is Op.Load or Op.FConst : _ra.Of[v.Num]!.Reg < 0;
+    private bool InMemory(Inst v) => _fold.IsFolded(v) ? v.Op is Op.Load or Op.FConst or Op.VConst : _ra.Of[v.Num]!.Reg < 0;
 
     /// <summary>An address as an operand. Uses S0, and for a moment S1.</summary>
     private MemRef Address(Inst p, long off)
@@ -406,8 +459,8 @@ public sealed class Codegen : ICodeGen
     private void DoneF(Inst i, int r)
     {
         Interval v = _ra.Of[i.Num]!;
-        if (v.Reg >= 0) { if (v.Reg != r) _a.VexRR(1, 0, 0x28, v.Reg, 0, r); }
-        else if (v.Slot >= 0) StoreF(r, SlotMem(v.Slot), Ty.F64);
+        if (v.Reg >= 0) { if (v.Reg != r) _a.VexRR(1, 0, 0x28, v.Reg, 0, r, l: i.Ty == Ty.V256); }
+        else if (v.Slot >= 0) StoreF(r, SlotMem(v.Slot), i.IsVec ? i.Ty : Ty.F64);
     }
 
     // ---- moves that happen at once ----
@@ -430,8 +483,8 @@ public sealed class Codegen : ICodeGen
             }
             // A cycle: one of its values waits in a scratch register.
             Move c = moves[0];
-            int t = c.From is >= 16 and < 32 ? 16 + F1 : S1;
-            One(new Move(t, c.From, null, c.From >= 100 ? Ty.I64 : c.Ty));
+            int t = c.From is >= 16 and < 32 || c.Ty >= Ty.V128 ? 16 + F1 : S1;
+            One(new Move(t, c.From, null, c.From >= 100 && c.Ty < Ty.V128 ? Ty.I64 : c.Ty));
             for (int n = 0; n < moves.Count; n++) if (moves[n].From == c.From) moves[n] = moves[n] with { From = t };
         }
         // Constants and addresses read no register, so they come last.
@@ -440,6 +493,7 @@ public sealed class Codegen : ICodeGen
             if (m.Make == null || m.To < 0) continue;
             if (m.To < 16) Into(m.To, m.Make);
             else if (m.To < 32) IntoF(m.To - 16, m.Make);
+            else if (m.Ty >= Ty.V128) { IntoF(F0, m.Make); StoreF(F0, SlotMem(m.To - 100), m.Ty); }
             else if (m.Make.Op == Op.FConst)
             {
                 _a.MovRIKeepFlags(S0, m.Make.Imm);
@@ -459,7 +513,9 @@ public sealed class Codegen : ICodeGen
         if (m.To >= 100)
         {
             MemRef d = SlotMem(m.To - 100);
-            if (fromV) StoreF(m.From - 16, d, Ty.F64);
+            Ty t = m.Ty >= Ty.V128 ? m.Ty : Ty.F64;
+            if (fromV) StoreF(m.From - 16, d, t);
+            else if (m.Ty >= Ty.V128) { LoadF(F0, SlotMem(m.From - 100), t); StoreF(F0, d, t); }
             else if (m.From < 16) _a.RM(0x89, m.From, d, true);
             else
             {
@@ -469,10 +525,10 @@ public sealed class Codegen : ICodeGen
         }
         else if (m.From >= 100)
         {
-            if (toV) LoadF(m.To - 16, SlotMem(m.From - 100), Ty.F64);
+            if (toV) LoadF(m.To - 16, SlotMem(m.From - 100), m.Ty >= Ty.V128 ? m.Ty : Ty.F64);
             else _a.RM(0x8B, m.To, SlotMem(m.From - 100), true);
         }
-        else if (toV && fromV) _a.VexRR(1, 0, 0x28, m.To - 16, 0, m.From - 16);
+        else if (toV && fromV) _a.VexRR(1, 0, 0x28, m.To - 16, 0, m.From - 16, l: m.Ty == Ty.V256);
         else if (toV) _a.VexRR(1, 1, 0x6E, m.To - 16, 0, m.From, w: true);
         else if (fromV) _a.VexRR(1, 1, 0x7E, m.From - 16, 0, m.To, w: true);
         else _a.MovRR(m.To, m.From);
@@ -700,7 +756,7 @@ public sealed class Codegen : ICodeGen
                     return;
             }
         }
-        if (i.Mem is Mem.F32 or Mem.F64) { StoreF(UseF(v, F1), m, v.Ty); return; }
+        if (i.Mem is Mem.F32 or Mem.F64 || v.IsVec) { StoreF(UseF(v, F1), m, v.IsVec ? i.Mem switch { Mem.I32 => Ty.F32, Mem.I64 => Ty.F64, _ => v.Ty } : v.Ty); return; }
         int r = Use(v, S1);
         switch (i.Mem)
         {
@@ -779,7 +835,7 @@ public sealed class Codegen : ICodeGen
         switch (i.Op)
         {
             case Op.Load:
-                if (i.Ty is Ty.F32 or Ty.F64) { int f = DstF(i); LoadF(f, Address(i.A!, i.Imm), i.Ty); DoneF(i, f); }
+                if (RegAlloc.IsFloat(i.Ty)) { int f = DstF(i); LoadF(f, Address(i.A!, i.Imm), i.IsVec ? Moved(i) : i.Ty); DoneF(i, f); }
                 else { int d = Dst(i); Load(i, d); Done(i, d); }
                 break;
             case Op.Store: Store(i); break;
@@ -916,33 +972,9 @@ public sealed class Codegen : ICodeGen
             case Op.AsmOp: Asm(i); break;
             case Op.MemCopy: Copy(i.A!, i.B!, i.Imm); break;
             case Op.MemZero: Copy(i.A!, null, i.Imm); break;
-            case Op.VOp: VectorOp(i); break;
-            case Op.VMov:
-            {
-                bool l = i.Imm == 32;
-                int s = Use(i.B!, S0);
-                _a.VexRM(1, 1, 0x10, F0, 0, new MemRef(s), l: l);
-                _a.VexRM(1, 1, 0x11, F0, 0, new MemRef(Use(i.A!, S0)), l: l);
-                break;
-            }
-            case Op.VSplat:
-            {
-                bool l = (i.Imm & 256) != 0, q = (i.Imm & 255) == 8;
-                _a.VexRR(1, 1, 0x6E, F0, 0, Use(i.B!, S0), w: q);
-                _a.VexRR(2, 1, q ? 0x59 : 0x58, F0, 0, F0, l: l);
-                _a.VexRM(1, 1, 0x11, F0, 0, new MemRef(Use(i.A!, S0)), l: l);
-                break;
-            }
-            case Op.VToInt:
-            {
-                if ((i.Imm & 15) != 0) throw new CompileError($"error: FTLC does not support vtoint kind {i.Imm}");
-                bool l = (i.Imm & 16) != 0;
-                _a.VexRM(1, 1, 0x10, F0, 0, new MemRef(Use(i.A!, S0)), l: l);
-                int d = Dst(i);
-                _a.VexRR(1, 1, 0xD7, d, 0, F0, l: l);
-                Done(i, d);
-                break;
-            }
+            case >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore or Op.VGather or Op.VStr: Vector(i); break;
+            case Op.Trap when i.Sym != null: throw new CompileError(i.Sym.Name);
+            case Op.X86Int: X86Integer(i, w); break;
             case Op.Trap: _a.Byte(0x0F); _a.Byte(0x0B); break;
             default: throw new InvalidOperationException($"{_f.Name}: no code for {i}");
         }
@@ -1303,21 +1335,6 @@ public sealed class Codegen : ICodeGen
         }
     }
 
-    private void VectorOp(Inst i)
-    {
-        long enc = i.Imm;
-        bool l = (enc >> 15 & 1) != 0, unary = (enc >> 14 & 1) != 0;
-        int map = (int)(enc >> 8 & 3) + 1, pp = (int)(enc >> 10 & 3) switch { 0 => 1, 1 => 3, 2 => 2, _ => 0 };
-        if (unary) _a.VexRM(map, pp, (int)(enc & 255), F0, 0, new MemRef(Use(i.B!, S0)), l: l);
-        else
-        {
-            _a.VexRM(1, 1, 0x10, F0, 0, new MemRef(Use(i.B!, S0)), l: l);
-            _a.VexRM(map, pp, (int)(enc & 255), F0, F0, new MemRef(Use(i.C!, S0)), l: l);
-        }
-        if ((enc >> 12 & 1) != 0) _a.Byte((int)(enc >> 16 & 255));
-        _a.VexRM(1, 1, 0x11, F0, 0, new MemRef(Use(i.A!, S0)), l: l);
-    }
-
     // ---- the end ----
 
     /// <summary>Puts the jumps in, each as short as its distance allows.</summary>
@@ -1367,6 +1384,7 @@ public sealed class Codegen : ICodeGen
         int Place(Block b) => b.Order < 0 || b.Order >= _f.Blocks.Count || _f.Blocks[b.Order] != b ? 0 : _blockAt[_final[b.Order].Order] + shift[_blockJump[_final[b.Order].Order]];
         var result = new FuncCode
         {
+            Frame = _frame, Spills = _ra.Slots,
             Name = _f.Name, Fn = _f.Source, Code = code, Relocs = relocs,
             Tables = [.. _tables.Select(t => t.Select(Place).ToArray())],
             Labels = [.. _f.LabelBlocks.Select(b => b == null ? 0 : Place(b))],

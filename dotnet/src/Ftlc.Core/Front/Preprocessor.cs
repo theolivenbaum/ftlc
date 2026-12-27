@@ -16,14 +16,14 @@ public sealed class Macro
     public Special Special;
 }
 
-public enum Special : byte { None, Line, File, Counter, Level, HasInclude, HasIncludeNext, HasEmbed, HasBuiltin, HasFeature, HasAttribute, HasStdAttribute, BaseFile, Date, Time, Pragma, Poisoned }
+public enum Special : byte { None, Line, File, Counter, Level, HasInclude, HasIncludeNext, HasEmbed, HasBuiltin, HasPlugin, HasFeature, HasAttribute, HasStdAttribute, BaseFile, Date, Time, Pragma, Poisoned }
 
 /// <summary>Reads files for <c>#include</c>. The driver's answers come from disk; tests may use memory.</summary>
 public interface IFileProvider { byte[]? Read(string path); }
 
 public sealed class DiskFiles : IFileProvider
 {
-    public byte[]? Read(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
+    public byte[]? Read(string path) => Support.Glob.Read(path) ?? (File.Exists(path) ? File.ReadAllBytes(path) : null);
 }
 
 public sealed partial class Preprocessor
@@ -71,7 +71,7 @@ public sealed partial class Preprocessor
         _push = names.Intern("push"); _pop = names.Intern("pop");
         DefineAll(TargetMacros.Predefined);
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter), ("__INCLUDE_LEVEL__", Special.Level),
-                     ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin), ("__has_include_next", Special.HasIncludeNext), ("__has_embed", Special.HasEmbed),
+                     ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin), ("__has_ftlc_plugin", Special.HasPlugin), ("__has_include_next", Special.HasIncludeNext), ("__has_embed", Special.HasEmbed),
                      ("__has_feature", Special.HasFeature), ("__has_extension", Special.HasFeature), ("__BASE_FILE__", Special.BaseFile),
                      ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasStdAttribute),
                      ("__DATE__", Special.Date), ("__TIME__", Special.Time), ("_Pragma", Special.Pragma) })
@@ -87,6 +87,7 @@ public sealed partial class Preprocessor
     {
         if (_headerMacros) return;
         _headerMacros = true;
+        if (!Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
         DefineAll(TargetMacros.Headers, keep: true);
         DefineAll(Resource.Lines(Target.Current.Arch == Arch.A64 ? "hdr/arch-a64" : "hdr/arch-x64"), keep: true);
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
@@ -343,6 +344,7 @@ public sealed partial class Preprocessor
         else name = _names.Name(rest[0].Sym).Trim('"');
         if (Resolve(name, angled, pos, next, out int dir) is { } path)
         {
+            Followed?.Add((pos, path));
             if (_once.Contains(path)) return;
             byte[] text = _files.Read(path)!;
             SourceFile f = _map.Add(path, text);
@@ -352,12 +354,37 @@ public sealed partial class Preprocessor
             ProcessFile(f);
             return;
         }
+        if (IsIntrinsics(name) && Target.Current.Arch == Arch.X64)
+        {
+            DefineHeaderMacros();
+            if (_intrinsics) return;
+            _intrinsics = true;
+            SourceFile f = _map.Add("<immintrin.h>", Encoding.UTF8.GetBytes(string.Join('\n', Resource.Lines("hdr/x86intrin").Where(l => !l.Contains("__bf16 "))
+                // Used there before they are declared.
+                .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " __m512 _mm512_set1_ps(float); __m512d _mm512_set1_pd(double);" : l))
+                // The program may not have the headers of these.
+                .Replace(" memcpy(", " __builtin_memcpy(").Replace(" free(p)", " __builtin_free(p)").Replace(" aligned_alloc(", " __builtin_aligned_alloc(")));
+            f.System = true;
+            ProcessFile(f);
+            // Some of these name functions of the text: they take the constant that has to be an immediate.
+            DefineAll(Resource.Lines("hdr/x86macros"), keep: true);
+            return;
+        }
+        if (name == "cpuid.h" && Target.Current.Arch == Arch.X64)
+        {
+            DefineHeaderMacros();
+            DefineAll(Resource.Lines("hdr/cpuid"));
+            return;
+        }
         if (IsBuiltinHeader(name))
         {
             if (Verbatim) _out.Add(new Token { Kind = Tok.Other, Flags = TokFlags.LineStart, Pos = pos, Sym = _names.Intern($"#include <{name}>") });
             _builtinRead.Add(name);
             if (!SmallHeader(name)) DefineHeaderMacros();
             OwnMacros(name);
+            // Words that a header defines as macros in this standard; here they are keywords.
+            foreach (var (w, since, header) in LaterWords)
+                if (header == name && StdC < since) DefineAll([$"{w} {w}"], keep: true);
             if (name == "assert.h") RedefineAssert();
             return;
         }
@@ -378,7 +405,12 @@ public sealed partial class Preprocessor
         AppleHeaders = "TargetConditionals.h Availability.h AvailabilityMacros.h AvailabilityVersions.h mach-o/dyld.h xlocale.h mach/mach_time.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/vm_statistics.h  "
             + "mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h machine/endian.h sys/event.h sys/sysctl.h libkern/OSByteOrder.h libkern/OSCacheControl.h crt_externs.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h";
 
-    private static bool IsBuiltinHeader(string n) => KnownHeaders.Value.Contains(n)
+    private bool _intrinsics;
+
+    /// <summary>The headers of the x86 intrinsics: all of them are one text.</summary>
+    private static bool IsIntrinsics(string n) => n.EndsWith("intrin.h", StringComparison.Ordinal) && KnownHeaders.Value.Contains(n);
+
+    private static bool IsBuiltinHeader(string n) => KnownHeaders.Value.Contains(n) && (Target.Current.Arch == Arch.X64 || !IsIntrinsics(n) && n != "cpuid.h")
         || n.StartsWith("bits/", StringComparison.Ordinal) || n.StartsWith("linux/", StringComparison.Ordinal) && Target.Current.Os != Os.MacOS;
 
 
@@ -562,8 +594,8 @@ public sealed partial class Preprocessor
             case Special.Level: text = (_includeDepth - 1).ToString(); break;
             case Special.Line: text = _map.At(t.Pos).Line.ToString(); break;
             case Special.Counter: text = (_counter++).ToString(); break;
-            case Special.File: kind = Tok.Str; text = "\"" + _map.At(t.Pos).File.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
-            case Special.BaseFile: kind = Tok.Str; text = "\"" + _map.At(_base).File.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
+            case Special.File: kind = Tok.Str; text = "\"" + Mapped(_map.At(t.Pos).File).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
+            case Special.BaseFile: kind = Tok.Str; text = "\"" + Mapped(_map.At(_base).File).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
             // Fixed, so that a build depends on its input alone.
             case Special.Date: kind = Tok.Str; text = "\"Jan  1 1970\""; break;
             case Special.Time: kind = Tok.Str; text = "\"00:00:00\""; break;
@@ -583,7 +615,7 @@ public sealed partial class Preprocessor
                 // A macro may give the name of an attribute.
                 Token[] a = [.. arg];
                 if (m.Special is Special.HasAttribute or Special.HasStdAttribute) a = [.. ExpandList(a)];
-                text = Query(m.Special, a, t.Pos).ToString();
+                text = m.Special == Special.HasPlugin ? a.Length > 0 && Plugins.Plugin.All.Any(p => p.Name == _names.Name(a[0].Sym)) ? "1" : "0" : Query(m.Special, a, t.Pos).ToString();
                 break;
             }
         }

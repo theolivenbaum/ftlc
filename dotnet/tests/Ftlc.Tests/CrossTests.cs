@@ -20,7 +20,7 @@ public sealed class CrossTests
     {
         var d = new TheoryData<string, int>();
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
-            if (Path.GetFileNameWithoutExtension(f) is var n && !OnlyX87.Contains(n) && !OnlyX64.Contains(n)) for (int o = 0; o <= 3; o++) d.Add(n, o);
+            if (Path.GetFileNameWithoutExtension(f) is var n && !OnlyX87.Contains(n) && !OnlyX64.Contains(n) && !n.StartsWith("x86_", StringComparison.Ordinal)) for (int o = 0; o <= 3; o++) d.Add(n, o);
         return d;
     }
 

@@ -97,13 +97,13 @@ public sealed partial class Parser
     {
         string t = Target.Current.Arch != Arch.A64 ? "" : string.Join(' ', text.ToLowerInvariant().Split([' ', '\t', '\n', ';'], StringSplitOptions.RemoveEmptyEntries));
         if (t is "nop" or "yield") return AsmBarrier([], 0, pos)!;
+        if (t is not ("brk" or "brk #0" or "brk 0" or ".inst 0xd4200000" or "dmb ish" or "dmb sy" or "dsb ish" or "dsb sy")) return AsmRefused(NoAsm(pos), pos);
         return new Stmt(StmtKind.Expr, pos)
         {
             E = t switch
             {
                 "brk" or "brk #0" or "brk 0" or ".inst 0xd4200000" => Special("trap", CType.Void, pos),
-                "dmb ish" or "dmb sy" or "dsb ish" or "dsb sy" => Cast(Asm(AsmKind.Mfence, 0, pos), CType.Void),
-                _ => throw NoAsm(pos),
+                _ => Cast(Asm(AsmKind.Mfence, 0, pos), CType.Void),
             },
         };
     }
@@ -303,11 +303,17 @@ public sealed partial class Parser
         catch (AsmError e)
         {
             var error = e.Invalid ? Err(pos, $"invalid inline assembly: {e.Message}") : Unsupported(pos, $"{e.Message} in inline assembly");
-            // An operand that would be a constant if this were inlined: only wrong when it runs.
-            if (!e.Message.StartsWith("impossible constraint")) throw error;
-            var f = new Func { Name = ".asm", Ty = CType.Function(CType.Void, [], false, false), Pos = pos, Static = true, NoInline = true, Asm = new AsmCode { Error = error } };
-            return new Stmt(StmtKind.Expr, pos) { E = MakeCall(FuncPtr(f, pos), [], pos) };
+            // An operand that would be a constant if this were inlined, or what nobody calls in a header: only wrong when it runs.
+            if (e.Invalid && !e.Message.StartsWith("impossible constraint")) throw error;
+            return AsmRefused(error, pos);
         }
+    }
+
+    /// <summary>A statement that is an error if the program reaches it.</summary>
+    private Stmt AsmRefused(CompileError error, int pos)
+    {
+        var f = new Func { Name = ".asm", Ty = CType.Function(CType.Void, [], false, false), Pos = pos, Static = true, NoInline = true, Asm = new AsmCode { Error = error } };
+        return new Stmt(StmtKind.Expr, pos) { E = MakeCall(FuncPtr(f, pos), [], pos) };
     }
 
     private Stmt AsmCallOf(string template, List<AsmOperand> ops, List<string> clobbers, List<LabelDef> labels, int pos)

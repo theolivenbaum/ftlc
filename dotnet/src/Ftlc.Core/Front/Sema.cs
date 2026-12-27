@@ -148,10 +148,11 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Int && !from.Is128)
         {
             if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
+            if (Rounding && to.IsFloat && !to.IsMemory && Int128.Abs(from.IsUnsigned ? (ulong)e.I : e.I) > (to.Kind == TypeKind.Double ? 1L << 53 : 1 << 24) && Modal) return new Expr(ExprKind.Cast, to, e.Pos) { A = e };
             if (to.Kind is TypeKind.Double or TypeKind.LDouble && !to.IsX87) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
             if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
         }
-        return to.IsPtr ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });
+        return to.IsPtr || (Rounding && e.Kind == ExprKind.Float && to.Kind == TypeKind.Float && (float)e.F != e.F && Modal) ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });
     }
 
     /// <summary>A condition: an int that is 0 or 1.</summary>
@@ -220,8 +221,11 @@ public sealed partial class Parser
         {
             if (cmp)
             {
-                // An integer is compared as the pointer it would be, as GCC does it (with a warning).
-                if (a.Ty.IsFloat || b.Ty.IsFloat) throw Err(pos, $"comparison between pointer and number ('{a.Ty}' and '{b.Ty}')");
+                if (pa && pb)
+                {
+                }
+                else if (!(pa ? b : a).Ty.IsInteger) throw Err(pos, $"invalid operands '{a.Ty}' and '{b.Ty}' to binary '{Spelling(op)}'");
+                else if (_warn && !IsNull(pa ? b : a)) Engine!.PlainWarning(new Support.Diagnostic(pos, $"comparison between pointer and integer ('{a.Ty}' and '{b.Ty}')"));
                 if (!pa) a = Cast(a, b.Ty);
                 if (!pb) b = Cast(b, a.Ty);
                 if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int) return IntLit(Compare(op, (ulong)a.I, (ulong)b.I) ? 1 : 0, pos);
@@ -274,7 +278,7 @@ public sealed partial class Parser
             return cmp ? x : Cast(x, t);
         }
         CType rt = cmp ? CType.Int : t;
-        if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int && FoldInt(op, a.I, b.I, t, out long v)) return IntLit(v, pos, rt);
+        if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int && FoldInt(op, a.I, b.I, t, out long v) && !(Checks != 0 && !_runtime && Overflows(op, a.I, b.I, t))) return IntLit(v, pos, rt);
         if (a.Kind == ExprKind.Float && b.Kind == ExprKind.Float)
         {
             if (cmp) return IntLit(op switch
@@ -284,16 +288,30 @@ public sealed partial class Parser
             } ? 1 : 0, pos);
             double r = op switch { ExprKind.Add => a.F + b.F, ExprKind.Sub => a.F - b.F, ExprKind.Mul => a.F * b.F, _ => a.F / b.F };
             // An invalid operation keeps the machine's sign of the NaN.
-            if (!double.IsNaN(r)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
+            if (!double.IsNaN(r) && !Inexact(op, a.F, b.F, r, t)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
             return Fold(new Expr(op, rt, pos) { A = a, B = b });
         }
         return t.IsMemory ? Fold(new Expr(op, rt, pos) { A = a, B = b }) : new Expr(op, rt, pos) { A = a, B = b };
     }
 
+    private bool Modal => _fn != null && !_constant && !_runtime;
+
+    /// <summary>-frounding-math: the result depends on the rounding mode, and the program may have set one.</summary>
+    private bool Inexact(ExprKind op, double a, double b, double r, CType t) => Rounding && Modal
+        && ((t.Kind != TypeKind.Double && (float)r != r) || IR.Simplify.Rounded(op switch { ExprKind.Add => IR.Op.FAdd, ExprKind.Sub => IR.Op.FSub, ExprKind.Mul => IR.Op.FMul, _ => IR.Op.FDiv }, a, b, r));
+
     private static bool Compare(ExprKind op, ulong a, ulong b) => op switch
     {
         ExprKind.Eq => a == b, ExprKind.Ne => a != b, ExprKind.Lt => a < b, ExprKind.Le => a <= b, ExprKind.Gt => a > b, _ => a >= b,
     };
+
+    /// <summary>The program is to report it when it runs.</summary>
+    private static bool Overflows(ExprKind op, long a, long b, CType t)
+    {
+        if (t.IsUnsigned || t.Size < 4 || t.Is128) return false;
+        Int128 r = op switch { ExprKind.Add => (Int128)a + b, ExprKind.Sub => (Int128)a - b, ExprKind.Mul => (Int128)a * b, ExprKind.Shl => (Int128)a << (int)b, _ => 0 };
+        return t.Size == 4 ? r > int.MaxValue || r < int.MinValue : r > long.MaxValue || r < long.MinValue;
+    }
 
     private static bool FoldInt(ExprKind op, long a, long b, CType t, out long v)
     {
@@ -370,7 +388,13 @@ public sealed partial class Parser
     }
 
     private Expr MakeAssign(Expr l, Expr r, int pos) => l.Ty.Q != 0 && IsLockedAtomic(l) ? AtomicWrite(l, r, pos) :
-        new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = ConvertAssign(r, l.Ty, pos) };
+        new(ExprKind.Assign, l.Ty.Unq, pos) { A = l, B = AssignedTo(r, l.Ty, pos) };
+
+    private Expr AssignedTo(Expr r, CType to, int pos)
+    {
+        if (to.Kind == TypeKind.Struct && !(r = Rvalue(r)).Ty.IsVector && !CType.Same(r.Ty.Unq, to.Unq)) throw Err(r.Pos, $"incompatible types when assigning to type '{to}' from type '{r.Ty}'");
+        return ConvertAssign(r, to, pos);
+    }
 
     private Expr MakeAssignOp(ExprKind op, Expr l, Expr r, int pos)
     {
@@ -424,6 +448,7 @@ public sealed partial class Parser
     private Expr MakeAddr(Expr e, int pos)
     {
         if (e.Ty.Kind == TypeKind.Func) return Rvalue(e);
+        if (e is { Kind: ExprKind.Deref, A: { Kind: ExprKind.Add, Calc: not null } sum }) sum.Post = true;
         if (e.Kind == ExprKind.Deref) return e.A!.IsLvalue ? new Expr(ExprKind.Cast, e.Ty.Ptr, pos) { A = e.A } : e.A!;
         if (!e.IsLvalue && e.Ty.Kind != TypeKind.Struct) throw Err(pos, "cannot take the address of an rvalue");
         if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 }) throw Err(pos, "cannot take the address of a bit-field");
@@ -461,6 +486,7 @@ public sealed partial class Parser
             if (IsNull(a) && !IsNull(b)) t = b.Ty.Unq;
             else if (IsNull(b)) t = a.Ty.Unq;
             else if (CType.Same(x.Unq, y.Unq)) t = (x.Kind == TypeKind.Array && x.Count < 0 ? y : x).With(q).Ptr;
+            else if (x.Kind == TypeKind.Array && y.Kind == TypeKind.Array && CType.Same(x.Base!.Unq, y.Base!.Unq)) t = CType.Void.With(q | x.Base.Q | y.Base.Q).Ptr;
             // Of unrelated types too, as GCC does it (with a warning).
             else t = CType.Void.With(q).Ptr;
         }

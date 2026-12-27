@@ -29,7 +29,7 @@ public sealed class WasmWindowsTests
         var d = new TheoryData<string, string, int>();
         foreach (var (target, levels, not) in sets)
             foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
-                if (Path.GetFileNameWithoutExtension(f) is var n && !not.Contains(n)) foreach (int o in levels) d.Add(target, n, o);
+                if (Path.GetFileNameWithoutExtension(f) is var n && !not.Contains(n) && (target.StartsWith("x64", StringComparison.Ordinal) || !n.StartsWith("x86_", StringComparison.Ordinal))) foreach (int o in levels) d.Add(target, n, o);
         return d;
     }
 

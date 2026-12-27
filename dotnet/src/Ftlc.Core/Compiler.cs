@@ -27,12 +27,26 @@ public sealed record CompileOptions
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
     public bool OldC { get; init; }
+    public CheckOptions Checks { get; init; }
+    /// <summary>1 -fstack-protector, 2 -strong, 3 -all.</summary>
+    public int StackProtector { get; init; }
+    /// <summary>-fhardened: the runtime's checks of the heap.</summary>
+    public bool Hardened { get; init; }
+    public bool FramePointer { get; init; }
+    /// <summary>--facts: gets the text.</summary>
+    public Action<string>? Facts { get; init; }
+    /// <summary>-fwrapv; -fno-strict-aliasing; -frounding-math: what is inexact is not computed by the compiler.</summary>
+    public bool Wrapv { get; init; }
+    public bool AnyAlias { get; init; }
+    public bool Rounding { get; init; }
     /// <summary>Paths of sources that were compiled and reported before: they give errors, not warnings.</summary>
     public IReadOnlyList<string> QuietSources { get; init; } = [];
     /// <summary>-P: the preprocessed text without the lines that say where it is from.</summary>
     public bool NoLineMarkers { get; init; }
     /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
     public long MaxMemory { get; init; }
+    /// <summary>-mwindows: a Windows program without a console.</summary>
+    public bool WindowsGui { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -58,6 +72,11 @@ public sealed record UnitOptions
     public bool OldC { get; init; }
     /// <summary>__STDC_VERSION__ of the C standard to follow; 0 for C90.</summary>
     public int StdC { get; init; } = 202311;
+    /// <summary>-fgnu89-inline; -fcommon.</summary>
+    public bool Gnu89Inline { get; init; }
+    public bool Common { get; init; }
+    /// <summary>-fmacro-prefix-map: for __FILE__.</summary>
+    public IReadOnlyList<(string From, string To)> PrefixMap { get; init; } = [];
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -96,7 +115,7 @@ public sealed partial class Compiler
         _names = new Interner(rt.Names);
         _map = new SourceMap(rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
-        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine };
+        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -127,7 +146,7 @@ public sealed partial class Compiler
         catch (Parser.TooManyErrors) { }
         return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
         {
-            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._listed.ConvertAll(f => f.Name),
+            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._shown,
         };
     }
 
@@ -141,7 +160,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, StdC = u.StdC };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
         foreach (string d in (IEnumerable<string>)[.. _o.Defines, .. u.Defines])
@@ -175,7 +194,7 @@ public sealed partial class Compiler
     /// <summary>The front end: the runtime's declarations and all sources.</summary>
     private void Read(IReadOnlyList<Source> sources)
     {
-        BackEnd back = BackEnd.Current;
+        _ = BackEnd.Current;        // an error for a target without one
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
         _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
@@ -188,7 +207,11 @@ public sealed partial class Compiler
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
+            (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
+            UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
+            _parser.Loads = new LoadContext(u.Files, u.IncludeDirs, f => { if (!_headers.Contains((f, false))) _headers.Add((f, false)); });
             _parser.ParseUser(t);
+            if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
         _parser.WrapMain();
     }
@@ -202,7 +225,7 @@ public sealed partial class Compiler
         BackEnd back = BackEnd.Current;
         if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
-        _parser.ParseReferenced(["__ftl_exit", .. back.Roots]);
+        _parser.ParseReferenced(["__ftl_exit", .. back.Roots, .. Guard]);
         _parser.ResolveFallbacks();
         _parser.ParseReferenced([]);
 
@@ -211,7 +234,7 @@ public sealed partial class Compiler
         _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0, MissingAborts = _o.WholeRuntime };
+        var lower = new Lower(_map, RuntimeFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -231,6 +254,7 @@ public sealed partial class Compiler
             if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
             Verify(ir, "lowering");
+            if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
             Refs(ir);
         }
@@ -241,7 +265,7 @@ public sealed partial class Compiler
             Each(functions, Optimizer.Early);
             if (_o.Level > 1) new Inliner(functions, _o.Level).Run();
             functions = Live(functions, main, exit);
-            Each(functions, Optimizer.Late);
+            Each(functions, f => Optimizer.Late(f, _o.Level));
         }
         UndefinedFuncs(lower);
         if (_engine is { Errors: > 0 }) return [];
@@ -251,14 +275,21 @@ public sealed partial class Compiler
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        ForEach(functions.Count, () => back.NewGenerator(_o.Debug), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
+        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (f.Asm is { } asm) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = asm.Bytes, Relocs = asm.Relocs, Align = asm.Align });
             else if (f.Host == null && back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
+        if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
         if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
-        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing, _o.OutputName, _o.MaxMemory, _o.Debug ? new Dwarf(_map, _names.Name, _input) : null));
+        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
+        {
+            Gui = _o.WindowsGui,
+            Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
+        });
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };
@@ -297,7 +328,7 @@ public sealed partial class Compiler
             if (!f.HasBody || Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal)) continue;
             // A system other than Linux lacks some of its calls.
             try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (Target.Current.Os != Os.Linux && e.Message.Contains("'__FTL_NR_")) { }
+            catch (CompileError e) when (Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
         }
     }
 
@@ -307,6 +338,8 @@ public sealed partial class Compiler
         Reach(exit);
         foreach (string f in BackEnd.Current.Roots) Reach(_prog.Runtime[f]);
         foreach (string v in BackEnd.Current.RootVars) ReachVar(v);
+        _listed.ForEach(Reach);
+        foreach (string f in Guard) Reach(_prog.Runtime[f]);
     }
 
     private void Reach(Func f)

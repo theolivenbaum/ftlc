@@ -68,8 +68,10 @@ public sealed class SourceFile
     private int[]? _lines;
     private List<(int From, int Delta, string? File)>? _marks;
 
-    public SourceFile(string path, byte[] original, int basePos)
+    /// <summary>With <paramref name="data"/>: no program, so a backslash or a byte order mark is a byte like others.</summary>
+    public SourceFile(string path, byte[] original, int basePos, bool data = false)
     {
+        if (data) { (Path, Original, Text, Base) = (path, original, original, basePos); return; }
         if (original.AsSpan().StartsWith("\uFEFF"u8)) original = original[3..];
         (Path, Original, Base) = (path, original, basePos);
         Text = Front.Lexer.JoinLines(original, out _anchors);
@@ -150,9 +152,9 @@ public sealed class SourceMap
     public SourceMap() { }
     public SourceMap(SourceMap seed) { _files.AddRange(seed._files); _next = seed._next; }
 
-    public SourceFile Add(string path, byte[] text)
+    public SourceFile Add(string path, byte[] text, bool data = false)
     {
-        var f = new SourceFile(path, text, _next);
+        var f = new SourceFile(path, text, _next, data);
         _next = checked(_next + f.Text.Length + 1);
         _files.Add(f);
         return f;

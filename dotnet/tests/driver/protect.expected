@@ -1,0 +1,32 @@
+$ ftlc -fstack-protector smash.c -o smash
+$ ./smash
+11 i
+$ ./smash x
+*** stack smashing detected ***: terminated
+Aborted
+exit 134
+$ ftlc -fstack-protector-strong -O0 smash.c -o smash
+$ ./smash
+11 i
+$ ./smash x
+*** stack smashing detected ***: terminated
+Aborted
+exit 134
+$ ftlc -fstack-protector-all smash.c -o smash
+$ ./smash
+11 i
+$ ./smash x
+*** stack smashing detected ***: terminated
+Aborted
+exit 134
+$ ftlc -fhardened smash.c -o smash
+$ ./smash
+11 i
+$ ./smash x
+*** stack smashing detected ***: terminated
+Aborted
+exit 134
+$ ./smash x y
+free(): double free detected
+Aborted
+exit 134

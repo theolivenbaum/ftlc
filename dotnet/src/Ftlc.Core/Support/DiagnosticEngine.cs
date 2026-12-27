@@ -9,6 +9,8 @@ public sealed class DiagnosticOptions
 {
     public WarningOptions Warnings { get; init; } = new();
     public bool Color { get; set; }
+    /// <summary>-Wno-implicit-function-declaration: the library's functions need no header.</summary>
+    public bool ImplicitCalls { get; set; }
     public bool Json { get; set; }
     /// <summary>Stops after this many errors.</summary>
     public int ErrorLimit { get; set; } = 20;
@@ -114,6 +116,8 @@ public sealed partial class DiagnosticEngine(SourceMap map, DiagnosticOptions op
     }
 
     /// <summary>A warning that no option names; only -w turns it off.</summary>
+    public bool ImplicitCalls => _o.ImplicitCalls;
+
     public void PlainWarning(Diagnostic d)
     {
         if (_o.Warnings.None || _map.Find(d.Pos) is { System: true }) return;
