@@ -93,7 +93,8 @@ public sealed class Slp
     {
         if (i.Op is not (Op.Load or Op.Store) || i.Volatile) return true;
         _alias ??= new Alias(_f);
-        return _alias.MayOverlap(Alias.Place.Of(i), Alias.Place.Of(at));
+        // Types speak only for a load that comes before a store that was in front of it: a store may change the type of memory.
+        return _alias.MayOverlap(Alias.Place.Of(i), Alias.Place.Of(at), types: i.Op == Op.Load);
     }
 
     private bool StoresCanWait()

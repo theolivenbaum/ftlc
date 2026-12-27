@@ -321,7 +321,7 @@ public sealed partial class LoopVectorizer
         return _conflicts.Count <= 400;
     }
 
-    /// <summary>Addresses in different variables, or of types that never overlap.</summary>
+    /// <summary>Addresses in different variables, or of types that never overlap. <paramref name="a"/> comes first.</summary>
     private static bool Apart(Access a, Access b, Alias alias)
     {
         Inst x = Object(a.Addr), y = Object(b.Addr);
@@ -329,7 +329,8 @@ public sealed partial class LoopVectorizer
         if (xo && yo) return x.Op != y.Op || (x.Op == Op.Alloca ? x != y : x.Sym != y.Sym);
         // Anywhere on their ways.
         const long far = 1L << 40;
-        return !alias.MayOverlap(new(a.Addr, -far, 2 * far, a.I.Tag), new(b.Addr, -far, 2 * far, b.I.Tag));
+        // (Types: only for loads that are done before stores which were in front of them.)
+        return !alias.MayOverlap(new(a.Addr, -far, 2 * far, a.I.Tag), new(b.Addr, -far, 2 * far, b.I.Tag), types: !a.Write);
     }
 
     /// <summary>The pointer that an address starts from: through additions and the phis of loops.</summary>

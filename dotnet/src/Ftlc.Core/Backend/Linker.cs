@@ -202,14 +202,7 @@ public class Linker
     internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
     internal static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
 
-    internal static bool ReadOnly(Var v)
-    {
-        if (v.Tls) return false;
-        if (v.IsString) return true;
-        CType t = v.Ty;
-        while (t.Kind == TypeKind.Array) t = t.Base!;
-        return (t.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && v.Data != null;
-    }
+    internal static bool ReadOnly(Var v) => !v.Tls && (v.IsString || v.Data != null && v.Frozen);
 
     private void Place(Var v, ref long at)
     {
