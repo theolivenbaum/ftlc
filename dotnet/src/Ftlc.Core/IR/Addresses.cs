@@ -13,7 +13,7 @@ public sealed class Addresses
     private readonly List<(Inst? After, Inst New)> _later = [];
     private long _const;
     private Block _b = null!;
-    private List<Inst> _out = null!;
+    private InstList _out = null!;
 
     public static bool Run(Function f)
     {
@@ -28,7 +28,7 @@ public sealed class Addresses
         {
             if (b.Loop == null) continue;
             _b = b;
-            _out = new List<Inst>(b.Insts.Count + 8);
+            _out = new InstList(b.Insts.Count + 8);
             foreach (Inst i in b.Insts)
             {
                 i.ResolveOps();

@@ -113,7 +113,7 @@ public static class Memory
             }
             if (made.Count == 0) continue;
             any = true;
-            var now = new List<Inst>(l.Count + made.Count);
+            var now = new InstList(l.Count + made.Count);
             int m = 0;
             for (int k = 0; k < l.Count; k++)
             {

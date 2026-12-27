@@ -356,7 +356,7 @@ public sealed class Slp
                 i.A = Now(i.A); i.B = Now(i.B); i.C = Now(i.C);
                 if (i.Args != null) for (int k = 0; k < i.Args.Length; k++) i.Args[k] = Now(i.Args[k])!;
             }
-        var r = new List<Inst>(_b.Insts.Count + 16);
+        var r = new InstList(_b.Insts.Count + 16);
         foreach (Inst i in _b.Insts)
         {
             if (!stores.Contains(i)) r.Add(i);

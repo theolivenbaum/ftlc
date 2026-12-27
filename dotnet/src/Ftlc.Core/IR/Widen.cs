@@ -190,7 +190,7 @@ public sealed class Widen
     // ---- extensions of sums ----
 
     private Block _at = null!;
-    private List<Inst> _out = null!;
+    private InstList _out = null!;
 
     private bool Extensions()
     {
@@ -204,7 +204,7 @@ public sealed class Widen
         foreach (Block b in _f.Blocks)
         {
             _at = b;
-            _out = new List<Inst>(b.Insts.Count + 4);
+            _out = new InstList(b.Insts.Count + 4);
             int phis = 0;
             foreach (Inst i in b.Insts)
             {

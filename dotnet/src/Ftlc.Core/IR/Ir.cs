@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Ftlc.Front;
@@ -92,10 +93,11 @@ public sealed class Inst(Op op, Ty ty)
 
     public void ResolveOps()
     {
-        A = A?.Resolve();
-        B = B?.Resolve();
-        C = C?.Resolve();
-        if (Args is { } a) for (int k = 0; k < a.Length; k++) a[k] = a[k].Resolve();
+        // (Most often there is nothing to write.)
+        if (A is { Fwd: not null }) A = A.ResolveSlow();
+        if (B is { Fwd: not null }) B = B.ResolveSlow();
+        if (C is { Fwd: not null }) C = C.ResolveSlow();
+        if (Args is { } a) for (int k = 0; k < a.Length; k++) if (a[k].Fwd != null) a[k] = a[k].ResolveSlow();
     }
 
     /// <summary>Must stay although nothing uses its value.</summary>
@@ -141,11 +143,27 @@ public sealed class Inst(Op op, Ty ty)
     }
 }
 
+/// <summary>A list whose 'foreach' goes over a span: a List's own enumerator is a call for each element.</summary>
+public sealed class InstList : List<Inst>
+{
+    public InstList() { }
+    public InstList(int capacity) : base(capacity) { }
+    public new Span<Inst>.Enumerator GetEnumerator() => CollectionsMarshal.AsSpan(this).GetEnumerator();
+}
+
+/// <inheritdoc cref="InstList"/>
+public sealed class BlockList : List<Block>
+{
+    public BlockList() { }
+    public BlockList(int capacity) : base(capacity) { }
+    public new Span<Block>.Enumerator GetEnumerator() => CollectionsMarshal.AsSpan(this).GetEnumerator();
+}
+
 public sealed class Block
 {
     public int Id;
-    public List<Inst> Insts = [];
-    public List<Block> Preds = [];
+    public InstList Insts = [];
+    public BlockList Preds = [];
     // ---- scratch ----
     public int Order = -1;          // in reverse postorder; -1: unreachable
     public Block? Idom;
@@ -154,6 +172,8 @@ public sealed class Block
     public Block? LoopHead;
     public Loop? Loop;              // the innermost one around it
     public bool Mark;
+    internal int Next;               // (Rebuild) the successor to go on with, then the predecessors seen
+    internal Block? From;           // (Rebuild) where the walk came from
     public bool Vector;             // of a loop that LoopVectorizer made
 
     public Inst Term => Insts[^1];
@@ -181,7 +201,7 @@ public sealed class Loop(Block head)
     public Loop? Outer;
     public int Depth;
     public bool HasInner;
-    public List<Block> Body = [];       // in reverse postorder, those of inner loops too; the head first
+    public BlockList Body = [];       // in reverse postorder, those of inner loops too; the head first
     public List<Block> Latches = [];
 
     public bool Has(Block b)
@@ -207,7 +227,7 @@ public sealed class Function
 {
     public required string Name;
     public required Func Source;
-    public List<Block> Blocks = [];     // the first is the entry
+    public BlockList Blocks = [];     // the first is the entry
     public Ty Ret;
     public Ty[] Params = [];
     public bool TailCalls;              // -O3: a call before a return need not come back
@@ -242,35 +262,69 @@ public sealed class Function
     public void Rebuild()
     {
         foreach (Block b in Blocks) { b.Order = -1; b.Mark = false; }
-        // Most often little or nothing changes: what is as it was stays, and the rest is put together in lists that are kept.
-        Scratch x = Scratch.Mine;
-        List<Block> order = x.Order;
-        Stack<(Block B, int Next)> stack = x.Stack;
-        Entry.Mark = true;
-        stack.Push((Entry, 0));
-        while (stack.Count > 0)
+        // Most often little or nothing changes: what is as it was stays.
+        BlockList order = Scratch.Mine.Order;
+        Block at = Entry;
+        (at.Mark, at.Next) = (true, 0);
+        while (true)
         {
-            var (b, n) = stack.Pop();
-            ReadOnlySpan<Block> s = b.Succs;
+            ReadOnlySpan<Block> s = at.Succs;
             // Last successor first, so that the first one follows its block.
+            int n = at.Next;
             while (n < s.Length && s[s.Length - 1 - n].Mark) n++;
-            if (n == s.Length) { order.Add(b); continue; }
-            stack.Push((b, n + 1));
-            Block t = s[s.Length - 1 - n];
-            t.Mark = true;
-            stack.Push((t, 0));
+            if (n < s.Length)
+            {
+                Block t = s[s.Length - 1 - n];
+                at.Next = n + 1;
+                (t.Mark, t.Next) = (true, 0);
+                if (t.From != at) t.From = at;
+                at = t;
+                continue;
+            }
+            order.Add(at);
+            if (at == Entry) break;
+            at = at.From!;
         }
         order.Reverse();
-        for (int k = 0; k < order.Count; k++) order[k].Order = k;
-        List<List<Block>> preds = x.Preds;
-        while (preds.Count < order.Count) preds.Add([]);
-        foreach (Block b in order)
+        Span<Block> all = CollectionsMarshal.AsSpan(order);
+        for (int k = 0; k < all.Length; k++) (all[k].Order, all[k].Next) = (k, 0);
+        // Mark: the list of predecessors is not what it was.
+        foreach (Block b in all) b.Mark = false;
+        bool any = false;
+        foreach (Block b in all)
             foreach (Block s in b.Succs)
-                if (!preds[s.Order].Contains(b)) preds[s.Order].Add(b);
-        foreach (Block b in order)
+            {
+                if (s.Mark) continue;
+                Span<Block> p = CollectionsMarshal.AsSpan(s.Preds);
+                if (s.Next > 0 && p[s.Next - 1] == b) continue;     // two ways from the same block
+                if (s.Next < p.Length && p[s.Next] == b) s.Next++;
+                else any = s.Mark = true;
+            }
+        foreach (Block b in all) if (!b.Mark && b.Next != b.Preds.Count) any = b.Mark = true;
+        if (any) NewPreds(all);
+        if (!Same<Block>(all, CollectionsMarshal.AsSpan(Blocks))) Blocks = [.. order];
+        order.Clear();
+    }
+
+    /// <summary>The same objects in the same order.</summary>
+    internal static bool Same<T>(ReadOnlySpan<T> a, ReadOnlySpan<T> b) where T : class
+    {
+        if (a.Length != b.Length) return false;
+        for (int k = 0; k < a.Length; k++) if (!ReferenceEquals(a[k], b[k])) return false;
+        return true;
+    }
+
+    private void NewPreds(ReadOnlySpan<Block> all)
+    {
+        List<BlockList> preds = Scratch.Mine.Preds;
+        while (preds.Count < all.Length) preds.Add([]);
+        foreach (Block b in all)
+            foreach (Block s in b.Succs)
+                if (s.Mark && preds[s.Order] is var l && (l.Count == 0 || l[^1] != b)) l.Add(b);
+        foreach (Block b in all)
         {
-            List<Block> now = preds[b.Order];
-            if (Same(now, b.Preds)) { now.Clear(); continue; }
+            if (!b.Mark) continue;
+            BlockList now = preds[b.Order];
             if (b.Insts.Count > 0 && b.Insts[0].Op == Op.Phi)
                 foreach (Inst i in b.Insts)
                 {
@@ -288,15 +342,6 @@ public sealed class Function
             b.Preds = [.. now];
             now.Clear();
         }
-        if (!Same(order, Blocks)) Blocks = [.. order];
-        order.Clear();
-
-        static bool Same(List<Block> a, List<Block> b)
-        {
-            if (a.Count != b.Count) return false;
-            for (int k = 0; k < a.Count; k++) if (a[k] != b[k]) return false;
-            return true;
-        }
     }
 
     private sealed class Scratch
@@ -305,14 +350,14 @@ public sealed class Function
         public static Scratch Mine => _mine ??= new Scratch();
         public static void Drop() => _mine = null;
         public readonly Stack<Block> Work = new();
-        public readonly List<Block> Order = [];
-        public readonly Stack<(Block B, int Next)> Stack = new();
-        public readonly List<List<Block>> Preds = [];
+        public readonly BlockList Order = [];
+        public readonly List<BlockList> Preds = [];
     }
 
     /// <summary>Dominators (Cooper, Harvey, Kennedy) and natural loops. After <see cref="Rebuild"/>.</summary>
     public void Dominators()
     {
+        if (AsLastTime()) return;
         foreach (Block b in Blocks) { b.Idom = null; b.LoopDepth = 0; b.LoopHead = null; b.Loop = null; }
         Entry.Idom = Entry;
         for (bool changed = true; changed;)
@@ -400,6 +445,30 @@ public sealed class Function
             b.LoopHead = inner.Head;
             for (Loop? l = inner; l != null; l = l.Outer) l.Body.Add(b);
         }
+    }
+
+    private int[] _shape = [];
+
+    /// <summary>Whether the graph is the one that <see cref="Dominators"/> saw last, whose results are then still there.</summary>
+    private bool AsLastTime()
+    {
+        int n = Blocks.Count;
+        foreach (Block b in Blocks) n += b.Preds.Count;
+        bool same = _shape.Length == n;
+        if (!same) _shape = new int[n];
+        int k = 0;
+        foreach (Block b in Blocks)
+        {
+            // A block, then its predecessors.
+            if (_shape[k] != ~b.Id) { _shape[k] = ~b.Id; same = false; }
+            k++;
+            foreach (Block p in b.Preds)
+            {
+                if (_shape[k] != p.Id) { _shape[k] = p.Id; same = false; }
+                k++;
+            }
+        }
+        return same;
     }
 
     public void Renumber()

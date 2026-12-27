@@ -24,8 +24,8 @@ public sealed class Alias
     private const long Unknown = long.MinValue;
     private const byte NotEscaped = 0, Hidden = 1, Escapes = 2;
 
-    private readonly int[] _cls;            // by Id; 0: could be anything
-    private readonly long[] _off;           // from the start of the object; Unknown
+    private int[] _cls;                     // by Id; 0: could be anything
+    private long[] _off;            // from the start of the object; Unknown
     private readonly List<byte> _escapes = [Escapes];
     private readonly List<Inst?> _base = [null];
 
@@ -35,16 +35,17 @@ public sealed class Alias
         f.Renumber();
         int n = 0;
         foreach (Block b in f.Blocks) n += b.Insts.Count;
-        _cls = new int[n];
-        _off = new long[n];
+        _count = n;
+        (_cls, _off) = _spare is { } old && old.Cls.Length >= n ? old : (new int[n + n / 4], new long[n + n / 4]);
+        _spare = null;
         bool[]? diff = null, notClass = null;
         var phis = new List<Inst>();
         Dictionary<Var, int>? globals = null;
         for (bool again = true; again;)
         {
             again = false;
-            Array.Clear(_cls);
-            Array.Fill(_off, Unknown);
+            Array.Clear(_cls, 0, n);
+            Array.Fill(_off, Unknown, 0, n);
             _escapes.RemoveRange(1, _escapes.Count - 1);
             _base.RemoveRange(1, _base.Count - 1);
             globals?.Clear();
@@ -123,6 +124,17 @@ public sealed class Alias
         }
     }
 
+    // Of an earlier one on this thread.
+    [ThreadStatic] private static (int[] Cls, long[] Off)? _spare;
+    private readonly int _count;
+
+    /// <summary>For one that is not used any more: the next one takes its arrays.</summary>
+    public void Done()
+    {
+        _spare = (_cls, _off);
+        (_cls, _off) = ([], []);
+    }
+
     private int New(Inst b, byte escapes)
     {
         _escapes.Add(escapes);
@@ -159,7 +171,7 @@ public sealed class Alias
         }
     }
 
-    public int Class(Inst p) => p.Id < _cls.Length ? _cls[p.Id] : 0;
+    public int Class(Inst p) => p.Id < _count ? _cls[p.Id] : 0;
     /// <summary>A local, or a static whose address stays in loads and stores: no other pointer leads there.</summary>
     public bool Private(int c) => _escapes[c] != Escapes;
     public bool LocalPrivate(int c) => _escapes[c] == NotEscaped;

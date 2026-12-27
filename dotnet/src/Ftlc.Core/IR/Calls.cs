@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Ftlc.Front;
 
 namespace Ftlc.IR;
@@ -13,14 +14,14 @@ public static class Calls
         bool any = false, counted = false;
         foreach (Block b in f.Blocks)
         {
-            List<Inst>? now = null;
+            InstList? now = null;
             for (int k = 0; k < b.Insts.Count; k++)
             {
                 Inst i = b.Insts[k];
                 if (i.Op == Op.Call && i.Fn is { Runtime: true } fn && i.Args is { Length: 1 or 3 } a && Known(fn.Name, a))
                 {
                     if (!counted) { Users(f); counted = true; }
-                    int from = (now ??= b.Insts.GetRange(0, k)).Count;
+                    int from = (now ??= [.. CollectionsMarshal.AsSpan(b.Insts)[..k]]).Count;
                     if (Expand(i, fn.Name, a, now) is { } v)
                     {
                         i.Fwd = v;

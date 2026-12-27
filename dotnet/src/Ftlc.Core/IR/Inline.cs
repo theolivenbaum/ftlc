@@ -140,9 +140,9 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         foreach (Block b in g.Blocks)
         {
             Block to = blocks[b.Order];
-            to.Preds = new List<Block>(b.Preds.Count);
+            to.Preds = new BlockList(b.Preds.Count);
             foreach (Block p in b.Preds) to.Preds.Add(blocks[p.Order]);
-            to.Insts = new List<Inst>(b.Insts.Count);
+            to.Insts = new InstList(b.Insts.Count);
             foreach (Inst i in b.Insts)
             {
                 if (i.Op == Op.Arg) { map[i.Num] = call.Args![(int)i.Imm]; continue; }

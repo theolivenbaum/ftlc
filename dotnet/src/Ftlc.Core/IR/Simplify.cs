@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Ftlc.Front;
 
 namespace Ftlc.IR;
@@ -62,8 +63,11 @@ public sealed class Simplify(Function f)
                 if (r != i) { i.Fwd = r; _changed = true; }
                 else _out.Add(i);
             }
-            b.Insts.Clear();
-            b.Insts.AddRange(_out);
+            // Most blocks stay as they are.
+            ReadOnlySpan<Inst> now = CollectionsMarshal.AsSpan(_out), was = CollectionsMarshal.AsSpan(b.Insts);
+            if (Function.Same(now, was)) continue;
+            CollectionsMarshal.SetCount(b.Insts, now.Length);
+            now.CopyTo(CollectionsMarshal.AsSpan(b.Insts));
         }
         if (_changed)
         {

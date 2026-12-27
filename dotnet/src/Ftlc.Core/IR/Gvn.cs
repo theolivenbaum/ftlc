@@ -21,8 +21,7 @@ public sealed class Gvn
     {
         _f = f;
         f.Dominators();
-        f.Renumber();       // (Hashes use the numbers: those of new instructions are all the same.)
-        _alias = new Alias(f);
+        _alias = new Alias(f);      // (Numbers the instructions. Hashes use that: those of new ones are all the same.)
         int blocks = f.Blocks.Count;
         _mem = new List<Inst>?[blocks];
         _phis = new List<Inst>?[blocks];
@@ -35,6 +34,7 @@ public sealed class Gvn
     {
         var g = new Gvn(f);
         g.Number();
+        g._alias.Done();
         return g._any;
     }
 

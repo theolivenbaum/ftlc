@@ -118,9 +118,9 @@ public sealed partial class Compiler
     private Compiler(CompileOptions o, bool cxx)
     {
         _o = o;
-        RuntimeSource rt = RuntimeSource.Instance;
-        Library? lib = cxx ? Library.Instance : null;
-        _names = new Interner(lib?.Names ?? rt.Names);
+PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
+        PhaseTimer.Mark("runtime image"); Library? lib = cxx ? Library.Instance : null;
+        PhaseTimer.Mark("library image"); _names = new Interner(lib?.Names ?? rt.Names);
         _map = new SourceMap(lib?.Map ?? rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
@@ -156,7 +156,7 @@ public sealed partial class Compiler
         }
         catch (CompileError e) { d.Error(e.Diagnostic); }
         catch (Parser.TooManyErrors) { }
-        return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
+        PhaseTimer.Mark("end"); return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
         {
             Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._shown,
         };
@@ -212,19 +212,19 @@ public sealed partial class Compiler
     private void Read(IReadOnlyList<Source> sources)
     {
         _ = BackEnd.Current;        // an error for a target without one
-        _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
-        _input = sources.Count > 0 ? sources[0].Path : "";
+        PhaseTimer.Mark("ctor"); _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
+        PhaseTimer.Mark("runtime declared"); _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {
             _units.Add(s.Path);
             bool cxx = IsCxx(s);
             _cxx |= cxx;
             if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
-            Preprocessor pp = NewPreprocessor(s, false);
-            Token[] t = Tokens(pp, s);
-            foreach (HeaderPart h in HeaderPart.Of(pp.Included))
+            PhaseTimer.Mark("pp new"); Preprocessor pp = NewPreprocessor(s, false);
+            PhaseTimer.Mark("pp made"); Token[] t = Tokens(pp, s);
+            PhaseTimer.Mark("lexed"); foreach (HeaderPart h in HeaderPart.Of(pp.Included))
                 if (_parts.Add(h)) _parser.ParseRuntimePart(h.Tokens(_names, _map));
-            _parser.Included = pp.Included;
+            PhaseTimer.Mark("header parts"); _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
             (_parser.StdCxx, _parser.ContractMode) = (s.Unit?.StdCxx ?? 2023, s.Unit?.Contracts ?? 0);
@@ -236,7 +236,7 @@ public sealed partial class Compiler
             if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
         if (_engine is { Errors: > 0 } && sources.Any(IsCxx)) throw new Parser.TooManyErrors();
-        _parser.FinishCxx();
+        PhaseTimer.Mark("parsed"); _parser.FinishCxx();
         _parser.WrapMain();
     }
 
@@ -247,7 +247,7 @@ public sealed partial class Compiler
 
     private byte[] Link()
     {
-        BackEnd back = BackEnd.Current;
+        PhaseTimer.Mark("link"); BackEnd back = BackEnd.Current;
         if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
         foreach (string f in (IEnumerable<string>)["__ftl_exit", .. back.Roots, .. Guard]) if (_prog.Runtime.TryGetValue(f, out Func? root)) _parser.Refer(root);
@@ -260,7 +260,7 @@ public sealed partial class Compiler
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
         var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
-        var functions = new List<Function>();
+        PhaseTimer.Mark("prelower"); var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
             Func f = _order[k];
@@ -285,13 +285,13 @@ public sealed partial class Compiler
             _gates.Follow(ir);
             _virtuals.Follow();
         }
-        _gates.Decide(functions, _vars);
+        PhaseTimer.Mark("lowered"); _gates.Decide(functions, _vars);
         _virtuals.Decide(functions, _vars, _o.Level > 0);
 
         Coroutines.Split(functions, _o.Level);
         Exceptions.Prune(functions);
         UndefinedVars(lower);
-        LetGo();
+        PhaseTimer.Mark("pruned"); LetGo();
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -302,7 +302,7 @@ public sealed partial class Compiler
             Each(functions, f => Optimizer.Late(f, _o.Level));
             functions = Live(functions, main, exit);
         }
-        UndefinedFuncs(lower);
+        PhaseTimer.Mark("optimized"); UndefinedFuncs(lower);
         if (_cxx && _parser is { FollowUsers: true }) _parser.UnusedFunctions(_seen);
         if (_engine is { Errors: > 0 }) return [];
         foreach (Function f in functions) f.TailCalls = _o.Level > 2;
@@ -313,7 +313,7 @@ public sealed partial class Compiler
         var code = new FuncCode[functions.Count];
         var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
         ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
-        _o.Facts?.Invoke(FactsText(functions, code));
+        PhaseTimer.Mark("coded"); _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (f.Asm is { } asm) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = asm.Bytes, Relocs = asm.Relocs, Align = asm.Align });
@@ -321,7 +321,7 @@ public sealed partial class Compiler
         if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
         if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
-        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
+        PhaseTimer.Mark("link start"); return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
             Gui = _o.WindowsGui,
             Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) { Names = _parser, Cxx = _cxx } : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
