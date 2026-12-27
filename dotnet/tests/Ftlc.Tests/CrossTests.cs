@@ -34,7 +34,7 @@ public sealed class CrossTests
         try
         {
             Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-                [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, $"-O{level}", source, "-o", exe], 60, ct);
+                [Path.Combine(AppContext.BaseDirectory, "ftlc.dll"), "--target=" + target, $"-O{level}", .. CompilerTests.Rounds(await File.ReadAllTextAsync(source, ct)) ? (string[])["-frounding-math"] : [], source, "-o", exe], 60, ct);
             Assert.True(c.Ok, c.Text);
             Outcome o = await Proc.RunAsync(Qemu!, [.. runner, exe], 60, ct);
             Assert.True(o.Ok, o.Text);

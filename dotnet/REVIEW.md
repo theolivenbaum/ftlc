@@ -85,6 +85,10 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 9. `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
 10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
     the low 32 bits of a shift count, and misses `3 << 31` as a constant.
+11. C++: coroutine frames do not come from a program's own global `operator new` (`docs/differences.md` says so of
+    containers, strings and `make_shared` only). The port does the same. A program that defines `std::coroutine_handle` itself
+    instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
+    in the frame; GCC 14 does that as well, the port does not.
 
 11. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
     `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.

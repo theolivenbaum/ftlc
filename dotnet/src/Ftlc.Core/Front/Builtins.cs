@@ -20,7 +20,7 @@ public static class Builtins
     [
         "elementwise_", "reduce_", "masked_", "matrix_", "bitreverse", "arm_", "aarch64_", "neon_", "sve_", "mma_", "vsx_", "altivec_", "ppc_", "wasm_",
         "riscv_", "amdgcn_", "nvvm_", "ptx_", "s390_", "mips_", "msa_", "loongarch_", "lsx_", "lasx_", "hexagon_", "ia32_", "ftl_", "is_", "HEXAGON_", "GOMP_", "GOACC_", "_ITM_", "__asan_", "__sanitizer_",
-        "__ubsan_", "ms_va_", "_CF", "__CF", "goacc_",
+        "__ubsan_", "ms_va_", "_CF", "__CF", "goacc_", "coro_",
     ];
 
     public static bool IsKnown(string name)

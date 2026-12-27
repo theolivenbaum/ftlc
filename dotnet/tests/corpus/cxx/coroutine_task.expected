@@ -1,0 +1,25 @@
+3997974
+xythirteen128
++a ma +c +d +tmp -tmp <2> -d +ret -ret -c 5
+-a -a +a ma -a |
+-a 
+promise 1 one
+gro
+initial
++t one
+return_void
+-t final
+~promise
+promise 0 zero
+gro
+initial
++t zero
+-t unhandled
+final
+~promise
++w +w +w w3.0:2 w3.1:2 w3.2:2 -w 
+w2.0:1 w2.1:1 w2.2:1 -w w1.0:0 w1.1:0 w1.2:0 -w 
+18
++q -q 7
+thirteen
+610

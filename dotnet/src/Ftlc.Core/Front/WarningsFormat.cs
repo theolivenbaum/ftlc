@@ -69,7 +69,7 @@ public sealed partial class Parser
     {
         switch (e.Kind)
         {
-            case ExprKind.Var: return !(e.V!.Name.StartsWith("tmp", StringComparison.Ordinal) && !SourceIs(e.V.Pos, e.V.Name)) && !LineHas(e.V.Pos, "auto");
+            case ExprKind.Var: return !(e.V!.Name.StartsWith(".tmp", StringComparison.Ordinal) && !SourceIs(e.V.Pos, e.V.Name)) && !LineHas(e.V.Pos, "auto");
             case ExprKind.Int: return _map.Find(e.Pos) is { } f && (char.IsAsciiDigit((char)f.Text[f.Offset(e.Pos)]) || SourceIs(e.Pos, "sizeof"));
             case ExprKind.Cast: return true;
             case ExprKind.Call: return Callee(e) is { Runtime: false, Fallback: null };
@@ -175,7 +175,8 @@ public sealed partial class Parser
         {
             Expr seen = a.Kind is ExprKind.AddrOf or ExprKind.Decay ? a.A! : a;
             if (_integer && (RankOf(t) >= 0 || (want.Contains('*') && RankOf(Pointee(t)) >= 0)) && !p.TypeSeen(seen)) return;
-            string have = RankOf(t) == 0 && t.Kind != TypeKind.UInt && t.Enum == null && t.Size < 4 ? "int" : t.Kind == TypeKind.Float ? "double" : GccName(a.Ty);
+            string have = RankOf(t) == 0 && t.Kind != TypeKind.UInt && t.Enum == null && t.Size < 4 ? "int" : t.Kind == TypeKind.Float ? "double" : p._cxx ? TypeText(a.Ty.Unq) : GccName(a.Ty);
+            if (p._cxx) want = want.Replace(" *", "*");
             string raw = what != null ? "" : Part(_start, at + 1), to = "";
             int where = Place(what != null ? at : _start);
             bool exact = what == null && p.SourceIs(where, raw);

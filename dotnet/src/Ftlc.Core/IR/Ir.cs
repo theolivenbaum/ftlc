@@ -223,7 +223,7 @@ public sealed class Function
     public bool Debug;                  // -g: instructions get positions
     public int Pos;
     /// <summary>The named locals that are in memory, for a debugger; indirect: their address is.</summary>
-    public List<(Var V, Inst Slot, bool Indirect)>? DebugVars;
+    public List<(Var V, Inst Slot, long Through)>? DebugVars;     // Through: -1, or the variable is so far from what the slot points to
 
     public Block Entry => Blocks[0];
 

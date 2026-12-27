@@ -504,6 +504,7 @@ public sealed partial class Parser
         }
         if (f.Kind == TypeKind.NullPtr) return v.Kind == ExprKind.Int ? new Expr(ExprKind.Int, t, pos) : new Expr(ExprKind.Comma, t, pos) { A = v, B = new Expr(ExprKind.Int, t, pos) };
         if (f.Kind == TypeKind.MemPtr) return Truthy(v, pos);
+        if (_divisions.Count > 0 && _warn && t.IsFloat && f.IsInteger) IntDivision(v, t);
         return XCast(v, t, pos);
     }
 

@@ -49,9 +49,14 @@
 - [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`; `-Os` is `-O2`
 - [ ] `-S` for ARM64 Linux, `-Wl,--export` and `-mexec-model=reactor` for WebAssembly
 
-## 3a. Not started
+## 3a. C++ (x86-64 Linux; see `dotnet/CXX.md` for what is open)
 
-- [ ] C++ front end
+- [x] The language to C++23, the library from the original's sources; the port compiles the original itself into a compiler that
+      writes the same bytes (`src/unity.cpp`: the check to repeat after each change of the optimizer or of C++)
+- [x] Coroutines, C++26 contracts, `import std`, several errors per run, `-g`
+- [~] Warnings: C's, and part of those only C++ has
+- [ ] The other targets; less common parts of the library
+- [ ] Named modules other than `std`, as in the original
 - [ ] Language server, objects and archives of other compilers
 
 ## 4. Correctness (see `dotnet/REVIEW.md`)

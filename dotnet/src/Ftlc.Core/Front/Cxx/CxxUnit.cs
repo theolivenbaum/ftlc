@@ -26,15 +26,19 @@ public sealed partial class Parser
         _i = 0;
         _lib = _runtime = false;
         _pack = 0;
+        _warnOn = Engine is { Warnings.None: false };
         _packStack.Clear();
         while (K == Tok.PragmaPack) ApplyPack(_t[_i++].Sym);
         while (K != Tok.Eof)
         {
             if (Accept(Tok.Semi)) continue;
             if (K == Tok.RBrace) throw Err("expected a declaration before '}'");
-            TopDecl();
+            GuardedX(null);
         }
         Drain();
+        UnitWarnings();
+        _warnOn = false;
+        _poison.Clear();
         _cxx = false;
     }
 
@@ -99,6 +103,7 @@ public sealed partial class Parser
         var vars = new Dictionary<string, Var>();
         foreach (Var v in _prog.Globals) if (!v.Runtime && !v.Static && v.Defined) vars.TryAdd(LinkOf(v), v);
         foreach (Var v in _prog.Globals) if (!v.Runtime && !v.Defined && vars.TryGetValue(LinkOf(v), out Var? d) && d != v) v.Fallback = d;
+        LinkContracts();
         Drain();
     }
 

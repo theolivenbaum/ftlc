@@ -16,7 +16,8 @@ public sealed partial class Parser
         public readonly List<(Stmt S, Var? V)> Returns = [];
         public bool Deduced;                                // 'auto' has been given a type
         public Stmt? TopBlock;
-        public int Consteval;
+        public int Consteval, Handlers;                     // inside those
+        public CoState? Co;
     }
 
     private FnState? _state;
@@ -39,7 +40,7 @@ public sealed partial class Parser
         {
             any = true;
             if (f.X!.Broken) continue;
-            BodyNow(f);
+            GuardedBody(f);
         }
         return any;
     }
@@ -51,7 +52,7 @@ public sealed partial class Parser
         if (x.Parsing || f.Body != null || f.Runtime) return;
         if (!x.Body.Has && x.Make == null) { FindBody(f); if (!x.Body.Has) return; }
         Spot p = Save();
-        int lives = _lives, sf = _sfinae, noabs = _noAbstract, noacc = _noAccess;
+        int lives = _lives, sf = _sfinae, trial = _trial, noabs = _noAbstract, noacc = _noAccess;
         bool cxx = _cxx;
         byte access = _access;
         var vla = _pendingVla;
@@ -59,9 +60,12 @@ public sealed partial class Parser
         if (++_nest > 700) throw Err(f.Pos, "functions nested too deeply");
         x.Parsing = true;
         bool ok = false;
+        int open = 0, end = -1;
+        WarnState? warnings = EnterWarnings(f, !body.Has || ReferenceEquals(body.T, _libTokens));
         try
         {
             _cxx = true;
+            _trial += _sfinae;
             _sfinae = 0; _noAbstract = 0; _noAccess = 0;
             _runtime = false; _pat = false; _noGt = false; _unevaluated = 0; _loops = 0; _lives = 0; _pendingVla = null; _autoAt = -1; _access = 0; _cLinkage = false; _externBlock = false;
             _fn = f;
@@ -78,11 +82,20 @@ public sealed partial class Parser
                 GoTo(body, x.ParamScope!);
                 if (x.Cls != null && Info(x.Cls).Lambda) EnterLambda(f);
                 f.Body = new Stmt(StmtKind.Block, P) { Items = [] };
+                open = _i;
+                bool coro = IsCoroutine(open);
                 ReadBody(f, x);
+                if (!coro) end = _i;
             }
             if (f.Name == "main" && x.Scope.Space.Root && x.Cls == null) _prog.Main = f;
             FinishReturns(f, x);
-            foreach (LabelDef l in _state.Labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+            if (end >= 0 && _warn && x is { Actor: false, Defaulted: false })
+            {
+                _i = end;
+                JoinableThreads(f, open);
+                FunctionWarnings(f, open);
+            }
+            foreach (LabelDef l in _state.Labels.Values) if (!l.Defined && !(Engine is { Errors: > 0 })) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
             ok = true;
         }
         catch (CompileError e) when (Instantiated(f, e)) { throw; }
@@ -92,7 +105,8 @@ public sealed partial class Parser
             if (!ok) { x.Body = body; f.Body = null; x.Broken = true; }
             _nest--;
             Restore(p);
-            (_lives, _sfinae, _noAbstract, _noAccess, _cxx, _access, _pendingVla) = (lives, sf, noabs, noacc, cxx, access, vla);
+            LeaveWarnings(warnings);
+            (_lives, _sfinae, _trial, _noAbstract, _noAccess, _cxx, _access, _pendingVla) = (lives, sf, trial, noabs, noacc, cxx, access, vla);
         }
     }
 
@@ -169,10 +183,11 @@ public sealed partial class Parser
         List<Stmt> to = f.Body!.Items!;
         var body = new Stmt(StmtKind.Block, P) { Items = [] };
         bool coro = IsCoroutine(_i);
+        BeginContracts(f, f.Body);
         if (x.Ctor) CtorParts(f, x, body.Items!);
         else if (x.Dtor) DtorParts(x, body.Items!);
         if (K != Tok.LBrace) throw Err($"expected a function body before {Shown()}");
-        if (coro) { CoroutineBody(f, body); to.Add(body); return; }
+        if (coro) { CoroutineBody(f, f.Body, tried); return; }
         body.Items!.Add(XBlock(true));
         if (tried)
         {
@@ -188,6 +203,7 @@ public sealed partial class Parser
     {
         FnState st = _state!;
         if (x.AutoRet && !st.Deduced) SetResult(f, AutoIn(f.Ty.Base!) is { } a && f.Ty.Base!.Kind == TypeKind.Auto ? CheckAuto(a, CType.Void, f.Pos) : throw Err(f.Pos, "no return statement in a function whose result is deduced"));
+        EndContracts(f);
         // The one variable that every 'return' names lives in the result's place.
         CType r = f.Ty.Base!;
         if (!IsClass(r) || st.Returns.Count == 0) return;
@@ -229,7 +245,9 @@ public sealed partial class Parser
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
-            XItem(b);
+            int at = _i;
+            GuardedX(b);
+            if (_warn) UnreachableAfter(at);
         }
         _scope = outer;
         _blockLabels = labels;
@@ -348,6 +366,7 @@ public sealed partial class Parser
             case Kw.While:
             {
                 Advance();
+                if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
                 Scope outer = _scope;
                 Push(ScopeKind.Block);
@@ -366,6 +385,7 @@ public sealed partial class Parser
                 Advance();
                 Stmt body = XLoopBody();
                 if (!AcceptKwX(Kw.While)) throw Err("expected 'while' after the body of 'do'");
+                if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
                 Expr c = MakeFullOf(() => Truthy(XExpression(), pos));
                 Expect(Tok.RParen);
@@ -403,11 +423,13 @@ public sealed partial class Parser
             {
                 if (_state!.Switches.Count == 0) throw Err("case label not within a switch statement");
                 Advance();
+                int from = _i - 1;
                 CType t = _state.SwitchTypes.Peek();
                 long lo = Wrap(XConstInt(), t), hi = lo;
                 if (Accept(Tok.Ellipsis)) hi = Wrap(XConstInt(), t);
                 Expect(Tok.Colon);
                 var s = new Stmt(StmtKind.Case, pos) { Lo = lo, Hi = hi };
+                if (_warn) _caseTokens[s] = (from, _i - 1);
                 bool u = t.IsUnsigned;
                 if (u ? (ulong)hi >= (ulong)lo : hi >= lo)
                 {
@@ -424,6 +446,7 @@ public sealed partial class Parser
                 Advance();
                 Expect(Tok.Colon);
                 var s = new Stmt(StmtKind.Default, pos);
+                if (_warn) _caseTokens[s] = (_i - 2, _i - 1);
                 if (_state.Switches.Peek().Cases!.Exists(c => c.Kind == StmtKind.Default)) throw Err(pos, "multiple default labels in one switch");
                 _state.Switches.Peek().Cases!.Add(s);
                 s.Body = XLabelled();
@@ -439,7 +462,9 @@ public sealed partial class Parser
             }
             case Kw.CoReturn: return CoReturn();
         }
-        Expr x = Statementwise(XExpression);
+        if (ContractMode != 0 && !_lib && K == Tok.Ident && _t[_i].Sym == _nAssert) return ContractAssert();
+        int first = _i;
+        Expr x = Statementwise(() => { Expr v = XExpression(); if (_warn && K == Tok.Semi) DiscardedX(v, first); return v; });
         Expect(Tok.Semi);
         return new Stmt(StmtKind.Expr, pos) { E = x };
     }
@@ -524,11 +549,13 @@ public sealed partial class Parser
             if (!AcceptX(Kw.Consteval)) throw Err("expected 'consteval'");
             return IfConsteval(not, pos);
         }
+        if (_warn) AssignInCondition();
         Expect(Tok.LParen);
         Scope outer = _scope;
         Push(ScopeKind.Block);
         var b = new Stmt(StmtKind.Block, pos) { Items = [] };
         if (HasInit()) InitStatement(b);
+        int c0 = _i;
         Expr c;
         if (ce)
         {
@@ -536,6 +563,7 @@ public sealed partial class Parser
             c = IntLit(ConstTrue(e) ? 1 : 0, pos);
         }
         else c = Condition(b);
+        int c1 = _i, b0 = _i + 1, e0 = 0;
         Expect(Tok.RParen);
         var s = new Stmt(StmtKind.If, pos) { E = c };
         bool dead = !ce && c.Kind == ExprKind.Int && !HasLabel(_i);
@@ -546,8 +574,10 @@ public sealed partial class Parser
             s.Body = Scoped();
             if (dead && c.I == 0) { _unevaluated--; s.Body = new Stmt(StmtKind.Empty, pos); }
         }
+        int b1 = _i;
         if (AcceptKwX(Kw.Else))
         {
+            e0 = _i;
             if (ce && c.I != 0) SkipStatement();
             else
             {
@@ -558,6 +588,7 @@ public sealed partial class Parser
             }
         }
         _scope = outer;
+        if (_warn && !ce) IfWarnings(s, c, c0, c1, b0, b1, e0, _i);
         return InBlock(b, s);
     }
 
@@ -614,7 +645,7 @@ public sealed partial class Parser
         var b = new Stmt(StmtKind.Block, pos) { Items = [] };
         if (HasInit()) InitStatement(b);
         Expr e;
-        int lives = _lives;
+        int lives = _lives, q0 = _i;
         if (IsDeclaration())
         {
             XSpec s = XSpecifiers();
@@ -625,10 +656,12 @@ public sealed partial class Parser
             LocalVar(s, d, t, at, b);
             e = NameVar(at.Find(d.Name)!.V!, pos);
         }
-        else e = XExpression();
+        else { q0 = _i; e = XExpression(); }
+        int q1 = _i;
         if (e.Kind == ExprKind.Ovl) e = Single(e);
         if (IsClass(e.Ty)) e = ScalarOperand(e, "switch", pos, CType.Int);
         e = XRvalue(e);
+        CType type = e.Ty;
         if (!e.Ty.IsInteger || e.Ty.Is128) throw Err(pos, "switch quantity not an integer");
         e = Whole(e.Ty.Enum is { Scoped: true } en ? XCast(e, en.Under.Size < 4 ? CType.Int : en.Under, pos) : Promo(e), lives);
         Expect(Tok.RParen);
@@ -638,6 +671,7 @@ public sealed partial class Parser
         w.Body = Scoped();
         _state.Switches.Pop();
         _state.SwitchTypes.Pop();
+        if (_warn) SwitchWarnings(w, type, q0, q1);
         _scope = outer;
         return InBlock(b, w);
     }
@@ -668,7 +702,9 @@ public sealed partial class Parser
         Expect(Tok.Semi);
         if (K != Tok.RParen) s.Step = Statementwise(XExpression);
         Expect(Tok.RParen);
+        int loop = _warn && b.Items!.Count <= 1 ? LoopBegins(new Stmt(StmtKind.For, pos) { Init = b, E = s.E == null ? null : Bared(s.E), Step = s.Step == null ? null : Bared(s.Step) }) : -1;
         s.Body = XLoopBody();
+        if (loop >= 0 && _warn) LoopEnds(loop);
         _scope = head;
         if (decl.Items!.Count > 0)
         {
@@ -817,6 +853,7 @@ public sealed partial class Parser
     private Stmt ReturnStatement()
     {
         int pos = P;
+        if (_state?.Co is { InBody: true }) throw Err(pos, "a 'return' statement is not allowed in a coroutine; did you mean 'co_return'?");
         Advance();
         var s = new Stmt(StmtKind.Return, pos);
         Func f = _fn!;
@@ -829,8 +866,10 @@ public sealed partial class Parser
             if (f.Ty.Base!.Kind != TypeKind.Void && !x.Ctor && !x.Dtor) throw Err(pos, $"return-statement with no value, in function returning '{TypeText(f.Ty.Base)}'");
             return s;
         }
+        int from = _i;
         Expr e = InitClause();
         while (K == Tok.Comma) { int cp = P; Advance(); e = XBinaryOp(",", e, XAssignment(), cp); }
+        if (_warn) ReturnWarningsX(e, from);
         Expect(Tok.Semi);
         bool paren = e.X is { Paren: true };
         Var? named = Movable(e);
@@ -973,6 +1012,7 @@ public sealed partial class Parser
         int pos = f.Pos;
         List<MemInit> l = ReadMemInits(cls, c);
         int body = _i;
+        if (_warn && l.Count > 1) ReorderWarnings(c, l);
         Var? complete = NeedsComplete(f) ? CompleteParam(f) : null;
         Expr This() => new(ExprKind.Var, x.This!.Ty, pos) { V = x.This };
         if (l is [{ Base: { } self }] && self.Struct == cls.Struct)
@@ -1469,6 +1509,7 @@ public sealed partial class Parser
             if (Accept(Tok.Ellipsis)) all = true;
             else
             {
+                int from = _i;
                 XSpec s = XSpecifiers();
                 var d = new XDecl { A = s.A };
                 Scope here = _scope;
@@ -1478,6 +1519,7 @@ public sealed partial class Parser
                 if (ct.Kind == TypeKind.Func) ct = ct.Ptr;
                 CType vt = NoRef(ct);
                 if (IsClass(vt)) Complete(vt);
+                if (_warn && IsClass(ct) && K == Tok.RParen) CatchWarnings(ct, from, d.Name);
                 ti = new Expr(ExprKind.Cast, CType.Void.Ptr, at) { A = AddrOfVar(TypeInfoOf(vt.Unq, at), at) };
                 var v = new Var { Name = d.Name == 0 ? "" : _names.Name(d.Name), Ty = ct, Pos = at, X = new VarInfo { Owner = _fn } };
                 if (d.Name != 0 || IsClass(ct))
@@ -1488,7 +1530,9 @@ public sealed partial class Parser
                 }
             }
             Expect(Tok.RParen);
+            _state!.Handlers++;
             b.Items.Add(XBlock());
+            _state.Handlers--;
             if (rethrow) b.Items.Add(new Stmt(StmtKind.Expr, at) { E = Rethrow(at) });
             _scope = outer;
             var one = new Stmt(StmtKind.If, at) { E = Truth(LibCall("__ftl_catch", at, ti, AddrOfVar(p, at))), Body = b };

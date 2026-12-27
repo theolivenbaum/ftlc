@@ -43,6 +43,32 @@ public sealed partial class Lower
         if (_src.Ty.X is { NoThrow: true } || (x.Cls == null && _src.Name is "main" or "__ftl_init")) _due = _base = new Clean { Terminate = true };
     }
 
+    private Block? _post;
+
+    /// <summary>A return in a function with postconditions: they come first.</summary>
+    private void ToPost(Inst? v)
+    {
+        if (v != null && _src.X!.Result is { } r) Store(SlotOf(r), v, Held(r));
+        Go(_post ??= NewBlock());
+        Dead();
+    }
+
+    private static CType Held(Var r) => r.Ty.Kind is TypeKind.Ref or TypeKind.RRef ? r.Ty.Base!.Ptr : r.Ty;
+
+    private void Postconditions(Stmt post)
+    {
+        // The end of main returns 0.
+        if (!_b.Closed) ToPost(_f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+        if (_post == null) return;
+        Start(_post);
+        _post = null;
+        Statement(post);
+        if (_b.Closed) return;
+        Release();
+        Emit(Op.Ret, Ty.None, _f.Ret == Ty.None || _src.X!.Result is not { } r ? null : Load(SlotOf(r), Held(r)));
+        Dead();
+    }
+
     private Inst ExcAddr()
     {
         Inst i = Emit(Op.TlsAddr, Ty.I64);
@@ -169,6 +195,7 @@ public sealed partial class Lower
         _due = null;
         if (_rootPad == null) return;
         Start(_rootPad);
+        if (_src.X is { Actor: true }) EndDestroy();
         Release();
         Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
     }
@@ -195,6 +222,7 @@ public sealed partial class Lower
         Block end = NewBlock();
         Go(end);
         Start(c.Pad);
+        if (_src.X is { Actor: true }) PassDestroy(PadOf(was));
         Statement(s.Else!);
         Go(end);
         Start(end);

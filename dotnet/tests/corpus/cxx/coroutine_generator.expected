@@ -1,0 +1,30 @@
+make 5
+move 5
+drop -1
+make 100
+make 0
+got 0
+drop 0
+make 1
+got 5
+drop 1
+make 2
+got 10
+drop 2
+end
+drop 100
+drop 5
+make 6
+move 6
+drop -1
+make 100
+make 0
+drop 0
+make 1
+got 6
+drop 1
+drop 100
+drop 6
+caught 42 done 1
+7
+7

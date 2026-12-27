@@ -75,7 +75,7 @@ public sealed partial class Parser
     /// <summary>An operand that can be read several times; what has to run before is added to <paramref name="first"/>.</summary>
     private Expr Reusable(Expr e, List<Expr> first)
     {
-        if (IsNumber(e) || IsConstMake(e) || (e.Kind == ExprKind.Var && !e.V!.Global && !e.V.AddrTaken && !e.Ty.Volatile && first.Count == 0 && e.V.Name.StartsWith("tmp"))) return e;
+        if (IsNumber(e) || IsConstMake(e) || (e.Kind == ExprKind.Var && !e.V!.Global && !e.V.AddrTaken && !e.Ty.Volatile && first.Count == 0 && e.V.Name.StartsWith(".tmp"))) return e;
         var (set, v) = Once(e);
         first.Add(set);
         return VarRef(v, e.Pos);

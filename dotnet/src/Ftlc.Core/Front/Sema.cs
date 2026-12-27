@@ -65,7 +65,7 @@ public sealed partial class Parser
 
     private Var NewTemp(CType t, int pos)
     {
-        var v = new Var { Name = "tmp" + ++_anon, Ty = t.Unq, Pos = pos };
+        var v = new Var { Name = ".tmp" + ++_anon, Ty = t.Unq, Pos = pos };
         _fn?.Locals.Add(v);
         return v;
     }
