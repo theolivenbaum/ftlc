@@ -325,7 +325,7 @@ public sealed partial class Parser
     {
         long bits = 0, size = 0;
         int align = 1;
-        bool aapcs = Target.Current.Arch == Arch.A64;
+        bool aapcs = Target.Current is { Arch: Arch.A64, Os: Os.Linux };       // Apple keeps to System V
         for (int k = 0; k < d.Fields.Count; k++)
         {
             Field f = d.Fields[k];
@@ -340,6 +340,7 @@ public sealed partial class Parser
                 if (f.BitWidth < 0)
                 {
                     bits = (bits + unit - 1) / unit * unit;
+                    size = Math.Max(size, bits / 8);
                     if (aapcs) align = Math.Max(align, f.Ty.Align);
                     continue;
                 }
