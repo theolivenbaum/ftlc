@@ -128,16 +128,24 @@ public static class A64
 
     // ---- memory: size is the logarithm of the bytes; opc 0 stores, 1 loads, 2 and 3 load with sign to 64 and 32 bits ----
 
+    /// <summary>An offset in units of 1 &lt;&lt; scale. One that does not fit would be another address: a bug of the caller.</summary>
+    private static long Field(long off, int scale, long min, long max)
+    {
+        long v = off >> scale;
+        if (v < min || v > max || v << scale != off) throw new InvalidOperationException($"ARM64: offset {off} has no encoding (scale {scale})");
+        return v;
+    }
+
     private static uint Ls1(int size, int opc, bool v) => size == 4 ? 0x04000000 | (uint)(opc | 2) << 22 : (uint)size << 30 | (v ? 0x04000000u : 0) | (uint)opc << 22;
-    public static uint Mem(int size, int opc, bool v, int t, int n, long off) => 0x39000000 | Ls1(size, opc, v) | (uint)(off >> size) << 10 | N(n) | D(t);
-    public static uint MemS(int size, int opc, bool v, int t, int n, int off) => 0x38000000 | Ls1(size, opc, v) | ((uint)off & 0x1FF) << 12 | N(n) | D(t);
+    public static uint Mem(int size, int opc, bool v, int t, int n, long off) => 0x39000000 | Ls1(size, opc, v) | (uint)Field(off, size, 0, 4095) << 10 | N(n) | D(t);
+    public static uint MemS(int size, int opc, bool v, int t, int n, int off) => 0x38000000 | Ls1(size, opc, v) | ((uint)Field(off, 0, -256, 255) & 0x1FF) << 12 | N(n) | D(t);
     public static uint MemX(int size, int opc, bool v, int t, int n, int m, int option = Lsl, bool scaled = false) =>
         0x38200800 | Ls1(size, opc, v) | M(m) | (uint)option << 13 | (scaled ? 1u << 12 : 0) | N(n) | D(t);
 
     /// <summary>ldp and stp; size 2, 3, or 4 (of vector registers). mode: 1 after, 2 plain, 3 before.</summary>
     public static uint Pair(bool load, bool v, int size, int t1, int t2, int n, int off, int mode = 2) =>
         (v ? (uint)(size - 2) << 30 | 0x04000000 : size == 3 ? 1u << 31 : 0) | 0x28000000 | (uint)mode << 23 | (load ? 1u << 22 : 0)
-        | ((uint)(off >> size) & 0x7F) << 15 | A(t2) | N(n) | D(t1);
+        | ((uint)Field(off, size, -64, 63) & 0x7F) << 15 | A(t2) | N(n) | D(t1);
 
     public static uint Literal(int size, bool v, int t) => 0x18000000 | (uint)(size - 2) << 30 | (v ? 0x04000000u : 0) | D(t);
 
