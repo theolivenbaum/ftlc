@@ -100,7 +100,7 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
    error now. `__attribute__((aligned(256)))` on a function works: the code is aligned, but a function pointer is a small number and
    not its address (`docs/differences.md`), so a program cannot see it.
 5. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
-6. On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
+6. (Fixed: "arm64 macOS: unnamed bit-fields do not align a struct") On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
    ABI, as Clang has it for `arm64-apple-macos`, does not do that: `struct { char a; int : 5; }` has size 2 there, not 4.
 7. (Fixed: "Atomic objects of several words are read and written in one piece") `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
    values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
