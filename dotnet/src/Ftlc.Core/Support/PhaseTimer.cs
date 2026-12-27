@@ -3,7 +3,24 @@ public static class PhaseTimer
 {
     private static readonly bool On = Environment.GetEnvironmentVariable("FTLC_TIME") != null;
     private static readonly List<(string, long, long)> All = [];
-    public static void Mark(string s) { if (On) All.Add((s, System.Diagnostics.Stopwatch.GetTimestamp(), GC.GetTotalAllocatedBytes())); }
+    static PhaseTimer()
+    {
+        if (Environment.GetEnvironmentVariable("FTLC_GC") == null) return;
+        var t = new Thread(() =>
+        {
+            long last = 0;
+            while (true)
+            {
+                Thread.Sleep(3);
+                var i = GC.GetGCMemoryInfo(GCKind.Any);
+                if (i.Index == last) continue;
+                last = i.Index;
+                Console.Error.WriteLine($"GC {i.Index} gen{i.Generation} {i.PauseDurations[0].TotalMilliseconds} ms compact {i.Compacted} promoted {i.PromotedBytes >> 20} heap {i.HeapSizeBytes >> 20} frag {i.FragmentedBytes >> 20} g0 {i.GenerationInfo[0].SizeBeforeBytes >> 20}->{i.GenerationInfo[0].SizeAfterBytes >> 20} g1 {i.GenerationInfo[1].SizeBeforeBytes >> 20}->{i.GenerationInfo[1].SizeAfterBytes >> 20} g2 {i.GenerationInfo[2].SizeAfterBytes >> 20} loh {i.GenerationInfo[3].SizeAfterBytes >> 20}");
+            }
+        }) { IsBackground = true };
+        t.Start();
+    }
+    public static void Mark(string s) { if (Environment.GetEnvironmentVariable("FTLC_STOP") == s) { GC.Collect(); Thread.Sleep(30000); } if (On && Environment.GetEnvironmentVariable("FTLC_LIVE") != null) s += $" live {GC.GetTotalMemory(true) >> 10}"; if (On) All.Add((s, System.Diagnostics.Stopwatch.GetTimestamp(), GC.GetTotalAllocatedBytes())); }
     public static void Dump()
     {
         if (!On) return;

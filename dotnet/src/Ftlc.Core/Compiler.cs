@@ -261,6 +261,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
         if (_o.WholeRuntime) WholeRuntime();
         var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
         PhaseTimer.Mark("prelower"); var functions = new List<Function>();
+        bool keeps = Keeps;
         for (int k = 0; k < _order.Count; k++)
         {
             Func f = _order[k];
@@ -279,6 +280,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
             Parse(f);
             if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
+            if (!keeps) (f.Body, f.LazyStart, f.Locals) = (null, 0, []);        // (HasBody stays true.)
             Verify(ir, "lowering");
             if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
@@ -291,7 +293,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
         Coroutines.Split(functions, _o.Level);
         Exceptions.Prune(functions);
         UndefinedVars(lower);
-        PhaseTimer.Mark("pruned"); LetGo();
+        PhaseTimer.Mark("pruned"); LetGo(); PhaseTimer.Mark("let go");
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -312,7 +314,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
         var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
-        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => { code[k] = gen.Run(functions[k], _o.Level > 0); functions[k] = null!; });
         PhaseTimer.Mark("coded"); _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)

@@ -4,20 +4,24 @@ namespace Ftlc;
 
 public sealed partial class Compiler
 {
+    /// <summary>Something asks for the trees later.</summary>
+    private bool Keeps => _o.Debug || _o.Facts != null || _o.Listing || _parser.FollowUsers;
+
     /// <summary>After lowering: lets go of the trees, types' members and scopes, the largest part of memory with large sources. The
     /// collector would look at all of it again and again while the optimizer runs.</summary>
     private void LetGo()
     {
-        if (_o.Debug || _o.Facts != null || _o.Listing || _parser.FollowUsers) return;
+        if (Keeps) return;
         _parser = null!;
         _prog.Runtime.Load = null;
         foreach (Func f in _prog.Funcs)
         {
-            if (!f.HasBody) continue;
-            (f.Body, f.LazyStart, f.Locals, f.VaPtr) = (null, 0, [], null);     // (It still has a body.)
-            foreach (Var v in f.Params) v.X = null;
             if (f.X != null) f.X = Nothing;
+            if (f.HasBody) (f.Body, f.LazyStart) = (null, 0);       // (It still has one.)
+            (f.Locals, f.VaPtr, f.LazyTokens) = (NoVars, null, null);
+            foreach (Var v in f.Params) (v.X, v.Slot) = (null, null);       // (The slot leads to the function as it is now.)
         }
+        _prog.Funcs.RemoveAll(f => f.Runtime || f.Static || !(f.HasBody || f.Referenced));      // (Names asks for the rest.)
         foreach (Var v in _prog.Globals) if (v.X is { } x) v.X = x.DynInit ? Dynamic : Fixed;
         foreach (StructDef d in _prog.Classes)
         {
@@ -29,6 +33,7 @@ public sealed partial class Compiler
         _prog.Enums.Clear();
     }
 
+    private static readonly List<Var> NoVars = [];
     private static readonly FuncInfo Nothing = new();
     private static readonly VarInfo Dynamic = new() { DynInit = true }, Fixed = new();
     private static readonly ClassInfo Class = new() { Ty = CType.Void };
