@@ -3,7 +3,11 @@ using System.Text;
 namespace Ftlc.Support;
 
 /// <summary>A fatal error in the user's program (or an unsupported feature): the driver prints it and exits 1.</summary>
-public sealed class CompileError(string message) : Exception(message);
+public sealed class CompileError(string message) : Exception(message)
+{
+    /// <summary>Nothing else is to be tried: the program uses what is not supported.</summary>
+    public bool Fatal { get; } = message.Contains("FTLC does not support", StringComparison.Ordinal);
+}
 
 /// <summary>A source file's text, at a range of the one global position space.</summary>
 public sealed class SourceFile(string path, byte[] text, int basePos)

@@ -148,6 +148,8 @@ public sealed class Function
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];
     public int NextBlock;
+    public List<ExcCheck>? Checks;      // C++: the tests of the exception flag, until it is known which are needed
+    public bool Throws;
 
     public Block Entry => Blocks[0];
 

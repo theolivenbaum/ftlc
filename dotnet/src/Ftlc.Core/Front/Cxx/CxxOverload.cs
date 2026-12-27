@@ -1,0 +1,768 @@
+using Ftlc.Support;
+
+namespace Ftlc.Front;
+
+// Overload resolution, and calls once the function is known.
+public sealed partial class Parser
+{
+    private sealed class Cand
+    {
+        public Func F = null!;
+        public Ics?[] Convs = [];       // with the object first, when there is one
+        public Template? T;
+        public bool Rewritten, Reversed;
+        public byte Order;              // for operators: 0 as written, 1 '!' of ==, 2 from <=>
+    }
+
+    private struct ResolveOptions
+    {
+        public bool Quiet, NoUser, NoExplicit, ListCtor;
+        public CType? Class;
+    }
+
+    private static readonly Ics AnyObj = new();
+
+    private Cand? Resolve(List<Func>? fns, List<Template>? tmpls, List<Expr> args, Expr? obj, TArg[]? targs, int pos, ResolveOptions o, out bool ambiguous)
+    {
+        var l = new List<Cand>();
+        Gather(l, fns, tmpls, args, obj, targs, pos, o);
+        return BestOf(l, out ambiguous);
+    }
+
+    /// <summary>Adds the viable functions.</summary>
+    private void Gather(List<Cand> to, List<Func>? fns, List<Template>? tmpls, List<Expr> args, Expr? obj, TArg[]? targs, int pos, in ResolveOptions o)
+    {
+        if (fns != null && targs == null)
+            for (int k = 0; k < fns.Count; k++)
+            {
+                Func f = fns[k];
+                if (o.NoExplicit && f.X!.Explicit && IsExplicit(f)) continue;
+                if (Viable(f, args, obj, o) is { } c) to.Add(c);
+            }
+        if (tmpls == null) return;
+        for (int k = 0; k < tmpls.Count; k++)
+        {
+            Template t = tmpls[k];
+            if (o.NoExplicit && t.Proto!.Explicit && !t.Proto.ExplicitAt.Has) continue;
+            int n = args.Count + (t.Xobj ? 1 : 0);
+            if (n < t.MinArgs || (n > t.ParamPats.Length && !t.Variadic && !Array.Exists(t.ParamPats, p => p.Kind == TypeKind.Expand))) continue;
+            if (obj != null && t.Owner != null && !t.Static && !t.Ctor && !t.Xobj && !CvAtLeast(t.ThisQ, CvOf(obj.Ty))) continue;
+            Func? f = null;
+            _sfinae++;
+            if (_sfinae > 200) throw Err(pos, "template argument deduction nested too deeply");
+            try
+            {
+                var d = new Deduction(this, t);
+                if (targs != null && !d.Explicit(targs)) continue;
+                List<Expr> given = t.Xobj && obj != null ? [obj, .. args] : args;
+                if (!d.Call(given, o.NoUser)) continue;
+                if (d.Finish(pos, given.Count) is not { } a) continue;
+                if (!Constrained(t, a)) continue;
+                f = InstFunc(t, a, pos);
+            }
+            catch (CompileError e) when (!e.Fatal) { continue; }
+            finally { _sfinae--; }
+            if (o.NoExplicit && f.X!.Explicit && IsExplicit(f)) continue;
+            // A constructor template never copies by value.
+            if (t.Ctor && args.Count == 1 && f.Ty.Params.Length >= 1 && IsClass(f.Ty.Params[0]) && f.Ty.Params[0].Struct == t.Owner!.Struct) continue;
+            if (Viable(f, args, obj, o) is not { } c) continue;
+            c.T = t;
+            to.Add(c);
+        }
+    }
+
+    private bool _cCall;                // the function is C's: wchar_t is an int there
+
+    private Cand? Viable(Func f, List<Expr> args, Expr? obj, in ResolveOptions o)
+    {
+        CType[] ps = f.Ty.Params;
+        FuncInfo x = f.X!;
+        bool member = x.Cls != null && !x.Static && !x.Ctor;
+        int n = args.Count;
+        if (n > ps.Length - (x.Xobj ? 1 : 0) && !f.Ty.Variadic && !f.Ty.NoProto) return null;
+        if (x.Xobj)
+        {
+            if (obj == null) return null;
+            if (n < ps.Length - 1 && !HasDefaultAt(f, n + 1)) return null;
+        }
+        else if (n < ps.Length && !HasDefaultAt(f, n)) return null;
+        if (x.ReqAt.Has && !ReqOk(f)) return null;
+        var c = new Cand { F = f, Convs = new Ics?[n + (obj != null ? 1 : 0)] };
+        int at = 0;
+        if (obj != null)
+        {
+            Ics? s = x.Xobj ? Implicit(obj, ps[0]) : member ? ObjectConv(obj, f) : AnyObj;
+            if (s == null) return null;
+            c.Convs[at++] = s;
+        }
+        else if (member && false) return null;
+        int skip = x.Xobj ? 1 : 0;
+        bool cc = _cCall;
+        for (int k = 0; k < n; k++)
+        {
+            if (k + skip >= ps.Length) { c.Convs[at++] = Ellipsis; continue; }
+            _cCall = f.Runtime;
+            Ics? s = Implicit(args[k], ps[k + skip], !o.NoUser);
+            if (s == null && f.Runtime) s = CConv(args[k], ps[k + skip]);
+            _cCall = cc;
+            if (s == null) return null;
+            c.Convs[at++] = s;
+        }
+        return c;
+    }
+
+    /// <summary>What C's functions take besides: pointers to integers of the same size.</summary>
+    private static Ics? CConv(Expr e, CType to)
+    {
+        if (e.Kind is ExprKind.List or ExprKind.Ovl) return null;
+        CType f = Decayed(e.Ty);
+        if (!f.IsPtr || !to.IsPtr) return null;
+        CType a = f.Base!, b = to.Base!;
+        while (a.IsPtr && b.IsPtr) { a = a.Base!; b = b.Base!; }
+        return a.IsInteger && b.IsInteger && a.Size == b.Size && a.Enum == null && a.Kind != b.Kind && (a.Kind is TypeKind.WChar or TypeKind.Char16 or TypeKind.Char32 or TypeKind.Char8 || b.Kind == TypeKind.Void) || (a.Kind == TypeKind.Struct && b.Kind == TypeKind.Struct && a.Struct!.Name == b.Struct!.Name)
+            ? new Ics { Rank = 2, From = f, To = to.Unq } : null;
+    }
+
+    private static bool HasDefaultAt(Func f, int k) => f.X!.Defaults is { } d && k < d.Length && d[k].Has || (f.X.Tmpl != null && k >= f.Ty.Params.Length);
+
+    /// <summary>The object's conversion to the implicit object parameter.</summary>
+    private Ics? ObjectConv(Expr obj, Func f)
+    {
+        CType cls = f.X!.Cls!, ot = obj.Ty;
+        if (ot.Kind != TypeKind.Struct) return null;
+        Quals q = f.Ty.X?.FnQ ?? 0;
+        byte r = f.Ty.X?.FnRef ?? 0;
+        if (!CvAtLeast(q, CvOf(ot))) return null;
+        bool lv = IsLv(obj);
+        if (r == 1 && !lv && (q & Quals.Const) == 0) return null;
+        if (r == 2 && lv) return null;
+        bool same = ot.Struct == cls.Struct;
+        if (!same && !DerivedFrom(ot, cls)) return null;
+        return new Ics { Rank = same ? 0 : 2, From = ot, To = cls.Unq.With(q), Ref = true, RRef = r == 2, FromRvalue = !lv, ObjNoRef = r == 0 };
+    }
+
+    private Cand? BestOf(List<Cand> l, out bool ambiguous)
+    {
+        ambiguous = false;
+        if (l.Count == 0) return null;
+        Cand b = l[0];
+        for (int k = 1; k < l.Count; k++) if (Better(l[k], b) > 0) b = l[k];
+        foreach (Cand c in l) if (c != b && c.F != b.F && Better(b, c) <= 0) { ambiguous = true; return null; }
+        return b;
+    }
+
+    /// <summary>Positive when a is the better candidate, negative when b is.</summary>
+    private int Better(Cand a, Cand b)
+    {
+        int r = 0;
+        for (int k = 0; k < a.Convs.Length && k < b.Convs.Length; k++)
+        {
+            Ics x = a.Convs[k]!, y = b.Convs[k]!;
+            if (x == AnyObj || y == AnyObj) continue;
+            int c = CompareIcs(x, y);
+            if (c == 0) continue;
+            if (r != 0 && (r > 0) != (c < 0)) return 0;
+            r = c < 0 ? 1 : -1;
+        }
+        if (r != 0) return r;
+        if (a.T == null != (b.T == null)) return a.T == null ? 1 : -1;
+        if (a.T != null && a.T != b.T)
+        {
+            bool ab = MoreSpecialized(a.T, b.T!, a.Convs.Length, a.Reversed != b.Reversed), ba = MoreSpecialized(b.T!, a.T, a.Convs.Length, a.Reversed != b.Reversed);
+            if (ab != ba) return ab ? 1 : -1;
+        }
+        if (a.T == null && (a.F.X!.ReqAt.Has || b.F.X!.ReqAt.Has))
+        {
+            bool ab = MoreConstrainedFn(a.F, b.F), ba = MoreConstrainedFn(b.F, a.F);
+            if (ab != ba) return ab ? 1 : -1;
+        }
+        FuncInfo p = a.F.X!, q = b.F.X!;
+        if (p.Ctor && q.Ctor && p.Cls != q.Cls && p.Synth == Synth.InheritCtor != (q.Synth == Synth.InheritCtor)) return p.Synth == Synth.InheritCtor ? -1 : 1;
+        if (a.Rewritten != b.Rewritten) return a.Rewritten ? -1 : 1;
+        if (a.Reversed != b.Reversed) return a.Reversed ? -1 : 1;
+        if (a.Order != b.Order) return a.Order < b.Order ? 1 : -1;
+        return 0;
+    }
+
+    private bool ReqOk(Func f)
+    {
+        FuncInfo x = f.X!;
+        if (x.ReqChecked) return x.ReqOk;
+        x.ReqOk = CheckReq(x.ReqAt, x.ParamScope ?? x.Scope, x);
+        x.ReqChecked = true;
+        return x.ReqOk;
+    }
+
+    /// <summary>Makes sure that a function's result type is known: with 'auto' its body tells.</summary>
+    private void NeedType(Func f)
+    {
+        if (!f.X!.AutoRet) return;
+        if (f.X.Parsing) throw Err(P, $"use of '{Pretty(f)}' before deduction of 'auto'");
+        BodyNow(f);
+        if (f.X.AutoRet) throw Err(P, $"use of '{Pretty(f)}' before deduction of 'auto'");
+    }
+
+    public static string PrettyName(Func f) => f.X?.Pretty ?? f.Name;
+
+    private string Pretty(Func f)
+    {
+        FuncInfo? x = f.X;
+        if (x == null) return f.Name;
+        string n = (x.Cls != null ? ClassText(x.Cls) + "::" : ScopeText(x.Scope)) + (x.Ctor ? _names.Name(Info(x.Cls!).Name) : x.Dtor ? "~" + _names.Name(Info(x.Cls!).Name) : f.Name);
+        return n + "(" + string.Join(", ", f.Ty.Params.Select(TypeText)) + (f.Ty.Variadic ? ", ..." : "") + ")";
+    }
+
+    private string ArgTexts(List<Expr> args) => string.Join(", ", args.Select(a => a.Kind == ExprKind.List ? "<brace-enclosed initializer list>" : a.Kind == ExprKind.Ovl ? "<overloaded function>" : TypeText(a.Ty)));
+
+    // ---- calls ----
+
+    private static CType CallTyOf(Func f)
+    {
+        FuncInfo x = f.X!;
+        if (x.CallTy != null) return x.CallTy;
+        if (x.This == null) return x.CallTy = f.Ty;
+        var ps = new List<CType> { x.This.Ty };
+        if (NeedsComplete(f)) ps.Add(CType.Int);
+        ps.AddRange(f.Ty.Params);
+        return x.CallTy = new CType(TypeKind.Func) { Base = f.Ty.Base, Params = [.. ps], Variadic = f.Ty.Variadic };
+    }
+
+    /// <summary>Constructors and destructors of classes with virtual bases are told whether the object is complete.</summary>
+    private static bool NeedsComplete(Func f) => f.X is { } x && ((x.Ctor && Info(x.Cls!).VBases.Count > 0) || (x.Dtor && (Info(x.Cls!).VBases.Count > 0)));
+
+    /// <summary>The arguments as the parameters take them, defaults filled in.</summary>
+    private void PassArgs(Func f, List<Expr> args, List<Expr> to, int pos, int from = 0)
+    {
+        CType[] ps = f.Ty.Params;
+        for (int k = from; k < ps.Length; k++)
+        {
+            Expr a;
+            if (k - from < args.Count)
+            {
+                a = args[k - from];
+                if (f.Runtime && a.Kind is not (ExprKind.List or ExprKind.Ovl) && ps[k].IsPtr && Implicit(a, ps[k]) == null && CConv(a, ps[k]) != null) a = new Expr(ExprKind.Cast, ps[k].Unq, a.Pos) { A = XRvalue(a) };
+                else a = Coerce(a, ps[k], a.Pos);
+            }
+            else a = DefaultArg(f, k, pos);
+            to.Add(ParamValue(a, ps[k]));
+        }
+        for (int k = ps.Length - from; k < args.Count; k++) to.Add(VarArg(args[k]));
+    }
+
+    private Expr ParamValue(Expr a, CType p)
+    {
+        if (!IsRef(p) && IsClass(p)) return a.Kind == ExprKind.Obj ? AsTemp(a) : a;
+        if (p.IsMemory) return a;
+        return a.IsLvalue ? new Expr(ExprKind.Cast, a.Ty.Unq, a.Pos) { A = a } : a;
+    }
+
+    private Expr VarArg(Expr a)
+    {
+        if (a.Kind == ExprKind.List) throw Err(a.Pos, "a braced list as a variable argument");
+        if (IsClass(a.Ty))
+        {
+            if (!TrivialToPass(a.Ty)) throw Err(a.Pos, $"cannot pass an object of non-trivially-copyable type '{TypeText(a.Ty)}' through '...'");
+            return a;
+        }
+        a = XRvalue(a);
+        if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
+        if (a.Ty.Kind == TypeKind.NullPtr) return new Expr(ExprKind.Int, CType.Void.Ptr, a.Pos);
+        if (a.Ty.Kind == TypeKind.Float) return Cast(a, CType.Double);
+        return a.Ty.IsInteger ? XCast(a, a.Ty.Enum is { Scoped: true } s ? s.Under : PromotedTy(a), a.Pos) : a;
+    }
+
+    private Expr DefaultArg(Func f, int k, int pos)
+    {
+        FuncInfo x = f.X!;
+        Src s = x.Defaults is { } d && k < d.Length ? d[k] : default;
+        if (!s.Has) throw Err(pos, $"too few arguments to function '{Pretty(f)}'");
+        CType p = f.Ty.Params[k];
+        return At(s, x.DefaultScope ?? x.ParamScope ?? x.Scope, () =>
+        {
+            Expr? t = _this;
+            _this = null;
+            _pat = false;
+            int outer = _defaultPos;
+            if (outer == 0) _defaultPos = pos;
+            try { return Coerce(K == Tok.LBrace ? BracedList() : XAssignment(), p, P); }
+            finally { _this = t; _defaultPos = outer; }
+        });
+    }
+
+    private int _defaultPos;            // where the call is whose default argument is read, for source_location
+
+    /// <summary>A call of a known function. <paramref name="obj"/>: the object of a member; <paramref name="direct"/>: not through its table.</summary>
+    private Expr BuildCall(Func f, Expr? obj, List<Expr> args, int pos, bool direct = false)
+    {
+        FuncInfo x = f.X!;
+        if (x.Deleted) throw Err(pos, $"use of deleted function '{Pretty(f)}'");
+        if (x.AutoRet) NeedType(f);
+        if (x.Synth is Synth.CopyAssign or Synth.MoveAssign && obj != null && Trivially(x.Cls!, x.Synth) && args.Count == 1) return TrivialAssign(obj, args[0], x, pos);
+        var a = new List<Expr>();
+        Expr? callee = null, before = null;
+        if (x.Xobj) args = [obj ?? throw Err(pos, $"cannot call member function '{Pretty(f)}' without object"), .. args];
+        else if (x.Cls != null && !x.Static)
+        {
+            if (obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
+            Expr p = AddrOf(obj, pos);
+            if (obj.Ty.Struct != x.Cls.Struct) p = UpPtr(p, x.Cls, pos, false, false);
+            if (x.Virtual && !direct && !Info(x.Cls).Final && !x.Final && !(obj is { Kind: ExprKind.Var, V.Global: false } && obj.Ty.Struct == x.Cls.Struct) )
+            {
+                if (!(IsThis(p) || (p is { Kind: ExprKind.Var } && !p.V!.Global) || IsSimple(p))) { var (set, v) = Once(p); before = set; p = VarRef(v, pos); }
+                CType ct = CallTyOf(f);
+                Expr table = new(ExprKind.Cast, ct.Ptr.Ptr, pos) { A = VptrOf(p, x.Cls, pos) };
+                callee = new Expr(ExprKind.Deref, ct.Ptr, pos) { A = PtrAdd(table, x.VSlot * 8, ct.Ptr.Ptr, pos) };
+            }
+            a.Add(SameType(p.Ty.Unq, x.This!.Ty.Unq) ? AsValueOf(p) : new Expr(ExprKind.Cast, x.This.Ty.Unq, pos) { A = p });
+            if (NeedsComplete(f)) a.Add(IntLit(1, pos));
+        }
+        else if (obj != null && HasEffects(obj)) before = Discarded(obj);
+        PassArgs(f, args, a, pos);
+        if (callee == null)
+        {
+            if (_unevaluated == 0) Refer(f);
+            callee = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f };
+        }
+        Expr r = Called(callee, a, f.Ty.Base!, pos, !IsNoThrow(f) && !(f.Runtime && !CallsBack(f)));
+        if (x.Consteval && _unevaluated == 0 && !InConsteval()) r = Immediate(r, pos);
+        return before == null ? r : Before(before, r);
+    }
+
+    private static Expr AsValueOf(Expr p) => p.IsLvalue ? new Expr(ExprKind.Cast, p.Ty.Unq, p.Pos) { A = p } : p;
+
+    private static bool CallsBack(Func f) => f.Name is "qsort" or "bsearch" or "qsort_r" or "atexit" or "call_once" or "pthread_once";
+
+    private static bool IsSimple(Expr e) => e.Kind switch
+    {
+        ExprKind.Var or ExprKind.Int => true,
+        ExprKind.Cast or ExprKind.AddrOf or ExprKind.Member or ExprKind.Deref => IsSimple(e.A!),
+        ExprKind.Add => IsSimple(e.A!) && IsSimple(e.B!),
+        _ => false,
+    };
+
+    private static bool HasEffects(Expr e) => e.Kind switch
+    {
+        ExprKind.Var or ExprKind.Int or ExprKind.Float or ExprKind.Str or ExprKind.FuncRef => false,
+        ExprKind.Cast or ExprKind.AddrOf or ExprKind.Member or ExprKind.Deref => HasEffects(e.A!),
+        ExprKind.Add => HasEffects(e.A!) || HasEffects(e.B!),
+        _ => true,
+    };
+
+    /// <summary>Something done before an expression whose category is kept.</summary>
+    private Expr Before(Expr first, Expr e)
+    {
+        int pos = e.Pos;
+        if (e.Kind == ExprKind.Obj) { e.A = new Expr(ExprKind.Comma, e.A!.Ty, pos) { A = first, B = e.A }; return e; }
+        if (IsGl(e) && e.Ty.Kind != TypeKind.Func && !IsBits(e))
+            return new Expr(ExprKind.Deref, e.Ty, pos) { A = new Expr(ExprKind.Comma, e.Ty.Ptr, pos) { A = first, B = AddrOf(e, pos) }, XVal = e.XVal };
+        Expr v = XRvalue(e);
+        return new Expr(ExprKind.Comma, v.Ty.Unq, pos) { A = first, B = v };
+    }
+
+    private Expr Called(Expr callee, List<Expr> a, CType ret, int pos, bool throws)
+    {
+        if (ret.Kind != TypeKind.Void && !IsRef(ret)) { if (IsClass(ret)) Complete(ret); else if (!ret.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{TypeText(ret)}'"); }
+        if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" } } && _fn != null) _fn.CallsSetjmp = true;
+        if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: "sqrt" } }) return new Expr(ExprKind.Builtin, ret.Unq, pos) { Name = "sqrt", Args = [.. a] };
+        if (IsRef(ret))
+        {
+            CType t = ret.Base!;
+            var c = new Expr(ExprKind.Call, t.Ptr, pos) { A = callee, Args = [.. a], Throws = throws };
+            return new Expr(ExprKind.Deref, t, pos) { A = c, XVal = ret.Kind == TypeKind.RRef && t.Kind != TypeKind.Func, X = new ExprInfo { RefTy = ret } };
+        }
+        if (IsClass(ret))
+            return MakeObj(ret.Unq, pos, to => new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws, C = to });
+        return new Expr(ExprKind.Call, ret.Unq, pos) { A = callee, Args = [.. a], Throws = throws };
+    }
+
+    private Expr CallMethod(Func f, Expr obj, List<Expr> args, int pos) => BuildCall(f, obj, args, pos);
+
+    private Expr CallCtor(Func f, CType t, List<Expr> args, int pos)
+    {
+        if (Info(t).Abstract && _noAbstract == 0) throw Err(pos, $"cannot declare or create an object of the abstract type '{TypeText(t)}'");
+        return MakeObj(t, pos, to => CtorCall(f, to, args, pos, true));
+    }
+
+    private int _noAbstract;            // constructing a base
+
+    /// <summary>The call of a constructor on the object <paramref name="to"/>.</summary>
+    private Expr CtorCall(Func f, Expr to, List<Expr> args, int pos, bool complete)
+    {
+        FuncInfo x = f.X!;
+        if (x.Deleted) throw Err(pos, $"use of deleted function '{Pretty(f)}'");
+        CheckAccess(x.Cls!, x.Access, pos, Pretty(f));
+        if (x.Synth is Synth.CopyCtor or Synth.MoveCtor && args.Count == 1 && Trivially(x.Cls!, x.Synth) && to.Ty.Struct == x.Cls!.Struct)
+        {
+            Expr s = args[0];
+            if (s.Ty.Struct != x.Cls.Struct) s = AsBase(s, x.Cls, pos);
+            return CopyObj(to, s, pos);
+        }
+        if (x.Synth == Synth.DefaultCtor && Info(x.Cls!).TrivialDefault) return new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
+        var a = new List<Expr> { new(ExprKind.Cast, x.This!.Ty.Unq, pos) { A = MakeAddr(to, pos) } };
+        if (NeedsComplete(f)) a.Add(IntLit(complete ? 1 : 0, pos));
+        PassArgs(f, args, a, pos);
+        if (_unevaluated == 0) Refer(f);
+        var c = new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f }, Args = [.. a], Throws = !IsNoThrow(f) };
+        if (x.Consteval && _unevaluated == 0 && !InConsteval()) CheckImmediate(c, to, pos);
+        return c;
+    }
+
+    /// <summary>The bytes of an object; without the tail that a derived class may use, when that matters.</summary>
+    private Expr CopyObj(Expr to, Expr from, int pos)
+    {
+        ClassInfo x = Info(to.Ty);
+        if (x.Empty) return Discarded(from);
+        if (from.Kind == ExprKind.Obj) return BuildInto(from, to, pos);
+        if (x.NvSize < to.Ty.Size && !to.Ty.Struct!.IsUnion && x.NvSize > 0 && !IsWhole(to))
+            return new Expr(ExprKind.Init, CType.Void, pos) { A = null, B = AddrOf(to, pos), C = AddrOf(from, pos), I = x.NvSize };
+        return new Expr(ExprKind.Assign, to.Ty.Unq, pos) { A = to, B = from };
+    }
+
+    /// <summary>obj = from, by its bytes.</summary>
+    private Expr TrivialAssign(Expr obj, Expr from, FuncInfo x, int pos)
+    {
+        CType c = x.Cls!;
+        obj = Lvalued(Materialize(obj));
+        if (obj.Ty.Struct != c.Struct) obj = AsBase(obj, c, pos, false);
+        if (from.Kind is ExprKind.List or ExprKind.Ovl || from.Ty.Struct != c.Struct || !IsClass(from.Ty)) from = DerefOf(Coerce(from, NoRefOf(x), pos), pos);
+        ClassInfo i = Info(c);
+        if (from.Kind == ExprKind.Obj) AsTemp(from);
+        if (i.Empty) return Before(Discarded(from), obj);
+        if (i.NvSize == c.Size || c.Struct!.IsUnion || IsWhole(obj)) return AsLv(new Expr(ExprKind.Assign, c.Unq, pos) { A = obj, B = Lvalued(from) }, obj.Ty);
+        if (!HasEffects(obj)) return Before(CopyObj(CopyLvalue(obj, pos), from, pos), obj);
+        var (set, p) = Once(AddrOf(obj, pos));
+        return Before(set, Before(CopyObj(DerefOf(VarRef(p, pos), pos), from, pos), DerefOf(VarRef(p, pos), pos)));
+    }
+
+    private static CType NoRefOf(FuncInfo x) => RefTo(Info(x.Cls!).Ty.With(Quals.Const), false);
+
+    /// <summary>Not a base or member whose tail holds something else.</summary>
+    private static bool IsWhole(Expr e) => e.Kind == ExprKind.Var;
+
+    /// <summary>For its side effects.</summary>
+    private Expr Discarded(Expr e)
+    {
+        if (e.Kind == ExprKind.List) throw Err(e.Pos, "a braced list as an expression");
+        if (e.Kind == ExprKind.Ovl) e = Single(e);
+        if (e.Kind == ExprKind.Obj) { AsTemp(e); return new Expr(ExprKind.Cast, CType.Void, e.Pos) { A = e.A }; }
+        if (e.Kind == ExprKind.Pseudo) throw Err(e.Pos, "invalid use of a pseudo-destructor");
+        while (e is { Kind: ExprKind.Deref, A: { Kind: ExprKind.Comma, B: { } b, A: { } first } } && !HasEffects(b) && !e.Ty.Volatile) e = first;
+        while (e is { Kind: ExprKind.Deref, A: { } p } && !e.Ty.Volatile) e = p;
+        if (e.Ty.Kind is TypeKind.Func or TypeKind.Array) e = XRvalue(e);
+        e = Plained(e);
+        return e.Ty.Kind == TypeKind.Void ? e : new Expr(ExprKind.Cast, CType.Void, e.Pos) { A = e };
+    }
+
+    /// <summary>An object of class type from constructor arguments.</summary>
+    private Expr ConstructObj(CType t, List<Expr> args, int pos, bool direct, bool list = false)
+    {
+        t = t.Unq;
+        Complete(t);
+        ClassInfo x = Info(t);
+        // A prvalue of the same type is the object.
+        if (args.Count == 1 && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) return args[0];
+        if (x.Abstract && _noAbstract == 0) throw Err(pos, $"cannot create an object of the abstract type '{TypeText(t)}'");
+        if (args.Count == 0 && !x.UserCtor)
+        {
+            // Value-initialization: zeros first, then the constructor when it does something.
+            return MakeObj(t, pos, to => ValueInit(t, to, pos));
+        }
+        return MakeObj(t, pos, to => ConstructAt(t, to, args, pos, direct, list, true));
+    }
+
+    private Expr ValueInit(CType t, Expr to, int pos)
+    {
+        ClassInfo x = Info(t);
+        Expr zero = new(ExprKind.Init, CType.Void, pos) { A = to, Items = [] };
+        Func? d = DefaultCtor(t);
+        if (d == null) { if (x.Aggregate) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos), pos); throw Err(pos, $"no matching function for call to '{TypeText(t)}::{x.Name}()'"); }
+        if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
+        if (x.TrivialDefault && d.X.Synth != Synth.None) return x.Empty ? new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) } : zero;
+        Expr c = CtorCall(d, to, [], pos, true);
+        return x.Empty || d.X.Synth == Synth.None ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = zero, B = c };
+    }
+
+    /// <summary>Runs the constructor that the arguments choose on an object. <paramref name="complete"/>: not as a base.</summary>
+    private Expr ConstructAt(CType t, Expr to, List<Expr> args, int pos, bool direct, bool list, bool complete)
+    {
+        ClassInfo x = Info(t);
+        if (args.Count == 1 && complete && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) return BuildInto(args[0], to, pos);
+        Cand? c = Resolve(x.Ctors, x.CtorTmpls, args, null, null, pos, new ResolveOptions { NoExplicit = !direct && !list, Class = t }, out bool amb);
+        if (c == null && !amb && !list && direct && x.Aggregate && !x.UserCtor && args.Count > 0 && !(args.Count == 1 && IsClass(args[0].Ty) && args[0].Ty.Struct == t.Struct))
+            return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [.. args], X = new ExprInfo { Paren = true } }, pos);
+        if (c == null) throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts(args)})'{(amb ? " is ambiguous" : "")}");
+        if (list && !direct && IsExplicit(c.F)) throw Err(pos, $"converting to '{TypeText(t)}' from initializer list would use explicit constructor '{Pretty(c.F)}'");
+        return CtorCall(c.F, to, args, pos, complete);
+    }
+
+    private Func? DefaultCtor(CType t)
+    {
+        ClassInfo x = Info(t);
+        Cand? c = Resolve(x.Ctors, x.CtorTmpls, [], null, null, P, new ResolveOptions { Class = t }, out _);
+        return c?.F;
+    }
+
+    // ---- calling what an expression names ----
+
+    private Expr CallExprX(Expr callee, List<Expr> args, int pos)
+    {
+        if (callee.Kind == ExprKind.Pseudo) return Discarded(callee.A!);
+        if (callee.Kind == ExprKind.Ovl)
+        {
+            ExprInfo x = callee.X!;
+            if (callee.B is { } pm) return CallThroughMember(x.Obj!, pm, args, pos);
+            return CallSet(callee, args, pos);
+        }
+        if (IsClass(callee.Ty)) return CallObject(callee, args, pos);
+        callee = XRvalue(callee);
+        if (!callee.Ty.IsPtr || callee.Ty.Base!.Kind != TypeKind.Func) throw Err(pos, $"expression of type '{TypeText(callee.Ty)}' cannot be used as a function");
+        if (callee is { Kind: ExprKind.FuncRef, Fn.X: not null }) return BuildCall(callee.Fn, null, Checked(callee.Fn, args, pos), pos);
+        return CallPointer(callee, callee.Ty.Base!, args, null, pos);
+    }
+
+    private List<Expr> Checked(Func f, List<Expr> args, int pos)
+    {
+        if (args.Count > f.Ty.Params.Length && !f.Ty.Variadic && !f.Ty.NoProto) throw Err(pos, $"too many arguments to function '{Pretty(f)}'");
+        return args;
+    }
+
+    private Expr CallPointer(Expr callee, CType ft, List<Expr> args, Expr? self, int pos)
+    {
+        if (args.Count < ft.Params.Length || (args.Count > ft.Params.Length && !ft.Variadic)) throw Err(pos, $"too {(args.Count < ft.Params.Length ? "few" : "many")} arguments to '{TypeText(ft)}'");
+        var a = new List<Expr>();
+        if (self != null) a.Add(self);
+        for (int k = 0; k < args.Count; k++) a.Add(k < ft.Params.Length ? ParamValue(Coerce(args[k], ft.Params[k], args[k].Pos), ft.Params[k]) : VarArg(args[k]));
+        return Called(callee, a, ft.Base!, pos, !(ft.X?.NoThrow ?? false));
+    }
+
+    private Expr CallThroughMember(Expr obj, Expr pm, List<Expr> args, int pos)
+    {
+        CType mt = pm.Ty.Unq, ft = mt.Base!, self = mt.X!.Class!.With(ft.X?.FnQ ?? 0).Ptr;
+        var call = new CType(TypeKind.Func) { Base = ft.Base, Params = [self, .. ft.Params], Variadic = ft.Variadic };
+        return CallPointer(new Expr(ExprKind.Cast, call.Ptr, pos) { A = pm }, ft, args, new Expr(ExprKind.Cast, self, pos) { A = AddrOf(obj, pos) }, pos);
+    }
+
+    private Expr CallObject(Expr obj, List<Expr> args, int pos)
+    {
+        Complete(obj.Ty);
+        Sym? s = MemberOf(obj.Ty, N("operator()"));
+        var l = new List<Cand>();
+        obj = obj.Kind == ExprKind.Obj ? Materialize(obj) : obj;
+        if (s != null) Gather(l, s.Fns, s.Tmpls, args, obj, null, pos, default);
+        if (l.Count == 0)
+        {
+            // Through a conversion to a pointer to function.
+            var fns = new List<Func>();
+            Conversions(obj.Ty, fns, []);
+            foreach (Func f in fns)
+                if (Decayed(NoRef(f.Ty.Base!)) is { Kind: TypeKind.Ptr, Base.Kind: TypeKind.Func } pt && ObjectConv(obj, f) != null && pt.Base.Params.Length == args.Count)
+                    return CallExprX(XRvalue(CallMethod(f, obj, [], pos)), args, pos);
+        }
+        Cand? c = BestOf(l, out bool amb);
+        if (c == null) throw Err(pos, amb ? $"call of '({TypeText(obj.Ty)}) ({ArgTexts(args)})' is ambiguous" : $"no match for call to '({TypeText(obj.Ty)}) ({ArgTexts(args)})'");
+        CheckAccess(c.F.X!.Cls!, c.F.X.Access, pos, "operator()");
+        return BuildCall(c.F, obj, args, pos);
+    }
+
+    private Expr CallSet(Expr callee, List<Expr> args, int pos)
+    {
+        ExprInfo x = callee.X!;
+        List<Func> fns = x.Fns ?? [];
+        List<Template> tmpls = x.Tmpls ?? [];
+        bool classMember = x.Named != null;
+        if (!x.Qualified && !x.NoAdl && !classMember && x.Name != 0)
+        {
+            fns = [.. fns];
+            tmpls = [.. tmpls];
+            Adl(x.Name, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(args), fns, tmpls);
+        }
+        Expr? obj = x.Obj;
+        Cand? c = Resolve(fns, tmpls, args, obj, x.Targs, callee.Pos, default, out bool amb);
+        if (c == null && !amb && !classMember && x.Name != 0 && _prog.Runtime.TryGetValue(_names.Name(x.Name), out Func? rf) && !fns.Contains(rf))
+        {
+            rf.X ??= new FuncInfo { Scope = _root, CLinkage = true, Name = x.Name };
+            c = Viable(rf, args, null, default) is { } v ? v : null;
+        }
+        if (c == null)
+        {
+            string n = x.Name != 0 ? _names.Name(x.Name) : "function";
+            string full = (x.Named != null ? TypeText(x.Named.Unq) + "::" : "") + n;
+            if (amb) throw Err(pos, $"call of overloaded '{full}({ArgTexts(args)})' is ambiguous");
+            if (fns.Count == 0 && tmpls.Count == 0) throw Err(callee.Pos, $"'{n}' was not declared in this scope");
+            if (fns.Count == 1 && tmpls.Count == 0 && _sfinae == 0) Explain(fns[0], args, obj, pos);
+            throw Err(pos, $"no matching function for call to '{full}({ArgTexts(args)})'");
+        }
+        Func f = c.F;
+        if (f.X!.Cls != null)
+        {
+            CheckAccess(f.X.Cls, f.X.Access, callee.Pos, Pretty(f), x.Obj?.Ty ?? x.Named);
+            if (!f.X.Static && obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
+        }
+        return BuildCall(f, obj, args, pos, x.Qualified);
+    }
+
+    /// <summary>Why the only function there is does not take these arguments.</summary>
+    private void Explain(Func f, List<Expr> args, Expr? obj, int pos)
+    {
+        CType[] ps = f.Ty.Params;
+        if (args.Count > ps.Length && !f.Ty.Variadic) throw Err(pos, $"too many arguments to function '{Pretty(f)}'");
+        if (args.Count < ps.Length && !HasDefaultAt(f, args.Count)) throw Err(pos, $"too few arguments to function '{Pretty(f)}'");
+        for (int k = 0; k < args.Count && k < ps.Length; k++) if (Implicit(args[k], ps[k]) == null) throw NoConv(args[k], ps[k], args[k].Pos);
+        if (obj != null && f.X!.Cls != null && !f.X.Static && ObjectConv(obj, f) == null) throw Err(pos, $"passing '{TypeText(obj.Ty)}' as 'this' argument discards qualifiers");
+    }
+
+    // ---- operators ----
+
+    private static bool Overloadable(CType t) => t.Kind == TypeKind.Struct || t.Enum != null;
+
+    private void GatherOp(List<Cand> l, int name, List<Expr> args, int pos, byte order, bool reversed)
+    {
+        List<Expr> a = reversed ? [args[1], args[0]] : args;
+        int at = l.Count;
+        if (IsClass(a[0].Ty))
+        {
+            Complete(a[0].Ty, soft: true);
+            if (Info(a[0].Ty).Laid || Info(a[0].Ty).Completing)
+                if (MemberOf(a[0].Ty, name) is { Kind: SK.Func } m)
+                    Gather(l, m.Fns, m.Tmpls, a.Count > 1 ? [.. a.Skip(1)] : [], a[0], null, pos, default);
+        }
+        if (_names.Name(name) is not ("operator=" or "operator()" or "operator[]" or "operator->"))
+        {
+            var fns = new List<Func>();
+            var tmpls = new List<Template>();
+            if (FindOperator(name) is { } s) { if (s.Fns != null) fns.AddRange(s.Fns); if (s.Tmpls != null) tmpls.AddRange(s.Tmpls); }
+            Adl(name, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(a), fns, tmpls);
+            Gather(l, fns, tmpls, a, null, null, pos, default);
+        }
+        for (int k = l.Count - 1; k >= at; k--)
+        {
+            Cand c = l[k];
+            if (order == 0 && !reversed) continue;
+            c.Order = order;
+            c.Rewritten = true;
+            c.Reversed = reversed;
+            if (reversed)
+            {
+                // The same function as written the other way round needs no second candidate.
+                (c.Convs[0], c.Convs[1]) = (c.Convs[1], c.Convs[0]);
+            }
+            if (_names.Name(name) == "operator==" && (reversed || order != 0) && HasNotEqual(c, args)) l.RemoveAt(k);
+        }
+    }
+
+    /// <summary>An operator== with a matching operator!= is not rewritten.</summary>
+    private bool HasNotEqual(Cand c, List<Expr> args)
+    {
+        FuncInfo x = c.F.X!;
+        int ne = N("operator!=");
+        Sym? s = x.Cls != null ? MemberOf(x.Cls, ne) : x.Scope.Space is var sp && x.Tmpl != null ? sp.Find(ne) : x.Scope.Space.Find(ne);
+        if (s?.Fns != null) foreach (Func f in s.Fns) if (f.X!.Cls == x.Cls && f.Ty.Params.Length == c.F.Ty.Params.Length && f.Ty.Params.Zip(c.F.Ty.Params).All(p => SameType(p.First.Unq, p.Second.Unq))) return true;
+        if (s?.Tmpls != null && c.T != null) foreach (Template t in s.Tmpls) if (t.ParamPats.Length == c.T.ParamPats.Length && t.ParamPats.Zip(c.T.ParamPats).All(p => SameType(p.First, p.Second))) return true;
+        return false;
+    }
+
+    /// <summary>Unqualified lookup that passes over members.</summary>
+    private Sym? FindOperator(int name)
+    {
+        for (Scope? s = _scope; s != null; s = s.Parent)
+        {
+            if (s.Kind is ScopeKind.Class or ScopeKind.Template or ScopeKind.Enum) continue;
+            if (s.Kind == ScopeKind.Namespace)
+            {
+                if (InSpace(s, name) is { Kind: SK.Func } y) return y;
+                continue;
+            }
+            if (s.Map != null && s.Map.TryGetValue(name, out Sym? f) && f.Kind == SK.Func) return f;
+            if (s.Used != null) foreach (Scope u in s.Used) if (InSpace(u, name) is { Kind: SK.Func } y) return y;
+        }
+        return null;
+    }
+
+    private static string OpText(ExprKind op) => op switch
+    {
+        ExprKind.Add => "+", ExprKind.Sub => "-", ExprKind.Mul => "*", ExprKind.Div => "/", ExprKind.Rem => "%", ExprKind.Shl => "<<", ExprKind.Shr => ">>",
+        ExprKind.BitAnd => "&", ExprKind.BitOr => "|", ExprKind.BitXor => "^", ExprKind.Eq => "==", ExprKind.Ne => "!=", ExprKind.Lt => "<", ExprKind.Le => "<=",
+        ExprKind.Gt => ">", ExprKind.Ge => ">=", ExprKind.LogAnd => "&&", ExprKind.LogOr => "||", _ => "?",
+    };
+
+    /// <summary>A user-defined operator for these operands, called; null: the built-in one is meant.</summary>
+    private Expr? UserOp(string op, List<Expr> args, int pos)
+    {
+        bool any = false, cls = false;
+        foreach (Expr a in args) if (a.Kind is not (ExprKind.List or ExprKind.Ovl) && Overloadable(a.Ty)) { any = true; cls |= a.Ty.Kind == TypeKind.Struct; }
+        if (!any) return null;
+        for (int k = 0; k < args.Count; k++) if (args[k].Kind == ExprKind.Obj && args[k].V!.Place == null && op != "=") { }
+        var l = new List<Cand>();
+        GatherOp(l, N("operator" + op), args, pos, 0, false);
+        if (args.Count == 2)
+        {
+            if (op == "==") GatherOp(l, N("operator=="), args, pos, 0, true);
+            else if (op == "!=") { GatherOp(l, N("operator=="), args, pos, 1, false); GatherOp(l, N("operator=="), args, pos, 1, true); }
+            else if (op is "<" or ">" or "<=" or ">=") { GatherOp(l, N("operator<=>"), args, pos, 2, false); GatherOp(l, N("operator<=>"), args, pos, 2, true); }
+            else if (op == "<=>") GatherOp(l, N("operator<=>"), args, pos, 0, true);
+        }
+        if (l.Count == 0) return null;
+        Cand? c = BestOf(l, out bool amb);
+        if (amb) { if (!cls) return null; throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }
+        // Among enumerations and numbers the built-in operator competes: it promotes exactly the enumerations.
+        if (!cls && Array.Exists(c!.Convs, x => x!.Rank > 0)) return null;
+        if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && BuiltinFits(args) && op is not ("=" or "[]" or "->" or ",")) return null;
+        Func f = c!.F;
+        if (c.Reversed) args = [args[1], args[0]];
+        Expr r;
+        if (f.X!.Cls != null && !f.X.Static)
+        {
+            CheckAccess(f.X.Cls, f.X.Access, pos, "operator" + op);
+            r = BuildCall(f, args[0], [.. args.Skip(1)], pos);
+        }
+        else if (f.X.Cls != null) r = BuildCall(f, args[0], [.. args.Skip(1)], pos);
+        else r = BuildCall(f, null, args, pos);
+        if (c.Order == 1) return XNot(r, pos);
+        if (c.Order == 2 || (op == "<=>" && c.Reversed))
+        {
+            Expr zero = IntLit(0, pos);
+            zero.X = new ExprInfo { NullLit = true };
+            if (op == "<=>") return XBinaryOp("<=>", zero, r, pos);
+            return c.Reversed ? XBinaryOp(op, zero, r, pos) : XBinaryOp(op, r, zero, pos);
+        }
+        return r;
+    }
+
+    /// <summary>Whether the operands convert to numbers or pointers with no more than a conversion function.</summary>
+    private bool BuiltinFits(List<Expr> args)
+    {
+        foreach (Expr a in args)
+        {
+            if (a.Kind is ExprKind.List or ExprKind.Ovl) return false;
+            if (!IsClass(a.Ty)) continue;
+            var fns = new List<Func>();
+            Conversions(a.Ty, fns, []);
+            if (!fns.Exists(f => !f.X!.Explicit && NoRef(f.Ty.Base!).IsScalar)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>A class operand of a built-in operator, by its conversion function.</summary>
+    private Expr ScalarOperand(Expr e, string op, int pos, CType? like = null)
+    {
+        if (!IsClass(e.Ty)) return e;
+        var fns = new List<Func>();
+        Conversions(e.Ty, fns, []);
+        Func? one = null;
+        int score = -1;
+        bool amb = false;
+        foreach (Func f in fns)
+        {
+            if (f.X!.Explicit && IsExplicit(f)) continue;
+            if (f.X.AutoRet) NeedType(f);
+            CType t = Decayed(NoRef(f.Ty.Base!));
+            if (!t.IsScalar || ObjectConv(e, f) == null) continue;
+            int s = like != null && SameType(t, Decayed(like)) ? 3 : like != null && t.IsArith && like.IsArith ? 1 : like is { IsPtr: true } == t.IsPtr ? 1 : 0;
+            if (one != null && s == score && !SameType(NoRef(one.Ty.Base!).Unq, NoRef(f.Ty.Base!).Unq)) amb = true;
+            else if (s == score && one != null) { if (CompareIcs(ObjectConv(e, f)!, ObjectConv(e, one)!) < 0) one = f; }
+            if (s > score) { (one, score, amb) = (f, s, false); }
+        }
+        if (one == null || amb) throw Err(pos, $"no match for 'operator{op}' (operand type '{TypeText(e.Ty)}')");
+        return CallMethod(one, e, [], pos);
+    }
+}

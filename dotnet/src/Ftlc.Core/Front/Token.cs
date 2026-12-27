@@ -35,6 +35,11 @@ public enum Kw
     True, False, Nullptr, Constexpr, Attribute, Attribute2, Asm, Asm2, Asm3, Int128, Int128T, Extension, Inline2,
     Inline3, Const2, Const3, Volatile2, Volatile3, Signed2, Signed3, Restrict2, Restrict3, AutoType, Label, BitInt,
     Float128, Count,
+    // C++ only: names in C.
+    Class = Count, Namespace, Template, Typename, Operator, New, Delete, This, Try, Catch, Throw, Using, Virtual, Explicit,
+    Friend, Mutable, Public, Private, Protected, Concept, Requires, Noexcept, Decltype, StaticCast, DynamicCast,
+    ReinterpretCast, ConstCast, Typeid, CoAwait, CoYield, CoReturn, Constinit, Consteval, WcharT, Char8T, Char16T, Char32T,
+    CxxCount,
 }
 
 public static class Keywords
@@ -50,11 +55,15 @@ public static class Keywords
         "__attribute", "asm", "__asm__", "__asm", "__int128", "__int128_t", "__extension__", "__inline", "__inline__",
         "__const", "__const__", "__volatile__", "__volatile", "__signed__", "__signed", "__restrict", "__restrict__",
         "__auto_type", "__label__", "_BitInt", "__float128",
+        "class", "namespace", "template", "typename", "operator", "new", "delete", "this", "try", "catch", "throw", "using",
+        "virtual", "explicit", "friend", "mutable", "public", "private", "protected", "concept", "requires", "noexcept",
+        "decltype", "static_cast", "dynamic_cast", "reinterpret_cast", "const_cast", "typeid", "co_await", "co_yield",
+        "co_return", "constinit", "consteval", "wchar_t", "char8_t", "char16_t", "char32_t",
     ];
 
     public static void Register(Support.Interner names)
     {
-        if (Spelling.Length != (int)Kw.Count) throw new InvalidOperationException("keyword table");
+        if (Spelling.Length != (int)Kw.CxxCount) throw new InvalidOperationException("keyword table");
         for (int k = 0; k < Spelling.Length; k++)
             if (names.Intern(Spelling[k]) != k) throw new InvalidOperationException("keyword listed twice");
     }

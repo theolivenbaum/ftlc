@@ -37,20 +37,24 @@ public sealed class Compiler
     private readonly HashSet<Func> _seen = [];
     private readonly HashSet<Var> _vars = [];
 
-    private Compiler(CompileOptions o)
+    private Compiler(CompileOptions o, bool cxx)
     {
         _o = o;
         RuntimeSource rt = RuntimeSource.Instance;
-        _names = new Interner(rt.Names);
-        _map = new SourceMap(rt.Map);
+        Library? lib = cxx ? Library.Instance : null;
+        _names = new Interner(lib?.Names ?? rt.Names);
+        _map = new SourceMap(lib?.Map ?? rt.Map);
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC };
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
     {
-        try { return new Compiler(options).Run(sources); }
+        try { return new Compiler(options, sources.Any(s => IsCxx(s.Path))).Run(sources); }
         catch (AggregateException e) when (e.InnerExceptions.OfType<CompileError>().FirstOrDefault() is { } first) { throw first; }
     }
+
+    /// <summary>C++ by the file's name.</summary>
+    public static bool IsCxx(string path) => Path.GetExtension(path) is ".cpp" or ".cc" or ".cxx" or ".C" or ".c++" or ".hpp" or ".cppm";
 
     private byte[] Run(IReadOnlyList<Source> sources)
     {
@@ -58,12 +62,15 @@ public sealed class Compiler
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
         foreach (Source s in sources)
         {
-            var pp = new Preprocessor(_names, _map, _o.Files, _o.IncludeDirs);
+            bool cxx = IsCxx(s.Path);
+            var pp = new Preprocessor(_names, _map, _o.Files, _o.IncludeDirs) { Cxx = cxx };
             pp.DefineHeaderMacros();
             if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
             foreach (string d in _o.Defines) pp.Define(d);
+            if (cxx) { _parser.ParseUserCxx(pp.Run(_map.Add(s.Path, Lexer.JoinLinesCxx(s.Text))), pp.Headers); continue; }
             _parser.ParseUser(pp.Run(_map.Add(s.Path, Lexer.JoinLines(s.Text))));
         }
+        _parser.FinishCxx();
         if (_prog.Main is not { } main) throw new CompileError("error: undefined function 'main'");
         _parser.ParseReferenced(["__ftl_exit"]);
         _parser.ResolveFallbacks();
@@ -76,7 +83,7 @@ public sealed class Compiler
         ReachVar("environ");
         ReachVar("__ftl_envp");
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction);
+        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction);
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -92,6 +99,7 @@ public sealed class Compiler
             Refs(ir);
         }
 
+        Lower.PruneChecks(functions);
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -126,6 +134,15 @@ public sealed class Compiler
     {
         if (!_prog.Runtime.TryGetValue(name, out Func? f)) throw new CompileError($"error: the runtime has no '{name}'");
         _parser.Refer(f);
+        _parser.ParseReferenced([]);
+        return f;
+    }
+
+    private Var LibraryVariable(string name) => _parser.LibraryVariable(name);
+
+    private Func LibraryFunction(string name)
+    {
+        Func f = _parser.LibraryFunction(name);
         _parser.ParseReferenced([]);
         return f;
     }

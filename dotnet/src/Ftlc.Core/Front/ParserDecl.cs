@@ -7,7 +7,7 @@ public sealed partial class Parser
 {
     private struct Attrs
     {
-        public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn;
+        public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn, NoUnique, Final;
         public int Align;
     }
 
@@ -58,6 +58,7 @@ public sealed partial class Parser
                     if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }
                     if (gnu) { Attribute(ref a); continue; }
                     if (!scoped && _names.Name(_t[_i].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
+                    else if (_cxx && !scoped && _names.Name(_t[_i].Sym) == "no_unique_address") a.NoUnique = true;
                     Advance();
                     if (K == Tok.LParen) SkipBalanced();
                 }
@@ -115,6 +116,7 @@ public sealed partial class Parser
 
     private bool StartsType(int at = 0)
     {
+        if (_cxx) return XStartsType(at);
         Token t = _t[_i + at];
         if (t.Kind == Tok.LBracket && _t[_i + at + 1].Kind == Tok.LBracket) return true;
         if (t.Kind != Tok.Ident) return false;
@@ -581,6 +583,7 @@ public sealed partial class Parser
     /// <summary>A type name within an expression. What computes its array sizes has to run before the expression.</summary>
     private CType TypeName(out List<Stmt>? sizes)
     {
+        if (_cxx) { sizes = null; return TypeId(); }
         var outer = _pendingVla;
         _pendingVla = null;
         CType t = TypeName();

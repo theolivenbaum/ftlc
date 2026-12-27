@@ -6,6 +6,7 @@ public sealed partial class Parser
 {
     private Expr Expression()
     {
+        if (_cxx) return XExpression();
         Expr e = Assignment();
         while (K == Tok.Comma)
         {
@@ -19,6 +20,7 @@ public sealed partial class Parser
 
     private Expr Assignment()
     {
+        if (_cxx) return XRvalue(XAssignment());
         Expr l = Conditional();
         int pos = P;
         ExprKind op;
@@ -46,6 +48,7 @@ public sealed partial class Parser
 
     private Expr Conditional()
     {
+        if (_cxx) return XConditional();
         Expr c = BinaryExpr(1);
         if (K != Tok.Question) return c;
         int pos = P;

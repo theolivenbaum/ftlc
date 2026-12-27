@@ -25,7 +25,7 @@ public sealed class DiskFiles : IFileProvider
     public byte[]? Read(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
 }
 
-public sealed class Preprocessor
+public sealed partial class Preprocessor
 {
     private struct Source
     {
@@ -89,13 +89,14 @@ public sealed class Preprocessor
         if (_headerMacros) return;
         _headerMacros = true;
         DefineAll(HeaderLines.Value, keep: true);
+        if (Cxx) { NotInCxx(); return; }
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
 
     private void DefineAll(string[] lines, bool keep = false)
     {
         SourceFile f = _map.Add("<built-in>", Encoding.UTF8.GetBytes(string.Join('\n', lines)));
-        Token[] t = Lexer.Lex(f, _names, _map);
+        Token[] t = Lexer.Lex(f, _names, _map, Cxx);
         for (int i = 0; t[i].Kind != Tok.Eof;) Define(t, ref i, keep);
     }
 
@@ -109,6 +110,7 @@ public sealed class Preprocessor
     public Token[] Run(params ReadOnlySpan<SourceFile> files)
     {
         _out.Clear();
+        if (Cxx) CxxMacros();
         foreach (SourceFile f in files) ProcessFile(f);
         _out.Add(new Token { Kind = Tok.Eof, Flags = TokFlags.LineStart, Pos = files[^1].Base + files[^1].Text.Length });
         return [.. _out];
@@ -120,7 +122,7 @@ public sealed class Preprocessor
     {
         if (++_includeDepth > 200) throw _map.Error(f.Base, "#include nested too deeply");
         int bottom = _depth;
-        Push(new Source { Tokens = Lexer.Lex(f, _names, _map), IsFile = true, Barrier = true });
+        Push(new Source { Tokens = Lexer.Lex(f, _names, _map, Cxx), IsFile = true, Barrier = true });
         _stack[_depth - 1].End = _stack[_depth - 1].Tokens.Length - 1;
         var conds = new Stack<Cond>();
         while (true)
@@ -324,9 +326,10 @@ public sealed class Preprocessor
         {
             if (_once.Contains(path)) return;
             byte[] text = _files.Read(path)!;
-            ProcessFileKeepingStack(_map.Add(path, Lexer.JoinLines(text)));
+            ProcessFileKeepingStack(_map.Add(path, Cxx ? Lexer.JoinLinesCxx(text) : Lexer.JoinLines(text)));
             return;
         }
+        if (Cxx && CxxHeader(name)) return;
         if (IsBuiltinHeader(name))
         {
             DefineHeaderMacros();
@@ -575,7 +578,7 @@ public sealed class Preprocessor
         var text = new byte[x.Length + y.Length];
         x.CopyTo(text);
         y.CopyTo(text.AsSpan(x.Length));
-        Token[] r = Lexer.Lex(new SourceFile("<paste>", text, pos), _names, _map);
+        Token[] r = Lexer.Lex(new SourceFile("<paste>", text, pos), _names, _map, Cxx);
         if (r.Length != 2)
             throw _map.Error(pos, $"pasting \"{Encoding.UTF8.GetString(x)}\" and \"{Encoding.UTF8.GetString(y)}\" does not give a valid token");
         r[0].Pos = pos;
@@ -660,7 +663,7 @@ public sealed class Preprocessor
         if (a.Length == 0) return false;
         bool angled = a[0].Kind == Tok.Lt;
         string name = angled ? Spell(a.AsSpan(1, a.Length - 2)).Replace(" ", "") : _names.Name(a[0].Sym).Trim('"');
-        return Resolve(name, angled, pos) != null || Builtin.Contains(name);
+        return Resolve(name, angled, pos) != null || Builtin.Contains(name) || (Cxx && CxxNames.Contains(name));
     }
 
     // ---- #if ----

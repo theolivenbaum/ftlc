@@ -6,7 +6,7 @@ using Ftlc.Support;
 namespace Ftlc.Front;
 
 /// <summary>Bytes to preprocessing tokens. Long runs (blanks, comments, names) are scanned with vectors.</summary>
-public static class Lexer
+public static partial class Lexer
 {
     private const byte ClsIdent = 1, ClsDigit = 2, ClsBlank = 4;
     private static readonly byte[] Class = MakeClasses();
@@ -72,7 +72,7 @@ public static class Lexer
         return i;
     }
 
-    public static Token[] Lex(SourceFile file, Interner names, SourceMap map)
+    public static Token[] Lex(SourceFile file, Interner names, SourceMap map, bool cxx = false)
     {
         ReadOnlySpan<byte> s = file.Text;
         var o = ArrayPool<Token>.Shared.Rent(s.Length / 3 + 64);
@@ -121,18 +121,25 @@ public static class Lexer
                 else if (cls != 0)
                 {
                     i = NameEnd(s, i);
-                    if (i < s.Length && s[i] is (byte)'"' or (byte)'\'' && IsPrefix(s[start..i]))
+                    if (cxx && i < s.Length && s[i] == '"' && RawPrefix(s[start..i]) is >= 0 and var pre)
+                    {
+                        kind = Tok.Str;
+                        sym = names.Intern(Raw(s, start, pre, ref i, file, map));
+                    }
+                    else if (i < s.Length && s[i] is (byte)'"' or (byte)'\'' && IsPrefix(s[start..i]))
                     {
                         kind = s[i] == '"' ? Tok.Str : Tok.Char;
                         i = LiteralEnd(s, i, file, map);
+                        if (cxx) i = SuffixEnd(s, i);
+                        sym = names.Intern(s[start..i]);
                     }
-                    else kind = Tok.Ident;
-                    sym = names.Intern(s[start..i]);
+                    else { kind = Tok.Ident; sym = names.Intern(s[start..i]); }
                 }
                 else if (c is (byte)'"' or (byte)'\'')
                 {
                     kind = c == '"' ? Tok.Str : Tok.Char;
                     i = LiteralEnd(s, i, file, map);
+                    if (cxx) i = SuffixEnd(s, i);
                     sym = names.Intern(s[start..i]);
                 }
                 else
