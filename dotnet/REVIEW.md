@@ -133,6 +133,8 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 
 16. (Fixed: "Inline assembly: the x87 constraints t and u and a register variable on rsp") `register unsigned long sp __asm__("rsp");` reads as 0 outside of `asm`,
     and as a `+r` operand it set the stack pointer to 0.
+17. (Fixed: "arm64 Linux: += on an _Atomic long double is atomic") On ARM64 Linux, `+=`, `++` and `--` on an
+    `_Atomic long double` (a double in 16 bytes there) were a plain read and write: threads lost updates.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined

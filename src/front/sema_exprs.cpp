@@ -2124,6 +2124,7 @@ Expr* Parser::atomic_cas_loop(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc lo
         e->a = result;
         return e;
     }
+    if (t->is_float() && w == 16) w = 8;    // a long double that is a double, and padding
     if ((!t->is_scalar() && !parts) || !(w == 1 || w == 2 || w == 4 || w == 8)) return nullptr;
     Type* vt = unqualified_type(t, true);
     Type* it = w == 1 ? uchar_type : w == 2 ? ushort_type : w == 4 ? uint_type : ulong_type;
