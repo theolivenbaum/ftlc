@@ -294,7 +294,7 @@ public sealed partial class Compiler
         Coroutines.Split(functions, _o.Level);
         Exceptions.Prune(functions);
         UndefinedVars(lower);
-        LetGo(); 
+        LetGo();
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -315,7 +315,7 @@ public sealed partial class Compiler
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
         var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
-        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => { code[k] = gen.Run(functions[k], _o.Level > 0); functions[k] = null!; });
+        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => { code[k] = gen.Run(functions[k], _o.Level > 0); if (!keeps) functions[k] = null!; });
         _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)

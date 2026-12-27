@@ -588,6 +588,7 @@ public sealed partial class Parser
             case ExprKind.Int: c.I = e.I; c.Hi = e.Post ? e.Hi : t.IsUnsigned ? 0 : e.I >> 63; return c;
             case ExprKind.Float: c.F = e.F; return c;
             case ExprKind.LdConst: c.L = e.L; return c;
+            case ExprKind.Quad: c.I = (long)(ulong)e.Quad; c.Hi = (long)(ulong)(e.Quad >> 64); return c;
             case ExprKind.FuncRef: c.Fn = e.Fn; return c;
             case ExprKind.Decay or ExprKind.AddrOf: return Lv(e.A!);
             case ExprKind.Var when e.V!.X is { Const: { } k, RefConst: false } && k.Ty.IsScalar && !_frame!.Vars.ContainsKey(e.V): return Ev(k);
@@ -612,8 +613,7 @@ public sealed partial class Parser
             case ExprKind.Neg:
                 c = Ev(e.A!);
                 if (c.IsAddress) break;
-                if (t.IsX87) c.L = c.L.Negate();
-                else if (t.IsFloat) c.F = -c.F;
+                if (t.IsFloat) c = FloatFormat.Negate(c, t);
                 else { if (!t.IsUnsigned && !t.Is128 && c.I == (t.Size == 4 ? int.MinValue : long.MinValue)) throw new NotConstant("overflow in constant expression"); Set(ref c, -Get(c), t); }
                 return c;
             case ExprKind.BitNot: c = Ev(e.A!); if (c.IsAddress) break; Set(ref c, ~Get(c), t); return c;
@@ -644,7 +644,7 @@ public sealed partial class Parser
             {
                 Const at = Lv(e.A!);
                 Const old = Get(e.A!, at), v;
-                if (e.Calc!.IsFloat) { v = Conv(old, e.A!.Ty.Unq, e.Calc); v.F += e.I; v = Conv(v, e.Calc, e.A.Ty.Unq); }
+                if (e.Calc!.IsFloat) v = Conv(Bin(ExprKind.Add, Conv(old, e.A!.Ty.Unq, e.Calc), FloatFormat.FromInt(e.I, false, e.Calc), e.Calc), e.Calc, e.A.Ty.Unq);
                 else v = Conv(Bin(ExprKind.Add, Conv(old, e.A!.Ty.Unq, e.Calc), new Const { I = e.I, Hi = e.I >> 63 }, e.Calc), e.Calc, e.A.Ty.Unq);
                 Put(e.A!, at, v);
                 return e.Post ? old : v;
@@ -679,7 +679,7 @@ public sealed partial class Parser
     {
         if (x.O != null && y.O != null && x.O != y.O && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
         if (x.IsAddress && y.IsAddress && (x.Fn != y.Fn) && op is ExprKind.Eq or ExprKind.Ne) return new Const { I = op == ExprKind.Ne ? 1 : 0 };
-        if (t.IsFloat && !t.IsX87 && op == ExprKind.Div && y.F == 0) throw new NotConstant("division by zero is not a constant expression");
+        if (t.IsFloat && op == ExprKind.Div && FloatFormat.IsZero(y, t)) throw new NotConstant("division by zero is not a constant expression");
         if (t.IsInteger && !t.IsUnsigned && !t.Is128 && op is ExprKind.Add or ExprKind.Sub or ExprKind.Mul && !x.IsAddress && !y.IsAddress)
         {
             Int128 r = op == ExprKind.Add ? (Int128)x.I + y.I : op == ExprKind.Sub ? (Int128)x.I - y.I : (Int128)x.I * y.I;

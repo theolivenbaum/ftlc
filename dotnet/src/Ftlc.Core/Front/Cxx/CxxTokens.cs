@@ -202,7 +202,7 @@ internal static class CxxHeaders
         if (wide || prim) { h.Add("&wprim"); h.Add("locale"); }
         if (wide) h.Add("&wide");
         if (file) h.Add("&wfile");
-        if ((all || any("format", "print", "chrono")) && (wideText || has("wchar_t") || has("wstring") || has("wformat_context"))) h.Add("&wfmt");
+        if ((all || any("format", "print", "chrono")) && (wideText || has("wchar_t") || has("wstring") || Mentions(used, names, "wformat_context", "wformat_args", "make_wformat_args", "wformat_string", "wformat_parse_context"))) h.Add("&wfmt");
         if (has("pmr") || has("allocator_arg") || has("allocator_arg_t") || Mentions(used, names, "uses_allocator", "using_allocator")) h.Add("@alloc");
         return h;
     }

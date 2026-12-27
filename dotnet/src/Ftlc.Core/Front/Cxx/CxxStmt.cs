@@ -1224,7 +1224,7 @@ public sealed partial class Parser
             else if (cls.Struct.IsUnion && (anyUnion || l.Exists(q => q.F != null))) continue;
             else if (m.X.Init.Has)
             {
-                Given g = At(m.X.Init, c.Scope, () => { Expr? old = _this; _this = self; try { return ReadInit(); } finally { _this = old; } });
+                Given g = CalledAt(_fn?.X is { Ctor: true, Synth: Synth.None } ? _t[l.Count == 0 ? _i : _i - 1].Pos : c.Pos, () => At(m.X.Init, c.Scope, () => { Expr? old = _this; _this = self; try { return ReadInit(); } finally { _this = old; } }));
                 code = MemberCode(m, place, g, pos);
             }
             else if (cls.Struct.IsUnion) continue;

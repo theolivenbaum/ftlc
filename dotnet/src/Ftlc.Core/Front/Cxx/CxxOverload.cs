@@ -315,16 +315,24 @@ public sealed partial class Parser
         Src s = x.Defaults is { } d && k < d.Length ? d[k] : default;
         if (!s.Has) throw Err(pos, $"too few arguments to function '{Pretty(f)}'");
         CType p = f.Ty.Params[k];
+        if (x.Ctor && _i > 0 && _t[_i - 1] is { Kind: Tok.RParen or Tok.RBrace } end) pos = end.Pos;       // after T() and T{}
         return At(s, x.DefaultScope ?? x.ParamScope ?? x.Scope, () =>
         {
             Expr? t = _this;
             _this = null;
             _pat = false;
-            int outer = _defaultPos;
-            if (outer == 0) _defaultPos = pos;
-            try { return Coerce(K == Tok.LBrace ? BracedList() : XAssignment(), p, P); }
-            finally { _this = t; _defaultPos = outer; }
+            try { return CalledAt(pos, () => Coerce(K == Tok.LBrace ? BracedList() : XAssignment(), p, P)); }
+            finally { _this = t; }
         });
+    }
+
+    /// <summary>Reads a default argument or initializer for something at <paramref name="pos"/>.</summary>
+    private T CalledAt<T>(int pos, Func<T> f)
+    {
+        int outer = _defaultPos;
+        if (outer == 0) _defaultPos = pos;
+        try { return f(); }
+        finally { _defaultPos = outer; }
     }
 
     private int _defaultPos;            // where the call is whose default argument is read, for source_location

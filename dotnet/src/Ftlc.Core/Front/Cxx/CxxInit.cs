@@ -511,7 +511,7 @@ public sealed partial class Parser
     private Expr MemberInit(Field f, ClassInfo of, Expr self)
     {
         Expr p = AddrOf(CopyLvalue(self, P), P);
-        return At(f.X!.Init, of.Scope, () =>
+        return CalledAt(_i > 0 && _t[_i - 1].Kind == Tok.RBrace ? _t[_i - 1].Pos : P, () => At(f.X!.Init, of.Scope, () =>
         {
             Expr? old = _this;
             _this = p.Ty.Base!.Struct == of.Ty.Struct ? p : new Expr(ExprKind.Cast, of.Ty.Ptr, P) { A = p };
@@ -525,7 +525,7 @@ public sealed partial class Parser
                 return l;
             }
             finally { _this = old; }
-        });
+        }));
     }
 
     /// <summary>The elements k..n of an array that the list says nothing about.</summary>

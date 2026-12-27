@@ -29,7 +29,7 @@ compare_three_way_result_t<C> operator<=>(const queue<T, C>& a, const queue<T, C
 // As the prelude's, but less special than what each adaptor has for ranges.
 //@drop template <class T, unsigned long N, class Ad> requires requires(__range_view<T*> v, Ad ad) { typename Ad::__ftl_ad; static_cast<__range_view<T*>&&>(v) | ad; }
 template <class A, class Ad, class T = remove_extent_t<remove_reference_t<A>>>
-  requires(is_lvalue_reference_v<A> && is_bounded_array_v<remove_reference_t<A>> && requires(__range_view<T*> v, Ad ad) { typename Ad::__ftl_ad; static_cast<__range_view<T*>&&>(v) | ad; })
+  requires(is_lvalue_reference_v<A> && is_bounded_array_v<remove_reference_t<A>> && !requires { typename Ad::__ftl_pipe_a; } && requires(__range_view<T*> v, Ad ad) { typename Ad::__ftl_ad; static_cast<__range_view<T*>&&>(v) | ad; })
 auto operator|(A&& a, Ad ad) { return __range_view<T*>{a, a + extent_v<remove_reference_t<A>>} | ad; }
 //@drop template <class R, class Ad> requires(__ftl_rg<R> && !__ftl_owned_container<R> && requires { typename remove_cvref_t<Ad>::__ftl_user_closure; })
 template <class R, class Ad> requires(__ftl_rg<R> && !__ftl_owned_container<R> && !is_bounded_array_v<remove_reference_t<R>> && requires { typename remove_cvref_t<Ad>::__ftl_user_closure; })
@@ -200,3 +200,20 @@ using ::std::pmr::monotonic_buffer_resource;
 template <class C, class Tr, class P>
 requires(__ftl_is_uptr<P> && requires(basic_ostream<C, Tr>& os, const P& p) { os << p.get(); })
 basic_ostream<C, Tr>& operator<<(basic_ostream<C, Tr>& os, const P& p) { os << p.get(); return os; }
+//@section format print
+//@drop template <class Ctx> struct basic_format_args {
+template <class Ctx> struct basic_format_args {
+  const __ftl_fmt_arg* __a = nullptr;
+  long __n = 0;
+  template <unsigned long N> basic_format_args(const __ftl_fmt_store<N>& s) noexcept : __a(s.__a), __n((long)N) {}
+  basic_format_arg<Ctx> get(unsigned long i) const noexcept {
+    if (i >= (unsigned long)__n) return {};
+    basic_format_arg<format_context> a = __a[i].ba(__a[i].ptr());
+    if constexpr (is_same_v<Ctx, format_context>) return a;
+    else {
+      basic_format_arg<Ctx> r;
+      r.__t = a.__t, r.__i = a.__i, r.__u = a.__u, r.__d = a.__d, r.__p = a.__p, r.__n = a.__n;
+      return r;
+    }
+  }
+};
