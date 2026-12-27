@@ -15,7 +15,7 @@ public sealed class Program
     public bool AnyAlias;
     public List<Func> Constructors = [], Destructors = [];
     /// <summary>The runtime's functions by name, for calls that lowering makes itself.</summary>
-    public Dictionary<string, Func> Runtime = [];
+    public readonly RuntimeFunctions Runtime = new();
     /// <summary>The program itself has long double values.</summary>
     public bool LongDoubles;
     /// <summary>What the runtime asks about the whole program: whether a variable is ever written, whether there are threads, or
@@ -47,7 +47,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         public Symbol? Outer;
     }
 
-    private sealed class Tag { public CType Ty = null!; public int Depth; public Tag? Outer; }
+    private sealed class Tag { public CType Ty = null!; public int Depth; public bool Runtime; public Tag? Outer; }
 
     private readonly Interner _names = names;
     private readonly SourceMap _map = map;
@@ -57,8 +57,8 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     private bool _runtime;
     private Symbol?[] _syms = new Symbol?[4096];
     private Tag?[] _tags = new Tag?[4096];
-    private readonly Stack<(int Sym, bool Tag)> _undo = new();
-    private readonly Stack<int> _marks = new();
+    private Stack<(int Sym, bool Tag)> _undo = new();
+    private Stack<int> _marks = new();
     private readonly Dictionary<string, Var> _externVars = [];
     private readonly Dictionary<string, Func> _externFuncs = [];
     private int _pack;
@@ -163,14 +163,26 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         }
     }
 
-    private Symbol? Lookup(int s) => s < _syms.Length ? _syms[s] : null;
-    private Tag? LookupTag(int s) => s < _tags.Length ? _tags[s] : null;
+    private Symbol? Lookup(int s)
+    {
+        Symbol? x = s < _syms.Length ? _syms[s] : null;
+        if (_inLate) while (x is { Runtime: false }) x = x.Outer;
+        return x == null && _onDemand != null && LoadLate(s) ? Lookup(s) : x;
+    }
+
+    private Tag? LookupTag(int s)
+    {
+        Tag? x = s < _tags.Length ? _tags[s] : null;
+        if (_inLate) while (x is { Runtime: false }) x = x.Outer;
+        return x;
+    }
 
     private void Bind(int s, Symbol x)
     {
         if (s >= _syms.Length) Array.Resize(ref _syms, Math.Max(s + 1, _syms.Length * 2));
         x.Depth = Depth;
         x.Runtime = _runtime;
+        if (_inLate && Depth == 0) { BindLate(s, x); return; }
         x.Outer = _syms[s];
         _syms[s] = x;
         _undo.Push((s, false));
@@ -179,7 +191,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     private void BindTag(int s, CType t)
     {
         if (s >= _tags.Length) Array.Resize(ref _tags, Math.Max(s + 1, _tags.Length * 2));
-        _tags[s] = new Tag { Ty = t, Depth = Depth, Outer = _tags[s] };
+        _tags[s] = new Tag { Ty = t, Depth = Depth, Runtime = _runtime, Outer = _tags[s] };
         _undo.Push((s, true));
     }
 
@@ -189,6 +201,14 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     public void ParseRuntime(Token[] tokens)
     {
         _runtime = true;
+        BuiltinTypes();
+        ParseUnit(tokens);
+        foreach (var (name, by) in _wide) Stand(name, by);
+        _runtime = false;
+    }
+
+    private void BuiltinTypes()
+    {
         foreach (var (n, t) in new[]
         {
             ("_Float16", CType.Float16), ("__bf16", CType.BFloat16), ("_Float32", CType.Float32), ("_Float64", CType.Float64), ("_Float32x", CType.Float32x),
@@ -197,9 +217,6 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
             Bind(_names.Intern(n), new Symbol { Kind = SymKind.Typedef, Ty = t });
         Bind(_names.Intern("__int128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.Int128 });
         Bind(_names.Intern("__uint128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.UInt128 });
-        ParseUnit(tokens);
-        UseWideFunctions();
-        _runtime = false;
     }
 
     /// <summary>More of the runtime, which only programs that include its header have.</summary>

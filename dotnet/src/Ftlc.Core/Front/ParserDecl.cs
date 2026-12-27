@@ -735,6 +735,7 @@ public sealed partial class Parser
     private Func DeclareFunction(in Declared d, in Spec s, CType t)
     {
         string name = _names.Name(d.Name);
+        _declared?.Add(d.Name);
         Symbol? old = Lookup(d.Name);
         Func? f = null;
         int file = _runtime ? 0 : 1;

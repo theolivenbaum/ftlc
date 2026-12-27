@@ -35,9 +35,11 @@ internal sealed class ImageWriter(Stream s)
     public void Tokens(ReadOnlySpan<Token> t)
     {
         var b = new List<byte>(t.Length * 6);
-        int at = 0;
+        int at = 0, count = 0;
+        List<int> starts = [], before = [];      // of each piece
         foreach (ref readonly Token x in t)
         {
+            if (count++ % TokenStore.Piece == 0) { starts.Add(b.Count); before.Add(at); }
             b.Add((byte)x.Kind);
             b.Add((byte)x.Flags);
             Number((uint)(x.Sym << 1 ^ x.Sym >> 31));
@@ -46,6 +48,8 @@ internal sealed class ImageWriter(Stream s)
             at = x.Pos;
         }
         Int(t.Length);
+        Raw<int>(CollectionsMarshal.AsSpan(starts));
+        Raw<int>(CollectionsMarshal.AsSpan(before));
         Raw<byte>(CollectionsMarshal.AsSpan(b));
         void Number(uint v)
         {
@@ -73,36 +77,19 @@ internal sealed class ImageReader(Stream s)
 
     public string Text() => System.Text.Encoding.UTF8.GetString(Raw<byte>());
 
-    public Token[] Tokens()
+    /// <summary>The image stays in memory: what is read from it later is not copied.</summary>
+    public unsafe TokenStore Tokens()
     {
-        Token[] t = GC.AllocateUninitializedArray<Token>(Int());
-        byte[] all = Raw<byte>();
-        ReadOnlySpan<byte> b = all;
-        int k = 0, at = 0;
-        foreach (ref Token x in t.AsSpan())
+        int n = Int();
+        int[] at = Raw<int>(), pos = Raw<int>();
+        int size = Int();
+        byte* data;
+        if (s is UnmanagedMemoryStream u) { data = u.PositionPointer; u.Seek(size, SeekOrigin.Current); }
+        else
         {
-            x.Kind = (Tok)b[k];
-            x.Flags = (TokFlags)b[k + 1];
-            k += 2;
-            x.Sym = Number(b, ref k);
-            x.Pos = at += Number(b, ref k);
+            data = (byte*)NativeMemory.Alloc((nuint)size);      // (as long as the process)
+            s.ReadExactly(new Span<byte>(data, size));
         }
-        return t;
-    }
-
-    private static int Number(ReadOnlySpan<byte> b, ref int k)
-    {
-        uint v = b[k++];
-        if (v >= 0x80)
-        {
-            v &= 0x7F;
-            for (int s = 7; ; s += 7)
-            {
-                uint x = b[k++];
-                v |= (x & 0x7F) << s;
-                if (x < 0x80) break;
-            }
-        }
-        return (int)(v >> 1) ^ -(int)(v & 1);
+        return new TokenStore(n, data, at, pos);
     }
 }

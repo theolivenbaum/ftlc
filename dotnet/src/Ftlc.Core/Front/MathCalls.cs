@@ -26,21 +26,24 @@ public sealed partial class Parser
     ];
 
     /// <summary>The runtime's long double functions compute in double; those that x87 has better ones for become those.</summary>
-    private void UseWideFunctions()
+    private readonly Dictionary<string, string> _wide = WideNames();
+
+    private static Dictionary<string, string> WideNames()
     {
-        if (!Target.Current.X87) return;
+        var r = new Dictionary<string, string>();
+        if (!Target.Current.X87) return r;
         foreach (string f in WideFunctions)
         {
             int c = f.IndexOf(':');
-            Stand(c < 0 ? f : f[..c], "__ftl_x87_" + f[(c + 1)..]);
+            r[c < 0 ? f : f[..c]] = "__ftl_x87_" + f[(c + 1)..];
         }
-        Stand("ldexpl", "__ftl_port_ldexpl");
-        Stand("scalbnl", "__ftl_port_ldexpl");
+        r["ldexpl"] = r["scalbnl"] = "__ftl_port_ldexpl";
+        return r;
+    }
 
-        void Stand(string name, string by)
-        {
-            if (_prog.Runtime.TryGetValue(name, out Func? f) && _prog.Runtime.TryGetValue(by, out Func? g)) f.AliasTo = g;
-        }
+    private void Stand(string name, string by)
+    {
+        if (_prog.Runtime.TryGetValue(name, out Func? f) && _prog.Runtime.TryGetValue(by, out Func? g)) f.AliasTo = g;
     }
 
     // ---- names with the suffix of a format ----

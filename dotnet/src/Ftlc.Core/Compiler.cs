@@ -212,7 +212,7 @@ PhaseTimer.Mark("start");         RuntimeSource rt = RuntimeSource.Instance;
     private void Read(IReadOnlyList<Source> sources)
     {
         _ = BackEnd.Current;        // an error for a target without one
-        PhaseTimer.Mark("ctor"); _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
+        PhaseTimer.Mark("ctor"); _parser.ParseRuntime(RuntimeSource.Instance);
         PhaseTimer.Mark("runtime declared"); _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {

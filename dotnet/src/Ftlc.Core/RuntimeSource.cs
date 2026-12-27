@@ -12,7 +12,8 @@ public sealed class RuntimeSource
 
     public Interner Names { get; }
     public SourceMap Map { get; }
-    public Token[] Tokens { get; }
+    public TokenStore Tokens { get; }
+    internal RuntimeIndex? Index { get; }
 
     internal sealed class Embedded : IFileProvider
     {
@@ -29,6 +30,8 @@ public sealed class RuntimeSource
             Names = new Interner(image);
             Map = new SourceMap(image, Text);
             Tokens = image.Tokens();
+            var functions = new LibSpace(image);
+            Index = new RuntimeIndex(functions, image.Raw<int>());
             return;
         }
         Names = new Interner();
@@ -43,14 +46,17 @@ public sealed class RuntimeSource
         files.Add(File("port/port.c"));
         files.Add(File("port/signal.c"));
         foreach (string f in Target.Current.RuntimeFiles) files.Add(File(f));
-        Tokens = pp.Run([.. files]);
+        Tokens = new TokenStore(pp.Run([.. files]));
     }
 
     internal void Save(ImageWriter w)
     {
         Names.Save(w);
         Map.Save(w);
-        w.Tokens(Tokens);
+        w.Tokens(Tokens.All);
+        RuntimeIndex index = new Parser(new Interner(Names), new SourceMap(Map), new Program()).IndexRuntime(Tokens.All);
+        index.Functions.Save(w);
+        w.Raw<int>(index.Others);
     }
 
     /// <summary>The text of a file that the source map names.</summary>
