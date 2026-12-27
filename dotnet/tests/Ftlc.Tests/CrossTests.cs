@@ -63,7 +63,7 @@ public sealed class CrossTests
         Assert.SkipWhen(Qemu == null, "qemu-aarch64 (package qemu-user) is not installed");
         string? loader = await Loader.Value;
         Assert.SkipWhen(loader == null, "aarch64-linux-gnu-gcc (package gcc-aarch64-linux-gnu), which builds the loader, is not installed");
-        await RunAsync("a64-macos", name, level, name + (name is "convert" or "bitint_field_layout" ? ".a64.expected" : ".expected"), loader!);
+        await RunAsync("a64-macos", name, level, name + (name is "convert" or "bitint_field_layout" or "bitint_wide_alignment" ? ".a64.expected" : ".expected"), loader!);
     }
 
     internal static readonly Lazy<Task<string?>> Loader = new(async () =>
