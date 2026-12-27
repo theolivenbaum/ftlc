@@ -50,18 +50,19 @@ public static class Optimizer
         if (Unswitch.Run(f)) Tidy(f, "unswitch");
         if (Unroll.Full(f)) Tidy(f, "unroll");
         if (LoopPasses.Registers(f)) { Verify(f, "registers"); Promote.Run(f); Tidy(f, "promote"); }
-        if (Widen.Run(f)) Tidy(f, "widen");
+        bool wide = Front.Target.Current.PtrSize == 8;     // (These know 64-bit addresses only.)
+        if (wide && Widen.Run(f)) Tidy(f, "widen");
         // (Loops are in the form that vectorizing wants here.)
         if (Unroll.Rounds(f)) Tidy(f, "unroll");
         if (Memory.DeadStores(f)) { Passes.Dce(f); Verify(f, "dead stores"); }
-        if (Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
+        if (wide && Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Gvn.Run(f); Verify(f, "gvn");
         LoopPasses.Licm(f); Verify(f, "licm");
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         if (Threading.Dispatch(f)) { Verify(f, "dispatch"); Simplify.Run(f, late: true); }
         if (Memory.Merge(f)) Verify(f, "merge stores");
-        if (Advance.Run(f)) Verify(f, "advance");
+        if (wide && Advance.Run(f)) Verify(f, "advance");
         Passes.Tests(f);
         Passes.Dce(f); Verify(f, "dce");
         Passes.Cfg(f); Verify(f, "cfg");

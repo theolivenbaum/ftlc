@@ -97,11 +97,14 @@ public sealed class Inst(Op op, Ty ty)
     }
 
     /// <summary>Must stay although nothing uses its value.</summary>
-    public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore
+    public bool HasEffect => IsTerm || Op == Op.Call && Fn?.Sum is not { Writes: false, WritesParams: 0, Ends: true } || Op is Op.Store or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore
         or Op.Trap || (Op == Op.Load && Volatile);
 
     /// <summary>The value depends on the operands alone.</summary>
     public bool IsPure => Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select;
+
+    /// <summary>A call that gives the same value for the same arguments, and does nothing else.</summary>
+    public bool IsPureCall => Op == Op.Call && Ty != Ty.None && A == null && Fn?.Sum is { Writes: false, Reads: false, WritesParams: 0 };
 
     public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore;
 

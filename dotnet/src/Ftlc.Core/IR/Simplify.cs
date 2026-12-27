@@ -370,6 +370,8 @@ public sealed class Simplify(Function f)
                     double x = Fl(a), y = Fl(b);
                     return C(Ty.I32, i.Op switch { Op.FEq => x == y, Op.FNe => x != y, Op.FLt => x < y, _ => x <= y } ? 1 : 0);
                 }
+                // Never less than zero, whatever it is.
+                if (i.Op == Op.FLt && a.Op == Op.FAbs && b!.Op == Op.FConst && Fl(b) == 0) return C(Ty.I32, 0);
                 return i;
             case Op.FAdd or Op.FSub or Op.FMul or Op.FDiv:
                 if (b!.Op == Op.FConst)
