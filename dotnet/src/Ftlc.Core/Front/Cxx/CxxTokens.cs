@@ -215,5 +215,11 @@ internal static class CxxHeaders
     }
 
     private static bool OfChar(Token[] t, int i, Interner names) =>
-        t[i].Kind != Tok.Lt || (t[i + 1].Kind == Tok.Ident && names.Bytes(t[i + 1].Sym).SequenceEqual("char"u8) && t[i + 2].Kind is Tok.Gt or Tok.Comma);
+        t[i].Kind != Tok.Lt || (t[i + 1].Kind == Tok.Ident && names.Bytes(t[i + 1].Sym).SequenceEqual("char"u8) && (t[i + 2].Kind == Tok.Gt || (t[i + 2].Kind == Tok.Comma && UsualTraits(t, i + 3, names))));
+
+    private static bool UsualTraits(Token[] t, int i, Interner names)
+    {
+        if (t[i].Kind == Tok.Ident && t[i + 1].Kind == Tok.ColonColon) i += 2;
+        return t[i].Kind == Tok.Ident && names.Bytes(t[i].Sym).SequenceEqual("char_traits"u8);
+    }
 }

@@ -370,6 +370,7 @@ public sealed partial class Parser
         Expr al = new(ExprKind.Int, CType.Int, pos);
         bool over = el.Align > 16;
         if (over) al = new Expr(ExprKind.Int, AlignVal(pos), pos) { I = el.Align };
+        if (_lib && place is [{ } lp] && lp.Ty.IsPtr) place = [CastTo(lp, CType.Void.Ptr, pos)];     // of a const member too
         if (place != null) args.AddRange(place);
         Cand? c = null;
         bool amb = false;

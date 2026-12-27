@@ -195,7 +195,8 @@ public sealed partial class Parser
                 Advance(); Advance();
                 continue;
             }
-            MemberDecl(cls, x, aligns);
+            if (_lib && x.Args.Length > 0) LibMember(cls, x, aligns);
+            else MemberDecl(cls, x, aligns);
         }
         Advance();
         Attributes(ref attrs);
@@ -261,6 +262,27 @@ public sealed partial class Parser
     }
 
     // ---- members ----
+
+    /// <summary>A member of the library's own templates whose types make no sense where its constraint does not hold is left out.</summary>
+    private void LibMember(CType cls, ClassInfo x, List<(int, bool)> aligns)
+    {
+        int start = _i, declStart = _declStart;
+        Scope at = _scope;
+        try { MemberDecl(cls, x, aligns); }
+        catch (CompileError e) when (!e.Fatal && Constraining(start))
+        {
+            _i = start;
+            _scope = at;
+            _declStart = declStart;
+            SkipMember();
+        }
+    }
+
+    private bool Constraining(int i)
+    {
+        for (; _t[i].Kind is not (Tok.Semi or Tok.LBrace or Tok.RBrace); i++) if (KwAt(i) == Kw.Requires) return KwAt(i - 1) != Kw.Requires;
+        return false;
+    }
 
     private void MemberDecl(CType cls, ClassInfo x, List<(int, bool)> aligns)
     {

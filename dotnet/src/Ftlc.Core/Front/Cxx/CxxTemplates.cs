@@ -551,7 +551,8 @@ public sealed partial class Parser
         if (s.Friend)
         {
             (Info(outer.Cls!).Friends ??= []).Add(t);
-            if (y == null) { _friendTemplates.Add((to, t)); return; }      // visible to argument-dependent lookup only
+            _friendTemplates.Add((to, t));      // visible to argument-dependent lookup only
+            return;
         }
         else foreach (var (space, f) in _friendTemplates) if (space == to && f.Name == t.Name && f.Def == null && SameTemplate(f, t)) f.Def = t;
         if (y == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, User = !_lib, Access = _access });

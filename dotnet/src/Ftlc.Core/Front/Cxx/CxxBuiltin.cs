@@ -281,7 +281,14 @@ public sealed partial class Parser
                     throw Err(pos, "no such member");
                 }
                 if (n == "field" && fs.Count == 1 && fs[0].Ty.Kind == TypeKind.Array) return ElementAt(FieldOf(o, fs[0], pos), fs[0].Ty.Base!, k, pos);
-                return n == "field" ? FieldOf(o, fs[(int)k], pos) : new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = CString(_names.Name(fs[(int)k].Name), pos) };
+                if (n == "field")
+                {
+                    // Of an object that may be moved from, as std::get does it.
+                    Expr of = FieldOf(o, fs[(int)k], pos);
+                    if (fs[(int)k].Ty.Kind == TypeKind.RRef && !IsLv(o) && of.Ty.Kind != TypeKind.Func) of.XVal = true;
+                    return of;
+                }
+                return new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = CString(_names.Name(fs[(int)k].Name), pos) };
             }
             case "fields" or "bases" or "lvalue" or "xvalue" or "user_class" or "const_obj" or "vol_obj":
             {
@@ -449,6 +456,16 @@ public sealed partial class Parser
     }
 
     private bool Trait(string n, CType[] a, int pos)
+    {
+        if (!_lib && _scope == _global) return TraitOf(n, a, pos);
+        // A trait looks from outside every class, the library's own included.
+        (bool lib, Scope at, Func? fn) = (_lib, _scope, _fn);
+        (_lib, _scope, _fn) = (false, _global, null);
+        try { return TraitOf(n, a, pos); }
+        finally { (_lib, _scope, _fn) = (lib, at, fn); }
+    }
+
+    private bool TraitOf(string n, CType[] a, int pos)
     {
         CType t = a[0];
         CType u = a.Length > 1 ? a[1] : t;

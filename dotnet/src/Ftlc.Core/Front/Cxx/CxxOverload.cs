@@ -53,6 +53,8 @@ public sealed partial class Parser
             {
                 Func f = fns[k];
                 if (o.NoExplicit && f.X!.Explicit && IsExplicit(f)) continue;
+                // pair<int&, T>: the library's own assignment templates do what the deleted operator would not.
+                if (tmpls?.Count > 0 && f.X!.Deleted && f.X.Synth is Synth.CopyAssign or Synth.MoveAssign && f.X.Cls is { } own && Info(own).Tmpl is { Lib: true }) continue;
                 if (Viable(f, args, obj, o) is { } c) to.Add(c);
             }
         if (tmpls == null) return;
