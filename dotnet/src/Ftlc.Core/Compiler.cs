@@ -73,6 +73,8 @@ public sealed record UnitOptions
     /// <summary>Whether it is C++; null: by the file's name. And the year of the standard.</summary>
     public bool? Cxx { get; init; }
     public int StdCxx { get; init; } = 2023;
+    /// <summary>C++26 contracts: 0 off, 1 ignore, 2 observe, 3 enforce, 4 quick_enforce.</summary>
+    public int Contracts { get; init; }
     /// <summary>__STDC_VERSION__ of the C standard to follow; 0 for C90.</summary>
     public int StdC { get; init; } = 202311;
     /// <summary>-fgnu89-inline; -fcommon.</summary>
@@ -173,7 +175,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
         if (_engine != null) _engine.Macros = pp;
         if (!verbatim) pp.DefineHeaderMacros();
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
@@ -215,12 +217,14 @@ public sealed partial class Compiler
         {
             _units.Add(s.Path);
             bool cxx = IsCxx(s);
+            _cxx |= cxx;
             if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.StdC = s.Unit?.StdC ?? 202311;
+            (_parser.Cxx26, _parser.ContractMode) = (s.Unit is { StdCxx: >= 2026 }, s.Unit?.Contracts ?? 0);
             (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
             UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
             _parser.Loads = new LoadContext(u.Files, u.IncludeDirs, f => { if (!_headers.Contains((f, false))) _headers.Add((f, false)); });
@@ -228,10 +232,12 @@ public sealed partial class Compiler
             _parser.ParseUser(t);
             if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
+        if (_engine is { Errors: > 0 } && sources.Any(IsCxx)) throw new Parser.TooManyErrors();
         _parser.FinishCxx();
         _parser.WrapMain();
     }
 
+    private bool _cxx;              // one of the files is C++
     private string _input = "";
     private readonly List<string> _units = [];
 
@@ -271,6 +277,7 @@ public sealed partial class Compiler
         _gates.Decide(functions, _vars);
         _virtuals.Decide(functions, _vars, _o.Level > 0);
 
+        Coroutines.Split(functions, _o.Level);
         Exceptions.Prune(functions);
         UndefinedVars(lower);
         LetGo();
@@ -304,7 +311,7 @@ public sealed partial class Compiler
         return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
             Gui = _o.WindowsGui,
-            Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
+            Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) { Names = _parser, Cxx = _cxx } : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
         });
     }
 

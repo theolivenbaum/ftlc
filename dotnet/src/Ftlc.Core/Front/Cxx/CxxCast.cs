@@ -506,7 +506,7 @@ public sealed partial class Parser
 
     private Expr DeleteExpr(bool global)
     {
-        int pos = P;
+        int pos = P, from = _i;
         Advance();
         bool array = false;
         if (K == Tok.LBracket && Peek() == Tok.RBracket) { Advance(); Advance(); array = true; }
@@ -532,6 +532,7 @@ public sealed partial class Parser
         {
             if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
             CheckAccess(el, d.X.Access, pos, Pretty(d));
+            if (!array) DeleteWarnings(el, from);
             if (array)
             {
                 Func? del = SizedDelete(el);

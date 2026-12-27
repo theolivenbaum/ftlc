@@ -104,11 +104,13 @@ public sealed class Library
         Own("traits.hpp");
         Own("view.hpp");
         Own("builtins.hpp");
+        Own("coroutine.hpp");
+        Own("contract.hpp");
         foreach (string f in Resource.Lines("prelude/order.txt"))
         {
             string[] w = f.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (w.Length == 0 || w[0].StartsWith('#') || (w.Length > 1 && w[1] != "linux")) continue;
-            if (w[0] == "intrinsics.hpp") continue;
+            if (w[0] is "intrinsics.hpp" or "coroutine.hpp") continue;
             parts.Add((w[0], Encoding.UTF8.GetString(Resource.Bytes("prelude/" + w[0]))));
         }
         Own("vector.hpp");
@@ -610,7 +612,7 @@ public sealed partial class Parser
             {
                 if (_gated[d.Section]) continue;
                 // hash<path> matters to who has path.
-                if (!_shown[d.Section] && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
+                if (!_shown[d.Section] && d.Section != decls.Span[0].Section && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
                 shown |= _shown[d.Section];
                 named |= _shown[d.Section] && !Ftlc.Front.Library.Instance.Sections[d.Section].Contains("*");
                 any = true;
@@ -622,6 +624,6 @@ public sealed partial class Parser
             }
         }
         finally { Restore(p); }
-        if (any && ns.Find(name) is { } s) { s.Soft = !named; if (!shown) s.Hidden = true; }
+        if (any && ns.Find(name) is { } s) { s.Soft = !named; s.Hidden = !shown; }       // of the file at hand
     }
 }

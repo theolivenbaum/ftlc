@@ -13,14 +13,18 @@ public sealed class FuncDebug
     public List<(int At, int Reg, int Off, int Extra, int Saved)> Frame = [];
     /// <summary>The registers saved, in order, by their DWARF numbers: each 8 bytes below the one before.</summary>
     public List<int> Saves = [];
-    /// <summary>Variables at an offset from the stack pointer; indirect: their address is there.</summary>
-    public List<(Var V, long Off, bool Indirect)> Vars = [];
+    /// <summary>Variables at an offset from the stack pointer; Through: not -1 when they are so far from the address there.</summary>
+    public List<(Var V, long Off, long Through)> Vars = [];
     public int StackReg = 7, ReturnReg = 16;
 }
 
 /// <summary>DWARF 4: files and lines, functions, types, variables, and how to unwind (src/os/dwarf.cpp).</summary>
 public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
 {
+    /// <summary>Knows what functions and types of C++ are called.</summary>
+    public required Parser Names { get; init; }
+    public bool Cxx { get; init; }
+
     private readonly List<string> _files = [];
     private readonly Dictionary<string, int> _fileIndex = [];
 
@@ -145,7 +149,7 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
     // ---- types, functions and variables ----
 
     private const int CompileUnit = 1, Sub = 2, SubVars = 3, SubTyped = 4, SubVarsTyped = 5, Basic = 6, Pointer = 7, VoidPointer = 8, Struct = 9, Union = 10, Opaque = 11,
-        Member = 12, BitMember = 13, Array = 14, Subrange = 15, SubrangeUnknown = 16, Param = 17, Local = 18, Global = 19, Enumeration = 20, Enumerator = 21,
+        Member = 12, BitMember = 13, Array = 14, Subrange = 15, SubrangeUnknown = 16, Param = 17, Local = 18, Global = 19, Enumeration = 20, Enumerator = 21, Reference = 22, RReference = 23, Inheritance = 24,
         Unnamed = 32;   // the same without a name
 
     private static byte[] Abbrevs()
@@ -167,6 +171,9 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
         }
         Abbrev(Basic, 0x24, false, (Name, String), (0x3E, Data1), (ByteSize, Data4));
         Abbrev(Pointer, 0x0F, false, (ByteSize, Data1), (Type, Ref4));
+        Abbrev(Reference, 0x10, false, (ByteSize, Data1), (Type, Ref4));
+        Abbrev(RReference, 0x42, false, (ByteSize, Data1), (Type, Ref4));
+        Abbrev(Inheritance, 0x1C, false, (Type, Ref4), (0x38, Data4));
         Abbrev(VoidPointer, 0x0F, false, (ByteSize, Data1));
         Abbrev(Struct, 0x13, true, (Name, String), (ByteSize, Data4));
         Abbrev(Union, 0x17, true, (Name, String), (ByteSize, Data4));
@@ -201,7 +208,7 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
         if (t.Kind is TypeKind.Void or TypeKind.Func) return -1;
         object key = t.Struct ?? (object?)t.Enum ?? t.Kind switch
         {
-            TypeKind.Ptr => ("p", TypeOf(t.Base!)), TypeKind.Array => ("a", TypeOf(t.Base!), t.Count), _ => t.ToString(),
+            TypeKind.Ptr => ("p", TypeOf(t.Base!)), TypeKind.Ref => ("r", TypeOf(t.Base!)), TypeKind.RRef => ("rr", TypeOf(t.Base!)), TypeKind.Array => ("a", TypeOf(t.Base!), t.Count), _ => t.ToString(),
         };
         if (_typeIndex.TryGetValue(key, out int k)) return k;
         _types.Add(t);
@@ -220,7 +227,7 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
         o.I32(0); o.U16(4); o.I32(0); o.U8(8);
         o.Uleb(CompileUnit);
         o.Text("FTLC (C#)");
-        o.U16(0x0C);
+        o.U16(Cxx ? 0x21 : 0x0C);
         o.Text(input);
         o.Text(Environment.CurrentDirectory);
         o.I64(textStart); o.I64(textEnd - textStart); o.I32(0);
@@ -232,30 +239,31 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
             int ret = TypeOf(f.Ty.Base!);
             bool any = d.Vars.Count > 0;
             o.Uleb((ulong)(ret >= 0 ? any ? SubVarsTyped : SubTyped : any ? SubVars : Sub));
-            o.Text(f.Name);
+            o.Text(Names.DebugName(f));
             o.I64(c.Address); o.I64(c.Code.Length);
             o.Uleb((ulong)file); o.Uleb((ulong)line);
             o.U8(f.Static ? 0 : 1);
             o.Uleb(1); o.U8(0x9C);
             if (ret >= 0) Ref(ret);
             if (!any) continue;
-            foreach (var (v, off, indirect) in d.Vars)
+            foreach (var (v, off, through) in d.Vars)
             {
                 int t = TypeOf(v.Ty);
                 if (t < 0) continue;
-                o.Uleb((ulong)(f.Params.Contains(v) ? Param : Local));
+                o.Uleb((ulong)(f.Params.Contains(v) || f.X?.InFrame?.Exists(p => p.V == v) == true ? Param : Local));
                 o.Text(v.Name);
                 Ref(t);
                 var e = new ByteSink();
                 e.U8(0x70 + d.StackReg); e.Sleb(off);
-                if (indirect) e.U8(6);
+                if (through >= 0) e.U8(6);
+                if (through > 0) { e.U8(0x23); e.Uleb((ulong)through); }
                 o.Uleb((ulong)e.Length); o.Bytes(e.Span);
             }
             o.U8(0);
         }
         foreach (var (v, at) in globals)
         {
-            if (v.Runtime || v.Tls || v.IsString || v.Name.Length == 0 || v.Name[0] == '.' || TypeOf(v.Ty) is not (>= 0 and var t)) continue;
+            if (v.Runtime || (Cxx && SourceOf(v.Pos).File == 0) || v.Tls || v.IsString || v.Name.Length == 0 || v.Name[0] == '.' || TypeOf(v.Ty) is not (>= 0 and var t)) continue;
             o.Uleb(Global);
             o.Text(v.Name);
             Ref(t);
@@ -277,7 +285,7 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
         {
             bool named = e.Name[0] != '<';
             o.Uleb((ulong)(Enumeration | (named ? 0 : Unnamed)));
-            if (named) o.Text(e.Name);
+            if (named) o.Text(Cxx ? Parser.DebugName(t) : e.Name);
             o.I32(t.Size);
             Ref(TypeOf(e.Under));
             foreach (var (name, v) in e.Values) { o.Uleb(Enumerator); o.Text(name); o.Sleb(v); }
@@ -292,6 +300,15 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
                 o.U8(Target.Current.PtrSize);
                 if (to >= 0) Ref(to);
                 return;
+            case TypeKind.Ref or TypeKind.RRef when TypeOf(t.Base!) is >= 0 and var of:
+                o.Uleb((ulong)(t.Kind == TypeKind.Ref ? Reference : RReference));
+                o.U8(Target.Current.PtrSize);
+                Ref(of);
+                return;
+            case TypeKind.Ref or TypeKind.RRef:         // to a function
+                o.Uleb(VoidPointer);
+                o.U8(Target.Current.PtrSize);
+                return;
             case TypeKind.Array when TypeOf(t.Base!) >= 0:
                 o.Uleb(Array);
                 Ref(TypeOf(t.Base!));
@@ -302,10 +319,12 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
             {
                 StructDef d = t.Struct!;
                 bool named = d.Name[0] != '<';
-                if (!d.Complete) { o.Uleb(Opaque); o.Text(d.Name); return; }
+                string name = Parser.DebugName(t);
+                if (!d.Complete) { o.Uleb(Opaque); o.Text(name); return; }
                 o.Uleb((ulong)((d.IsUnion ? Union : Struct) | (named ? 0 : Unnamed)));
-                if (named) o.Text(d.Name);
+                if (named) o.Text(name);
                 o.I32(t.Size);
+                foreach (var (b, at) in Parser.DebugBases(t)) { o.Uleb(Inheritance); Ref(TypeOf(b)); o.I32((int)at); }
                 foreach (Field f in d.Fields)
                 {
                     int ft = TypeOf(f.Ty);
@@ -319,7 +338,7 @@ public sealed class Dwarf(SourceMap map, Func<int, string> nameOf, string input)
                 o.U8(0);
                 return;
             }
-            case TypeKind.Bool: Base("_Bool", 2); return;
+            case TypeKind.Bool: Base(Cxx ? "bool" : "_Bool", 2); return;
             case TypeKind.Char: Base("char", Target.Current.CharSigned ? 6 : 8); return;
             case TypeKind.SChar: Base("signed char", 6); return;
             case TypeKind.UChar: Base("unsigned char", 8); return;

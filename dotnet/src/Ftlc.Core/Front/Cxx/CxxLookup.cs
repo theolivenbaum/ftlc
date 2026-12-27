@@ -177,7 +177,7 @@ public sealed partial class Parser
             {
                 y = InSpace(s, name);
                 // The program's part of namespace std sees the program's global names.
-                if (s == _root && !_lib && (y == null || !y.User) && _global.Find(name) is { } own) y = own;
+                if (s == _root && !_lib && (y == null || !y.User) && InSpace(_global, name) is { } own) y = own;
                 if (used != null && (y == null || (types && !IsTypeSym(y)) || y.Kind == SK.Func))
                     foreach (Scope u in used)
                         if (InSpace(u, name) is { } x) { if (y == null || (types && !IsTypeSym(y))) y = x; else if (x.Kind == SK.Func) y = Merge(y, x); }

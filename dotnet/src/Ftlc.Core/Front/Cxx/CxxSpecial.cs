@@ -401,6 +401,7 @@ public sealed partial class Parser
     private void BuildSlots(CType cls, ClassInfo x)
     {
         if (!x.Polymorphic) return;
+        x.VTable.Clear();        // the second time, implicit members are there too
         if (x.Primary != null) x.VTable.AddRange(Info(x.Primary.Ty).VTable);
         foreach (Func f in OwnVirtuals(cls, x))
         {

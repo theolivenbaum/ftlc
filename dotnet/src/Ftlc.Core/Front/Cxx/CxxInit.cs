@@ -663,6 +663,7 @@ public sealed partial class Parser
         if (!IsRef(t)) { CType e = t; while (e.Kind == TypeKind.Array) e = e.Base!; if (IsClass(e)) Complete(e); if (!t.IsComplete) throw Err(pos, $"'{TypeText(t)} {name}' has incomplete type"); }
         if (g.None && !IsRef(t) && (CvOf(t) & Quals.Const) != 0 && !IsClass(ElementOf(t))) throw Err(pos, $"uninitialized 'const {name}'");
         AddLocal(v, g, into, pos, lives, s.Constexpr);
+        if (_warn) NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
     }
 
     private static CType ElementOf(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }

@@ -7,6 +7,7 @@ public sealed partial class Parser
 {
     private sealed class Capture
     {
+        public bool Checked;            // only contracts name it
         public Var V = null!;
         public Expr Init = null!;                           // what the field is made from: an lvalue, or as written
         public CType Ty = null!;
@@ -86,17 +87,26 @@ public sealed partial class Parser
             // Names that parameters of the lambda hide.
             var own = new HashSet<int>();
             for (int i = head; i < body; i++) if (_t[i].Kind == Tok.Ident && _t[i].Sym >= (int)Kw.CxxCount && _t[i + 1].Kind is Tok.Comma or Tok.RParen or Tok.Assign or Tok.LBracket && _t[i - 1].Kind is not (Tok.LParen or Tok.Comma or Tok.Lt)) own.Add(_t[i].Sym);
+            List<(int From, int To)>? later = null;
             for (int i = head; i < end; i++)
             {
                 if (_t[i].Kind != Tok.Ident) continue;
-                if (KwAt(i) == Kw.This) { wantThis = true; continue; }
-                if (_t[i].Sym < (int)Kw.CxxCount || _t[i - 1].Kind is Tok.Dot or Tok.Arrow or Tok.ColonColon || own.Contains(_t[i].Sym)) continue;
-                if (Find(_t[i].Sym) is not { } s) continue;
+                if (ContractMode != 0 && !_lib && _t[i + 1].Kind == Tok.LParen && (_t[i].Sym == _nAssert || (i < body && ContractSpec(i)))) { (later ??= []).Add((i, Matching(i + 1))); i = later[^1].To; continue; }
+                Use(i);
+            }
+            int certain = caps.Count;
+            if (later != null) foreach (var (from, to) in later) for (int i = from + 1; i < to; i++) if (_t[i].Kind == Tok.Ident) Use(i);
+            for (int i = certain; i < caps.Count; i++) caps[i].Checked = true;
+            if (wantThis && self == null && _this != null) self = ThisExpr(pos);
+            void Use(int i)
+            {
+                if (KwAt(i) == Kw.This) { wantThis = true; return; }
+                if (_t[i].Sym < (int)Kw.CxxCount || _t[i - 1].Kind is Tok.Dot or Tok.Arrow or Tok.ColonColon || own.Contains(_t[i].Sym)) return;
+                if (Find(_t[i].Sym) is not { } s) return;
                 if (s.Kind == SK.Pack) { if (s.Elems == null) foreach (Var v in PackVars(s)) if (Wanted(v)) Plain(v, byRef, pos); }
                 else if (s is { Kind: SK.Var, V: { Global: false } v }) { if (Wanted(v)) Plain(v, byRef, pos); }
                 else if (s.Kind == SK.Field || (s is { Kind: SK.Func or SK.Template, Owner.Kind: ScopeKind.Class })) wantThis = true;
             }
-            if (wantThis && self == null && _this != null) self = ThisExpr(pos);
             bool Wanted(Var v)
             {
                 if (v.X?.Owner == null) return false;
@@ -111,7 +121,7 @@ public sealed partial class Parser
         int k = 0;
         foreach (Capture c in caps)
         {
-            c.F = new Field { Name = N("." + k++ + c.V.Name), Ty = c.Ty, X = new FieldInfo { Pos = pos } };
+            c.F = new Field { Name = N("." + k++ + c.V.Name), Ty = c.Ty, X = new FieldInfo { Pos = pos, Checked = c.Checked } };
             cls.Struct.Fields.Add(c.F);
             x.Caps[c.V] = c.F;
         }
@@ -133,6 +143,7 @@ public sealed partial class Parser
         x.Completing = false;
         cls.Struct.Complete = true;
         DeclareSpecials(cls);
+        if (!_lib && !_pat && _sfinae + _trial + _unevaluated == 0 && (_fn == null || !IsInstance(_fn))) _checkLater.AddRange(x.Bodies);
         Restore(p);
         _access = access;
         _i = end;
@@ -290,6 +301,7 @@ public sealed partial class Parser
         VarInfo x = v.X!;
         if (_fn?.X?.Cls is { } c && Info(c) is { Lambda: true, Caps: { } caps } && caps.TryGetValue(v, out Field? f))
         {
+            if (f.X!.Checked && _contract?.F == _fn) throw Err(pos, $"'{v.Name}' is captured only by a contract assertion: capture it explicitly");
             Expr e = FieldOf(Closure(_fn!, pos), f, pos);
             (e.X ??= new ExprInfo()).IdExpr = true;
             e.X!.RefTy = x.Declared ?? (IsRef(v.Ty) ? v.Ty : null);

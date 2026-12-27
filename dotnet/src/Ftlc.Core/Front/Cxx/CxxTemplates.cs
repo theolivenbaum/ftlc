@@ -1177,6 +1177,7 @@ public sealed partial class Parser
             x.Deleted = t.Deleted;
             x.InClass = true;
             Finish(g, d);
+            if (src != t) ContractsOf(g, t, args);
             if (x.Ctor) x.AutoRet = false;
             x.ReqAt = default;      // checked with the template's
             if (t.DefaultsFrom != null || src != t) TakeDefaults(g, t, args);

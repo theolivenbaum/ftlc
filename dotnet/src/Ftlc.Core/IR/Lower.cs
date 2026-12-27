@@ -229,7 +229,7 @@ public sealed partial class Lower
                 if (!DebugVars || !_f.Debug) continue;
                 Inst at = Alloca(8, 8);
                 Emit(Op.Store, Ty.None, at, args[k]).With(Mem.I64);
-                (_f.DebugVars ??= []).Add((p, at, true));
+                (_f.DebugVars ??= []).Add((p, at, 0));
                 continue;
             }
             p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
@@ -243,6 +243,7 @@ public sealed partial class Lower
         foreach (Var v in src.Locals) v.Slot = null;
         if (src.UsesVla || src.UsesAlloca) _allocaMark = CallRuntime("__ftl_alloca_mark");
         Statement(src.Body!);
+        if (src.X is { Post: { } post }) Postconditions(post);
         if (!_b.Closed)
         {
             _f.Pos = src.End;
@@ -260,12 +261,12 @@ public sealed partial class Lower
 
     private void DescribeVars()
     {
-        List<(Var V, Inst Slot, bool Indirect)> copies = _f.DebugVars ?? [], all = [];
+        List<(Var V, Inst Slot, long Through)> copies = _f.DebugVars ?? [], all = [];
         foreach (Var v in _src.Params.Concat(_src.Locals))
         {
             if (v.Name.Length == 0 || !(char.IsAsciiLetter(v.Name[0]) || v.Name[0] == '_') || v.Name.StartsWith("__", StringComparison.Ordinal) || v.Name == "vla.n") continue;
             if (copies.FindIndex(c => c.V == v) is >= 0 and var k) all.Add(copies[k]);
-            else if (v.Slot is { Op: Op.Alloca } slot) all.Add((v, slot, v.Ty.IsVla));
+            else if (v.Slot is { Op: Op.Alloca } slot) all.Add((v, slot, v.Ty.IsVla ? 0 : -1));
         }
         _f.DebugVars = all;
     }
@@ -439,6 +440,7 @@ public sealed partial class Lower
                 Leave(_base);
                 if (_src.HasCleanup) LeaveTo(null, 0);
                 Release();
+                if (_src.X?.Post != null) { ToPost(v); return; }
                 Emit(Op.Ret, Ty.None, v);
                 Dead();
                 return;
@@ -1585,6 +1587,7 @@ public sealed partial class Lower
             case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));
             case "alloca": return CallRuntime("__ftl_alloca", Value(x[0]), I64(Math.Max(16, e.I)))!;
             case "frame_address": return Alloca(16, 16);
+            case "co_size" or "co_suspend": return CoBuiltin(e);
             case "syscall":
             {
                 Inst call = new(Op.Syscall, Ty.I64) { Args = [.. x.Select(Value)] };
