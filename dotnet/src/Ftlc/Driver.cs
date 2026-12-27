@@ -272,6 +272,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         CompileOptions c = Core(level) with { Debug = o.Debug || sources.Exists(s => s.U?.Flags.Contains("-g") == true) };
         if (!sources.Exists(s => s.From != null)) o.Diagnostics.Warnings.None = true;     // they were reported at -c
         else c = c with { QuietSources = [.. sources.Where(s => s.U != null).Select(s => s.S.Path)] };
+        if (o.Assembly) c = c with { Listing = true };
         var ir = new StringBuilder();
         if (o.EmitIr) c = c with { Dump = f => { if (o.EmitIrOf == null || f.Name == o.EmitIrOf) ir.Append(f).Append('\n'); } };
         long start = Stopwatch.GetTimestamp();
@@ -280,12 +281,21 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         await FixAsync(r);
         if (o.EmitIr) _r.Out.Write(Encoding.UTF8.GetBytes(ir.ToString()));
         if (r.Errors > 0 || o.Diagnostics.Fix != FixMode.Off) return;
+        if (o.Assembly) { await ListAsync(r, level); return; }
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (o.Time) _r.Err.Append(FormattableString.Invariant($"ftlc: {ms:F1} ms, {r.Image!.Length} bytes\n"));
         if (o.TimeJson) _r.Err.Append(FormattableString.Invariant($"{{\"total\": {ms / 1000:F6}, \"bytes\": {r.Image!.Length}}}\n"));
         string output = o.Output ?? "a.out";
         if (o.Deps && o.Inputs.Find(f => !CommandLine.IsObject(f.Path)) is { } first) WriteDeps(first, r.Headers, output);
         _r.Files.Add((output, r.Image!, true));
+    }
+
+    private async Task ListAsync(CompileResult r, int level)
+    {
+        Input first = o.Inputs[0];
+        string header = $"# {first.Path}: FTLC {Help.PublicVersion} -O{level}, the machine code of the program's functions (decoded by objdump; not meant to be re-assembled)\n";
+        Put(o.Output ?? Stem(first.Path) + ".s", Encoding.UTF8.GetBytes(await new AsmListing().MakeAsync(r.Image!, r.Functions, header, ct)));
+        if (o.Deps) WriteDeps(first, r.Headers, o.Output is null or "-" ? null : o.Output);
     }
 
     private static Unit CheckTarget(Unit u, string path) => u.Target == Ftlc.Target.Current.Name ? u

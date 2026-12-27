@@ -699,6 +699,7 @@ public sealed partial class Parser
         }
         else if (f.Ty.NoProto) f.Ty = t;
         f.Inline |= s.Inline;
+        f.Exported |= !s.Inline || s.Extern;
         FunctionAttributes(f, d);
         if (f.Fallback is { NoReturn: true }) f.NoReturn = true;
         if (_warn) NoteFunction(f, d.A);

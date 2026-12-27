@@ -15,6 +15,8 @@ public sealed record CompileOptions
     /// <summary>With it, <see cref="Compiler.Build"/> reports every error, and warnings.</summary>
     public DiagnosticOptions? Diagnostics { get; init; }
     public bool Symbols { get; init; }
+    /// <summary>-S: all functions of the sources, with or without a main and definitions of what they use.</summary>
+    public bool Listing { get; init; }
     /// <summary>-g: DWARF, and at level 0 also where variables are.</summary>
     public bool Debug { get; init; }
     public int Threads { get; init; } = Environment.ProcessorCount;
@@ -63,12 +65,14 @@ public sealed record CompileResult(byte[]? Image, string Diagnostics, int Errors
     /// <summary>The names with external linkage that the sources define, and those that they use and do not define.</summary>
     public IReadOnlyList<string> Defined { get; init; } = [];
     public IReadOnlyList<string> Undefined { get; init; } = [];
+    /// <summary>With <see cref="CompileOptions.Listing"/>: the functions to show.</summary>
+    public IReadOnlyList<string> Functions { get; init; } = [];
 }
 
 public enum Stage : byte { Preprocess, Macros, Check, Link }
 
 /// <summary>C source to a static ELF executable. Synchronous; parallel per function; the same input gives the same bytes.</summary>
-public sealed class Compiler
+public sealed partial class Compiler
 {
     private readonly CompileOptions _o;
     private readonly Interner _names;
@@ -119,7 +123,7 @@ public sealed class Compiler
         catch (Parser.TooManyErrors) { }
         return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
         {
-            Text = text, Defined = c.Names(true), Undefined = c.Names(false),
+            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._listed.ConvertAll(f => f.Name),
         };
     }
 
@@ -173,6 +177,7 @@ public sealed class Compiler
         _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {
+            _units.Add(s.Path);
             Preprocessor pp = NewPreprocessor(s, false);
             Token[] t = Tokens(pp, s);
             _parser.Included = pp.Included;
@@ -184,20 +189,24 @@ public sealed class Compiler
     }
 
     private string _input = "";
+    private readonly List<string> _units = [];
 
     private byte[] Link()
     {
-        if (_prog.Main is not { } main) throw new CompileError("error: undefined function 'main'");
+        if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
+        if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
         _parser.ParseReferenced(["__ftl_exit"]);
         _parser.ResolveFallbacks();
         _parser.ParseReferenced([]);
 
         // Lowering finds what is reachable, in one order whatever happens later.
-        Func exit = _prog.Runtime["__ftl_exit"];
+        Func exit = _prog.Runtime["__ftl_exit"], main = _prog.Main ?? exit;
+        _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         Reach(main);
         Reach(exit);
         ReachVar("environ");
         ReachVar("__ftl_envp");
+        _listed.ForEach(Reach);
         if (_o.WholeRuntime) WholeRuntime();
         var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0 };
         var functions = new List<Function>();
@@ -209,12 +218,14 @@ public sealed class Compiler
                 if (MachineCode.Callee(f) is { } c) Reach(RuntimeFunction(c));
                 continue;
             }
+            if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
             Verify(ir, "lowering");
             functions.Add(ir);
             Refs(ir);
         }
 
+        UndefinedVars(lower);
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -222,6 +233,8 @@ public sealed class Compiler
             functions = Live(functions, main, exit);
             Each(functions, Optimizer.Late);
         }
+        UndefinedFuncs(lower);
+        if (_engine is { Errors: > 0 }) return [];
         Each(functions, Optimizer.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);
 
@@ -231,7 +244,8 @@ public sealed class Compiler
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));
-        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols, _o.Debug ? new Dwarf(_map, _names.Name, _input) : null);
+        if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
+        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols || _o.Listing, _o.Debug ? new Dwarf(_map, _names.Name, _input) : null);
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };
@@ -318,6 +332,7 @@ public sealed class Compiler
         Reach(exit);
         ReachVar("environ");
         ReachVar("__ftl_envp");
+        _listed.ForEach(Reach);
         if (_o.WholeRuntime) foreach (Function f in all) Reach(f.Source);
         for (int k = 0; k < _order.Count; k++)
         {

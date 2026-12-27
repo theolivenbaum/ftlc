@@ -183,6 +183,8 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     public void ParseUser(Token[] tokens)
     {
         _unit++;
+        _externVars.Clear();
+        _externFuncs.Clear();
         Enter();
         _warn = Recovers && !Engine!.Warnings.None;
         ParseUnit(tokens);

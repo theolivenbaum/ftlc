@@ -265,6 +265,7 @@ public sealed partial class Parser
     /// <summary>After all files: what aliases stand for.</summary>
     private void ResolveAliases()
     {
+        JoinUnits();
         foreach (Func f in _prog.Funcs)
         {
             if (f.AliasName is not { } n || f.HasBody) continue;

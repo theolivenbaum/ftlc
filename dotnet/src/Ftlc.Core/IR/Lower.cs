@@ -201,6 +201,10 @@ public sealed partial class Lower
         if (_allocaMark != null) CallRuntime("__ftl_alloca_release", _allocaMark);
     }
 
+    /// <summary>What nobody defines, and where it is first used.</summary>
+    public Dictionary<Var, (Func User, int Pos)> UndefinedVars { get; } = [];
+    public Dictionary<Func, (Func User, int Pos)> UndefinedFuncs { get; } = [];
+
     private Inst SlotOf(Var v)
     {
         if (v.Slot != null) return v.Slot;
@@ -212,7 +216,7 @@ public sealed partial class Lower
         if (!v.Global) return v.Ty.IsVla ? Emit(Op.Load, Ty.I64, SlotOf(v)).With(Mem.I64) : SlotOf(v);
         v = v.Resolved;
         if (v is { Defined: false, Data: null, Weak: true }) return I64(0);
-        if (!v.Defined && v.Data == null) throw new CompileError($"error: undefined symbol '{v.Name}'");
+        if (!v.Defined && v.Data == null) UndefinedVars.TryAdd(v, (_src, _f.Pos));
         Inst i = Emit(v.Tls ? Op.TlsAddr : Op.GlobalAddr, Ty.I64);
         i.Sym = v;
         return i;
@@ -1203,7 +1207,7 @@ public sealed partial class Lower
     private Func Target(Func f, int pos)
     {
         f = f.Resolved;
-        if (!f.HasBody && !f.Weak && !Backend.MachineCode.Is(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        if (!f.HasBody && !f.Weak && !Backend.MachineCode.Is(f)) UndefinedFuncs.TryAdd(f, (_src, pos));
         return f;
     }
 

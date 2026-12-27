@@ -228,7 +228,12 @@ public sealed partial class Parser
             case "frame_address" or "return_address":
             {
                 Expr a = Args(1, pos)[0];
-                if (n == "return_address" || a.Kind != ExprKind.Int) throw Unsupported(pos, $"__builtin_{n} yet (C# port)");
+                if (!TryConstInt(a, out long up) || up != 0) throw Err(pos, $"__builtin_{n}: only level 0 is supported");
+                if (n == "return_address")
+                {
+                    _fn!.NoInline = true;
+                    return Cast(Asm(AsmKind.ReturnAddr, 0, pos), CType.Void.Ptr);
+                }
                 _fn!.UsesAlloca = true;
                 return Special("frame_address", CType.Void.Ptr, pos);
             }

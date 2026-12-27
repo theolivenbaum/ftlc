@@ -515,9 +515,11 @@ public sealed partial class Parser
         var outs = new List<Expr>();
         var ins = new List<Expr>();
         var cons = new List<string>();
-        for (int part = 0; Accept(Tok.Colon); part++)
+        for (int part = 0; K is Tok.Colon or Tok.ColonColon; part++)
         {
-            if (K == Tok.Colon || K == Tok.RParen) continue;
+            if (K == Tok.ColonColon) part++;
+            Advance();
+            if (K is Tok.Colon or Tok.ColonColon or Tok.RParen) continue;
             do
             {
                 if (part >= 2) { if (K == Tok.Str) StringLiteral(); else Ident(); continue; }

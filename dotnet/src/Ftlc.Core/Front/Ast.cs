@@ -259,8 +259,10 @@ public sealed class Func
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
     public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means
+    public bool Exported;           // declared once other than as inline alone: its body is for all files
     public bool Weak, HasCleanup;
     public string? Label, AliasName;    // its name for the linker; what it is an alias of
+    public string Signature => $"{Name}({(Ty.NoProto ? "" : string.Join(", ", Ty.Params.Select(p => p.ToString())) + (Ty.Variadic ? ", ..." : ""))})";
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
     public int Ctor, Dtor;          // the priority + 1; 0: neither

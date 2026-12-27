@@ -474,7 +474,7 @@ public sealed partial class Parser
             return new Expr(ExprKind.FuncRef, f.Ty, pos) { Fn = f };
         }
         if (y == null) throw Undeclared(t.Sym, pos);
-        if (y is { Kind: SymKind.Func, F.Runtime: true }) CheckIncluded(name, pos);
+        if (y is { Kind: SymKind.Func, F.Runtime: true, Depth: 0 }) CheckIncluded(name, pos);
         return y.Kind switch
         {
             SymKind.EnumConst => IntLit(y.Value, pos, Plain(y.Ty!)),
