@@ -326,6 +326,11 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
   }
   friend constexpr void swap(vector& a, vector& b) noexcept { a.swap(b); }
 };
+// The library's insertion builds what v[0] is: here a bool, not the proxy.
+template <class A, class X> void __ftl_vec_put(vector<bool, A>& v, X&& x) {
+  __ftl_vraw* r = (__ftl_vraw*)(void*)&v;
+  ((bool*)r->p)[r->n++] = static_cast<bool>(x);
+}
 template <class C> struct formatter<__ftl_bool_ref, C> : formatter<bool, C> {
   template <class X> auto format(__ftl_bool_ref r, X& c) const { return formatter<bool, C>::format(bool(r), c); }
 };
