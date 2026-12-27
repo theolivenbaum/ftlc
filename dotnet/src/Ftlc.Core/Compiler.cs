@@ -98,8 +98,10 @@ public sealed class Compiler
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
+            Summaries.Globals(functions, _vars);
             if (_o.Level > 1) new Inliner(functions, _o.Level).Run();
             functions = Live(functions, main, exit);
+            Summaries.Globals(functions, _vars);
             Each(functions, Optimizer.Late);
         }
         Each(functions, Optimizer.Prepare);

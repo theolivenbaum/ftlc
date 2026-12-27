@@ -128,6 +128,38 @@ public sealed class Simplify(Function f)
         _ => uint.MaxValue,
     };
 
+    /// <summary>Bits that are zero for sure.</summary>
+    private static ulong Zeros(Inst i, int depth = 0) => i.Op switch
+    {
+        Op.Const => ~(ulong)i.Imm,
+        Op.And when depth < 4 => Zeros(i.A!, depth + 1) | Zeros(i.B!, depth + 1),
+        Op.Or or Op.Xor when depth < 4 => Zeros(i.A!, depth + 1) & Zeros(i.B!, depth + 1),
+        Op.Shl when i.B!.IsConst => (1ul << (int)(i.B.Imm & (i.Ty == Ty.I64 ? 63 : 31))) - 1,
+        _ => i.Ty == Ty.I32 ? ~(ulong)Max(i) : 0,
+    };
+
+    /// <summary>A value that agrees with this one in some bits, and takes less to compute.</summary>
+    private Inst Demand(Inst v, ulong bits, int depth = 0)
+    {
+        if (depth > 6) return v;
+        switch (v.Op)
+        {
+            case Op.Xor or Op.Or:
+                if ((bits & ~Zeros(v.B!)) == 0) return Demand(v.A!, bits, depth + 1);
+                if ((bits & ~Zeros(v.A!)) == 0) return Demand(v.B!, bits, depth + 1);
+                return v;
+            case Op.And when v.B!.IsConst && (bits & ~(ulong)v.B.Imm) == 0: return Demand(v.A!, bits, depth + 1);
+            case Op.Shr when v.B!.IsConst && v.B.Imm is > 0 and var n && n < (v.Ty == Ty.I64 ? 64 : 32):
+            {
+                ulong want = bits << (int)n;
+                if (v.Ty == Ty.I32) want &= uint.MaxValue;
+                Inst x = Demand(v.A!, want, depth + 1);
+                return x == v.A ? v : New(Op.Shr, v.Ty, x, v.B);
+            }
+            default: return v;
+        }
+    }
+
     private static uint Fill(uint v) => v == 0 ? 0 : uint.MaxValue >> BitOperations.LeadingZeroCount(v);
 
     /// <summary>Whether an I32 value is already the sign extension of its low <paramref name="bits"/> bits.</summary>
@@ -227,6 +259,7 @@ public sealed class Simplify(Function f)
                     if (b.Imm == 0) return b;
                     if (b.Imm == -1) return a!;
                     if (a is { Op: Op.And, B.IsConst: true }) return Become(i, Op.And, a.A, C(t, a.B!.Imm & b.Imm));
+                    if (Demand(a!, t == Ty.I32 ? (uint)b.Imm : (ulong)b.Imm) is var less && less != a) return Become(i, Op.And, less, b);
                     if (t == Ty.I32 && b.Imm >= 0 && Fill(Max(a!)) is var m && (m & ~(uint)b.Imm) == 0) return a!;
                     if (t == Ty.I32 && b.Imm == 0xFF) return Become(i, Op.ZExt8, a);
                     if (t == Ty.I32 && b.Imm == 0xFFFF) return Become(i, Op.ZExt16, a);
@@ -650,6 +683,12 @@ public sealed class Simplify(Function f)
             i.Imm += a.B.Imm;
             i.A = a.A;
             _changed = true;
+        }
+        if (i.A!.Op == Op.GlobalAddr && Summaries.Read(i) is { } v)
+        {
+            v.Block = _b;
+            _out.Add(v);
+            return v;
         }
         return i;
     }

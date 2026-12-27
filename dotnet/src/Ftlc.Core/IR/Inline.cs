@@ -96,6 +96,9 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
             f.Rebuild();
         }
         if (any) Optimizer.Clean(f);
+        f.Rebuild();
+        f.Dominators();
+        Summaries.Of(f);
         _size[f.Source] = Size(f);
     }
 
@@ -165,54 +168,5 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
             call.Fwd = v;
         }
         if (at.Insts.Count == 0) throw new InvalidOperationException("empty block");
-    }
-}
-
-public static class Optimizer
-{
-    private static void Verify(Function f, string after) { if (Verifier.Enabled) Verifier.Check(f, after); }
-
-    /// <summary>The clean-up that runs before and after inlining.</summary>
-    public static void Clean(Function f)
-    {
-        Passes.Cfg(f); Verify(f, "cfg");
-        Simplify.Run(f); Verify(f, "simplify");
-        for (int round = 0; round < 3; round++)
-        {
-            bool any = Promote.Run(f); Verify(f, "promote");
-            any |= Simplify.Run(f); Verify(f, "simplify");
-            any |= Gvn.Run(f); Verify(f, "gvn");
-            any |= Passes.Dce(f); Verify(f, "dce");
-            any |= Passes.Cfg(f); Verify(f, "cfg");
-            if (!any) break;
-        }
-    }
-
-    public static void Early(Function f)
-    {
-        Clean(f);
-        if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
-    }
-
-    public static void Late(Function f)
-    {
-        if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
-        if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
-        if (Widen.Run(f)) { Verify(f, "widen"); Simplify.Run(f); Verify(f, "simplify"); Gvn.Run(f); Verify(f, "gvn"); Passes.Dce(f); }
-        if (Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
-        Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Gvn.Run(f); Verify(f, "gvn");
-        LoopPasses.Licm(f); Verify(f, "licm");
-        Simplify.Run(f, late: true); Verify(f, "late simplify");
-        Passes.Dce(f); Verify(f, "dce");
-        Passes.Cfg(f); Verify(f, "cfg");
-    }
-
-    /// <summary>What the back end needs, at every level.</summary>
-    public static void Prepare(Function f)
-    {
-        Passes.Switches(f); Verify(f, "switches");
-        Passes.DemoteLabelPhis(f); Verify(f, "label phis");
-        Passes.SplitCriticalEdges(f); Verify(f, "critical edges");
     }
 }

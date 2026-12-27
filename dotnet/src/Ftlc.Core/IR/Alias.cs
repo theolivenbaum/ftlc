@@ -29,7 +29,8 @@ public sealed class Alias
     private readonly List<byte> _escapes = [Escapes];
     private readonly List<Inst?> _base = [null];
 
-    public Alias(Function f)
+    /// <summary>With <paramref name="args"/> every pointer parameter counts as an object of its own, to see what happens to it.</summary>
+    public Alias(Function f, bool args = false)
     {
         f.Renumber();
         int n = 0;
@@ -102,6 +103,7 @@ public sealed class Alias
                                 if (c > 0) _cls[id] = c;
                                 break;
                             }
+                            case Op.Arg when args: Own(i, New(i, NotEscaped)); break;
                             case Op.Const or Op.SExt or Op.ZExt or Op.Load or Op.Arg: break;
                             default:
                                 if (diff != null) diff[id] = (i.A != null && diff[i.A.Id]) || (i.B != null && diff[i.B.Id]);
@@ -147,7 +149,7 @@ public sealed class Alias
             {
                 Out(i.A);
                 ulong keep = i.Fn?.Sum is { } s ? s.NoCapture : 0;
-                for (int k = 0; k < i.Args!.Length; k++) if (k >= 64 || (keep >> k & 1) == 0) Out(i.Args[k]);
+                for (int k = 0; k < i.Args!.Length; k++) if (k >= 64 || (keep >> k & 1) == 0 || _escapes[_cls[i.Args[k].Id]] == Hidden) Out(i.Args[k]);
                 return;
             }
             default:
@@ -162,8 +164,9 @@ public sealed class Alias
     public bool Private(int c) => _escapes[c] != Escapes;
     public bool LocalPrivate(int c) => _escapes[c] == NotEscaped;
     public Inst? Base(int c) => _base[c];
+    public int Count => _base.Count;
 
-    public static bool Constant(Inst? b) => b is { Op: Op.GlobalAddr, Sym: { } v } && (v.IsString || v.ReadOnly);
+    public static bool Constant(Inst? b) => b is { Op: Op.GlobalAddr, Sym: { } v } && (v.ReadOnly || Summaries.IsConst(v));
 
     /// <summary>A piece of memory.</summary>
     public readonly record struct Place(Inst Addr, long Imm, long Size, byte Tag)
@@ -200,6 +203,16 @@ public sealed class Alias
         var (r, m) = Strip(x.Addr);
         var (s, n) = Strip(y.Addr);
         return r == s && m + x.Imm == n + y.Imm;
+    }
+
+    /// <summary>How far a place is behind another one, when that is known.</summary>
+    public long? Offset(in Place x, in Place from)
+    {
+        int a = Class(x.Addr);
+        if (a != 0 && a == Class(from.Addr) && _off[x.Addr.Id] is var p && p != Unknown && _off[from.Addr.Id] is var q && q != Unknown) return p + x.Imm - q - from.Imm;
+        var (r, m) = Strip(x.Addr);
+        var (s, n) = Strip(from.Addr);
+        return r == s ? m + x.Imm - n - from.Imm : null;
     }
 
     public static (Inst Base, long Off) Strip(Inst p)

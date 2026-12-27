@@ -1,0 +1,67 @@
+namespace Ftlc.IR;
+
+/// <summary>The order of the passes (src/ir/pipeline.cpp).</summary>
+public static class Optimizer
+{
+    private static bool Verify(Function f, string after, bool changed = true) { if (Verifier.Enabled) Verifier.Check(f, after); return changed; }
+
+    /// <summary>The clean-up that runs before and after inlining.</summary>
+    public static void Clean(Function f)
+    {
+        Passes.Cfg(f); Verify(f, "cfg");
+        Simplify.Run(f); Verify(f, "simplify");
+        for (int round = 0; round < 3; round++)
+        {
+            bool any = Verify(f, "promote", Promote.Run(f));
+            any |= Verify(f, "simplify", Simplify.Run(f));
+            any |= Verify(f, "gvn", Gvn.Run(f));
+            any |= Verify(f, "dce", Passes.Dce(f));
+            any |= Verify(f, "cfg", Passes.Cfg(f));
+            if (!any) break;
+        }
+    }
+
+    /// <summary>After a pass that left something behind.</summary>
+    private static void Tidy(Function f, string after)
+    {
+        Verify(f, after);
+        Simplify.Run(f); Verify(f, "simplify after " + after);
+        Gvn.Run(f); Verify(f, "gvn after " + after);
+        Passes.Dce(f); Verify(f, "dce after " + after);
+        Passes.Cfg(f); Verify(f, "cfg after " + after);
+    }
+
+    public static void Early(Function f)
+    {
+        Clean(f);
+        if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
+    }
+
+    public static void Late(Function f)
+    {
+        if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
+        if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
+        if (Unroll.Full(f)) Tidy(f, "unroll");
+        if (LoopPasses.Registers(f)) { Verify(f, "registers"); Promote.Run(f); Tidy(f, "promote"); }
+        if (Widen.Run(f)) Tidy(f, "widen");
+        // (Loops are in the form that vectorizing wants here.)
+        if (Unroll.Rounds(f)) Tidy(f, "unroll");
+        if (Memory.DeadStores(f)) { Passes.Dce(f); Verify(f, "dead stores"); }
+        if (Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
+        Simplify.Run(f, late: true); Verify(f, "late simplify");
+        Gvn.Run(f); Verify(f, "gvn");
+        LoopPasses.Licm(f); Verify(f, "licm");
+        Simplify.Run(f, late: true); Verify(f, "late simplify");
+        if (Memory.Merge(f)) Verify(f, "merge stores");
+        Passes.Dce(f); Verify(f, "dce");
+        Passes.Cfg(f); Verify(f, "cfg");
+    }
+
+    /// <summary>What the back end needs, at every level.</summary>
+    public static void Prepare(Function f)
+    {
+        Passes.Switches(f); Verify(f, "switches");
+        Passes.DemoteLabelPhis(f); Verify(f, "label phis");
+        Passes.SplitCriticalEdges(f); Verify(f, "critical edges");
+    }
+}
