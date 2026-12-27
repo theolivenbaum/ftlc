@@ -215,6 +215,7 @@ public sealed partial class Parser
     /// <summary>What can be said only when all classes are known.</summary>
     private void UnitWarnings()
     {
+        if (Engine == null) return;
         foreach (var (f, @in, pos) in _ctorCalls)
         {
             CType cls = @in.X!.Cls!;

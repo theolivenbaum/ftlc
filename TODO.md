@@ -50,7 +50,7 @@
 - [x] The language to C++23, the library from the original's sources; the port compiles the original itself into a compiler that
       writes the same bytes (`src/unity.cpp`: the check to repeat after each change of the optimizer or of C++)
 - [x] Coroutines, C++26 contracts, `import std`, several errors per run, `-g`
-- [~] Warnings: C's, and part of those only C++ has
+- [x] Warnings: C's and those only C++ has (`dotnet/CXX.md` names the few that lack)
 - [ ] The other targets; less common parts of the library
 - [ ] Named modules other than `std`, as in the original
 - [ ] Language server, objects and archives of other compilers
