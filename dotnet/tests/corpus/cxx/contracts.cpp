@@ -105,7 +105,7 @@ int main() {
   thrown(1);
   thrown(4);
   int k = 3;
-  auto l = [k](int z) { CHECK(z > k) return z; };
+  auto l = [k](int z) { CHECK(z > k); return z; };
   l(4);
   l(2);
   printf("%d\n", twice(k - 2));
