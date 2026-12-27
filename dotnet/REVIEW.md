@@ -111,7 +111,7 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
    to `void f();` in C23 are an error already. The first group are errors that `-Wno-error=read-only-assignment` (`switch-non-integer`,
    `invalid-number-literal`) turns back into warnings.
 9. (Fixed: "-Winclude -Werror stops the compilation") `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
-10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. (Fixed: "-fsanitize=shift looks at all of the count and at constants") `-fsanitize=undefined` looks only at
+10. (Fixed: "-g: the closing brace of a function has a line") `-g`: a breakpoint on the closing `}` of a function stops in the next one. (Fixed: "-fsanitize=shift looks at all of the count and at constants") `-fsanitize=undefined` looks only at
     the low 32 bits of a shift count, and misses `3 << 31` as a constant.
 11. C++: coroutine frames do not come from a program's own global `operator new` (`docs/differences.md` says so of
     containers, strings and `make_shared` only). The port does the same. (Fixed: "One clear error for a program's own std::coroutine_handle") A program

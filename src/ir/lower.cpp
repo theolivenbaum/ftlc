@@ -1062,6 +1062,7 @@ class Lowerer {
         if (dbg_) [[unlikely]] {
             u32 decl = (src->def_loc.line ? src->def_loc : src->loc).line;
             f->decl_line = decl;
+            f->end_line = src->end_line;
             mark_line(decl);
         }
         if (!src->fp_table.empty()) {

@@ -420,6 +420,7 @@ struct Function {
     bool reachable = false;
     bool avx512_target = false;
     u32 decl_line = 0;
+    u32 end_line = 0;
     Vec<u8> restrict_params;
     Vec<u32> deref_params;
     u64 asm_impossible_at = 0;

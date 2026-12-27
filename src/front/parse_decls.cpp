@@ -6800,6 +6800,7 @@ Stmt* Parser::function_block(u32 fn_depth) {
     if (nrvo_flag_)
         b->list().insert(b->list().begin(), expr_stmt(assign(var_ref(nrvo_flag_, {}), int_lit(nrvo ? 1 : 0, int_type)), {}));
     if (checked) [[unlikely]] b = contract_body_end(checked, b);
+    if (fn_ && !in_runtime()) fn_->end_line = toks_[pos_ - 1].line;
     leave_bodies(outer_bodies_.size() - 1);
     return b;
 }
