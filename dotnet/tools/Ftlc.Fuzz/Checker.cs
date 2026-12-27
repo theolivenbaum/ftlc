@@ -28,11 +28,9 @@ public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
         Clang = Clang with { Flags = [.. Clang.Flags, "-include-pch", header + ".pch"] };
     }
 
-    // For programs whose first line is "// c23".
-    private static readonly External
-        Gcc23 = new("gcc", "gcc-14", ["-std=gnu2x", .. Gcc.Flags]), Clang23 = new("clang", "clang", ["-std=gnu2x", .. Clang.Flags]), Sanitized23 = new("ubsan", "gcc-14", ["-std=gnu2x", .. Sanitized.Flags]);
-
-    private static bool IsC23(string source) => File.ReadLines(source).First() == "// c23";
+    /// <summary>The compiler for a program: one whose first line is "// c23" needs GCC 14.</summary>
+    private static External For(External t, string source) => File.ReadLines(source).FirstOrDefault() != "// c23" ? t
+        : t with { Path = t.Path == "gcc" ? "gcc-14" : t.Path, Flags = ["-std=gnu2x", .. t.Flags] };
 
     private string Work(int worker)
     {
@@ -51,9 +49,9 @@ public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
     /// <summary>What the program must print; null when the two judges do not agree.</summary>
     public async Task<(string? Expected, string? Why)> JudgeAsync(string source, string work, CancellationToken ct)
     {
-        Outcome g = await TryAsync(IsC23(source) ? Gcc23 : Gcc, source, work, ct);
+        Outcome g = await TryAsync(For(Gcc, source), source, work, ct);
         if (!g.Ok) return (null, "gcc: " + g.Text);
-        Outcome c = await TryAsync(IsC23(source) ? Clang23 : Clang, source, work, ct);
+        Outcome c = await TryAsync(For(Clang, source), source, work, ct);
         if (!c.Ok) return (null, "clang: " + c.Text);
         return g.Text == c.Text ? (g.Text, null) : (null, "gcc and clang differ: " + Difference(g.Text, c.Text));
     }
@@ -74,7 +72,7 @@ public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
         }
         if (cxx && l.Count > 0 && await TryAsync(Clang, source, work, ct) is var c && (!c.Ok || c.Text != expected)) return new Report("gcc and clang differ: " + Difference(expected, c.Text), []);
         // Undefined behaviour would be the generator's mistake, not the compiler's.
-        if (l.Count > 0 && await TryAsync(IsC23(source) ? Sanitized23 : Sanitized, source, work, ct) is { Ok: false } u) return new Report("undefined: " + u.Text, []);
+        if (l.Count > 0 && await TryAsync(For(Sanitized, source), source, work, ct) is { Ok: false } u) return new Report("undefined: " + u.Text, []);
         return new Report(null, l);
     }
 
@@ -92,7 +90,7 @@ public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
             if (quick) return true;
         }
         if (await JudgeAsync(source, work, ct) is not { Expected: { } e } || (o.Ok && o.Text == e)) return false;
-        return await TryAsync(IsC23(source) ? Sanitized23 : Sanitized, source, work, ct) is { Ok: true } s && s.Text == e;
+        return await TryAsync(For(Sanitized, source), source, work, ct) is { Ok: true } s && s.Text == e;
     }
 
     private static string Difference(string a, string b)
