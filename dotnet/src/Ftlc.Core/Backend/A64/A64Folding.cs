@@ -60,7 +60,7 @@ public sealed class A64Folding : Folding
     // ---- addresses ----
 
     /// <summary>The logarithm of the bytes an access moves.</summary>
-    public static int Size(Mem m) => m switch { Mem.I8 => 0, Mem.I16 => 1, Mem.I32 or Mem.F32 => 2, _ => 3 };
+    public static int Size(Mem m) => m switch { Mem.I8 => 0, Mem.I16 => 1, Mem.I32 or Mem.F32 => 2, Mem.V128 => 4, _ => 3 };
 
     public static bool Fits(long off, int size) => off is >= -256 and < 256 || (off & (1L << size) - 1) == 0 && off >= 0 && off >> size < 4096;
 

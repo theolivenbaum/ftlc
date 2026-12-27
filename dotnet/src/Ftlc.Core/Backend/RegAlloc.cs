@@ -186,7 +186,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         {
             int c = Lower(clobbers, v.Start);
             for (; c < clobbers.Count && clobbers[c].At < v.End; c++)
-                if (v.Covers(clobbers[c].At) && v.Covers(clobbers[c].At + 1)) v.Forbidden |= v.Float ? clobbers[c].Float : clobbers[c].Int;
+                if (v.Covers(clobbers[c].At) && v.Covers(clobbers[c].At + 1)) v.Forbidden |= v.V.IsVec ? file.VectorClobbers(clobbers[c].Float) : v.Float ? clobbers[c].Float : clobbers[c].Int;
         }
         AddHints();
         List<Interval> webs = f.NoPromote ? values : Coalesce(values);

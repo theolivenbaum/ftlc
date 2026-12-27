@@ -9,7 +9,7 @@ namespace Ftlc.Backend;
 
 /// <summary>ARM64 code for one function. An I32 in a register has zeros above it: every 32-bit instruction leaves it
 /// so.</summary>
-public sealed partial class A64Codegen : ICodeGen
+public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
 {
     // Never allocated. S0 and S1 make addresses; S2 is also the target of an indirect call.
     private const int S0 = 15, S1 = 16, S2 = 17, F0 = 29, F1 = 30, F2 = 31;
@@ -127,6 +127,7 @@ public sealed partial class A64Codegen : ICodeGen
                 // lr is the scratch register of the thread pointer.
                 else if (Target.Current.Os == Os.MacOS && (i.Op == Op.TlsAddr || i.Op == Op.AsmOp && (i.Imm & 255) == AsmKind.ThreadPtr)) calls = true;
             }
+        outgoing = (outgoing + 15) & ~15;       // for slots of 16 bytes
         _slotBase = outgoing;
         long size = outgoing + 8L * _ra.Slots;
         // lr is the scratch register for slots that are far away.
@@ -234,7 +235,7 @@ public sealed partial class A64Codegen : ICodeGen
 
     // ---- where values are ----
 
-    private static bool IsF(Inst i) => i.Ty is Ty.F32 or Ty.F64;
+    private static bool IsF(Inst i) => RegAlloc.IsFloat(i.Ty);
 
     private int LocOf(Inst i)
     {
@@ -245,14 +246,14 @@ public sealed partial class A64Codegen : ICodeGen
     private int RegOf(Inst i) => _fold.IsFolded(i) ? -1 : _ra.Of[i.Num]!.Reg;
 
     /// <summary>Loads (opc 1) or stores a slot.</summary>
-    private void SlotAccess(int opc, bool v, int r, int slot)
+    private void SlotAccess(int opc, bool v, int r, int slot, bool wide = false)
     {
         long off = _slotBase + 8L * slot;
-        if (off <= 32760) Access(3, opc, v, r, new M(Sp, off));
+        if (off <= 32760) Access(wide ? 4 : 3, opc, v, r, new M(Sp, off));
         else
         {
             _a.Mov(true, Lr, off);
-            _a.Put(MemX(3, opc, v, r, Sp, Lr));
+            _a.Put(MemX(wide ? 4 : 3, opc, v, r, Sp, Lr));
         }
     }
 
@@ -330,8 +331,8 @@ public sealed partial class A64Codegen : ICodeGen
     {
         if (_fold.IsFolded(v)) { MakeF(r, v); return; }
         Interval x = _ra.Of[v.Num]!;
-        if (x.Reg < 0) SlotAccess(1, true, r, x.Slot);
-        else if (x.Reg != r) _a.Put(F1Op(0, true, r, x.Reg));
+        if (x.Reg < 0) SlotAccess(1, true, r, x.Slot, v.IsVec);
+        else if (x.Reg != r) _a.Put(v.IsVec ? VMov(r, x.Reg) : F1Op(0, true, r, x.Reg));
     }
 
     private static uint F1Op(int op, bool d, int rd, int n) => A64.F1(op, d, rd, n);
@@ -339,7 +340,8 @@ public sealed partial class A64Codegen : ICodeGen
     private void MakeF(int r, Inst v)
     {
         bool d = v.Ty == Ty.F64;
-        if (v.Imm == 0) _a.Put(VZero(r));
+        if (v.Op == Op.VConst) Constant(r, v.Bits!);
+        else if (v.Imm == 0) _a.Put(VZero(r));
         else if (Imm8(v.Imm, d) is >= 0 and var imm) _a.Put(FmovI(d, r, imm));
         else if (!_far) { _literals.Add((_a.Pos, d ? v.Imm : (uint)v.Imm, d ? 8 : 4)); _a.Put(Literal(d ? 3 : 2, true, r)); }
         else
@@ -365,8 +367,8 @@ public sealed partial class A64Codegen : ICodeGen
     private void DoneF(Inst i, int r)
     {
         Interval v = _ra.Of[i.Num]!;
-        if (v.Reg >= 0) { if (v.Reg != r) _a.Put(F1Op(0, true, v.Reg, r)); }
-        else if (v.Slot >= 0) SlotAccess(0, true, r, v.Slot);
+        if (v.Reg >= 0) { if (v.Reg != r) _a.Put(i.IsVec ? VMov(v.Reg, r) : F1Op(0, true, v.Reg, r)); }
+        else if (v.Slot >= 0) SlotAccess(0, true, r, v.Slot, i.IsVec);
     }
 
     // ---- memory operands ----
@@ -536,13 +538,13 @@ public sealed partial class A64Codegen : ICodeGen
             int k = moves.FindIndex(m => !moves.Exists(o => o.From == m.To));
             if (k >= 0)
             {
-                One(moves[k].To, moves[k].From);
+                One(moves[k].To, moves[k].From, moves[k].Ty >= Ty.V128);
                 moves.RemoveAt(k);
                 continue;
             }
             // A cycle: one of its values waits in a scratch register.
-            int c = moves[0].From, t = c is >= V and < V + 32 ? V + F1 : S1;
-            One(t, c);
+            int c = moves[0].From, t = c is >= V and < V + 32 || moves[0].Ty >= Ty.V128 ? V + F1 : S1;
+            One(t, c, moves[0].Ty >= Ty.V128);
             for (int n = 0; n < moves.Count; n++) if (moves[n].From == c) moves[n] = moves[n] with { From = t };
         }
         // Constants and addresses read no register, so they come last.
@@ -551,6 +553,7 @@ public sealed partial class A64Codegen : ICodeGen
             if (m.Make == null || m.To < 0) continue;
             if (m.To < V) Into(m.To, m.Make);
             else if (m.To < V + 32) IntoF(m.To - V, m.Make);
+            else if (m.Make.Op == Op.VConst) { IntoF(F0, m.Make); SlotAccess(0, true, F0, m.To - Slot, true); }
             else
             {
                 int r = m.Make.Imm == 0 && m.Make.Op is Op.Const or Op.FConst ? Zr : S0;
@@ -560,10 +563,16 @@ public sealed partial class A64Codegen : ICodeGen
         }
     }
 
-    private void One(int to, int from)
+    private void One(int to, int from, bool wide)
     {
         bool toV = to is >= V and < V + 32, fromV = from is >= V and < V + 32;
-        if (to >= Slot)
+        if (wide)
+        {
+            if (from >= Slot) { int r = to >= Slot ? F0 : to - V; SlotAccess(1, true, r, from - Slot, true); from = V + r; }
+            if (to >= Slot) SlotAccess(0, true, from - V, to - Slot, true);
+            else if (to != from) _a.Put(VMov(to - V, from - V));
+        }
+        else if (to >= Slot)
         {
             if (from >= Slot) { SlotAccess(1, false, S0, from - Slot); from = S0; }
             SlotAccess(0, fromV, fromV ? from - V : from, to - Slot);

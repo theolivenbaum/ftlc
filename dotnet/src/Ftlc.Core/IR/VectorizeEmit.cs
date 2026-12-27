@@ -75,7 +75,7 @@ public sealed partial class LoopVectorizer
         off %= bytes;
         if (x.Ty == Ty.V256) { x = V(off < 16 ? Op.VLow : Op.VHigh, Ty.V128, Mem.I64, x); off &= 15; }
         if (off == 0) return x;
-        return off == 8 ? V(Op.VHigh, Ty.V128, Mem.I64, x) : V(Op.VSplice, Ty.V128, Mem.I32, x, x, imm: off / 4);
+        return off == 8 ? V(Op.VHigh, Ty.V128, Mem.I64, x) : V(Op.VSplice, Ty.V128, Mem.I16, x, x, imm: off / 2);
     }
 
     /// <summary>Lanes of one size from lanes of another: at least one of the sizes is the final one, by pieces of the smaller.</summary>
@@ -421,7 +421,7 @@ public sealed partial class LoopVectorizer
                     Inst x = LoadParts(p, i.Imm - ((long)(k + 1) * per - 1) * a.Size, Math.Min(total, Vec.Bytes(t)))[0];
                     x = V(Op.VReverse, t, m, x);
                     // Of a part that is not full, the lanes are now at the top.
-                    if (total < 16) x = V(Op.VSplice, t, Mem.I32, x, x, imm: (16 - total) / 4);
+                    if (total < 16) x = V(Op.VSplice, t, Mem.I16, x, x, imm: (16 - total) / 2);
                     r[k] = x;
                 }
                 break;
@@ -488,7 +488,7 @@ public sealed partial class LoopVectorizer
                 for (int k = 0; k < v.Length; k++)
                 {
                     Inst x = V(Op.VReverse, t, m, v[k]);
-                    if (total < 16) x = V(Op.VSplice, t, Mem.I32, x, x, imm: (16 - total) / 4);
+                    if (total < 16) x = V(Op.VSplice, t, Mem.I16, x, x, imm: (16 - total) / 2);
                     StoreParts(p, i.Imm - ((long)(k + 1) * per - 1) * a.Size, Math.Min(total, Vec.Bytes(t)), [x]);
                 }
                 break;

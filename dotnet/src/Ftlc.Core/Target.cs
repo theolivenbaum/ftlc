@@ -39,7 +39,7 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
     private string OsName => Os.ToString().ToLowerInvariant();
 
     /// <summary>The bytes of the widest vectors to compute with; 0: the back end has none.</summary>
-    public int VectorBytes => Arch == Arch.X64 ? 32 : 0;
+    public int VectorBytes => Arch switch { Arch.X64 => 32, Arch.A64 => 16, _ => 0 };
     /// <summary>Whether VMaskLoad and VMaskStore exist.</summary>
     public bool MaskedMemory => Arch == Arch.X64;
 }
