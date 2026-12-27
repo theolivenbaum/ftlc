@@ -124,8 +124,9 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 
 ### Open
 
+- Arithmetic of `_Float128` in a constant expression ("not known at compile time").
 - `#` of a name written with `\u` escapes gives the character, not the escape as it was written (also in C).
-- The library: conversions of `_Float128` to and from text; `<=>` of reverse iterators of `deque`; `atomic<shared_ptr>` from
+- The library: `<=>` of reverse iterators of `deque`; `atomic<shared_ptr>` from
   `nullptr`; `volatile atomic_flag`; `propagate_const` and the older names of `<experimental/...>`; `ranges::less` on
   pointers to unrelated types; `source_location::current()` in a member's initializer names the class, not the constructor.
 - `std::print` of one line links 26 KB (the original: 1.7 KB): the formatter of floating-point numbers comes along.

@@ -1694,7 +1694,7 @@ public sealed partial class Parser
     private static bool SameCType(CType a, CType b)
     {
         if (a.Kind == TypeKind.Ptr && b.Kind == TypeKind.Ptr) return a.Base!.Kind == TypeKind.Void || b.Base!.Kind == TypeKind.Void || a.Base.Kind == TypeKind.Struct || SameCType(a.Base!, b.Base!);
-        return a.Kind == b.Kind || (a.IsInteger && b.IsInteger && a.Size == b.Size);
+        return a.Kind == b.Kind || (a.IsInteger && b.IsInteger && a.Size == b.Size) || NumberOf(a)?.Kind == b.Kind; // (the runtime's struct for _Float128)
     }
 
     private bool SameReq(Func o, XDecl d)

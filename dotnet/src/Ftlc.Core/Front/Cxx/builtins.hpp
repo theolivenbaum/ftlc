@@ -387,6 +387,57 @@ inline long double fabs(long double x) { return fabsl(x); }
 template <class T> requires is_integral_v<T> double fabs(T x) { return __builtin_fabs((double)x); }
 template <class T> requires is_integral_v<T> double sqrt(T x) { return sqrt((double)x); }
 inline long double sqrt(long double x) { return sqrtl(x); }
+// The types of <stdfloat> compute as the type of the C library that has their values.
+template <class T> concept __ftl_named_float = is_same_v<T, _Float16> || is_same_v<T, __bf16> || is_same_v<T, _Float32> || is_same_v<T, _Float64>;
+template <class T> using __ftl_plain_t = conditional_t<sizeof(T) == 8, double, float>;
+#define __FTL_NAMED1(N) template <__ftl_named_float T> T N(T x) { return (T)N((__ftl_plain_t<T>)x); }
+#define __FTL_NAMED2(N) template <__ftl_named_float T> T N(T x, T y) { return (T)N((__ftl_plain_t<T>)x, (__ftl_plain_t<T>)y); }
+#define __FTL_NAMED_INT(R, N) template <__ftl_named_float T> R N(T x) { return N((double)x); }
+#define __FTL_NAMED_EXP(N, E) template <__ftl_named_float T> T N(T x, E e) { return (T)N((__ftl_plain_t<T>)x, e); }
+__FTL_NAMED1(sqrt) __FTL_NAMED1(fabs) __FTL_NAMED1(abs) __FTL_NAMED1(sin) __FTL_NAMED1(cos) __FTL_NAMED1(tan)
+__FTL_NAMED1(asin) __FTL_NAMED1(acos) __FTL_NAMED1(atan) __FTL_NAMED1(sinh) __FTL_NAMED1(cosh) __FTL_NAMED1(tanh)
+__FTL_NAMED1(asinh) __FTL_NAMED1(acosh) __FTL_NAMED1(atanh) __FTL_NAMED1(exp) __FTL_NAMED1(exp2) __FTL_NAMED1(expm1)
+__FTL_NAMED1(log) __FTL_NAMED1(log2) __FTL_NAMED1(log10) __FTL_NAMED1(log1p) __FTL_NAMED1(cbrt) __FTL_NAMED1(floor)
+__FTL_NAMED1(ceil) __FTL_NAMED1(round) __FTL_NAMED1(trunc) __FTL_NAMED1(rint) __FTL_NAMED1(nearbyint) __FTL_NAMED1(erf)
+__FTL_NAMED1(erfc) __FTL_NAMED1(tgamma) __FTL_NAMED1(lgamma) __FTL_NAMED1(logb)
+__FTL_NAMED2(pow) __FTL_NAMED2(atan2) __FTL_NAMED2(fmod) __FTL_NAMED2(hypot) __FTL_NAMED2(copysign) __FTL_NAMED2(fdim)
+__FTL_NAMED2(remainder)
+__FTL_NAMED_INT(int, ilogb) __FTL_NAMED_INT(long, lround) __FTL_NAMED_INT(long long, llround)
+__FTL_NAMED_INT(long, lrint) __FTL_NAMED_INT(long long, llrint)
+__FTL_NAMED_EXP(frexp, int*) __FTL_NAMED_EXP(ldexp, int) __FTL_NAMED_EXP(scalbn, int) __FTL_NAMED_EXP(scalbln, long)
+#define __FTL_QUAD1(N) _Float128 __ftl_f128_##N(_Float128); template <class T> requires is_same_v<T, _Float128> T N(T x) { return __ftl_f128_##N(x); }
+#define __FTL_QUAD2(N) _Float128 __ftl_f128_##N(_Float128, _Float128); template <class T> requires is_same_v<T, _Float128> T N(T x, T y) { return __ftl_f128_##N(x, y); }
+__FTL_QUAD1(sqrt) __FTL_QUAD1(fabs) __FTL_QUAD1(sin) __FTL_QUAD1(cos) __FTL_QUAD1(tan)
+__FTL_QUAD1(asin) __FTL_QUAD1(acos) __FTL_QUAD1(atan) __FTL_QUAD1(sinh) __FTL_QUAD1(cosh) __FTL_QUAD1(tanh)
+__FTL_QUAD1(asinh) __FTL_QUAD1(acosh) __FTL_QUAD1(atanh) __FTL_QUAD1(exp) __FTL_QUAD1(exp2) __FTL_QUAD1(expm1)
+__FTL_QUAD1(log) __FTL_QUAD1(log2) __FTL_QUAD1(log10) __FTL_QUAD1(log1p) __FTL_QUAD1(cbrt) __FTL_QUAD1(floor)
+__FTL_QUAD1(ceil) __FTL_QUAD1(round) __FTL_QUAD1(trunc) __FTL_QUAD1(rint) __FTL_QUAD1(nearbyint) __FTL_QUAD1(erf)
+__FTL_QUAD1(erfc) __FTL_QUAD1(tgamma) __FTL_QUAD1(lgamma) __FTL_QUAD1(logb)
+__FTL_QUAD2(pow) __FTL_QUAD2(atan2) __FTL_QUAD2(fmod) __FTL_QUAD2(hypot) __FTL_QUAD2(copysign) __FTL_QUAD2(fdim)
+__FTL_QUAD2(remainder)
+template <class T> requires is_same_v<T, _Float128> T abs(T x) { return __ftl_f128_fabs(x); }
+#undef __FTL_QUAD1
+#undef __FTL_QUAD2
+#undef __FTL_NAMED1
+#undef __FTL_NAMED2
+#undef __FTL_NAMED_INT
+#undef __FTL_NAMED_EXP
+template <__ftl_named_float T> T modf(T x, T* whole) {
+  __ftl_plain_t<T> w, r = modf((__ftl_plain_t<T>)x, &w);
+  *whole = (T)w;
+  return (T)r;
+}
+template <__ftl_named_float T> T nextafter(T x, T y) {
+  if constexpr (sizeof(T) > 2) return (T)nextafter((__ftl_plain_t<T>)x, (__ftl_plain_t<T>)y);
+  else {
+    if (x != x || y != y) return x + y;
+    if (x == y) return y;
+    short bits = __builtin_bit_cast(short, x);
+    if (x == 0) bits = y > 0 ? 1 : (short)0x8001;
+    else bits += (x < y) == (x > 0) ? 1 : -1;
+    return __builtin_bit_cast(T, bits);
+  }
+}
 //@section algorithm
 // Pairs of integers are sorted as numbers.
 inline int __ftl_radix11_u64(unsigned long* a, long n) {
