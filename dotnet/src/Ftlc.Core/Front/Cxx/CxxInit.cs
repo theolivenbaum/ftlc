@@ -14,6 +14,7 @@ public sealed partial class Parser
         _noGt = false;
         List<int>? desig = null;
         var a = new List<Expr>();
+        if (Embedded(l.Pos) is { } whole) a.Add(whole);
         while (K != Tok.RBrace)
         {
             if (K == Tok.Dot && Peek() == Tok.Ident)
