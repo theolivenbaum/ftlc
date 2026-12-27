@@ -618,7 +618,7 @@ public sealed partial class Parser
     {
         int from = _i;
         SkipOver();
-        if (_onlyUser != null) for (; from < _i; from++) if (_t[from].Kind == Tok.Ident) _discarded.Add(_t[from].Sym);
+        if (_onlyUser != null && !_lib) for (; from < _i; from++) if (_t[from].Kind == Tok.Ident) _discarded.Add(_t[from].Sym);
     }
 
     private void SkipOver()
