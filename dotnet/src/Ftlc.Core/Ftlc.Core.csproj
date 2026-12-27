@@ -10,6 +10,7 @@
     <EmbeddedResource Include="../../../src/rt/arch/*.c" LogicalName="arch/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../../src/rt/prelude/*.hpp;../../../src/rt/prelude/order.txt" LogicalName="prelude/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Front/Cxx/*.hpp" LogicalName="cxx/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Runtime/*.c" LogicalName="port/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Front/Headers/*.txt" LogicalName="hdr/%(Filename)" />
   </ItemGroup>
 </Project>

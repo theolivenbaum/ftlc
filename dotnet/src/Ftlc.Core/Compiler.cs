@@ -13,12 +13,16 @@ public sealed record CompileOptions
     /// <summary>NAME or NAME=VALUE.</summary>
     public IReadOnlyList<string> Defines { get; init; } = [];
     public bool Symbols { get; init; }
+    /// <summary>The name that the output file will have; only a signed Mach-O file contains it.</summary>
+    public string OutputName { get; init; } = "a.out";
     public int Threads { get; init; } = Environment.ProcessorCount;
     /// <summary>Gets each function's IR before code generation: for --emit-ir.</summary>
     public Action<Function>? Dump { get; init; }
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
     public bool OldC { get; init; }
+    /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
+    public long MaxMemory { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -58,11 +62,12 @@ public sealed class Compiler
 
     private byte[] Run(IReadOnlyList<Source> sources)
     {
-        if (!Target.Current.Supported) throw new CompileError($"error: FTLC does not support the target {Target.Current.Name} yet (C# port)");
+        BackEnd back = BackEnd.Current;
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
         foreach (Source s in sources)
         {
             bool cxx = IsCxx(s.Path);
+            if (cxx && Target.Current != Target.X64Linux) throw new CompileError($"error: FTLC does not support C++ for {Target.Current.Name} yet (C# port)");
             var pp = new Preprocessor(_names, _map, _o.Files, _o.IncludeDirs) { Cxx = cxx };
             pp.DefineHeaderMacros();
             if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
@@ -72,25 +77,22 @@ public sealed class Compiler
         }
         _parser.FinishCxx();
         if (_prog.Main is not { } main) throw new CompileError("error: undefined function 'main'");
-        _parser.ParseReferenced(["__ftl_exit"]);
+        _parser.ParseReferenced(["__ftl_exit", .. back.Roots]);
         _parser.ResolveFallbacks();
         _parser.ParseReferenced([]);
 
         // Lowering finds what is reachable, in one order whatever happens later.
         Func exit = _prog.Runtime["__ftl_exit"];
-        Reach(main);
-        Reach(exit);
-        ReachVar("environ");
-        ReachVar("__ftl_envp");
+        ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction);
+        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
             Func f = _order[k];
-            if (MachineCode.Is(f))
+            if (back.Provides(f))
             {
-                if (MachineCode.Callee(f) is { } c) Reach(RuntimeFunction(c));
+                foreach (string c in back.Callees(f)) Reach(RuntimeFunction(c));
                 continue;
             }
             Function ir = lower.Run(f);
@@ -107,20 +109,22 @@ public sealed class Compiler
             functions = Live(functions, main, exit);
             Each(functions, Optimizer.Late);
         }
-        Each(functions, Optimizer.Prepare);
+        foreach (Function f in functions) f.TailCalls = _o.Level > 2;
+        Each(functions, back.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        Parallel.For(0, functions.Count, Parallelism, () => new Codegen(), (k, _, gen) =>
+        Parallel.For(0, functions.Count, Parallelism, back.NewGenerator, (k, _, gen) =>
         {
             code[k] = gen.Run(functions[k], _o.Level > 0);
             return gen;
         }, _ => { });
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
-            if (MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));
-        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols);
+            if (back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
+        Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name))];
+        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols, _o.OutputName, _o.MaxMemory));
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };
@@ -151,11 +155,19 @@ public sealed class Compiler
     {
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
-            if (!f.HasBody) continue;
-            // Quad precision is outside the port.
+            if (!f.HasBody || Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal)) continue;
+            // Quad precision is outside the port; a system other than Linux lacks some of its calls.
             try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (e.Message.Contains("_Float128")) { }
+            catch (CompileError e) when (e.Message.Contains("_Float128") || Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
         }
+    }
+
+    private void ReachRoots(Func main, Func exit)
+    {
+        Reach(main);
+        Reach(exit);
+        foreach (string f in BackEnd.Current.Roots) Reach(_prog.Runtime[f]);
+        foreach (string v in BackEnd.Current.RootVars) ReachVar(v);
     }
 
     private void Reach(Func f)
@@ -198,15 +210,12 @@ public sealed class Compiler
         _order.Clear();
         _vars.Clear();
         var by = all.ToDictionary(f => f.Source);
-        Reach(main);
-        Reach(exit);
-        ReachVar("environ");
-        ReachVar("__ftl_envp");
+        ReachRoots(main, exit);
         if (_o.WholeRuntime) foreach (Function f in all) Reach(f.Source);
         for (int k = 0; k < _order.Count; k++)
         {
             if (by.TryGetValue(_order[k], out Function? f)) Refs(f);
-            else if (MachineCode.Callee(_order[k]) is { } c) Reach(_prog.Runtime[c]);
+            else foreach (string c in BackEnd.Current.Callees(_order[k])) Reach(_prog.Runtime[c]);
         }
         return [.. all.Where(f => _seen.Contains(f.Source))];
     }

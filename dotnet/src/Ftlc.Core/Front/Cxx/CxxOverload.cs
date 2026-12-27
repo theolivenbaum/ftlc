@@ -245,7 +245,7 @@ public sealed partial class Parser
         if (x.CallTy != null) return x.CallTy;
         if (x.This == null) return x.CallTy = f.Ty;
         var ps = new List<CType> { x.This.Ty };
-        if (NeedsComplete(f)) ps.Add(CType.Int);
+        if (NeedsComplete(f)) ps.Add(CType.Void.Ptr);
         ps.AddRange(f.Ty.Params);
         return x.CallTy = new CType(TypeKind.Func) { Base = f.Ty.Base, Params = [.. ps], Variadic = f.Ty.Variadic };
     }
@@ -337,7 +337,7 @@ public sealed partial class Parser
                 callee = new Expr(ExprKind.Deref, ct.Ptr, pos) { A = PtrAdd(table, x.VSlot * 8, ct.Ptr.Ptr, pos) };
             }
             a.Add(SameType(p.Ty.Unq, x.This!.Ty.Unq) ? AsValueOf(p) : new Expr(ExprKind.Cast, x.This.Ty.Unq, pos) { A = p });
-            if (NeedsComplete(f)) a.Add(IntLit(1, pos));
+            if (NeedsComplete(f)) a.Add(new Expr(ExprKind.Int, CType.Void.Ptr, pos) { I = 1 });
         }
         else if (obj != null && HasEffects(obj)) before = Discarded(obj);
         PassArgs(f, args, a, pos);
@@ -423,7 +423,7 @@ public sealed partial class Parser
         }
         if (x.Synth == Synth.DefaultCtor && Info(x.Cls!).TrivialDefault) return new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) };
         var a = new List<Expr> { new(ExprKind.Cast, x.This!.Ty.Unq, pos) { A = MakeAddr(to, pos) } };
-        if (NeedsComplete(f)) a.Add(IntLit(complete ? 1 : 0, pos));
+        if (NeedsComplete(f)) a.Add(new Expr(ExprKind.Int, CType.Void.Ptr, pos) { I = complete ? 1 : 0 });
         PassArgs(f, args, a, pos);
         if (_unevaluated == 0) Refer(f);
         var c = new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f }, Args = [.. a], Throws = !IsNoThrow(f) };

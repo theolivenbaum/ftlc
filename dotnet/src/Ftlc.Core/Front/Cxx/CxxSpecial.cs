@@ -339,7 +339,7 @@ public sealed partial class Parser
         Func d = Info(t).Dtor!;
         if (_unevaluated == 0) Refer(d);
         var a = new List<Expr> { new(ExprKind.Cast, d.X!.This!.Ty.Unq, pos) { A = p } };
-        if (NeedsComplete(d)) a.Add(IntLit(complete ? 1 : 0, pos));
+        if (NeedsComplete(d)) a.Add(new Expr(ExprKind.Int, CType.Void.Ptr, pos) { I = complete ? 1 : 0 });
         return new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(d).Ptr, pos) { Fn = d }, Args = [.. a], Throws = !IsNoThrow(d) };
     }
 
@@ -427,9 +427,9 @@ public sealed partial class Parser
     private static long VOffset(ClassInfo x, CType v) { foreach (BaseInfo b in x.VBases) if (b.Ty.Struct == v.Struct) return b.Offset; return 0; }
 
     /// <summary>The final overrider of a slot of the subobject S at an offset in a complete object of class C, and where its class is.</summary>
-    private static (Func F, long Off) Overrider(CType c, CType s, long at, Func slot)
+    private static (Func F, long Off) Overrider(CType c, CType s, long at, Func slot, CType? full = null, long start = 0)
     {
-        ClassInfo cx = Info(c);
+        ClassInfo cx = Info(full ?? c);
         var found = new List<(Func F, long Off, CType D)>();
         // Whether the subobject is inside D at off; on the way out the overriders are noted.
         bool Walk(CType d, long off)
@@ -440,7 +440,7 @@ public sealed partial class Parser
                 foreach (Func f in OwnVirtuals(d, Info(d))) if (Overrides(f, slot) && !found.Exists(q => q.F == f && q.Off == off)) found.Add((f, off, d));
             return has;
         }
-        Walk(c, 0);
+        Walk(c, start);
         if (found.Count == 0)
         {
             // The one in the subobject's own table: its class is the subobject's or a base of it.
@@ -469,23 +469,24 @@ public sealed partial class Parser
     private static bool Contains(CType d, CType b) => StaticPath(d, b).Count > 0;
 
     /// <summary>The table for a subobject of a complete object: offset to the top, type information, functions.</summary>
-    private Var TableOf(CType c, CType s, long off, int pos)
+    private Var TableOf(CType c, CType s, long off, int pos, CType? full = null, long start = 0)
     {
-        ClassInfo x = Info(c);
-        x.Tables ??= [];
+        Dictionary<ClassPath, Var> tables;
+        if (full == null) tables = Info(c).Tables ??= [];
+        else if (!_partTables.TryGetValue((full.Struct!, c.Struct!, start), out tables!)) _partTables[(full.Struct!, c.Struct!, start)] = tables = [];
         var key = new ClassPath(s, off);
-        if (x.Tables.TryGetValue(key, out Var? v)) return v;
+        if (tables.TryGetValue(key, out Var? v)) return v;
         List<Func> slots = Info(s).VTable;
         var d = new byte[16 + 8 * slots.Count];
-        BitConverter.TryWriteBytes(d, -off);
+        BitConverter.TryWriteBytes(d, start - off);
         v = NewStatic("vtable", CType.ArrayOf(CType.Void.Ptr, 2 + slots.Count), pos);
         v.Runtime = false;
         v.Data = d;
-        x.Tables[key] = v;
+        tables[key] = v;
         v.Relocs.Add(new Reloc(8, TypeInfoOf(c, pos), null, 0));
         for (int k = 0; k < slots.Count; k++)
         {
-            var (f, at) = Overrider(c, s, off, slots[k]);
+            var (f, at) = Overrider(c, s, off, slots[k], full, start);
             Func t;
             if (f.X!.Dtor) t = DeletingOf(f.X.Cls!);
             else if (f.X.Pure && !f.X.Body.Has && !f.HasBody) { t = LibFunc("__ftl_pure_virtual", pos); at = off; }
@@ -564,29 +565,90 @@ public sealed partial class Parser
         return Then(set, new Expr(ExprKind.Call, CType.Void, pos) { A = callee, Args = [new Expr(ExprKind.Cast, Info(cls).Ty.Ptr, pos) { A = VarRef(v, pos) }, IntLit(op, pos)], Throws = !IsNoThrow(d) });
     }
 
-    /// <summary>Statements that set the table pointers of an object of exactly this class (or, not complete, of its own part).</summary>
-    private void SetTables(CType cls, Expr self, List<Stmt> to, int pos, Var? complete)
+    // While the constructor or destructor of a base runs, the object is of the base's type, but its virtual bases are where the
+    // whole object has them. So the base's constructor gets the table pointers to set as an array: those of the parts of the
+    // base in the order of TableSlots, then for each direct base that has virtual bases the array for it. Its place is
+    // '.complete', which is 1 for a whole object.
+
+    private readonly Dictionary<(StructDef, StructDef, long), Dictionary<ClassPath, Var>> _partTables = [];
+    private readonly Dictionary<(StructDef, StructDef, long), Var> _partLists = [];
+
+    /// <summary>The parts of an object of a class that have a table pointer, those outside virtual bases first.</summary>
+    private static List<(CType S, long Off, CType? VBase)> TableSlots(CType cls)
     {
-        ClassInfo x = Info(cls);
-        if (!x.Polymorphic) return;
+        var l = new List<(CType, long, CType?)>();
         var done = new HashSet<long>();
-        void Set(CType s, long off, List<Stmt> l)
+        void Add(CType s, long off, CType? v)
         {
             if (!Info(s).HasVptr) return;
-            if (done.Add(off))
-            {
-                Var t = TableOf(cls, s, off, pos);
-                Expr slot = new(ExprKind.Deref, CType.Void.Ptr, pos) { A = PtrAdd(CopyLvalue(self, pos), off, CType.Void.Ptr.Ptr, pos) };
-                l.Add(new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Assign, CType.Void.Ptr, pos) { A = slot, B = PtrAdd(AddrOfVar(t, pos), 16, CType.Void.Ptr, pos) } });
-            }
-            foreach (BaseInfo b in Info(s).Bases) if (!b.Virtual) Set(b.Ty, off + b.Offset, l);
+            if (done.Add(off)) l.Add((s, off, v));
+            foreach (BaseInfo b in Info(s).Bases) if (!b.Virtual) Add(b.Ty, off + b.Offset, v);
         }
-        Set(cls, 0, to);
-        if (x.VBases.Count == 0) return;
-        var v = new Stmt(StmtKind.Block, pos) { Items = [] };
-        foreach (BaseInfo b in x.VBases) Set(b.Ty, b.Offset, v.Items);
-        if (v.Items.Count == 0) return;
-        to.Add(complete == null ? v : new Stmt(StmtKind.If, pos) { E = Truth(VarRef(complete, pos)), Body = v });
+        Add(cls, 0, null);
+        foreach (BaseInfo b in Info(cls).VBases) Add(b.Ty, b.Offset, b.Ty);
+        return l;
+    }
+
+    private static List<BaseInfo> BasesWithLists(CType cls) => Info(cls).Bases.FindAll(b => !b.Virtual && HasList(b.Ty));
+
+    private static bool HasList(CType c) => Info(c) is { Polymorphic: true, VBases.Count: > 0 };
+
+    private Var PartList(CType full, CType cls, long at, int pos)
+    {
+        var key = (full.Struct!, cls.Struct!, at);
+        if (_partLists.TryGetValue(key, out Var? v)) return v;
+        List<(CType S, long Off, CType? VBase)> slots = TableSlots(cls);
+        List<BaseInfo> more = BasesWithLists(cls);
+        v = NewStatic("vtables", CType.ArrayOf(CType.Void.Ptr, slots.Count + more.Count), pos);
+        v.Runtime = false;
+        v.Data = new byte[8 * (slots.Count + more.Count)];
+        _partLists[key] = v;
+        ClassInfo x = Info(cls), fx = Info(full);
+        for (int k = 0; k < slots.Count; k++)
+        {
+            var (s, off, vb) = slots[k];
+            long real = vb == null ? at + off : VOffset(fx, vb) + off - VOffset(x, vb);
+            v.Relocs.Add(new Reloc(8 * k, TableOf(cls, s, real, pos, full, at), null, 16));
+        }
+        for (int k = 0; k < more.Count; k++) v.Relocs.Add(new Reloc(8 * (slots.Count + k), PartList(full, more[k].Ty, at + more[k].Offset, pos), null, 0));
+        return v;
+    }
+
+    private Expr ListEntry(Var complete, int k, int pos) =>
+        new(ExprKind.Deref, CType.Void.Ptr, pos) { A = PtrAdd(VarRef(complete, pos), 8 * k, CType.Void.Ptr.Ptr, pos) };
+
+    private Expr IsWhole(Var complete, int pos) => new(ExprKind.Eq, CType.Int, pos) { A = new Expr(ExprKind.Cast, CType.Long, pos) { A = VarRef(complete, pos) }, B = IntLit(1, pos, CType.Long) };
+
+    /// <summary>In a constructor or destructor of <paramref name="cls"/>: calls of a base's get its tables.</summary>
+    private Expr? WithTables(Expr? code, CType cls, BaseInfo b, Var? complete, int pos)
+    {
+        if (code == null || complete == null || !HasList(b.Ty)) return code;
+        Walk(code, c =>
+        {
+            if (c.Kind != ExprKind.Call || c.A is not { Kind: ExprKind.FuncRef, Fn: { X.Cls: { } of } f } || of.Struct != b.Ty.Struct || !NeedsComplete(f) || c.Args[1] is not { Kind: ExprKind.Int, I: 0 }) return;
+            Expr list = new(ExprKind.Cast, CType.Void.Ptr, pos) { A = AddrOfVar(PartList(cls, b.Ty, b.Offset, pos), pos) };
+            c.Args[1] = b.Virtual ? list : new Expr(ExprKind.Cond, CType.Void.Ptr, pos) { A = IsWhole(complete, pos), B = list, C = AsValueOf(ListEntry(complete, TableSlots(cls).Count + BasesWithLists(cls).IndexOf(b), pos)) };
+        });
+        return code;
+    }
+
+    /// <summary>Statements that set the table pointers of an object of exactly this class.</summary>
+    private void SetTables(CType cls, Expr self, List<Stmt> to, int pos, Var? complete)
+    {
+        if (!Info(cls).Polymorphic) return;
+        List<Stmt> whole = complete == null ? to : [], part = [];
+        List<(CType S, long Off, CType? VBase)> slots = TableSlots(cls);
+        for (int k = 0; k < slots.Count; k++)
+        {
+            var (s, off, vb) = slots[k];
+            Stmt Set(Expr at, Expr table) => new(StmtKind.Expr, pos) { E = new Expr(ExprKind.Assign, CType.Void.Ptr, pos) { A = new Expr(ExprKind.Deref, CType.Void.Ptr, pos) { A = at }, B = table } };
+            whole.Add(Set(PtrAdd(CopyLvalue(self, pos), off, CType.Void.Ptr.Ptr, pos), PtrAdd(AddrOfVar(TableOf(cls, s, off, pos), pos), 16, CType.Void.Ptr, pos)));
+            if (complete == null) continue;
+            Expr at = vb == null ? PtrAdd(CopyLvalue(self, pos), off, CType.Void.Ptr.Ptr, pos)
+                : PtrAdd(Along(CopyLvalue(self, pos), BasePath(cls, vb, out var path) > 0 ? path! : [], vb, pos, false), off - VOffset(Info(cls), vb), CType.Void.Ptr.Ptr, pos);
+            part.Add(Set(at, AsValueOf(ListEntry(complete, k, pos))));
+        }
+        if (complete != null) to.Add(new Stmt(StmtKind.If, pos) { E = IsWhole(complete, pos), Body = new Stmt(StmtKind.Block, pos) { Items = whole }, Else = new Stmt(StmtKind.Block, pos) { Items = part } });
     }
 
     // ---- type information ----
@@ -594,8 +656,7 @@ public sealed partial class Parser
     private readonly Dictionary<string, Var> _typeInfos = [];
     private readonly Dictionary<CType, Var> _typeInfoOf = [];
 
-    /// <summary>{ name, kind, count, { type, offset, flags }... }. Kind 1: a class, with all its base subobjects; 2: a pointer, with
-    /// what it points to, whose flags are the qualifiers.</summary>
+    /// <summary>{ name, kind, count, { type, offset, flags }... }, as overlay.hpp says.</summary>
     private Var TypeInfoOf(CType t, int pos)
     {
         t = t.Kind == TypeKind.Array || t.Kind == TypeKind.Func ? t : t.Unq;
@@ -615,20 +676,7 @@ public sealed partial class Parser
             ClassInfo x = Info(t);
             x.TypeInfo = v;
             Complete(t, soft: true);
-            void Walk(CType c, long off, bool pub)
-            {
-                foreach (BaseInfo b in Info(c).Bases)
-                {
-                    bool p = pub && b.Access == 0;
-                    long o = b.Virtual ? VOffset(x, b.Ty) : off + b.Offset;
-                    Var bt = TypeInfoOf(b.Ty, pos);
-                    int at = b.Virtual ? e.FindIndex(q => q.T == bt && q.Off == o) : -1;
-                    if (at >= 0) { if (p) e[at] = (bt, o, 1); continue; }
-                    e.Add((bt, o, p ? 1 : 0));
-                    Walk(b.Ty, o, p);
-                }
-            }
-            if (x.Laid) Walk(t, 0, true);
+            if (x.Laid) foreach (BaseInfo b in x.Bases) e.Add((TypeInfoOf(b.Ty, pos), b.Virtual ? b.Ptr!.Offset : b.Offset, (b.Access == 0 ? 1 : 0) | (b.Virtual ? 2 : 0)));
         }
         else if (t.Kind == TypeKind.Ptr) { kind = 2; e.Add((TypeInfoOf(t.Base!, pos), 0, (int)CvOf(t.Base!))); }
         else if (t.Kind == TypeKind.NullPtr) kind = 3;

@@ -57,9 +57,6 @@ public sealed partial class Preprocessor
         _warning, _pragma, _line, _defined, _vaArgs, _vaOpt, _onceName, _pack, _push, _pop, _includeNext;
     private static readonly byte[] Space = " "u8.ToArray();
 
-    /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
-    private static readonly Lazy<string[]> HeaderLines = new(() => [.. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
-
     public Preprocessor(Interner names, SourceMap map, IFileProvider files, IReadOnlyList<string> includeDirs)
     {
         (_names, _map, _files, _includeDirs) = (names, map, files, includeDirs);
@@ -71,7 +68,7 @@ public sealed partial class Preprocessor
         _line = names.Intern("line"); _defined = names.Intern("defined"); _vaArgs = names.Intern("__VA_ARGS__");
         _vaOpt = names.Intern("__VA_OPT__"); _onceName = names.Intern("once"); _pack = names.Intern("pack");
         _push = names.Intern("push"); _pop = names.Intern("pop");
-        DefineAll(Resource.Lines("hdr/predefined"));
+        DefineAll(TargetMacros.Predefined);
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter),
                      ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin),
                      ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasAttribute),
@@ -88,7 +85,7 @@ public sealed partial class Preprocessor
     {
         if (_headerMacros) return;
         _headerMacros = true;
-        DefineAll(HeaderLines.Value, keep: true);
+        DefineAll(TargetMacros.Headers, keep: true);
         if (Cxx) { NotInCxx(); return; }
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
@@ -346,7 +343,7 @@ public sealed partial class Preprocessor
         int ndebug = _names.Intern("NDEBUG");
         DefineAll([_macros.ContainsKey(ndebug)
             ? "assert(...) ((void)0)"
-            : HeaderLines.Value.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
+            : TargetMacros.Headers.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 
     private static readonly HashSet<string> Builtin =

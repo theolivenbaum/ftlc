@@ -33,6 +33,8 @@ inline void* __ftl_op_new(unsigned long n) { return ::operator new(n); }
 inline void* __ftl_op_new_array(unsigned long n) { return ::operator new[](n); }
 
 // ---- type information: { name, kind, count, { type, offset, flags }... } ----
+// Kind 1: a class with its direct bases. Flag 1: public; 2: virtual, and the offset is that of the pointer to it.
+// Kind 2: a pointer, whose only entry has the qualifiers of what it points to as flags. 3: nullptr_t.
 
 struct __ftl_ti {
   const char* name;
@@ -46,42 +48,56 @@ struct __ftl_ti {
   __ftl_terminate_msg("pure virtual method called", nullptr);
   abort();
 }
+/// A part of an object: known by its place in the closest virtual base around it, also when there is no object.
+struct __ftl_part {
+  const __ftl_ti* in;
+  long off;
+  char* at;
+  __ftl_part base(const __ftl_ti::entry& e) const {
+    if (e.flags & 2) return {e.type, 0, at ? *(char**)(at + e.offset) : nullptr};
+    return {in, off + e.offset, at ? at + e.offset : nullptr};
+  }
+};
+struct __ftl_parts {
+  __ftl_part one;
+  int count;
+  bool open;
+  void add(const __ftl_part& p, bool pub) {
+    if (count && one.in == p.in && one.off == p.off) { open |= pub; return; }
+    if (!count) open = pub;
+    one = p;
+    count++;
+  }
+};
+/// The parts of type `to`, if `p` is given those at that address.
+void __ftl_find_parts(const __ftl_ti* t, const __ftl_part& s, bool pub, const __ftl_ti* to, const char* p, __ftl_parts& r) {
+  if (t == to) { if (!p || s.at == p) r.add(s, pub); return; }
+  if (t->kind == 1) for (long i = 0; i < t->count; i++) __ftl_find_parts(t->e[i].type, s.base(t->e[i]), pub && (t->e[i].flags & 1), to, p, r);
+}
+/// The parts of type `to` that have the `from` at `p` as a public base.
+void __ftl_find_around(const __ftl_ti* t, const __ftl_part& s, const __ftl_ti* to, const __ftl_ti* from, const char* p, __ftl_parts& r) {
+  if (t == to) {
+    __ftl_parts in = {};
+    __ftl_find_parts(t, s, true, from, p, in);
+    if (in.count && in.open) r.add(s, true);
+    return;
+  }
+  for (long i = 0; i < t->count; i++) __ftl_find_around(t->e[i].type, s.base(t->e[i]), to, from, p, r);
+}
 /// The object of type `to` that `p`, a `from`, is part of; or null.
 void* __ftl_dyncast(void* p, const void* from, const void* to) {
   if (!p) return nullptr;
   const long* vt = *(const long**)p;
-  char* top = (char*)p + vt[-2];
-  const __ftl_ti* t = (const __ftl_ti*)vt[-1];
-  if (!to) return top;
-  if (t == to) {
-    long me = (char*)p - top;
-    if (t == from) return top;
-    // The part has to be public to be cast from.
-    bool found = false;
-    for (long i = 0; i < t->count; i++)
-      if (t->e[i].type == from && t->e[i].offset == me && t->e[i].flags) found = true;
-    return found ? top : nullptr;
-  }
-  long me = (char*)p - top;
+  const __ftl_ti *t = (const __ftl_ti*)vt[-1], *f = (const __ftl_ti*)from, *want = (const __ftl_ti*)to;
+  __ftl_part top = {nullptr, 0, (char*)p + vt[-2]};
   // Down to a class that has this part as its base, else across to the only base of that type.
-  long down = -1, across = -1;
-  bool manyDown = false, manyAcross = false, open = t == from;
-  for (long i = 0; i < t->count; i++) {
-    if (t->e[i].type == from && t->e[i].offset == me && t->e[i].flags) open = true;
-    if (t->e[i].type != to) continue;
-    long at = t->e[i].offset;
-    const __ftl_ti* d = t->e[i].type;
-    for (long k = 0; k < d->count; k++)
-      if (d->e[k].type == from && d->e[k].flags && at + d->e[k].offset == me) {
-        if (down >= 0 && down != at) manyDown = true;
-        down = at;
-      }
-    if (across >= 0 && across != at) manyAcross = true;
-    if (t->e[i].flags) across = at;
-  }
-  if (down >= 0) return manyDown ? nullptr : top + down;
-  if (across >= 0 && !manyAcross && open) return top + across;
-  return nullptr;
+  __ftl_parts down = {};
+  __ftl_find_around(t, top, want, f, (char*)p, down);
+  if (down.count) return down.count == 1 ? down.one.at : nullptr;
+  __ftl_parts here = {}, across = {};
+  __ftl_find_parts(t, top, true, f, (char*)p, here);
+  __ftl_find_parts(t, top, true, want, nullptr, across);
+  return here.open && across.count == 1 && across.open ? across.one.at : nullptr;
 }
 void* __ftl_dyncast_ref(void* p, const void* from, const void* to) {
   void* r = __ftl_dyncast(p, from, to);
@@ -220,15 +236,10 @@ bool __ftl_exc_match(const __ftl_ti* have, const __ftl_ti* want, void*& p) {
   }
   if (have->kind == 1) {
     if (want->kind != 1) return false;
-    long at = -1;
-    for (long i = 0; i < have->count; i++) {
-      if (have->e[i].type != want) continue;
-      if (at >= 0 && at != have->e[i].offset) return false;
-      if (at < 0 && !have->e[i].flags) return false;
-      at = have->e[i].offset;
-    }
-    if (at < 0) return false;
-    p = (char*)p + at;
+    __ftl_parts r = {};
+    __ftl_find_parts(have, {nullptr, 0, (char*)p}, true, want, nullptr, r);
+    if (r.count != 1 || !r.open) return false;
+    p = r.one.at;
     return true;
   }
   if (have->kind == 3) {
@@ -236,26 +247,26 @@ bool __ftl_exc_match(const __ftl_ti* have, const __ftl_ti* want, void*& p) {
     p = nullptr;
     return true;
   }
-  if (have->kind == 2 && want->kind == 2) {
-    if (have->e[0].flags & ~want->e[0].flags) return false;
-    const __ftl_ti *a = have->e[0].type, *b = want->e[0].type;
-    void* o = *(void**)p;
-    if (a == b || (b->name[0] == 'v' && !b->name[1])) {
-      p = o;
-      return true;
+  if (have->kind != 2 || want->kind != 2) return false;
+  bool all = true;
+  void* o = *(void**)p;
+  for (int level = 0;; level++) {
+    long fa = have->e[0].flags, fb = want->e[0].flags;
+    if ((fa & ~fb) || (fa != fb && !all)) return false;
+    if (level) all = all && (fb & 1);
+    else all = fb & 1;
+    have = have->e[0].type;
+    want = want->e[0].type;
+    if (have == want) break;
+    if (level == 0 && want->name[0] == 'v' && !want->name[1] && have->name[0] != 'F') break;
+    if (level == 0 && have->kind == 1 && want->kind == 1) {
+      if (!__ftl_exc_match(have, want, o)) return false;
+      break;
     }
-    if (a->kind == 1 && b->kind == 1) {
-      if (!o) { void* q = nullptr; long n = 0; for (long i = 0; i < a->count; i++) n += a->e[i].type == b && a->e[i].flags; if (n != 1) return false; p = q; return true; }
-      if (!__ftl_exc_match(a, b, o)) return false;
-      p = o;
-      return true;
-    }
-    if (a->kind == 2 && b->kind == 2 && a->e[0].type == b->e[0].type && !(a->e[0].flags & ~b->e[0].flags) && (want->e[0].flags & 1)) {
-      p = o;
-      return true;
-    }
+    if (have->kind != 2 || want->kind != 2) return false;
   }
-  return false;
+  p = o;
+  return true;
 }
 /// Whether a handler of `type` (null: any) takes the exception on its way. If so it is in the handler from here on.
 int __ftl_catch(const void* type, void** to) {

@@ -999,7 +999,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         if (f.Params.Count > 1 && f.Params[1].Name == ".complete") return f.Params[1];
-        var v = new Var { Name = ".complete", Ty = CType.Int, Pos = f.Pos, X = new VarInfo { Owner = f } };
+        var v = new Var { Name = ".complete", Ty = CType.Void.Ptr, Pos = f.Pos, X = new VarInfo { Owner = f } };
         f.Params = [.. f.Params];
         f.Params.Insert(x.This != null ? 1 : 0, v);
         return v;
@@ -1049,10 +1049,11 @@ public sealed partial class Parser
                 code = d.X.Synth == Synth.DefaultCtor && Info(b.Ty).TrivialDefault ? null : CtorCall(d, bo, [], pos, false);
             }
             _noAbstract--;
+            code = WithTables(code, cls, b, complete, pos);
             if (code != null) into.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
             if (!keep) return;
             _noAccess++;
-            Expr? drop = Destroy(bo, pos, false);
+            Expr? drop = WithTables(Destroy(bo, pos, false), cls, b, complete, pos);
             _noAccess--;
             if (drop != null) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = b.Virtual ? When(complete!, drop, pos) : drop, Lo = 1 });
         }
@@ -1065,12 +1066,12 @@ public sealed partial class Parser
                     if (b.Virtual && b.Ptr != null)
                         v.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Assign, CType.Void.Ptr, pos) { A = new Expr(ExprKind.Deref, CType.Void.Ptr, pos) { A = PtrAdd(CopyLvalue(self, pos), off + b.Ptr.Offset, CType.Void.Ptr.Ptr, pos) }, B = PtrAdd(CopyLvalue(self, pos), VOffset(c, b.Ty), CType.Void.Ptr, pos) } });
             foreach (BaseInfo b in c.VBases) Base(b, v.Items!, false);
-            to.Add(new Stmt(StmtKind.If, pos) { E = Truth(VarRef(complete!, pos)), Body = v });
+            to.Add(new Stmt(StmtKind.If, pos) { E = IsWhole(complete!, pos), Body = v });
             foreach (BaseInfo b in c.VBases)
             {
                 l.RemoveAll(q => q.Used && false);
                 _noAccess++;
-                Expr? drop = Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false);
+                Expr? drop = WithTables(Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false), cls, b, complete, pos);
                 _noAccess--;
                 if (drop != null) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = When(complete!, drop, pos), Lo = 1 });
             }
@@ -1168,7 +1169,7 @@ public sealed partial class Parser
         return ConstructAt(b, to, args, pos, true, false, false);
     }
 
-    private static Expr When(Var flag, Expr then, int pos) => new(ExprKind.Cond, CType.Void, pos) { A = new Expr(ExprKind.Ne, CType.Int, pos) { A = new Expr(ExprKind.Var, flag.Ty, pos) { V = flag }, B = IntLit(0, pos) }, B = ToVoid(then, pos), C = new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) } };
+    private Expr When(Var flag, Expr then, int pos) => new(ExprKind.Cond, CType.Void, pos) { A = IsWhole(flag, pos), B = ToVoid(then, pos), C = new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) } };
 
     private Expr CopyMember(Field m, Expr place, Expr src, bool move, int pos)
     {
@@ -1187,8 +1188,8 @@ public sealed partial class Parser
         Expr self = new(ExprKind.Var, x.This!.Ty, pos) { V = x.This };
         Var? complete = NeedsComplete(f) ? CompleteParam(f) : null;
         _noAccess++;
-        foreach (BaseInfo b in c.VBases) if (Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false) is { } d) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = When(complete!, d, pos) });
-        foreach (BaseInfo b in c.Bases) if (!b.Virtual && Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false) is { } d) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = d });
+        foreach (BaseInfo b in c.VBases) if (WithTables(Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false), cls, b, complete, pos) is { } d) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = When(complete!, d, pos) });
+        foreach (BaseInfo b in c.Bases) if (!b.Virtual && WithTables(Destroy(BaseAt(self, b.Ty.Unq, b.Offset, pos), pos, false), cls, b, complete, pos) is { } d) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = d });
         if (!cls.Struct!.IsUnion)
             foreach (Field m in cls.Struct.Fields)
                 if (!IsRef(m.Ty) && !(m.Name == 0 && IsClass(m.Ty) && m.Ty.Struct!.IsUnion) && !m.X!.IsVptr && !m.X.IsBase && Destroy(FieldPlace(DerefOf(self, pos), m, pos), pos) is { } d) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = d });
@@ -1211,7 +1212,7 @@ public sealed partial class Parser
     {
         Refer(ctor);
         var a = new List<Expr> { new(ExprKind.Cast, ctor.X!.This!.Ty.Unq, pos) { A = MakeAddr(CopyLvalue(to, pos), pos) } };
-        if (NeedsComplete(ctor)) a.Add(IntLit(0, pos));
+        if (NeedsComplete(ctor)) a.Add(new Expr(ExprKind.Int, CType.Void.Ptr, pos));
         foreach (Var p in f.Params) if (p != f.X!.This && p.Name != ".complete") a.Add(HandOn(p, pos));
         return new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(ctor).Ptr, pos) { Fn = ctor }, Args = [.. a], Throws = !IsNoThrow(ctor) };
     }

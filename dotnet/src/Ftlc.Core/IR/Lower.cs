@@ -38,13 +38,15 @@ public sealed partial class Lower
         TypeKind.Void => Ty.None,
         TypeKind.Float => Ty.F32,
         TypeKind.Double => Ty.F64,
-        _ => t.IsMemory ? Ty.I64 : t.Size <= 4 && t.Kind != TypeKind.Func ? Ty.I32 : Ty.I64,
+        TypeKind.LDouble when !t.IsX87 => Ty.F64,
+        // Addresses have 64 bits in the IR whatever they take in memory.
+        _ => t.IsMemory || t.IsPtr ? Ty.I64 : t.Size <= 4 && t.Kind != TypeKind.Func ? Ty.I32 : Ty.I64,
     };
 
     private static Mem MemOf(CType t) => t.Kind switch
     {
         TypeKind.Float => Mem.F32,
-        TypeKind.Double => Mem.F64,
+        TypeKind.Double or TypeKind.LDouble => Mem.F64,
         _ => t.Size switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, _ => Mem.I64 },
     };
 
@@ -85,7 +87,9 @@ public sealed partial class Lower
 
     private Inst Load(Inst addr, CType t, long off = 0)
     {
+        if (Atomic(t)) return AtomicLoad(Offset(addr, off), t);
         if (t.IsMemory) return Offset(addr, off);
+        if (t.IsPtr) return LoadPtr(addr, off, t.Volatile);
         Inst i = Emit(Op.Load, TyOf(t), addr, imm: off);
         i.Mem = MemOf(t);
         i.Signed = t.IsInteger && !t.IsUnsigned;
@@ -100,9 +104,18 @@ public sealed partial class Lower
             Copy(Offset(addr, off), v, t.Size);
             return;
         }
+        if (t.IsPtr && t.Size == 4) v = Emit(Op.Trunc, Ty.I32, v);
         Inst i = Emit(Op.Store, Ty.None, addr, v, imm: off);
         i.Mem = MemOf(t);
         i.Volatile = t.Volatile;
+    }
+
+    private Inst LoadPtr(Inst addr, long off = 0, bool isVolatile = false)
+    {
+        bool narrow = Ftlc.Target.Current.PtrSize == 4;
+        Inst i = Emit(Op.Load, narrow ? Ty.I32 : Ty.I64, addr, imm: off).With(narrow ? Mem.I32 : Mem.I64);
+        i.Volatile = isVolatile;
+        return narrow ? Emit(Op.ZExt, Ty.I64, i) : i;
     }
 
     private void Copy(Inst to, Inst from, long size)
@@ -113,6 +126,9 @@ public sealed partial class Lower
     }
 
     private Inst Temp(CType t) => Alloca(t.Size, t.Align);
+
+    private static bool HasLabel(Stmt? s) => s != null && (s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default
+        || HasLabel(s.Init) || HasLabel(s.Body) || HasLabel(s.Else) || (s.Items != null && s.Items.Exists(HasLabel)));
 
     // ---- functions ----
 
@@ -230,10 +246,11 @@ public sealed partial class Lower
             {
                 if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
                 {
-                    // Both arms may hold labels: the one not taken is reached only through them.
+                    // The arm not taken is reached only through labels in it.
                     Block after = NewBlock(), dead = NewBlock();
                     Stmt? live = s.E.I != 0 ? s.Body : s.Else, other = s.E.I != 0 ? s.Else : s.Body;
                     if (live != null) Statement(live);
+                    if (!HasLabel(other)) return;
                     Go(after);
                     Start(dead);
                     if (other != null) Statement(other);
@@ -544,6 +561,9 @@ public sealed partial class Lower
         {
             case ExprKind.Int: Go(c.I != 0 ? t : f); return;
             case ExprKind.LogNot: Branch(c.A!, f, t); return;
+            case ExprKind.LogAnd or ExprKind.LogOr when c.A!.Kind == ExprKind.Int:
+                if (c.A.I != 0 == (c.Kind == ExprKind.LogAnd)) Branch(c.B!, t, f); else Go(c.A.I != 0 ? t : f);
+                return;
             case ExprKind.LogAnd:
             {
                 Block m = NewBlock();
@@ -671,7 +691,7 @@ public sealed partial class Lower
             case ExprKind.VaArg: return VaArg(e);
             case ExprKind.Neg:
                 if (t.Is128) return Arith128(ExprKind.Sub, Pair(I64(0), I64(0)), Value(e.A!), t, e.Pos);
-                if (t.Kind == TypeKind.LDouble) return LdNeg(Value(e.A!));
+                if (t.IsX87) return LdNeg(Value(e.A!));
                 return Emit(t.IsFloat ? Op.FNeg : Op.Neg, TyOf(t), Value(e.A!));
             case ExprKind.BitNot:
                 if (t.Is128)
@@ -693,7 +713,7 @@ public sealed partial class Lower
     private Inst Arith(ExprKind k, Inst a, Inst b, CType t, int pos)
     {
         if (t.Is128) return Arith128(k, a, b, t, pos);
-        if (t.Kind == TypeKind.LDouble) return ArithLd(k, a, b);
+        if (t.IsX87) return ArithLd(k, a, b);
         Ty ty = TyOf(t);
         bool u = t.IsUnsigned;
         if (t.IsFloat)
@@ -751,16 +771,20 @@ public sealed partial class Lower
             if (from.Size == 8) return Emit(from.IsUnsigned ? Op.UIToF : Op.SIToF, tt, v);
             return Emit(Op.SIToF, tt, from.Kind == TypeKind.UInt ? Emit(Op.ZExt, Ty.I64, v) : v);
         }
+        if (to.IsPtr) return Address(v.Ty == Ty.I64 ? v : Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v));
         if (to.Size == 8) return v.Ty == Ty.I64 ? v : Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
         if (v.Ty == Ty.I64) v = Emit(Op.Trunc, Ty.I32, v);
         return to.Size < 4 && !(from.Size < to.Size && (from.IsUnsigned || !to.IsUnsigned)) ? Narrow(v, to) : v;
     }
 
+    /// <summary>An integer as an address: what the target's pointers hold of it.</summary>
+    private Inst Address(Inst v) => Ftlc.Target.Current.PtrSize == 8 ? v : Emit(Op.ZExt, Ty.I64, Emit(Op.Trunc, Ty.I32, v));
+
     /// <summary>An I32 to the canonical form of a type of at most 32 bits.</summary>
     private Inst Narrow(Inst v, CType to) => to.Kind switch
     {
+        TypeKind.UChar or TypeKind.Char when to.IsUnsigned => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Char or TypeKind.SChar => Emit(Op.SExt8, Ty.I32, v),
-        TypeKind.UChar => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Short => Emit(Op.SExt16, Ty.I32, v),
         TypeKind.UShort => Emit(Op.ZExt16, Ty.I32, v),
         _ => v,
@@ -770,7 +794,7 @@ public sealed partial class Lower
     {
         if (to.Is128)
         {
-            if (from.Kind == TypeKind.LDouble) return CallRuntime("__ftl_ld_to_u128", v)!;
+            if (from.IsX87) return CallRuntime("__ftl_ld_to_u128", v)!;
             if (from.IsFloat)
             {
                 if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
@@ -782,11 +806,12 @@ public sealed partial class Lower
         if (from.Is128)
         {
             Inst sgn = I32(from.IsUnsigned ? 0 : 1);
-            if (to.Kind == TypeKind.LDouble) return CallRuntime("__ftl_u128_to_ld", v, sgn)!;
-            if (to.Kind == TypeKind.Double) return CallRuntime("__ftl_u128_to_f64", v, sgn)!;
+            if (to.IsX87) return CallRuntime("__ftl_u128_to_ld", v, sgn)!;
+            if (to.Kind is TypeKind.Double or TypeKind.LDouble) return CallRuntime("__ftl_u128_to_f64", v, sgn)!;
             if (to.Kind == TypeKind.Float) return CallRuntime("__ftl_u128_to_f32", v, sgn)!;
             if (to.Kind == TypeKind.Bool) return Emit(Op.Ne, Ty.I32, Emit(Op.Or, Ty.I64, Lo(v), Hi(v)), I64(0));
             Inst lo = Lo(v);
+            if (to.IsPtr) return Address(lo);
             return to.Size == 8 ? lo : Narrow(Emit(Op.Trunc, Ty.I32, lo), to);
         }
         if (to.Kind == TypeKind.LDouble)
@@ -997,6 +1022,7 @@ public sealed partial class Lower
             // The value may be the address of something that computing the target changes: no such C is defined.
             Inst from = Value(e.B!);
             Inst to = Addr(l);
+            if (Atomic(t)) { AtomicStore(to, from, t); return from; }
             Copy(to, from, t.Size);
             return to;
         }
@@ -1015,7 +1041,7 @@ public sealed partial class Lower
         _ => Emit(Op.FBits, Ty.I64, v),
     };
 
-    private Inst Xchg(Inst a, Inst v, CType t) => Emit(Op.AsmOp, Ty.I64, I64(0), a, AsLong(v), AsmKind.Xchg | t.Size << 8);
+    private Inst Xchg(Inst a, Inst v, CType t) => Emit(Op.AsmOp, Ty.I64, I64(0), a, AsLong(v), AsmKind.Xchg | AccessSize(t) << 8);
 
     /// <summary>Computes the new value of an lvalue from its old one, in <c>Calc</c>.</summary>
     private Inst Step(Inst old, CType t, CType calc, ExprKind op, Inst r, Expr e)
@@ -1044,6 +1070,7 @@ public sealed partial class Lower
         }
         Inst a = Addr(l);
         if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
+        if (Atomic(t) && t.IsMemory) return AtomicMemoryStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
         Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
         Store(a, v, t);
         return v;
@@ -1062,10 +1089,10 @@ public sealed partial class Lower
         Inst old = Load(slot, plain);
         Inst n = step(old);
         Inst want = AsLong(old);
-        Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | t.Size << 8);
+        Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | AccessSize(t) << 8);
         // Of the value found only the low bytes count.
         Inst same;
-        if (t.Size == 8) same = Emit(Op.Eq, Ty.I32, got, want);
+        if (AccessSize(t) == 8) same = Emit(Op.Eq, Ty.I32, got, want);
         else
         {
             Inst x = Emit(Op.Xor, Ty.I32, Emit(Op.Trunc, Ty.I32, got), Emit(Op.Trunc, Ty.I32, want));
@@ -1075,7 +1102,7 @@ public sealed partial class Lower
         }
         CondGo(same, done, again);
         Start(again);
-        Inst st = Emit(Op.Store, Ty.None, slot, t.Size == 8 ? got : Emit(Op.Trunc, Ty.I32, got));
+        Inst st = Emit(Op.Store, Ty.None, slot, AccessSize(t) == 8 ? got : Emit(Op.Trunc, Ty.I32, got));
         st.Mem = m is Mem.F32 ? Mem.I32 : m is Mem.F64 ? Mem.I64 : m;
         Go(loop);
         Start(done);
@@ -1089,7 +1116,7 @@ public sealed partial class Lower
         Inst Next(Inst old)
         {
             if (calc.IsPtr) return Emit(Op.Add, Ty.I64, old, I64(e.I));
-            Inst one = calc.IsFloat && calc.Kind != TypeKind.LDouble ? Float(TyOf(calc), 1)
+            Inst one = calc.IsFloat && !calc.IsMemory ? Float(TyOf(calc), 1)
                 : calc.IsMemory ? ConvertScalar(I32(1), CType.Int, calc) : Int(TyOf(calc), 1);
             return Step(old, t, calc, e.I < 0 ? ExprKind.Sub : ExprKind.Add, one, e);
         }
@@ -1105,6 +1132,11 @@ public sealed partial class Lower
         if (IsAtomic(t))
         {
             var (o, n) = AtomicStep(a, t, Next);
+            return post ? o : n;
+        }
+        if (Atomic(t) && t.IsMemory)
+        {
+            var (o, n) = AtomicMemoryStep(a, t, Next);
             return post ? o : n;
         }
         if (t.IsMemory)
@@ -1123,11 +1155,14 @@ public sealed partial class Lower
 
     // ---- calls ----
 
+    /// <summary>For --whole-runtime: a call of what this system does not have ends the program.</summary>
+    public bool MissingAborts;
+
     private Func Target(Func f, int pos)
     {
         if (!f.HasBody && f.Fallback != null) f = f.Fallback;
-        if (!f.HasBody && f.X != null) throw _map.Error(pos, $"undefined function '{Parser.PrettyName(f)}'");
-        if (!f.HasBody && !Backend.MachineCode.Is(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        if (!f.HasBody && f.X != null && !MissingAborts) throw _map.Error(pos, $"undefined function '{Parser.PrettyName(f)}'");
+        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) return MissingAborts ? _runtime("abort") : throw _map.Error(pos, AbsentFunctions.Message(f.Name));
         return f;
     }
 
@@ -1194,7 +1229,7 @@ public sealed partial class Lower
         {
             // Variable arguments in consecutive 8-byte slots of the caller's frame; va_list points at them.
             long size = 0;
-            for (int k = fixedCount; k < e.Args.Length; k++) size += (e.Args[k].Ty.Size + 7) / 8 * 8;
+            for (int k = fixedCount; k < e.Args.Length; k++) size += SlotSize(e.Args[k].Ty);
             Inst slots = Alloca(Math.Max(size, 8), 16);
             long at = 0;
             for (int k = fixedCount; k < e.Args.Length; k++)
@@ -1207,7 +1242,7 @@ public sealed partial class Lower
                     if (v.Ty == Ty.I32) v = Emit(t.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
                     Emit(Op.Store, Ty.None, slots, v, imm: at).Mem = v.Ty == Ty.F64 ? Mem.F64 : Mem.I64;
                 }
-                at += (t.Size + 7) / 8 * 8;
+                at += SlotSize(t);
             }
             a.Add(slots);
         }
@@ -1227,14 +1262,19 @@ public sealed partial class Lower
         return result ?? call;
     }
 
+    /// <summary>What a variable argument takes of the caller's slots; a long double that is computed as double is passed as one.</summary>
+    private static long SlotSize(CType t) => t.Kind == TypeKind.LDouble && !t.IsX87 ? 8 : (t.Size + 7) / 8 * 8;
+
+    /// <summary>The bytes that an access to a scalar moves.</summary>
+    private static long AccessSize(CType t) => t.Kind == TypeKind.LDouble && !t.IsX87 ? 8 : t.Size;
+
     private Inst VaArg(Expr e)
     {
         CType t = e.Ty;
         Inst ap = Addr(e.A!);
-        Inst p = Emit(Op.Load, Ty.I64, ap).With(Mem.I64);
-        long step = Math.Max(8, (t.Size + 7) / 8 * 8);
-        if (t.Size == 0) step = 0;
-        Emit(Op.Store, Ty.None, ap, Emit(Op.Add, Ty.I64, p, I64(step))).Mem = Mem.I64;
+        Inst p = LoadPtr(ap);
+        long step = SlotSize(t);
+        Store(ap, Emit(Op.Add, Ty.I64, p, I64(step)), CType.Void.Ptr);
         if (t.Kind == TypeKind.Float) return Emit(Op.FTrunc, Ty.F32, Emit(Op.Load, Ty.F64, p).With(Mem.F64));
         if (t.IsMemory)
         {
@@ -1266,6 +1306,11 @@ public sealed partial class Lower
             case "sqrt": return Emit(Op.FSqrt, ty, Value(x[0]));
             case "copysign": { Inst a = Value(x[0]); return Emit(Op.FCopysign, ty, a, Value(x[1])); }
             case "round": return Emit(Op.FRound, ty, Value(x[0]), imm: e.I);
+            case "fma" when !Ftlc.Target.Current.FusedMultiply:
+            {
+                Inst a = Value(x[0]), b = Value(x[1]);
+                return CallRuntime(ty == Ty.F64 ? "__ftl_fma_soft" : "fmaf", a, b, Value(x[2]))!;
+            }
             case "fma": { Inst a = Value(x[0]), b = Value(x[1]); return Emit(Op.Fma, ty, a, b, Value(x[2])); }
             case "bits": return Emit(Op.FBits, ty, Value(x[0]));
             case "is_consteval": return Emit(Op.Const, Ty.I32, imm: 0);

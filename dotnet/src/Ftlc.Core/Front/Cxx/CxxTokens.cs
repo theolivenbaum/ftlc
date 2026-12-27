@@ -131,7 +131,7 @@ public sealed partial class Preprocessor
     /// <summary>Macros of C's headers for what the C++ library declares.</summary>
     private void NotInCxx()
     {
-        foreach (string l in HeaderLines.Value)
+        foreach (string l in TargetMacros.Headers)
             if (l.StartsWith("atomic_", StringComparison.Ordinal) || l.StartsWith("kill_dependency(", StringComparison.Ordinal)) Undefine(l[..l.IndexOf('(')]);
             else if (l.StartsWith("memory_order_", StringComparison.Ordinal)) Undefine(l[..l.IndexOf(' ')]);
         DefineAll(["NULL 0L"]);

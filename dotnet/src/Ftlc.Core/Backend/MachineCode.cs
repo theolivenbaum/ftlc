@@ -14,6 +14,8 @@ public static class MachineCode
         "__ftl_sig_tramp" => "__ftl_sig_dispatch", "__ftl_clone" => "__ftl_thread_main", "__ftl_spawn_clone" => "__ftl_spawn_child", _ => null,
     };
 
+    public static readonly string[] Linux = ["sigsetjmp", "__ftl_sig_tramp", "__ftl_fnptr_raw", "__ftl_clone", "__ftl_spawn_clone"];
+
     public static FuncCode Make(Func f, Func? callee)
     {
         var a = new Assembler();
@@ -55,7 +57,7 @@ public static class MachineCode
         return new FuncCode { Name = f.Name, Fn = f, Code = a.Code.AsSpan(0, a.Pos).ToArray(), Relocs = [.. a.Relocs] };
     }
 
-    private static void SaveContext(Assembler a) =>
+    internal static void SaveContext(Assembler a) =>
         a.Bytes([0x48, 0x89, 0x1F, 0x48, 0x89, 0x6F, 0x08, 0x4C, 0x89, 0x67, 0x10, 0x4C, 0x89, 0x6F, 0x18, 0x4C, 0x89, 0x77, 0x20, 0x4C, 0x89, 0x7F,
             0x28, 0x48, 0x8D, 0x54, 0x24, 0x08, 0x48, 0x89, 0x57, 0x30, 0x48, 0x8B, 0x14, 0x24, 0x48, 0x89, 0x57, 0x38, 0x31, 0xC0, 0xC3]);
 

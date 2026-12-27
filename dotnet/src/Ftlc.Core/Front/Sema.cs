@@ -22,19 +22,21 @@ public sealed partial class Parser
     private static long Wrap(long v, CType t) => t.Kind switch
     {
         TypeKind.Bool => v != 0 ? 1 : 0,
+        TypeKind.Char when !Target.Current.CharSigned => (byte)v,
         TypeKind.Char or TypeKind.SChar => (sbyte)v,
         TypeKind.UChar => (byte)v,
         TypeKind.Short => (short)v,
         TypeKind.UShort => (ushort)v,
         TypeKind.Int => (int)v,
         TypeKind.UInt => (uint)v,
+        TypeKind.Ptr when Target.Current.PtrSize == 4 => (uint)v,
         _ => v,
     };
 
     private static Expr IntLit(long v, int pos, CType? t = null) => new(ExprKind.Int, t ?? CType.Int, pos) { I = v };
 
     private static Expr FloatLit(double v, CType t, int pos) =>
-        t.Kind == TypeKind.LDouble ? new(ExprKind.LdConst, t, pos) { L = Ld80.FromDouble(v) } : new(ExprKind.Float, t, pos) { F = v };
+        t.IsX87 ? new(ExprKind.LdConst, t, pos) { L = Ld80.FromDouble(v) } : new(ExprKind.Float, t, pos) { F = v };
 
     private Expr VarRef(Var v, int pos)
     {
@@ -141,7 +143,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Int && !from.Is128)
         {
             if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
-            if (to.Kind == TypeKind.Double) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
+            if (to.IsFloat && !to.IsX87 && to.Kind != TypeKind.Float) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
             if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
             if (to.Kind == TypeKind.LDouble) return new Expr(ExprKind.LdConst, to, e.Pos) { L = LdFrom(e.I, from.IsUnsigned) };
         }
@@ -541,7 +543,7 @@ public sealed partial class Parser
             case ExprKind.Comma: return false;
             case ExprKind.Neg:
                 if (!Eval(e.A!, out c) || c.IsAddress) return false;
-                if (t.Kind == TypeKind.LDouble) c.L = c.L.Negate();
+                if (t.IsX87) c.L = c.L.Negate();
                 else if (t.IsFloat) c.F = -c.F;
                 else Set(ref c, -Get(c), t);
                 return true;
@@ -582,7 +584,7 @@ public sealed partial class Parser
             if (kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = kind == ExprKind.Ne ? 1 : 0; return true; }
             return false;
         }
-        if (ot.Kind == TypeKind.LDouble)
+        if (ot.IsX87)
         {
             // Exact where double is; anything else is left out.
             return false;
@@ -647,7 +649,7 @@ public sealed partial class Parser
     private static bool Read(ReadOnlySpan<byte> d, CType t, ref Const c)
     {
         if (t.Kind == TypeKind.Float) c.F = BinaryPrimitives.ReadSingleLittleEndian(d);
-        else if (t.Kind == TypeKind.Double) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
+        else if (t.IsFloat) c.F = BinaryPrimitives.ReadDoubleLittleEndian(d);
         else
         {
             Span<byte> b = stackalloc byte[8];
@@ -674,7 +676,7 @@ public sealed partial class Parser
             if (t.Kind == TypeKind.Bool) { c = new Const { I = 1 }; return true; }
             return t.IsPtr || (t.IsInteger && t.Size == 8);
         }
-        if (f.Kind == TypeKind.LDouble)
+        if (f.IsX87)
         {
             if (t.Kind == TypeKind.LDouble) { c = a; return true; }
             if (!LdToDouble(a.L, out double d)) return false;
@@ -683,7 +685,7 @@ public sealed partial class Parser
         }
         if (f.IsFloat)
         {
-            if (t.Kind == TypeKind.LDouble) c.L = Ld80.FromDouble(a.F);
+            if (t.IsX87) c.L = Ld80.FromDouble(a.F);
             else if (t.IsFloat) c.F = t.Kind == TypeKind.Float ? (float)a.F : a.F;
             else if (t.Kind == TypeKind.Bool) c.I = a.F != 0 ? 1 : 0;
             else if (t.Is128) Set(ref c, t.IsUnsigned ? (Int128)(UInt128)a.F : (Int128)a.F, t);
@@ -692,7 +694,7 @@ public sealed partial class Parser
             return true;
         }
         Int128 v = Get(a);
-        if (t.Kind == TypeKind.LDouble)
+        if (t.IsX87)
         {
             if (f.Is128 && v != (long)v) return false;
             c.L = LdFrom(a.I, f.IsUnsigned && !f.Is128);
