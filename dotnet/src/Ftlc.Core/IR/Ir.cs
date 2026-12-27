@@ -235,6 +235,10 @@ public sealed class Function
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];
     public int NextBlock;
+    // ---- the inliner's ----
+    internal int Level;                 // in the call graph: one more than the highest that it calls
+    internal int Size, Count;           // for the decision; of the numbered instructions
+    internal Summary? NewSum;
     public List<Loop> Loops = [];       // outer ones first
     public List<ExcCheck>? Checks;      // C++: the tests of the exception flag, until it is known which are needed
     public List<Block>? Throwing;       // C++: those from which an exception leaves the function

@@ -94,6 +94,7 @@ public sealed partial class Inliner
                     else if (i.Op == Op.Call && i.Fn == f.Source && Matches(i, f)) self.Add(i);
             if (self.Count is 0 or > 2 || size * (1 + self.Count) > SelfGrown) return;
             Function g = Copy(f);
+            Number(g);
             foreach (Inst c in self) Expand(f, c, g);
             f.ResolveAll();
             f.Rebuild();
@@ -112,7 +113,7 @@ public sealed partial class Inliner
         List<(Inst Call, int Side)>? sites = null;
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Call && i.Fn is { NoInline: false } fn && _by.TryGetValue(fn, out Function? g) && Matches(i, g) && Guard(g) is >= 0 and var side)
+                if (i.Op == Op.Call && i.Fn is { NoInline: false } fn && _by.TryGetValue(fn, out Function? g) && (g == f || Done(g, f)) && Matches(i, g) && Guard(g) is >= 0 and var side)
                     (sites ??= []).Add((i, side));
         if (sites == null || sites.Count > 8) return;
         // Copied first: the function may be the one that calls.

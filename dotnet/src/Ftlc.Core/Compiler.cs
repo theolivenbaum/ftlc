@@ -315,7 +315,7 @@ public sealed partial class Compiler
             Each(functions, Optimizer.Early);
             Summaries.Globals(functions, _vars);
             PhaseTimes.Mark("early");
-            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level, _o.ForSize).Run();
+            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level, _o.ForSize, Math.Max(1, _o.Threads)).Run();
             functions = Live(functions, main, exit);
             Summaries.Globals(functions, _vars);
             PhaseTimes.Mark("inline");
