@@ -4548,7 +4548,10 @@ void Parser::using_declaration() {
             && (peek(at + 3).kind == Tok::Semi || peek(at + 3).kind == Tok::Comma)) {
             u32 sym = peek(at + 2).sym;
             String n(interner().name(sym));
-            auto known = [&](const char* pre) { return interner().in_base(interner().intern(pre + n)); };
+            auto known = [&](const char* pre) {
+                i64 id = interner().find(pre + n);
+                return id >= 0 && interner().in_base(u32(id));
+            };
             if (!interner().in_base(sym) && !name_class(sym) && !known("__ranges_") && !known("__views_") && !known("__ftl_")
                 && !unsupported_name(n))
                 error(peek(at + 2).loc(), "no member '{}' in namespace 'std::{}'", n, interner().name(peek(at).sym));
