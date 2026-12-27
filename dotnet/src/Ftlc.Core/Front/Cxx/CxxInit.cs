@@ -715,7 +715,7 @@ public sealed partial class Parser
         if (!isAuto) at.Put(d.Name, sym);
         if (t.IsVla) { at.Put(d.Name, sym); LocalVla(v, t, into, pos); return; }
         int lives = _lives, init = _i;
-        Given g = ReadInit(t);
+        Given g = AtLoadInit ? LoadInit(t, _names.Name(d.Name)) : ReadInit(t);
         t = Settle(t, g, s.Ctad, pos);
         if (s.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;
@@ -995,7 +995,7 @@ public sealed partial class Parser
         if (into == null) { _fn = owner; _state = _initState ??= new FnState(); _initState.F = owner; }
         int lives = _lives;
         bool lib = _lib;
-        Given g = from != null ? new Given { Form = Tok.Assign, E = from() } : ReadInit(v.Ty);
+        Given g = from != null ? new Given { Form = Tok.Assign, E = from() } : AtLoadInit ? LoadInit(v.Ty, v.Name) : ReadInit(v.Ty);
         CType t = from != null ? RefTo(v.Ty, !IsLv(g.E!)) : Settle(v.Ty, g, x.CtadOf, pos);
         if (x.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;

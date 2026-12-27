@@ -78,6 +78,46 @@ public sealed class Csv : Plugin
         }
     }
 
+    /// <summary>For auto: objects by the header's names, each column of one kind of value.</summary>
+    public override Node Typed(PluginFile f, Node doc)
+    {
+        if (doc.Before is { } torn) throw torn;
+        if (doc.Items.Count == 0) throw new PluginError(0, "cannot infer a type from an empty file; declare one");
+        List<Node> head = doc.Items[0].Items;
+        var rows = doc.Items.Skip(1).Select(r => new Node(NodeKind.Obj, r.Pos)).ToList();
+        var names = new HashSet<string>();
+        for (int k = 0; k < head.Count; k++)
+        {
+            string name = Names.Field(Text(head[k]));
+            if (name.Length == 0) throw new PluginError(head[k].Pos, "an auto CSV load needs a header naming every column");
+            if (!names.Add(name)) throw new PluginError(head[k].Pos, $"duplicate column '{Text(head[k])}'");
+            bool integer = true, number = true, boolean = true, any = false, large = false, negative = false;
+            foreach (Node row in doc.Items.Skip(1))
+            {
+                int n = row.Items.Count;
+                if (n != head.Count && !f.Lax) throw new PluginError(n < head.Count ? row.Items[n - 1].Pos : row.Items[head.Count].Pos, RowLength(n, head.Count));
+                if (k >= n || row.Items[k].Text.Length == 0) continue;
+                any = true;
+                ReadOnlyMemory<byte> v = row.Items[k].Text.Trim(" \t"u8);
+                NumberText t = NumberText.Scan(v.Span, NumberText.Rules.Plus);
+                if (t.Error != NumberError.None || t.Length != v.Length || (!t.IsFloat && (t.Over || (t.Negative && t.Magnitude > 1UL << 63)))) integer = number = false;
+                else if (t.IsFloat) integer = false;
+                else if (!t.Negative && t.Magnitude > long.MaxValue) large = true;
+                else negative |= t.Negative && t.Magnitude != 0;
+                boolean &= Encoding.UTF8.GetString(v.Span).ToLowerInvariant() is "true" or "false";
+            }
+            if (any && integer && large && negative) throw new PluginError(head[k].Pos, "cannot infer a type; declare one (integers beyond both the i64 and the u64 range)");
+            NodeKind kind = !any ? NodeKind.Str : integer ? large ? NodeKind.UInt : NodeKind.Int : number ? NodeKind.Float : boolean ? NodeKind.Bool : NodeKind.Str;
+            for (int r = 0; r < rows.Count; r++)
+            {
+                List<Node> cells = doc.Items[r + 1].Items;
+                bool empty = k >= cells.Count || cells[k].Text.Length == 0;
+                rows[r].Items.Add(new Node(empty && kind != NodeKind.Str ? NodeKind.Null : kind, rows[r].Pos) { Key = Encoding.UTF8.GetBytes(name), KeyPos = head[k].Pos });
+            }
+        }
+        return new Node(NodeKind.Arr, 0) { Items = rows };
+    }
+
     private static string RowLength(int n, long want) => $"row has {n} cells, expected {want}";
     private static string Text(Node n) => Encoding.UTF8.GetString(n.Text.Span);
 

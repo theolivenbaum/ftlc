@@ -18,6 +18,9 @@ public abstract class Plugin
     /// <summary>For a format without a structure of its own: changes the tree to what the type asks for.</summary>
     public virtual Node Shape(PluginFile f, Node doc, TypeShape type, TypeShape? element) => doc;
 
+    /// <summary>The tree whose kinds of values are the types for <c>auto x = __load(...)</c> in C++, if it is not the file's own.</summary>
+    public virtual Node Typed(PluginFile f, Node doc) => doc;
+
     /// <summary>The names in front of a backtick for which <see cref="Literal(LiteralText, Code)"/> writes the code.</summary>
     public virtual IReadOnlyList<string> Literals => [];
     public virtual HoleStyle Holes => HoleStyle.Dollar;

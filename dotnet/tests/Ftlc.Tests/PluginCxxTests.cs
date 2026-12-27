@@ -104,6 +104,51 @@ public sealed class PluginCxxTests
         extern "C" { [[cli::command("Its own type")]] int other(cli::context&) { return 11; } }
         """))));
 
+    [Fact]
+    public async Task FilesFillWhatCxxHas() => Assert.Equal("Tea x 5 1.5 2:y 1 7|1 0 Coffee 0 7.25|2 2 -0 0|3 1 abc 4\n", await RunAsync(Build("""
+        #include <array>
+        #include <cstdio>
+        #include <optional>
+        #include <span>
+        #include <string_view>
+        using sv = std::string_view;
+        enum class level { red, dark_green = 5 };
+        struct server { sv host; unsigned char port; std::optional<int> weight; };
+        struct config { sv name; const char* c; level lvl; std::array<double, 2> r; std::span<const server> servers; std::optional<server> none; int d = 7; };
+        constexpr config c = __load("a.json");
+        static_assert(c.servers[1].port == 2 && !c.servers[0].weight && c.servers[1].weight == 1 && !c.none);
+        struct item { sv title; double price; std::optional<int> stock; };
+        constexpr item items[] = __load("i.csv");
+        constexpr auto rows = __load("i.csv");
+        static_assert(__is_same(decltype(rows[0].stock), std::optional<long>) && sizeof items / sizeof *items == rows.size());
+        template <class T> T get() { static constexpr T t = __load("n.toml"); return t; }
+        struct ints { int x, y; };
+        struct floats { double x; float y; };
+        constexpr unsigned char bytes[] = __load("b.bin");
+        constexpr sv text = __load("b.bin");
+        static_assert(bytes[1] == 'b' && text.size() == sizeof bytes);
+        int main() {
+            const auto local = __load("a.json");
+            std::printf("%.*s %s %d %g %zu:%.*s %d %d|", (int)c.name.size(), c.name.data(), c.c, (int)c.lvl, c.r[0], c.servers.size(), (int)c.servers[1].host.size(), c.servers[1].host.data(), *c.servers[1].weight, c.d);
+            std::printf("%d %d %.*s %d %g|", items[0].stock.has_value(), items[1].stock.has_value(), (int)rows[1].title.size(), rows[1].title.data(), rows[1].stock.has_value(), rows[1].price);
+            std::printf("%d %g %g %d|", get<ints>().x, get<floats>().x, -get<floats>().y, get<ints>().y);
+            std::printf("%zu %ld %.*s %zu\n", local.name.size(), local.servers[0].port, 3, text.data(), text.size());
+        }
+        """,
+        ("a.json", """{"name": "Tea", "c": "x", "lvl": "dark-green", "r": [1.5, -0.0], "servers": [{"host": "x", "port": 1}, {"host": "y", "port": 2, "weight": 1}]}"""),
+        ("i.csv", "title,price,stock\nTea,4.5,12\nCoffee,7.25,\n"), ("n.toml", "x = 2\ny = 0\n"), ("b.bin", "abc\n"))));
+
+    [Theory]
+    [InlineData("struct a { short port; const char* lvl; } v = __load(\"p.json\");", "p.json:1:10: error: in v.port: 70000 is out of the range of 'short int' (-32768 .. 32767)")]
+    [InlineData("struct a { int port; enum class e { red } lvl; } v = __load(\"p.json\");", "p.json:1:24: error: in v.lvl: 'gren' is not an enumerator of 'a::e'")]
+    [InlineData("struct a { int port; }; const a& v = __load(\"p.json\");", "p.cpp:1:38: error: a reference cannot be loaded ('const a&')")]
+    [InlineData("struct a { a(); int port; } v = __load(\"p.json\");", "p.cpp:1:33: error: 'a' has user-declared constructors (not an aggregate)")]
+    [InlineData("class a { int port; } v = __load(\"p.json\");", "p.cpp:1:27: error: 'a' has private or protected members (not an aggregate)")]
+    [InlineData("struct a { int port, lvl, q; } v = __load(\"p.json\");", "p.json:1:24: error: in v.lvl: expected an integer, got a string")]
+    [InlineData("int f(int); int x = f(__load(\"p.json\"));", "p.cpp:1:23: error: '__load' can only initialize a variable (as the whole initializer)")]
+    [InlineData("auto x = __load(\"zz.json\");", "p.cpp:1:17: error: 'zz.json' file not found")]
+    public void MistakesOfLoads(string source, string error) => Assert.StartsWith(error, Build(source + "\n", ("p.json", """{"port": 70000, "lvl": "gren"}""")).Diagnostics);
+
     [Theory]
     [InlineData("auto& t = __collect(cli::zz);", "p.cpp:1:11: error: plugin 'cli' does not collect 'zz' (it collects 'command', 'shape')")]
     [InlineData("auto& t = __collect(re::zz);", "p.cpp:1:11: error: plugin 're' does not collect 'zz' (it has no collector)")]
