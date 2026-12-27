@@ -48,7 +48,7 @@ public sealed class Interval
 
 /// <summary>Priority register allocation over live intervals with holes: the values used most per unit of length choose
 /// first; what finds no register lives in memory.</summary>
-public sealed class RegAlloc(Function f, Folding fold, RegFile file)
+public sealed partial class RegAlloc(Function f, Folding fold, RegFile file)
 {
     public const uint CallerSaved = 1u << R.Rax | 1u << R.Rcx | 1u << R.Rdx | 1u << R.Rsi | 1u << R.Rdi | 1u << R.R8 | 1u << R.R9;
     public const uint Allocatable = 0xFFFF & ~(1u << R.Rsp | 1u << R.R10 | 1u << R.R11);
@@ -68,7 +68,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         private readonly List<Interval> _intervals = [];
         public int Used;
         public Interval?[] Of = [];
-        public int[] Start = [], Fill = [], End = [];
+        public int[] Start = [], Fill = [], End = [], First = [], Last = [];
         public (int Pos, int Block)[] Uses = [];
         public readonly List<(int V, int Pos, int Block)> At = [];
         public readonly List<int> Touched = [];
@@ -107,12 +107,14 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         _ => (0, 0),
     };
 
+    private List<Interval> _webs = [];
+
     public void Run()
     {
+        Frequencies.Find(f);
         // Numbers: instruction n reads at 2n and writes at 2n + 1.
         int n = 0;
-        var first = new int[f.Blocks.Count];
-        var last = new int[f.Blocks.Count];
+        int[] first = Scratch.Zero(ref _s.First, f.Blocks.Count), last = Scratch.Zero(ref _s.Last, f.Blocks.Count);
         for (int k = 0; k < f.Blocks.Count; k++)
         {
             first[k] = n;
@@ -143,6 +145,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         }
         AddHints();
         List<Interval> webs = f.NoPromote ? values : Coalesce(values);
+        _webs = webs;
         Assign(webs);
         if (Copies) Share(values);
         AssignSlots(webs);
@@ -162,7 +165,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         Action<Inst> use = Use;
         foreach (Block b in f.Blocks)
         {
-            double freq = Freq(b);
+            double freq = b.Freq;
             foreach (Inst i in b.Insts)
             {
                 if (Of[i.Num] is { } d) d.Weight += freq;
@@ -171,7 +174,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                     for (int p = 0; p < i.Args!.Length; p++)
                     {
                         Block from = b.Preds[p];
-                        (pos, block, weight) = (2 * last[from.Order] + 1, from.Order, Freq(from));
+                        (pos, block, weight) = (2 * last[from.Order] + 1, from.Order, from.Freq);
                         fold.VisitValue(i.Args[p], use);
                     }
                 }
@@ -224,7 +227,6 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                 if (v.Ranges.Count > 0 && v.Ranges[^1].To >= from) v.Ranges[^1] = (v.Ranges[^1].From, to); else v.Ranges.Add((from, to));
             }
         }
-        static double Freq(Block b) => Math.Pow(8, Math.Min(b.LoopDepth, 8));
     }
 
     private static int Lower(List<(int At, uint, uint)> l, int p)
@@ -255,14 +257,14 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         Span<Ty> types = stackalloc Ty[64];
         foreach (Block b in f.Blocks)
         {
-            double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
+            double freq = b.Freq;
             foreach (Inst i in b.Insts)
             {
                 if (fold.IsFolded(i)) continue;
                 switch (i.Op)
                 {
                     case Op.Phi:
-                        for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], Math.Pow(8, Math.Min(b.Preds[k].LoopDepth, 8)));
+                        for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], b.Preds[k].Freq);
                         break;
                     case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor: Pair(i, i.A!, freq); Pair(i, i.B!, freq * 0.9); break;
                     case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap or Op.Copy: Pair(i, i.A!, freq); break;

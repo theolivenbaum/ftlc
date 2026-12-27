@@ -175,6 +175,7 @@ public sealed class Block
     public Block? Idom;
     public int DomDepth, DomIn, DomOut;
     public int LoopDepth;
+    public double Freq;             // from Frequencies
     public Block? LoopHead;
     public Loop? Loop;              // the innermost one around it
     public bool Mark;
