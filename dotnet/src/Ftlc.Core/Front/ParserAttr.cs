@@ -16,6 +16,8 @@ public sealed partial class Parser
         public bool Unused;         // for warnings
         public string? Deprecated, NoDiscard;
         public int Format;
+        public bool NoSanitize, ReturnsNonnull;
+        public ulong Nonnull;
     }
 
     private const int DefaultPriority = 65536;
@@ -80,6 +82,12 @@ public sealed partial class Parser
                 a.Align = Math.Max(a.Align, (int)v);
                 return;
             }
+            case "nonnull" when Checks != 0:
+                if (!has) { a.Nonnull = ulong.MaxValue; return; }
+                Advance();
+                while (!Accept(Tok.RParen))
+                    if (!Accept(Tok.Comma) && ConstInt() is >= 1 and <= 63 and var at) a.Nonnull |= 1UL << (int)at - 1;
+                return;
             case "vector_size" when has:
                 a.VectorSize = ParenInt();
                 if (a.VectorSize <= 0) throw Err(pos, "the size of a vector must be positive");
@@ -115,6 +123,8 @@ public sealed partial class Parser
             case "always_inline": a.AlwaysInline = true; break;
             case "gnu_inline": a.GnuInline = true; break;
             case "noreturn": a.NoReturn = true; break;
+            case "no_sanitize" or "no_sanitize_undefined": a.NoSanitize = true; break;
+            case "returns_nonnull": a.ReturnsNonnull = true; break;
             case "weak": a.Weak = true; break;
             case "transparent_union": a.Transparent = true; break;
             case "naked" or "ifunc" or "weakref" or "scalar_storage_order" or "ms_struct" or "ms_abi" or "hardbool" or "strub" or "target_clones" or "interrupt":
@@ -255,6 +265,9 @@ public sealed partial class Parser
         f.Align = Math.Max(f.Align, a.Align);
         f.AlwaysInline |= a.AlwaysInline;
         f.NoReturn |= a.NoReturn;
+        f.NoSanitize |= a.NoSanitize;
+        f.ReturnsNonnull |= a.ReturnsNonnull;
+        f.Nonnull |= a.Nonnull;
         f.Weak |= a.Weak;
         if (a.Alias != null) { f.AliasName = a.Alias; f.Unit = _unit; }
         if (a.Ctor != 0 && f.Ctor == 0) { f.Ctor = a.Ctor; _prog.Constructors.Add(f); }

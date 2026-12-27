@@ -128,6 +128,7 @@ public sealed partial class Lower
     {
         _src = src;
         CType ret = src.Ty.Base!;
+        _ub = Checks.On != 0 && !src.Runtime && !src.NoSanitize;
         _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count], Debug = Debug && !src.Runtime, Pos = src.Pos };
         _scopes.Clear();
         _labelScopes = null;
@@ -346,6 +347,7 @@ public sealed partial class Lower
                     else
                     {
                         v = Value(s.E);
+                        if (_src.ReturnsNonnull && s.E.Ty.IsPtr && Checked(Support.Checks.ReturnsNonnull)) UbCheck(Emit(Op.Eq, Ty.I32, v, I64(0)), Ub.NonnullReturn, s.E.Pos, null, null, null);
                         if (_f.Ret == Ty.None) v = null;
                     }
                 }
@@ -645,7 +647,7 @@ public sealed partial class Lower
         {
             case ExprKind.Var or ExprKind.Str: return VarAddr(e.V!);
             case ExprKind.Deref: return Value(e.A!);
-            case ExprKind.Member: return Offset(Addr(e.A!), e.Fld!.Offset);
+            case ExprKind.Member: return Offset(BaseOf(e), e.Fld!.Offset);
             case ExprKind.CompoundLit:
                 if (e.V!.Global) return VarAddr(e.V);
                 InitInto(SlotOf(e.V), e.Ty, e.Items!);
@@ -692,11 +694,21 @@ public sealed partial class Lower
             case ExprKind.Decay or ExprKind.AddrOf: return Addr(e.A!);
             case ExprKind.LabelAddr:
                 return Emit(Op.LabelAddr, Ty.I64, imm: e.Label!.AddrId);
-            case ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit: return Load(Addr(e), t);
+            case ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit:
+            {
+                Inst a = Addr(e);
+                if (!_ub) return Load(a, t);
+                UbAccess(e, a, Ub.NullLoad, e.Pos);
+                Inst v = Load(a, t);
+                if (e.Kind == ExprKind.Deref || e.V is { Global: true } or { AddrTaken: true }) UbBool(e, v);
+                return v;
+            }
             case ExprKind.Member:
             {
-                if (e.Fld!.BitWidth > 0) return LoadBits(Addr(e.A!), e.Fld, t);
-                return Load(Addr(e.A!), t, e.Fld.Offset);
+                if (e.Fld!.BitWidth > 0) return LoadBits(BaseOf(e), e.Fld, t);
+                Inst v = Load(BaseOf(e), t, e.Fld.Offset);
+                if (_ub) UbBool(e, v);
+                return v;
             }
             case ExprKind.Comma: Discard(e.A!); return Value(e.B!);
             case ExprKind.StmtExpr:
@@ -743,7 +755,12 @@ public sealed partial class Lower
                 _f.Pos = pos;
                 return v;
             }
-            case ExprKind.Cast: return Convert(Value(e.A!), e.A!.Ty.Unq, t.Unq, e);
+            case ExprKind.Cast:
+            {
+                Inst v = Value(e.A!);
+                if (_ub) UbFloatCast(v, e.A!.Ty, t, e.A.Pos);
+                return Convert(v, e.A!.Ty.Unq, t.Unq, e);
+            }
             case ExprKind.Builtin: return Builtin(e);
             case ExprKind.VaArg: return VaArg(e);
             case ExprKind.Neg:
@@ -751,7 +768,9 @@ public sealed partial class Lower
                 if (t.IsLd80) return LdNeg(Value(e.A!));
                 if (t.Kind == TypeKind.Float128) return QuadNeg(Value(e.A!));
                 if (t.IsVector) return VectorUnary(e);
-                return Emit(t.IsFloat ? Op.FNeg : Op.Neg, TyOf(t), Value(e.A!));
+                Inst n = Value(e.A!);
+                if (_ub) UbNegate(n, t, e.Pos);
+                return Emit(t.IsFloat ? Op.FNeg : Op.Neg, TyOf(t), n);
             case ExprKind.BitNot:
                 if (t.Is128)
                 {
@@ -760,6 +779,14 @@ public sealed partial class Lower
                 }
                 if (t.IsVector) return VectorUnary(e);
                 return Emit(Op.Not, TyOf(t), Value(e.A!));
+            case ExprKind.Add or ExprKind.Sub when _ub && t.IsPtr: return UbPointerAdd(e);
+            case ExprKind.Shl or ExprKind.Shr when _ub && !e.A!.Ty.IsVector && !e.A.Ty.IsMemory:
+            {
+                Inst a = Value(e.A!);
+                var (by, ty) = ShiftCount(e.B!);
+                UbShift(e.Kind, a, by, t, ty, e.Pos);
+                return Arith(e.Kind, a, by.Ty == Ty.I64 ? Emit(Op.Trunc, Ty.I32, by) : by, t.Unq, e.Pos);
+            }
             default:
             {
                 Inst a = Value(e.A!);
@@ -800,7 +827,11 @@ public sealed partial class Lower
             ExprKind.Lt => u ? Op.Ult : Op.Slt, ExprKind.Le => u ? Op.Ule : Op.Sle, ExprKind.Gt => u ? Op.Ugt : Op.Sgt,
             ExprKind.Ge => u ? Op.Uge : Op.Sge, _ => throw new InvalidOperationException(k.ToString()),
         };
-        return Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
+        if (!_ub) return Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
+        if (k is ExprKind.Div or ExprKind.Rem) UbDivide(a, b, t, pos);
+        Inst r = Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
+        if (k is ExprKind.Add or ExprKind.Sub or ExprKind.Mul && IsPlainSigned(t) && Checked(Support.Checks.SignedOverflow)) UbOverflow(k, a, b, r, t, pos);
+        return r;
     }
 
     // ---- conversions ----
@@ -1069,7 +1100,7 @@ public sealed partial class Lower
         if (l is { Kind: ExprKind.Member, Fld: { BitWidth: > 0 } f })
         {
             Inst v0 = Value(e.B!);
-            Inst s = Addr(l.A!);
+            Inst s = BaseOf(l);
             StoreBits(s, f.Offset, f, v0);
             return Truncated(v0, f, t);
         }
@@ -1078,11 +1109,17 @@ public sealed partial class Lower
             // The value may be the address of something that computing the target changes: no such C is defined.
             Inst from = Value(e.B!);
             Inst to = Addr(l);
+            UbAccess(l, to, Ub.NullStore, e.Pos);
             Copy(to, from, t.Size);
             return to;
         }
         Inst v = Value(e.B!);
         Inst a = Addr(l);
+        if (_ub)
+        {
+            UbAccess(l, a, Ub.NullStore, e.Pos);
+            if (l.V is { Name: "vla.n" } && Checked(Support.Checks.VlaBound)) v = UbLength(v, e.B!, l.V.Pos);
+        }
         if (IsAtomic(t)) Xchg(a, v, t);
         else Store(a, v, t);
         return v;
@@ -1102,6 +1139,7 @@ public sealed partial class Lower
     private Inst Step(Inst old, CType t, CType calc, ExprKind op, Inst r, Expr e)
     {
         Inst x = ConvertScalar(old, t.Unq, calc);
+        if (_ub && op is ExprKind.Shl or ExprKind.Shr && !calc.IsMemory) UbShift(op, x, r, calc, CType.Int, e.Pos);
         Inst v = calc.IsPtr ? Emit(op == ExprKind.Add ? Op.Add : Op.Sub, Ty.I64, x, r) : Arith(op, x, r, calc, e.Pos);
         return ConvertScalar(v, calc, t.Unq);
     }
@@ -1117,7 +1155,7 @@ public sealed partial class Lower
         Inst r = Value(e.B!);
         if (l is { Kind: ExprKind.Member, Fld: { BitWidth: > 0 } f })
         {
-            Inst s = Addr(l.A!);
+            Inst s = BaseOf(l);
             // The field's value fits a promoted type that Calc covers.
             Inst n = Step(LoadBits(s, f, t), t, calc, e.Op, r, e);
             StoreBits(s, f.Offset, f, n);
@@ -1125,6 +1163,7 @@ public sealed partial class Lower
         }
         Inst a = Addr(l);
         if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
+        UbAccess(l, a, Ub.NullLoad, e.Pos);
         Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
         Store(a, v, t);
         return v;
@@ -1176,7 +1215,7 @@ public sealed partial class Lower
         }
         if (l is { Kind: ExprKind.Member, Fld: { BitWidth: > 0 } f })
         {
-            Inst s = Addr(l.A!);
+            Inst s = BaseOf(l);
             Inst old = LoadBits(s, f, t);
             Inst n = Next(old);
             StoreBits(s, f.Offset, f, n);
@@ -1188,6 +1227,7 @@ public sealed partial class Lower
             var (o, n) = AtomicStep(a, t, Next);
             return post ? o : n;
         }
+        UbAccess(l, a, Ub.NullLoad, l.Pos);
         if (t.IsMemory)
         {
             Inst before = Temp(t);
@@ -1296,6 +1336,7 @@ public sealed partial class Lower
             }
             a.Add(slots);
         }
+        if (_ub) UbArguments(e, named);
         a.AddRange(named);
         Inst call = Emit(Op.Call, ret.IsMemory ? Ty.None : TyOf(ret), callee);
         call.Fn = direct;
@@ -1346,9 +1387,16 @@ public sealed partial class Lower
             case "splat" or "shuffle" or "convertvector" or "vselect": return VectorBuiltin(e);
             case "unreachable" or "trap":
                 if (e.Name == "trap") Emit(Op.Trap, Ty.None);
+                else if (Checked(Support.Checks.Unreachable)) UbReport(Ub.Unreachable, e.Pos, null, null, null);
                 if (!_b.Closed) _b.Add(new Inst(Op.Unreachable, Ty.None));
                 Start(NewBlock());
                 return I32(0);
+            case "clz" or "ctz" when e.I != 0 && Checked(Support.Checks.Builtin):
+            {
+                Inst v = Value(x[0]);
+                UbCheck(Emit(Op.Eq, Ty.I32, v, Int(v.Ty, 0)), Ub.Builtin, e.Pos, null, null, null, e.Name == "clz" ? 0x800 : 0);
+                return Emit(Op.Trunc, Ty.I32, Wide(Emit(e.Name == "clz" ? Op.Clz : Op.Ctz, v.Ty, v)));
+            }
             case "clz": return Emit(Op.Trunc, Ty.I32, Wide(Emit(Op.Clz, TyOf(x[0].Ty), Value(x[0]))));
             case "ctz": return Emit(Op.Trunc, Ty.I32, Wide(Emit(Op.Ctz, TyOf(x[0].Ty), Value(x[0]))));
             case "popcnt": return Emit(Op.Trunc, Ty.I32, Wide(Emit(Op.Popcnt, TyOf(x[0].Ty), Value(x[0]))));

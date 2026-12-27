@@ -218,6 +218,7 @@ public sealed partial class Parser
                     var items = new List<InitItem>();
                     Initializer(t, items);
                     st.E = items[0].Value;
+                    if (Checks != 0) AtStore(st.E, d.Pos);
                     if (s.Constexpr && t.IsInteger && !t.Is128 && TryConstInt(st.E, out long cv))
                         Bind(d.Name, new Symbol { Kind = SymKind.EnumConst, Value = cv, Ty = t.Unq });
                 }

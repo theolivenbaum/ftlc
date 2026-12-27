@@ -485,7 +485,7 @@ public sealed partial class Parser
                 else
                 {
                     if (Depth == 0 || (_runtime ? Depth < 1 : Depth < 2)) throw Err(pos, "an array size at file scope must be a constant");
-                    vla = new Var { Name = "vla.n", Ty = CType.Long, Pos = pos };
+                    vla = new Var { Name = "vla.n", Ty = CType.Long, Pos = d.Name != 0 ? d.Pos : pos };
                     _fn?.Locals.Add(vla);
                     (_pendingVla ??= []).Add(new Stmt(StmtKind.Expr, pos) { E = MakeAssign(VarRef(vla, pos), e, pos) });
                 }

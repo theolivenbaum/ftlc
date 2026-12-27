@@ -14,7 +14,7 @@ public sealed class Linker
     private readonly Dictionary<long, long> _pool = [];
     private long _tcb;
 
-    public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols, Dwarf? dwarf = null)
+    public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols, Dwarf? dwarf = null, Func? first = null)
     {
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
         var globals = new List<Var>();
@@ -29,7 +29,7 @@ public sealed class Linker
         }
 
         // Code.
-        FuncCode start = Start(main, exit, globals);
+        FuncCode start = Start(main, exit, globals, first);
         long at = Base + 64 + 4 * 56;
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
@@ -174,7 +174,7 @@ public sealed class Linker
     private long AddressOf(Func f) => _code.TryGetValue(f.Resolved, out FuncCode? c) ? c.Address : throw new CompileError($"error: undefined function '{f.Name}'");
 
     /// <summary>The program's entry: sets the thread pointer, finds the arguments, calls main, exits.</summary>
-    private static FuncCode Start(Func main, Func exit, List<Var> globals)
+    private static FuncCode Start(Func main, Func exit, List<Var> globals, Func? first)
     {
         var a = new Assembler();
         a.MovRI(R.Rdi, 0x1002);
@@ -188,6 +188,13 @@ public sealed class Linker
         foreach (Var v in globals)
             if (v.Name is "environ" or "__ftl_envp" && v.Ty.Size == 8 && !v.Static)
                 a.RM(0x89, R.Rdx, new MemRef(R.None) { HasReloc = true, Kind = RelocKind.VarAbs, Sym = v }, true);
+        if (first != null)
+        {
+            // It keeps what it is called with, in registers that a call may not change.
+            a.MovRR(R.Rbx, R.Rdi, true); a.MovRR(R.R12, R.Rsi, true); a.MovRR(R.R13, R.Rdx, true);
+            a.Call(first);
+            a.MovRR(R.Rdi, R.Rbx, true); a.MovRR(R.Rsi, R.R12, true); a.MovRR(R.Rdx, R.R13, true);
+        }
         a.Call(main);
         a.MovRR(R.Rdi, R.Rax, true);
         a.Call(exit);

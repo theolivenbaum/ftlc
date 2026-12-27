@@ -114,7 +114,8 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private CompileOptions Core(int level) => new()
     {
-        Level = level, Debug = o.Debug, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
+        Level = level, Debug = o.Debug, Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
+        FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
 
     private async Task CompileAsync()

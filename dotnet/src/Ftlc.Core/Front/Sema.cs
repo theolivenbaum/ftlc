@@ -272,7 +272,7 @@ public sealed partial class Parser
             return cmp ? x : Cast(x, t);
         }
         CType rt = cmp ? CType.Int : t;
-        if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int && FoldInt(op, a.I, b.I, t, out long v)) return IntLit(v, pos, rt);
+        if (a.Kind == ExprKind.Int && b.Kind == ExprKind.Int && FoldInt(op, a.I, b.I, t, out long v) && !(Checks != 0 && !_runtime && Overflows(op, a.I, b.I, t))) return IntLit(v, pos, rt);
         if (a.Kind == ExprKind.Float && b.Kind == ExprKind.Float)
         {
             if (cmp) return IntLit(op switch
@@ -291,6 +291,14 @@ public sealed partial class Parser
     {
         ExprKind.Eq => a == b, ExprKind.Ne => a != b, ExprKind.Lt => a < b, ExprKind.Le => a <= b, ExprKind.Gt => a > b, _ => a >= b,
     };
+
+    /// <summary>The program is to report it when it runs.</summary>
+    private static bool Overflows(ExprKind op, long a, long b, CType t)
+    {
+        if (t.IsUnsigned || t.Size < 4 || t.Is128) return false;
+        Int128 r = op switch { ExprKind.Add => (Int128)a + b, ExprKind.Sub => (Int128)a - b, ExprKind.Mul => (Int128)a * b, ExprKind.Shl => (Int128)a << (int)b, _ => 0 };
+        return t.Size == 4 ? r > int.MaxValue || r < int.MinValue : r > long.MaxValue || r < long.MinValue;
+    }
 
     private static bool FoldInt(ExprKind op, long a, long b, CType t, out long v)
     {
@@ -413,6 +421,7 @@ public sealed partial class Parser
     private Expr MakeAddr(Expr e, int pos)
     {
         if (e.Ty.Kind == TypeKind.Func) return Rvalue(e);
+        if (e is { Kind: ExprKind.Deref, A: { Kind: ExprKind.Add, Calc: not null } sum }) sum.Post = true;
         if (e.Kind == ExprKind.Deref) return e.A!.IsLvalue ? new Expr(ExprKind.Cast, e.Ty.Ptr, pos) { A = e.A } : e.A!;
         if (!e.IsLvalue && e.Ty.Kind != TypeKind.Struct) throw Err(pos, "cannot take the address of an rvalue");
         if (e is { Kind: ExprKind.Member, Fld.BitWidth: > 0 }) throw Err(pos, "cannot take the address of a bit-field");

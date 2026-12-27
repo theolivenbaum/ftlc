@@ -259,6 +259,8 @@ public sealed class Func
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
     public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means
+    public bool NoSanitize, ReturnsNonnull;
+    public ulong Nonnull;           // the parameters that an attribute says are not null; with checks
     public bool Exported;           // declared once other than as inline alone: its body is for all files
     public bool Weak, HasCleanup;
     public string? Label, AliasName;    // its name for the linker; what it is an alias of
@@ -287,10 +289,10 @@ public sealed class Expr(ExprKind kind, CType ty, int pos)
     public Expr? A, B, C;
     public Expr[] Args = [];
     public long I;                  // Int: the value (sign- or zero-extended from its type); IncDec: the step
-    public bool Post;               // IncDec: the value before
+    public bool Post;               // IncDec: the value before; Add: of &a[i], where i may be the number of elements
     public double F;
     public Ld80 L;
-    public CType? Calc;             // AssignOp, IncDec: the type to compute in
+    public CType? Calc;             // AssignOp, IncDec: the type to compute in; Add: the array of a[i], with checks
     public Var? V;
     public Func? Fn;
     public Field? Fld;

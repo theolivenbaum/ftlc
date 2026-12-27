@@ -16,16 +16,6 @@ public enum ColorMode : byte { Auto, Always, Never }
 
 public sealed record Input(string Path, Lang Lang);
 
-[Flags]
-public enum Checks : uint
-{
-    None = 0, SignedOverflow = 1, ShiftBase = 2, ShiftExponent = 4, DivZero = 8, Null = 16, Bounds = 32, VlaBound = 64, Return = 128,
-    Unreachable = 256, Bool = 512, Builtin = 1024, FloatCast = 2048, PointerOverflow = 4096, Nonnull = 8192, ReturnsNonnull = 16384,
-    Enum = 32768, Alignment = 65536,
-    Undefined = SignedOverflow | ShiftBase | ShiftExponent | DivZero | Null | Bounds | VlaBound | Return | Unreachable | Bool | Builtin
-        | PointerOverflow | Nonnull | ReturnsNonnull | Enum | Alignment,
-}
-
 /// <summary>What the arguments mean. <see cref="Parse"/> reads no files but @-files, prints nothing and does not exit: it can be
 /// tested. The options are GCC's (docs/command-line.md); errors and warnings have the original's words.</summary>
 public sealed class CommandLine

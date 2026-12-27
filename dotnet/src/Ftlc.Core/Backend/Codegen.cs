@@ -33,6 +33,12 @@ public sealed class Codegen
     private readonly List<Block[]> _tables = [];
     private int _slotBase, _frame, _saveAt;
     private bool _realign;
+    /// <summary>-fstack-protector (1), -strong (2), -all (3), and what is called when a frame was overwritten.</summary>
+    public int StackProtector { get; init; }
+    public Func? StackCheckFailed { get; init; }
+    private long _canary;               // -1: this function has none
+    /// <summary>-fno-omit-frame-pointer</summary>
+    public bool FramePointer { get; init; }
     /// <summary>-g</summary>
     public bool Debug { get; init; }
     private FuncDebug? _dbg;
@@ -51,9 +57,9 @@ public sealed class Codegen
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold);
+        _ra = new RegAlloc(f, _fold) { Reserved = FramePointer ? 1u << R.Rbp : 0 };
         _ra.Run();
-        _marker = Debug && !optimize && f.Debug;
+        _marker = FramePointer || (Debug && !optimize && f.Debug);
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
         Layout();
         if (_dbg != null && f.Debug) Line(f.Source.Pos);
@@ -111,6 +117,8 @@ public sealed class Codegen
     private void Layout()
     {
         _allocaAt.Clear();
+        _canary = -1;
+        bool guarded = WantsCanary();
         int outgoing = 0, maxAlign = 16;
         long size = 0;
         foreach (Block b in _f.Blocks)
@@ -120,14 +128,28 @@ public sealed class Codegen
         size = outgoing + 8L * _ra.Slots;
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Alloca && i.Uses > 0)
-                {
-                    int al = Math.Max(i.Align, 1);
-                    maxAlign = Math.Max(maxAlign, al);
-                    size = (size + al - 1) / al * al;
-                    _allocaAt[i] = size;
-                    size += i.Imm;
-                }
+                if (i.Op == Op.Alloca && i.Uses > 0 && (!guarded || i.Imm <= 8))
+                    Place(i);
+        if (guarded)
+        {
+            // Arrays next to the canary: what runs over their end reaches it before anything else.
+            // Those of characters come last, as nearly all overruns are theirs.
+            var arrays = new List<Inst>();
+            foreach (Block b in _f.Blocks) arrays.AddRange(b.Insts.Where(i => i.Op == Op.Alloca && i.Uses > 0 && i.Imm > 8));
+            foreach (Inst i in arrays) if (i.Align > 1) Place(i);
+            foreach (Inst i in arrays) if (i.Align <= 1) Place(i);
+            size = (size + 7) & ~7;
+            _canary = size;
+            size += 8;
+        }
+        void Place(Inst i)
+        {
+            int al = Math.Max(i.Align, 1);
+            maxAlign = Math.Max(maxAlign, al);
+            size = (size + al - 1) / al * al;
+            _allocaAt[i] = size;
+            size += i.Imm;
+        }
         _realign = maxAlign > 16;
         if (_realign) { size = (size + 7) & ~7; _saveAt = checked((int)size); size += 8; }
         int pushes = BitOperations.PopCount(_ra.UsedSaved);
@@ -142,6 +164,12 @@ public sealed class Codegen
 
     private int _align;
     private readonly Dictionary<Inst, long> _allocaAt = [];
+
+    private bool WantsCanary() => StackProtector != 0 && _f.Name != "__ftl_ssp_init" && (StackProtector == 3
+        || _f.Blocks.Exists(b => b.Insts.Exists(i => i.Op == Op.Alloca && i.Uses > 0 && (StackProtector == 2 || i is { Imm: >= 8, Align: <= 1 }))));
+
+    /// <summary>The canary is where GCC has it: at %fs:0x28.</summary>
+    private void Canary(int op) => _a.RM(op, S1, new MemRef(R.None, 0x28) { Tls = true }, true);
 
     private static int StackArgs(Inst[] args)
     {
@@ -175,6 +203,11 @@ public sealed class Codegen
         }
         else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
         if (_frame > 0) FrameOfBody();
+        if (_canary >= 0)
+        {
+            Canary(0x8B);
+            _a.RM(0x89, S1, new MemRef(R.Rsp, _canary), true);
+        }
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
         foreach (Inst i in _f.Entry.Insts)
@@ -214,6 +247,13 @@ public sealed class Codegen
 
     private void Epilogue()
     {
+        if (_canary >= 0)
+        {
+            _a.RM(0x8B, S1, new MemRef(R.Rsp, _canary), true);
+            Canary(0x33);
+            _a.Bytes([0x74, 5]);
+            _a.Call(StackCheckFailed!);
+        }
         int saved = BitOperations.PopCount(_ra.UsedSaved);
         void Restore(int r) { _a.Pop(r); Frame(7, 8 * saved, 0, --saved); }
         if (_realign) _a.RM(0x8B, R.Rsp, new MemRef(R.Rsp, _saveAt), true);

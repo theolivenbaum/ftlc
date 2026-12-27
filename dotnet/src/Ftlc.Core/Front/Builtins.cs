@@ -45,6 +45,9 @@ public sealed partial class Parser
 
     private static Expr Special(string name, CType t, int pos, params Expr[] args) => new(ExprKind.Builtin, t, pos) { Name = name, Args = args };
 
+    public bool Hardened { get; init; }
+    public int StackProtector { get; init; }
+
     private Expr Asm(int kind, long size, int pos, Expr? rax = null, Expr? rdi = null, Expr? rsi = null)
     {
         Expr Z(Expr? e) => e == null ? IntLit(0, pos, CType.Long) : e.Ty.IsPtr || e.Ty.IsInteger ? Cast(e, CType.Long) : Cast(Special("bits", e.Ty.Size == 4 ? CType.Int : CType.Long, pos, e), CType.Long);
@@ -140,7 +143,9 @@ public sealed partial class Parser
                 Expr a = Cast(Args(1, pos)[0], n.Length == 3 ? CType.UInt : CType.ULong);
                 if (a is { Kind: ExprKind.Int, I: not 0 })
                     return IntLit(n[1] == 'l' ? System.Numerics.BitOperations.LeadingZeroCount((ulong)a.I) - (a.Ty.Size == 4 ? 32 : 0) : System.Numerics.BitOperations.TrailingZeroCount(a.I), pos);
-                return Special(n[..3], CType.Int, pos, a);
+                Expr r = Special(n[..3], CType.Int, pos, a);
+                r.I = 1;        // the user's: a check looks for 0
+                return r;
             }
             case "popcount" or "popcountl" or "popcountll" or "parity" or "parityl" or "parityll":
             {
@@ -571,7 +576,9 @@ public sealed partial class Parser
             }
             case "isa": Args(0, pos, true); return IntLit(0xa68ffff, pos, CType.Long);
             case "x87_ld_used" or "written" or "threads_used" or "avx2": Args(0, pos, true); return IntLit(1, pos);
-            case "gfni" or "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
+            case "gfni": Args(0, pos, true); return IntLit(0, pos);
+            case "hardened": Args(0, pos, true); return IntLit(Hardened ? 1 : 0, pos);
+            case "stack_protector": Args(0, pos, true); return IntLit(StackProtector, pos);
             case "vprefetch": Args(0, pos, true); return Cast(IntLit(0, pos), CType.Void);
         }
         throw Unsupported(pos, $"__builtin_ftl_{n} (C# port)");

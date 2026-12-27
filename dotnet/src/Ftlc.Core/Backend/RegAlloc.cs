@@ -58,6 +58,7 @@ public sealed class RegAlloc(Function f, Folding fold)
 
     public Interval?[] Of = [];
     public int Slots;
+    public uint Reserved;           // not to be used
     public uint UsedSaved;          // callee-saved registers that are used
     public int Count;
 
@@ -358,7 +359,7 @@ public sealed class RegAlloc(Function f, Folding fold)
         Span<double> score = stackalloc double[16];
         foreach (Interval v in sorted)
         {
-            uint free = (v.Float ? AllocatableFloat : Allocatable) & ~v.Forbidden;
+            uint free = (v.Float ? AllocatableFloat : Allocatable & ~Reserved) & ~v.Forbidden;
             int bank = v.Float ? 16 : 0;
             score.Clear();
             foreach (var (other, reg, w) in v.Hints)

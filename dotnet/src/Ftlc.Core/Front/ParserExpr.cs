@@ -11,6 +11,21 @@ public sealed partial class Parser
         return e;
     }
 
+    /// <summary>-fsanitize: expressions keep the place of their operator, which is what the program's messages give.</summary>
+    public Support.Checks Checks { get; init; }
+
+    private Expr Operation(int pos, Expr e) => Checks != 0 && !_runtime ? e : At(pos, e);
+
+    private static void AtStore(Expr v, int pos)
+    {
+        while (v.Kind == ExprKind.Cast) v = v.A!;
+        if (v.Kind is >= ExprKind.Add and <= ExprKind.Rem or ExprKind.Neg or ExprKind.Deref || (v.Kind is ExprKind.Var or ExprKind.Member && v.Ty.Kind == TypeKind.Bool)) v.Pos = pos;
+    }
+
+    /// <summary>An array of one element that ends its struct may have more, as old programs do.</summary>
+    private static bool EndsStruct(Expr array) =>
+        array is { Kind: ExprKind.Member, Fld: { } f, Ty.Count: <= 1 } && array.A!.Ty.Struct is { } s && s.Fields.TrueForAll(x => x.Offset <= f.Offset);
+
     private Expr Expression()
     {
         Expr e = Assignment();
@@ -37,7 +52,8 @@ public sealed partial class Parser
                 Advance();
                 Expr r = Assignment();
                 if (_warn && Warns(Warn.SelfAssign)) SelfAssign(l, r, l0, at);
-                return At(l.Pos, MakeAssign(l, r, pos));
+                if (Checks != 0) AtStore(r, pos);
+                return Operation(l.Pos, MakeAssign(l, r, pos));
             case Tok.PlusEq: op = ExprKind.Add; break;
             case Tok.MinusEq: op = ExprKind.Sub; break;
             case Tok.StarEq: op = ExprKind.Mul; break;
@@ -53,7 +69,7 @@ public sealed partial class Parser
         Advance();
         Expr v = Assignment();
         if (_warn && op is ExprKind.Shl or ExprKind.Shr) ShiftCount(op, l, v, at);
-        return At(l.Pos, MakeAssignOp(op, l, v, pos));
+        return Operation(l.Pos, MakeAssignOp(op, l, v, pos));
     }
 
     private Expr Conditional()
@@ -128,7 +144,7 @@ public sealed partial class Parser
             Expr r = BinaryExpr(p + 1);
             if (dead) _unevaluated--;
             if (_warn) BinaryWarnings(op, l1, r, l0, at);
-            l = At(l1.Pos, Binary(op, l, r, pos));
+            l = Operation(l1.Pos, Binary(op, l, r, pos));
         }
         return l;
     }
@@ -208,7 +224,7 @@ public sealed partial class Parser
                 if (!e.Ty.IsArith && !e.Ty.IsComplex && !e.Ty.IsVector) throw Err(pos, $"invalid operand '{e.Ty}'");
                 return e.IsLvalue ? new Expr(ExprKind.Cast, e.Ty.Unq, pos) { A = e } : e;
             }
-            case Tok.Minus: Advance(); { Expr e = CastExpr(); return e.Kind is ExprKind.Int or ExprKind.Float or ExprKind.LdConst ? Negated(e, pos) : At(e.Pos, Negated(e, pos)); }
+            case Tok.Minus: Advance(); { Expr e = CastExpr(); return e.Kind is ExprKind.Int or ExprKind.Float or ExprKind.LdConst ? Negated(e, pos) : Operation(e.Pos, Negated(e, pos)); }
             case Tok.Tilde: Advance(); return Prefix(Complemented(CastExpr(), pos));
             case Tok.Bang: Advance(); return Not(CastExpr());
         }
@@ -285,14 +301,17 @@ public sealed partial class Parser
                     e = Rvalue(e);
                     i = Rvalue(i);
                     if (!e.Ty.IsPtr && !i.Ty.IsPtr) throw Err(e.Pos, $"subscripted value is not an array or pointer ('{e.Ty}')");
-                    e = At(e.Pos, MakeDeref(Binary(ExprKind.Add, e, i, pos), pos));
+                    Expr sum = Binary(ExprKind.Add, e, i, pos);
+                    if (Checks != 0 && e is { Kind: ExprKind.Decay, A: { Ty: { Kind: TypeKind.Array, Count: > 0 } whole } from } && sum.Kind == ExprKind.Add && !_runtime)
+                        sum.Calc = EndsStruct(from) ? CType.ArrayOf(whole.Base!, 0) : whole;
+                    e = Operation(e.Pos, MakeDeref(sum, pos));
                     break;
                 }
                 case Tok.LParen: e = CallExpr(e, pos); break;
                 case Tok.Dot: Advance(); pos = P; e = At(e.Pos, MakeMember(e, IdentAny(), pos)); break;
                 case Tok.Arrow: Advance(); { Expr o = At(e.Pos, MakeDeref(e, pos)); pos = P; e = At(e.Pos, MakeMember(o, IdentAny(), pos)); } break;
-                case Tok.PlusPlus: Advance(); e = At(e.Pos, IncDec(e, 1, true, pos)); break;
-                case Tok.MinusMinus: Advance(); e = At(e.Pos, IncDec(e, -1, true, pos)); break;
+                case Tok.PlusPlus: Advance(); e = Operation(e.Pos, IncDec(e, 1, true, pos)); break;
+                case Tok.MinusMinus: Advance(); e = Operation(e.Pos, IncDec(e, -1, true, pos)); break;
                 default: return e;
             }
         }

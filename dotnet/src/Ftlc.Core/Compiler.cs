@@ -25,6 +25,12 @@ public sealed record CompileOptions
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
     public bool OldC { get; init; }
+    public CheckOptions Checks { get; init; }
+    /// <summary>1 -fstack-protector, 2 -strong, 3 -all.</summary>
+    public int StackProtector { get; init; }
+    /// <summary>-fhardened: the runtime's checks of the heap.</summary>
+    public bool Hardened { get; init; }
+    public bool FramePointer { get; init; }
     /// <summary>Paths of sources that were compiled and reported before: they give errors, not warnings.</summary>
     public IReadOnlyList<string> QuietSources { get; init; } = [];
     /// <summary>-P: the preprocessed text without the lines that say where it is from.</summary>
@@ -92,7 +98,7 @@ public sealed partial class Compiler
         _names = new Interner(rt.Names);
         _map = new SourceMap(rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
-        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine };
+        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector };
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -123,7 +129,7 @@ public sealed partial class Compiler
         catch (Parser.TooManyErrors) { }
         return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
         {
-            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._listed.ConvertAll(f => f.Name),
+            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._shown,
         };
     }
 
@@ -195,7 +201,7 @@ public sealed partial class Compiler
     {
         if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
-        _parser.ParseReferenced(["__ftl_exit"]);
+        _parser.ParseReferenced(_o.StackProtector != 0 ? ["__ftl_exit", "__stack_chk_fail", "__ftl_ssp_init"] : ["__ftl_exit"]);
         _parser.ResolveFallbacks();
         _parser.ParseReferenced([]);
 
@@ -207,8 +213,9 @@ public sealed partial class Compiler
         ReachVar("environ");
         ReachVar("__ftl_envp");
         _listed.ForEach(Reach);
+        ReachGuard();
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0 };
+        var lower = new Lower(_map, RuntimeFunction) { Debug = _o.Debug, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -240,12 +247,13 @@ public sealed partial class Compiler
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        ForEach(functions.Count, () => new Codegen { Debug = _o.Debug }, (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        ForEach(functions.Count, () => new Codegen { Debug = _o.Debug, FramePointer = _o.FramePointer, StackProtector = _o.StackProtector, StackCheckFailed = _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null }, (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (MachineCode.Is(f)) all.Add(MachineCode.Make(f, MachineCode.Callee(f) is { } c ? _prog.Runtime[c] : null));
+        if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
         if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
-        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols || _o.Listing, _o.Debug ? new Dwarf(_map, _names.Name, _input) : null);
+        return new Linker().Link(all, main, exit, _vars.Where(v => v.Name is "environ" or "__ftl_envp" && v.Runtime), _o.Symbols || _o.Listing, _o.Debug ? new Dwarf(_map, _names.Name, _input) : null, _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null);
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };
@@ -333,6 +341,7 @@ public sealed partial class Compiler
         ReachVar("environ");
         ReachVar("__ftl_envp");
         _listed.ForEach(Reach);
+        ReachGuard();
         if (_o.WholeRuntime) foreach (Function f in all) Reach(f.Source);
         for (int k = 0; k < _order.Count; k++)
         {
