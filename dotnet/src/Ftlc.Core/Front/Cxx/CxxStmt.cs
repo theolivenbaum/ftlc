@@ -873,6 +873,9 @@ public sealed partial class Parser
             Scope at = _scope;
             CType t = XDeclarator(sp.Ty, d);
             _scope = at;
+            // The iterators of vector<bool> give bool&, where the standard has a proxy: auto b is one, not a copy.
+            if (sp.Auto && !IsRef(t) && elem.Ty.Kind == TypeKind.Bool && (CvOf(elem.Ty) & Quals.Const) == 0 && IsClass(rt) && Info(rt).Tmpl is { Lib: true } lib && _names.Name(lib.Name) == "vector")
+                elem = ConstructObj(LibSym("__ftl_bool_ref", pos).Ty!, [elem], pos, true);
             var g = new Given { Form = Tok.Assign, E = elem };
             var v = new Var { Name = _names.Name(d.Name), Pos = d.Pos, Ty = t, Align = d.A.Align, X = new VarInfo { Owner = _fn } };
             v.Ty = Settle(t, g, sp.Ctad, d.Pos);

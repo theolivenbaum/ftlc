@@ -141,7 +141,8 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
   decided), and those that only soften an error or name a deprecated conversion: `-Wnarrowing`, `-Wdeprecated-enum-enum-conversion`,
   `-Wdeprecated-enum-float-conversion` and rarer ones.
 - `c ? "abc" : "def"` to `char*` is an error, as in GCC and Clang (the original accepts it).
-- Iterators of `vector<bool>` give `bool&`: `auto b = *it; b = x;` and `for (auto b : v)` change a copy, not the element. So does the original.
+- Iterators of `vector<bool>` give `bool&`: `auto b = *it; b = x;`, or a lambda's `auto` parameter in `for_each`, change a copy. So
+  does the original. (`v[i]` and `for (auto b : v)` are right.)
 - `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
 - The library's containers do not call a program's own global `operator new` (nor do the original's).
 - Constant evaluation: a string longer than 22 characters or a vector that owns memory at run time is an error, as the

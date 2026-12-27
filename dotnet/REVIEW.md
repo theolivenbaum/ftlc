@@ -69,6 +69,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | C++: initializing an empty base wrote a zero over the member that shares its place: `overloaded{[e](A) {…}, [](B) {…}}` lost `e` | whole programs | `cxx/empty_bases_after_captures` |
 | C++, WebAssembly: member functions were an internal error after their classes had been let go of (merge) | corpus on other targets | `cxx/lib-*` |
 | C++, several files: a virtual call found no functions of other files (merge) | corpus | `cxx/units*` |
+| C++: `for (auto b : v)` over a `vector<bool>` changed copies | against the original | `cxx/vector_bool_loop` |
 | C++: `#embed` of more than 64 bytes and `<immintrin.h>` were errors after the C part was merged | self-build | `LanguageTests.EmbedInCxx`, `cxx/intrinsics` |
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 
