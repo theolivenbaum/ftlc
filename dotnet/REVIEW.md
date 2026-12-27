@@ -37,6 +37,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | A handler set with `SA_SIGINFO` was installed as `SIG_IGN` | by hand | `bug_signal_info_handler` |
 | A zero-width bit-field at the end of a struct did not count in its size | random structs | `bug_bitfield_zero_width_tail` |
 | A value that a loop reads again and again was read as a byte at a wrong address by the vector loop | fuzzer | `vec_uniform_load` |
+| `abs` of -32768 from an `i16` array was negative when a vector loop used it as an int | fuzzer, WebAssembly | `vec_abs_widens` |
 | `_mm_insert_ps` took the first element when its operand was read from memory | GCC tests | `x86_insertps_memory` |
 
 ## Bugs found in the original (`src/`, not fixed)
@@ -98,7 +99,8 @@ without vectorizing 1.47, Clang 0.97. Before the port had a vectorizer it was 1.
 
 `IR/Vectorize*.cs` (loops), `VectorSearch.cs` (loops that end at what they read), `Slp.cs` (straight code) and `SinkStores.cs`
 are written anew: the original recognizes patterns, these work on any loop whose operations have vector forms. Sums of
-floating-point numbers keep their order, as in the original. Checked by `tests/corpus/vec_*` and `x86_*` (every length,
+floating-point numbers keep their order, as in the original. ARM64 (NEON) and WebAssembly (`simd128`) use the same passes with 16
+bytes; `Target` says which operations a back end has not. Checked by `tests/corpus/vec_*` and `x86_*` (every length,
 start and overlap; 1,375 calls of intrinsics), `ftlc-fuzz --loops`, GCC's `gcc.dg/vect` (807 tests pass, none gives a wrong result,
 the rest is rejected for GNU vector types or complex numbers) and GCC's run tests of the intrinsics.
 

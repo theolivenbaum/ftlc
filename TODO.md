@@ -25,7 +25,8 @@
       qemu. Never run on a Mac
 - [x] ARM64: loops and straight code use NEON; the SIMD intrinsics are those of x86 only (no `<arm_neon.h>`)
 - [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
-- [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; no `simd128`, no `import_module`/`export_name` attributes
+- [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; loops and straight code use `simd128`, without
+      a switch to turn it off; no `import_module`/`export_name` attributes
 - [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`, `-mwindows`
 
 ## 3. Not started

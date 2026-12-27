@@ -136,7 +136,9 @@ public sealed partial class WasmCodegen
         bool w = i.Ty == Ty.I64, d = i.Ty == Ty.F64;
         switch (i.Op)
         {
+            case Op.Load when i.IsVec: VectorLoad(i); return;
             case Op.Load: Load(i, i.Ty, i.Signed); return;
+            case Op.Store when i.B!.IsVec: VectorStore(i); return;
             case Op.Store: Store(i); return;
             case Op.Add or Op.Sub or Op.Mul or Op.SDiv or Op.UDiv or Op.SRem or Op.URem or Op.And or Op.Or or Op.Xor:
                 Push(i.A!);
@@ -234,7 +236,7 @@ public sealed partial class WasmCodegen
             case Op.MemZero: Zero(i.A!, i.Imm); return;
             case Op.Trap: _c.Byte(Wop.Unreachable); return;
             case Op.Syscall: throw new CompileError($"error: FTLC does not support system calls on WebAssembly (in '{_f.Name}')");
-            case var _ when i.IsVecOp: throw new CompileError($"error: FTLC does not support vector operations on WebAssembly yet (C# port) (in '{_f.Name}')");
+            case var _ when i.IsVecOp: Vector(i); return;
             default: throw new InvalidOperationException($"{_f.Name}: no code for {i}");
         }
     }

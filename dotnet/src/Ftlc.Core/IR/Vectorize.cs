@@ -457,6 +457,8 @@ public sealed partial class LoopVectorizer
     private Range RangeOf(Inst v)
     {
         if (_ranges.TryGetValue(v, out Range r)) return r;
+        // |-32768| needs all bits of its lane, as a number without a sign.
+        if (v.Op == Op.Select && v.Ty == Ty.I32 && Absolute(v) is { } x && RangeOf(x) is { Lo: > int.MinValue } of) return _ranges[v] = new(0, Math.Max(-of.Lo, of.Hi));
         return _ranges[v] = Range.Get(v);
     }
 

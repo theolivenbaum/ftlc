@@ -632,6 +632,7 @@ public sealed partial class LoopVectorizer
         int type = TypeBits(i.Ty);
         Inst[] x = Vector(a, w);
         Op op = i.Op switch { Op.Shl => Op.VShl, Op.Shr => Op.VShr, _ => Op.VSar };
+        if (!Uniform(b) && !Target.Current.LaneShifts) return Broken();
         if (!Uniform(b))
             return Map(op switch { Op.VShl => Op.VShlV, Op.VShr => Op.VShrV, _ => Op.VSarV }, m, x, Resize(Map(Op.VAnd, Mem.I32, Vector(b, 32), Splat(32, type - 1)), 32, w, false, true));
         Inst by = b.IsConst ? K(Ty.I32, b.Imm & type - 1) : Do(Op.And, Ty.I32, Lane0(b), K(Ty.I32, type - 1));
