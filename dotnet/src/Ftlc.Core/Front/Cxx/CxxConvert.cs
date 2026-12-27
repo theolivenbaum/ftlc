@@ -102,7 +102,8 @@ public sealed partial class Parser
                 if (p.Kind == t.Kind && (f.Kind != t.Kind || f.Enum != null)) { r.Rank = 1; return r; }
                 if (f.Enum is { Fixed: true } en && en.Under.Kind == t.Kind) { r.Rank = 1; r.Elems = 1; return r; }
             }
-            r.Rank = f.Kind == TypeKind.Float && t.Kind == TypeKind.Double ? 1 : 2;
+            // (Between a type and its other name, _Float64 and double: better than all others.)
+            r.Rank = f.Kind == TypeKind.Float && t.Kind == TypeKind.Double && f.Variant == 0 && t.Variant == 0 || f.Kind == t.Kind && f.IsFloat && f.Variant != t.Variant ? 1 : 2;
             return r;
         }
         if (t.IsPtr)

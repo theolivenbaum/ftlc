@@ -124,6 +124,7 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 
 ### Open
 
+- `#` of a name written with `\u` escapes gives the character, not the escape as it was written (also in C).
 - The library: conversions of `_Float128` to and from text; `<=>` of reverse iterators of `deque`; `atomic<shared_ptr>` from
   `nullptr`; `volatile atomic_flag`; `propagate_const` and the older names of `<experimental/...>`; `ranges::less` on
   pointers to unrelated types; `source_location::current()` in a member's initializer names the class, not the constructor.

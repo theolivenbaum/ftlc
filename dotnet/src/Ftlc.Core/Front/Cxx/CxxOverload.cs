@@ -296,7 +296,7 @@ public sealed partial class Parser
         a = XRvalue(a);
         if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
         if (a.Ty.Kind == TypeKind.NullPtr) return Then2(a, new Expr(ExprKind.Int, CType.Void.Ptr, a.Pos));
-        if (a.Ty.Kind == TypeKind.Float) return Cast(a, CType.Double);
+        if (a.Ty is { Kind: TypeKind.Float, Variant: 0 }) return Cast(a, CType.Double);
         return a.Ty.IsInteger ? XCast(a, a.Ty.Enum is { Scoped: true } s ? s.Under : PromotedTy(a), a.Pos) : a;
     }
 

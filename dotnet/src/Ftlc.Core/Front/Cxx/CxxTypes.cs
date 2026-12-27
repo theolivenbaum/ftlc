@@ -414,7 +414,7 @@ public sealed partial class Parser
     public static bool SameType(CType a, CType b)
     {
         if (ReferenceEquals(a, b)) return true;
-        if (a.Kind != b.Kind || a.Q != b.Q || a.Enum != b.Enum) return false;
+        if (a.Kind != b.Kind || a.Q != b.Q || a.Enum != b.Enum || (a.Variant != b.Variant && a.Kind != TypeKind.Ptr)) return false;
         switch (a.Kind)
         {
             case TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Expand: return SameType(a.Base!, b.Base!);
