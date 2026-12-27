@@ -24,6 +24,8 @@ public sealed record CompileOptions
     /// <summary>-fwrapv: signed overflow wraps; -fno-strict-aliasing: accesses through different types may alias.</summary>
     public bool Wrapv { get; init; }
     public bool AnyAlias { get; init; }
+    /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
+    public long MaxMemory { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -78,7 +80,7 @@ public sealed class Compiler
         Func exit = _prog.Runtime["__ftl_exit"];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, Optimize = _o.Level > 0 };
+        var lower = new Lower(_map, RuntimeFunction) { Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, Optimize = _o.Level > 0, MissingAborts = _o.WholeRuntime };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -103,6 +105,7 @@ public sealed class Compiler
             Summaries.Globals(functions, _vars);
             Each(functions, Optimizer.Late);
         }
+        foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);
 
@@ -118,7 +121,7 @@ public sealed class Compiler
         foreach (Func f in _order)
             if (back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name))];
-        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols, _o.OutputName));
+        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols, _o.OutputName, _o.MaxMemory));
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };
@@ -140,10 +143,10 @@ public sealed class Compiler
     {
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
-            if (!f.HasBody) continue;
-            // Quad precision is outside the port.
+            if (!f.HasBody || Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal)) continue;
+            // Quad precision is outside the port; a system other than Linux lacks some of its calls.
             try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (e.Message.Contains("_Float128")) { }
+            catch (CompileError e) when (e.Message.Contains("_Float128") || Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
         }
     }
 

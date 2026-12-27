@@ -1,6 +1,6 @@
 /* Stores: overwritten, joined, of constant data; what calls may see of them. */
 #include "common.h"
-struct S { char a, b; short c; int d; long e; float f; char s[7]; };
+struct S { signed char a, b; short c; int d; long e; float f; signed char s[7]; };
 static struct S g; static int hidden[4]; static int counter; static const int table[] = { 3, 1, 4, 1, 5, 9 };
 static const struct { const char *n; int (*f)(int); } ops[2];
 static int never_written = 42; static int arr[2][3] = { { 1, 2 }, { 7 } };
@@ -29,7 +29,7 @@ int main(void)
     struct S s; fill(&s); see(&s); twice(&g); see(&g); twice(&s); see(&s);
     int x = 3; printf("%d ", between(&x, &x)); printf("%d\n", x);
     printf("%d ", maybe(&x, 1)); printf("%d ", maybe(&x, 0)); printf("%d\n", maybe(&x, -1));
-    char b[8] = { 0 }; half(b); for (int i = 0; i < 8; i++) h(b[i]); show("half");
+    signed char b[8] = { 0 }; half((char *)b); for (int i = 0; i < 8; i++) h(b[i]); show("half");
     vols(); printf("%d %d\n", vol, calls());
     printf("%d ", stat(1)); printf("%d ", stat(2)); printf("%d\n", through());
     printf("%d %d ", byref(), around()); printf("%d %f\n", alias(), asfloat(0x3fc00000));

@@ -11,7 +11,7 @@ public interface ICodeGen
 
 /// <summary>What the linker gets. <paramref name="Runtime"/> finds a runtime function that is among <paramref name="Code"/>;
 /// <paramref name="Extra"/> are the variables of <see cref="BackEnd.RootVars"/>.</summary>
-public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exit, Func<string, Func> Runtime, Var[] Extra, bool Symbols, string OutputName);
+public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exit, Func<string, Func> Runtime, Var[] Extra, bool Symbols, string OutputName, long MaxMemory = 0);
 
 /// <summary>Everything the compiler needs from a target after the optimizer. The front end and the IR passes ask
 /// <see cref="Target.Current"/> instead.</summary>
@@ -22,7 +22,12 @@ public abstract class BackEnd
         ?? throw new Support.CompileError($"error: FTLC does not support the target {Target.Current.Name} yet (C# port)");
 
     /// <summary>The one place that knows which targets exist; null: not ported yet.</summary>
-    private static BackEnd? For(Target t) => t == Target.X64Linux ? new X64LinuxBackEnd() : null;
+    private static BackEnd? For(Target t) => t.Arch switch
+    {
+        Arch.A64 => new A64BackEnd(t.Os),
+        Arch.Wasm => new Wasm.WasmBackEnd(),
+        _ => t.Os switch { Os.Linux => new X64LinuxBackEnd(), Os.Windows => new Windows.WindowsBackEnd(), _ => null },
+    };
 
     public abstract ICodeGen NewGenerator(VectorPool vectors);
 

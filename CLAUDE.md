@@ -6,7 +6,8 @@ part of port work.
 
 ## Scope of the port
 
-Ported: the C path for x86-64 Linux, end to end (preprocess, parse, IR, optimize, allocate, encode, link, drive).
+Ported: the C path for x86-64 Linux, ARM64 Linux and ARM64 macOS, end to end (preprocess, parse, IR, optimize, allocate,
+encode, link, drive).
 Not ported: see `TODO.md`. An unsupported feature must give one error, `error: FTLC does not support <feature>`,
 never wrong code.
 
@@ -22,6 +23,7 @@ assembly and compiled by the port together with the user's program, as FTLC does
 | `dotnet/src/Ftlc.Core/Front` | `src/front` (C parts of lexer, preprocess, parse_*, sema_*) |
 | `dotnet/src/Ftlc.Core/IR` | `src/ir` (`ir.h`, `lower.cpp`, passes) |
 | `dotnet/src/Ftlc.Core/Backend` | `src/backend`, `src/arch/x64`, `src/os/linux` |
+| `dotnet/src/Ftlc.Core/Backend/A64` | `src/arch/a64`, `src/os/macos` (`BackEnd.cs` is where a target plugs in) |
 | `dotnet/src/Ftlc` | `src/driver` (the command line; NativeAOT) |
 | `dotnet/tools/Ftlc.Fuzz` | new: random programs, N-way comparison, reduction |
 | `dotnet/tools/Ftlc.Bench` | new: warmed-up benchmarks |

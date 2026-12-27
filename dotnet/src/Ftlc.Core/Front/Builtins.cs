@@ -347,14 +347,14 @@ public sealed partial class Parser
 
     private Expr Fabs(Expr x, int pos)
     {
-        if (x.Ty.Kind != TypeKind.LDouble) return Special("fabs", x.Ty.Unq, pos, x);
+        if (!x.Ty.IsX87) return Special("fabs", x.Ty.Unq, pos, x);
         var (set, v) = Once(x);
         return Then(set, MakeCond(SignBitOf(v, pos), new Expr(ExprKind.Neg, CType.LDouble, pos) { A = VarRef(v, pos) }, VarRef(v, pos), pos));
     }
 
     private Expr SignBit(Expr a, int pos)
     {
-        if (a.Ty.Kind == TypeKind.LDouble)
+        if (a.Ty.IsX87)
         {
             var (set, v) = Once(a);
             return Then(set, SignBitOf(v, pos));
@@ -372,14 +372,14 @@ public sealed partial class Parser
     private static Expr Largest(CType t, int pos) => t.Kind switch
     {
         TypeKind.Float => FloatLit(float.MaxValue, CType.Float, pos),
-        TypeKind.Double => FloatLit(double.MaxValue, CType.Double, pos),
+        TypeKind.Double or TypeKind.LDouble when !t.IsX87 => FloatLit(double.MaxValue, t, pos),
         _ => new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = new Ld80(ulong.MaxValue, 0x7FFE) },
     };
 
     private static Expr Smallest(CType t, int pos) => t.Kind switch
     {
         TypeKind.Float => FloatLit(1.17549435082228750797e-38, CType.Float, pos),
-        TypeKind.Double => FloatLit(2.2250738585072014e-308, CType.Double, pos),
+        TypeKind.Double or TypeKind.LDouble when !t.IsX87 => FloatLit(2.2250738585072014e-308, t, pos),
         _ => new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = new Ld80(1UL << 63, 1) },
     };
 
@@ -639,8 +639,9 @@ public sealed partial class Parser
                 List<Expr> a = Args(2, pos);
                 return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "round", I = ConstIntOf(a[1]), Args = [Cast(a[0], CType.Double)] };
             }
-            case "isa": Args(0, pos, true); return IntLit(0xa68ffff, pos, CType.Long);
-            case "x87_ld_used" or "written" or "threads_used" or "avx2": Args(0, pos, true); return IntLit(1, pos);
+            case "isa": Args(0, pos, true); return IntLit(Target.Current.Arch switch { Arch.X64 => 0xa68ffff, Arch.A64 => 0x200, _ => 0 }, pos, CType.Long);
+            case "written" or "threads_used": Args(0, pos, true); return IntLit(1, pos);
+            case "x87_ld_used" or "avx2": Args(0, pos, true); return IntLit(Target.Current.X87 ? 1 : 0, pos);
             case "gfni" or "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
             case "vprefetch": Args(0, pos, true); return Cast(IntLit(0, pos), CType.Void);
         }
