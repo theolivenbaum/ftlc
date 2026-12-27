@@ -28,7 +28,7 @@ public enum Op : byte
     VEq, VNe, VLt, VLe, VSelect, VMask,
     VWiden, VNarrow, VCvt, VLow, VHigh, VConcat, VReverse, VSplice, VZip, VUnzip,
     VX86,
-    Select, Phi,
+    Select, Phi, Copy,      // Copy: only in the back end, see Split
     VMaskLoad, VMaskStore,
     Call, Syscall, AsmOp, MemCopy, MemZero, Trap,
     // terminators

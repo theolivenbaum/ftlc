@@ -271,6 +271,20 @@ public static partial class Passes
         f.Rebuild();
     }
 
+    /// <summary>A comparison that several branches use happens at each: that takes no register, and no second test.</summary>
+    public static void Tests(Function f)
+    {
+        f.CountUses();
+        foreach (Block b in f.Blocks)
+            if (b.Term is { Op: Op.CondBr, A: { IsCmp: true } c } t && (c.Uses > 1 || c.Block != b) && (c.B!.IsConst || c.Block == b))
+            {
+                Inst x = c.Clone();
+                x.Block = b;
+                b.Insts.Insert(b.Insts.Count - 1, x);
+                t.A = x;
+            }
+    }
+
     /// <summary>An indirect jump cannot do moves for the one target it takes: the phis there go through memory.</summary>
     public static void DemoteLabelPhis(Function f)
     {

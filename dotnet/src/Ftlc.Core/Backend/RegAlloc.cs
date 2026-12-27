@@ -191,6 +191,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         AddHints();
         List<Interval> webs = f.NoPromote ? values : Coalesce(values);
         Assign(webs);
+        if (Copies) Share(values);
         AssignSlots(webs);
         foreach (Interval v in values) if (v.Web is { } w) (v.Reg, v.Slot) = (w.Reg, w.Slot);
 
@@ -249,7 +250,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                         for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], Math.Pow(8, Math.Min(b.Preds[k].LoopDepth, 8)));
                         break;
                     case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor: Pair(i, i.A!, freq); Pair(i, i.B!, freq * 0.9); break;
-                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap: Pair(i, i.A!, freq); break;
+                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap or Op.Copy: Pair(i, i.A!, freq); break;
                     case Op.Select: Pair(i, i.C!, freq); Pair(i, i.B!, freq * 0.9); break;
                     case Op.Arg:
                     {
@@ -308,6 +309,44 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                 if (v.Hints[k].Other is { Web: not null } o) v.Hints[k] = (Root(o), -1, v.Hints[k].Weight);
         foreach (Interval w in merged) w.Hints.RemoveAll(h => h.Other == w);
         return [.. values.Where(v => v.Web == null), .. merged.Where(w => w.Web == null)];
+    }
+
+    /// <summary>There are <see cref="Op.Copy"/>s in the function.</summary>
+    public bool Copies;
+
+    /// <summary>A copy without a register is the same value in the same slot as its source.</summary>
+    private void Share(List<Interval> values)
+    {
+        static Interval Root(Interval v) => v.Web ?? v;
+        foreach (Interval v in values)
+        {
+            if (v.V.Op != Op.Copy || v.Web != null || v.Reg >= 0 || v.V.Uses == 0) continue;
+            Interval s = Of[fold.Value(v.V.A!).Num]!, r = Root(s);
+            if (r.Reg >= 0 || r == v || r.V.Uses == 0 || (r != s && Overlap(v.Ranges, Others(r, s, values)))) continue;
+            v.Web = r;
+            v.Weight = 0;
+            r.Ranges = Merge(r.Ranges, v.Ranges);
+        }
+        // Whatever leads to one that moved in leads on.
+        foreach (Interval v in values) while (v.Web is { Web: { } w }) v.Web = w;
+    }
+
+    private static List<(int From, int To)> Others(Interval web, Interval but, List<Interval> values)
+    {
+        var l = new List<(int From, int To)>();
+        foreach (Interval v in values) if (v.Web == web && v != but) l = Merge(l, v.Ranges);
+        return l;
+    }
+
+    private static List<(int From, int To)> Merge(List<(int From, int To)> x, List<(int From, int To)> y)
+    {
+        var l = new List<(int From, int To)>(x.Count + y.Count);
+        for (int a = 0, b = 0; a < x.Count || b < y.Count;)
+        {
+            var r = b == y.Count || (a < x.Count && x[a].From < y[b].From) ? x[a++] : y[b++];
+            if (l.Count > 0 && l[^1].To >= r.From) l[^1] = (l[^1].From, Math.Max(l[^1].To, r.To)); else l.Add(r);
+        }
+        return l;
     }
 
     private static bool Overlap(List<(int From, int To)> x, List<(int From, int To)> y)
@@ -431,7 +470,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             var slots = new List<List<(int, int)>>();
             foreach (Interval v in values)
             {
-                if (v.Reg >= 0 || (v.V.Uses == 0 && !v.V.HasEffect) || Vec.Bytes(v.V.Ty) != units * 8 && (units > 1 || v.V.IsVec)) continue;
+                if (v.Reg >= 0 || v.Web != null || (v.V.Uses == 0 && !v.V.HasEffect) || Vec.Bytes(v.V.Ty) != units * 8 && (units > 1 || v.V.IsVec)) continue;
                 int s = f.NoPromote || slots.Count > 400 ? -1 : slots.FindIndex(t => Fits(t, v));
                 if (s < 0) { s = slots.Count; slots.Add([]); }
                 Insert(slots[s], v);

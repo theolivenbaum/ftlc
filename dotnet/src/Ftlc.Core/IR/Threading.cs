@@ -26,6 +26,7 @@ public static class Threading
                 if (i.IsCmp && !i.A!.IsConst && Facts.Decide(i.Op, i.A, i.B!, b) is { } yes) { i.Fwd = K(Ty.I32, yes ? 1 : 0); any = true; }
             Inst t = b.Term;
             if (t.Op != Op.CondBr) continue;
+            if (!t.A!.IsConst && t.A.Block != b && Settled(t.A, b, null) is { } way) { t.A = K(Ty.I32, way ? 1 : 0); any = true; continue; }
             Block? same = t.A is { Op: Op.Eq, B.IsConst: true } ? t.Targets![0] : t.A is { Op: Op.Ne, B.IsConst: true } ? t.Targets![1] : null;
             if (same is { Preds.Count: 1 } && !t.A!.A!.IsConst) { t.A.A.Mark = true; fixes = true; }
         }
@@ -135,8 +136,12 @@ public static class Threading
             return t.Targets![0];
         }
         return Value(t.A!, b, p, at, 0) is { } x ? t.Targets![x != 0 ? 0 : 1]
-            : c.Block != b && Facts.Decide(Op.Ne, c, Zero(c.Ty), p, b) is { } y ? t.Targets![y ? 0 : 1] : null;
+            : c.Block != b && Settled(c, p, b) is { } y ? t.Targets![y ? 0 : 1] : null;
     }
+
+    /// <summary>Whether a value from elsewhere is not zero.</summary>
+    private static bool? Settled(Inst c, Block b, Block? edge) =>
+        c.Ty is not (Ty.I32 or Ty.I64) ? null : Facts.Decide(Op.Ne, c, Zero(c.Ty), b, edge) ?? (c.IsCmp ? Facts.Decide(c.Op, c.A!, c.B!, b, edge) : null);
 
     private static Inst Zero(Ty t) => new(Op.Const, t);
 

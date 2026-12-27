@@ -147,8 +147,11 @@ public class Folding
                 _folded[i.Id] = true;
             }
 
+        Inst Under(Inst x) { while (x.Op == Op.Copy) x = Value(x.A!); return x; }
+
         bool Dirty(Inst x)
         {
+            while (x.Op == Op.Copy) x = Value(x.A!);
             if (x.Op != Op.Phi) return x.Op is Op.Arg or Op.Call or Op.Syscall or Op.AsmOp or Op.Trunc;
             if (dirty == null)
             {
@@ -161,7 +164,7 @@ public class Folding
                         {
                             if (p.Op != Op.Phi) break;
                             if (p.Ty != Ty.I32 || dirty[p.Id]) continue;
-                            foreach (Inst a in p.Args!) if (a.Op == Op.Phi ? dirty[a.Id] : Dirty(a)) { again = dirty[p.Id] = true; break; }
+                            foreach (Inst a in p.Args!) if (Under(a) is { Op: Op.Phi } q ? dirty[q.Id] : Dirty(a)) { again = dirty[p.Id] = true; break; }
                         }
                 }
             }

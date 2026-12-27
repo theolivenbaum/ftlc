@@ -89,11 +89,8 @@ public static class Facts
     {
         if (c.Op == Op.And && was && depth < 3 && c.B!.Ty == Ty.I32 && Bit(c.A!) && Bit(c.B) || c.Op == Op.Or && !was && depth < 3)
             return Order(c.A!, was, op, x, y, ref r, depth + 1) ?? Order(c.B!, was, op, x, y, ref r, depth + 1);
-        if (!c.IsCmp)
-        {
-            if (c == x) r.Limit(was ? Op.Ne : Op.Eq, 0, x.Ty);
-            return null;
-        }
+        if (c == x) { r.Limit(was ? Op.Ne : Op.Eq, 0, x.Ty); return null; }
+        if (!c.IsCmp) return null;
         Op f = was ? c.Op : Simplify.Invert(c.Op);
         if (c.A == x && c.B!.IsConst) { r.Limit(f, c.B.Imm, x.Ty); return null; }
         if (c.A == y && c.B == x) f = Simplify.Mirror(f);

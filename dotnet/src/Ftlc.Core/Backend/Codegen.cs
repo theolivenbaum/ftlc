@@ -39,14 +39,16 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _a.Reset();
         _jumps.Clear();
         _tables.Clear();
-        _flagAt = -1;
+        _flagAt = _doneAt = -1;
+        _bare = false;
         f.Rebuild();
         f.Dominators();
-        _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold, X64Registers.Instance);
-        _ra.Run();
+        Block? main = optimize ? Split.EarlyExit(f) : null;
+        Allocate(f, optimize, main != null);
+        if (optimize && Split.Reload(f, _fold, _ra)) Allocate(f, optimize, true);
         Layout();
-        Prologue();
+        _before = main != null ? Before(main) : null;
+        if (_before == null) Prologue(); else Arguments();
         _blockAt = new int[f.Blocks.Count];
         _blockJump = new int[f.Blocks.Count];
         Thread();
@@ -58,7 +60,9 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             if (k > 0 && _final[k] != b) continue;
             Block? next = null;
             for (int m = k + 1; m < f.Blocks.Count && next == null; m++) if (_final[m] == f.Blocks[m]) next = f.Blocks[m];
-            _flagAt = -1;
+            _flagAt = _doneAt = -1;
+            if (_before != null && b == main) Frame();
+            _bare = _before != null && _before[k];
             foreach (Inst i in b.Insts)
             {
                 if (i.IsTerm) Terminator(b, i, next);
@@ -68,7 +72,41 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         return Finish();
     }
 
+    private void Allocate(Function f, bool optimize, bool copies)
+    {
+        _fold = new Folding(f, optimize);
+        _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Copies = copies };
+        _ra.Run();
+    }
+
     // ---- frame ----
+
+    private bool[]? _before;        // blocks that run without a frame
+    private bool _bare;
+
+    /// <summary>The blocks in front of <paramref name="main"/>, if they can do without a frame.</summary>
+    private bool[]? Before(Block main)
+    {
+        if (_ra.UsedSaved == 0 && _frame == 0) return null;
+        var r = new bool[_f.Blocks.Count];
+        for (int k = 0; k < _f.Params.Length; k++) if (RegAlloc.ArgReg(_f.Params, k) < 0) return null;
+        foreach (Block b in _f.Blocks)
+        {
+            if (main.Dominates(b)) continue;
+            r[b.Order] = true;
+            foreach (Inst i in b.Insts)
+            {
+                if (i.Ty == Ty.None || _fold.IsFolded(i) || i.Uses == 0) continue;
+                Interval v = _ra.Of[i.Num]!;
+                if (v.Reg < 0 || !v.Float && (X64Registers.Instance.CallerSaved >> v.Reg & 1) == 0) return null;
+            }
+            // What goes on from here must be ready.
+            foreach (Block s in b.Succs) if (s != main && main.Dominates(s)) return null;
+        }
+        return r;
+    }
+
+    // ---- layout ----
 
     private void Layout()
     {
@@ -120,10 +158,11 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         return n;
     }
 
-    private void Prologue()
+    private void Prologue() { Frame(); Arguments(); }
+
+    private void Frame()
     {
         for (int r = 0; r < 16; r++) if ((_ra.UsedSaved >> r & 1) != 0) _a.Push(r);
-        int pushed = 8 * BitOperations.PopCount(_ra.UsedSaved);
         if (_realign)
         {
             _a.MovRR(S1, R.Rsp);
@@ -132,6 +171,11 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
         else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
+    }
+
+    private void Arguments()
+    {
+        int pushed = 8 * BitOperations.PopCount(_ra.UsedSaved);
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
         foreach (Inst i in _f.Entry.Insts)
@@ -163,6 +207,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 
     private void Epilogue()
     {
+        if (_bare) { _a.Byte(0xC3); return; }
         if (_realign) _a.RM(0x8B, R.Rsp, new MemRef(R.Rsp, _saveAt), true);
         else if (_frame > 0) _a.AluRI(0, R.Rsp, _frame, true);
         for (int r = 15; r >= 0; r--) if ((_ra.UsedSaved >> r & 1) != 0) _a.Pop(r);
@@ -353,8 +398,10 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     {
         Interval v = _ra.Of[i.Num]!;
         if (v.Reg >= 0) { if (v.Reg != r) _a.MovRR(v.Reg, r); }
-        else if (v.Slot >= 0) _a.RM(0x89, r, SlotMem(v.Slot), true);
+        else if (v.Slot >= 0) { _a.RM(0x89, r, SlotMem(v.Slot), true); (_doneAt, _doneSlot, _doneReg) = (_a.Pos, v.Slot, r); }
     }
+
+    private int _doneAt = -1, _doneSlot, _doneReg;      // a register that still has what was just stored
 
     private int DstF(Inst i) => _ra.Of[i.Num]!.Reg is >= 0 and var r ? r : F1;
     private void DoneF(Inst i, int r)
@@ -427,6 +474,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         else if (m.From >= 100)
         {
             if (toV) LoadF(m.To - 16, SlotMem(m.From - 100), m.Ty >= Ty.V128 ? m.Ty : Ty.F64);
+            else if (_doneAt == _a.Pos && _doneSlot == m.From - 100) _a.MovRR(m.To, _doneReg);
             else _a.RM(0x8B, m.To, SlotMem(m.From - 100), true);
         }
         else if (toV && fromV) _a.VexRR(1, 0, 0x28, m.To - 16, 0, m.From - 16, l: m.Ty == Ty.V256);
@@ -573,6 +621,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private int Compare(Inst c)
     {
         if (_fold.IsFolded(c) && (c.IsCmp || c.IsFCmp)) return CompareNow(c);
+        if (InMemory(c)) { _a.AluMI(7, MemF(c), 0, c.Ty == Ty.I64); return 5; }
         return TestZero(Use(c, S0), c.Ty == Ty.I64, 5);
     }
 
@@ -830,6 +879,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 else { int d = Dst(i); Load(i, d); Done(i, d); }
                 break;
             case Op.Store: Store(i); break;
+            case Op.Copy: if (LocOf(i) != LocOf(i.A!)) Parallel([new Move(LocOf(i), LocOf(i.A!), null, i.Ty)]); break;
             case Op.Add:
             {
                 Inst a = i.A!, b = i.B!;
