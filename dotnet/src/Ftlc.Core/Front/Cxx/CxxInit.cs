@@ -13,6 +13,8 @@ public sealed partial class Parser
         bool g = _noGt;
         _noGt = false;
         List<int>? desig = null;
+        bool bytes = _bytes;
+        _bytes = false;
         var a = new List<Expr>();
         while (K != Tok.RBrace)
         {
@@ -32,6 +34,7 @@ public sealed partial class Parser
                 Expect(Tok.Assign);
                 a.Add(InitClause());
             }
+            else if (K == Tok.EmbedData) EmbedElements(a, bytes);
             else { Element(a, InitClause); if (desig != null) while (desig.Count < a.Count) desig.Add(0); }
             if (!Accept(Tok.Comma)) break;
         }
@@ -292,7 +295,7 @@ public sealed partial class Parser
             finally { _unevaluated--; _lives = lives; }
             return CType.ArrayOf(el, n);
         }
-        return CType.ArrayOf(el, l.Args.Length);
+        return CType.ArrayOf(el, l.Args.Sum(a => IsEmbed(a) ? a.Ty.Count : 1));
     }
 
     private sealed class Cursor
@@ -329,7 +332,16 @@ public sealed partial class Parser
         {
             CType el = t.Base!;
             long n = t.Count < 0 ? throw Err(pos, "an array of unknown size") : t.Count, k = 0;
-            for (; k < n && c.I < c.L.Args.Length; k++) FillOne(el, c, ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
+            for (; k < n && c.I < c.L.Args.Length; k++)
+                if (IsEmbed(c.L.Args[c.I]))
+                {
+                    Expr s = c.L.Args[c.I];
+                    if (s.Ty.Count > n - k) break;
+                    c.I++;
+                    items.Add(new InitItem(off + k, s.Ty, null, s));
+                    k += s.Ty.Count - 1;
+                }
+                else FillOne(el, c, ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
             Rest(el, to, k, n, off, items, pos);
             return;
         }
@@ -538,17 +550,34 @@ public sealed partial class Parser
         public readonly bool None => E == null && Args == null;
     }
 
-    private Given ReadInit()
+    private Given ReadInit() => ReadInit(null);
+
+    private Given ReadInit(CType? t)
     {
         var g = new Given();
+        _bytes = t is { Kind: TypeKind.Array, Base.Kind: TypeKind.Char or TypeKind.SChar or TypeKind.UChar };
         switch (K)
         {
             case Tok.Assign: g.Form = K; Advance(); g.E = InitClause(); break;
             case Tok.LBrace: g.Form = K; g.E = BracedList(); break;
             case Tok.LParen: g.Form = K; Advance(); g.Args = ListOf(Tok.RParen, InitClause); break;
         }
+        _bytes = false;
         return g;
     }
+
+    private bool _bytes;                // the list that is read next is for an array of characters
+
+    /// <summary>The bytes of #embed: numbers, or for an array of characters one string without its end.</summary>
+    private void EmbedElements(List<Expr> a, bool bytes)
+    {
+        byte[] data = _names.Bytes(_t[_i].Sym).ToArray();
+        if (bytes) { Expr s = MakeString(data, CType.Char, P); s.X = new ExprInfo { Embed = true }; a.Add(s); }
+        else foreach (byte b in data) a.Add(IntLit(b, P, CType.Int));
+        Advance();
+    }
+
+    private static bool IsEmbed(Expr e) => e is { Kind: ExprKind.Str, X.Embed: true };
 
     /// <summary>The type a declaration means, with its initializer known.</summary>
     private CType Settle(CType t, in Given g, Template? ctad, int pos)
@@ -654,7 +683,7 @@ public sealed partial class Parser
         if (!isAuto) at.Put(d.Name, sym);
         if (t.IsVla) { at.Put(d.Name, sym); LocalVla(v, t, into, pos); return; }
         int lives = _lives;
-        Given g = ReadInit();
+        Given g = ReadInit(t);
         t = Settle(t, g, s.Ctad, pos);
         if (s.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;
@@ -925,7 +954,7 @@ public sealed partial class Parser
         if (into == null) { _fn = owner; _state = _initState ??= new FnState(); _initState.F = owner; }
         int lives = _lives;
         bool lib = _lib;
-        Given g = ReadInit();
+        Given g = ReadInit(v.Ty);
         CType t = Settle(v.Ty, g, x.CtadOf, pos);
         if (x.Constexpr) t = AddQ(t, Quals.Const);
         v.Ty = t;

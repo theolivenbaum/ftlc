@@ -20,14 +20,22 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
   part of it is in `overlay.hpp`.
 - **Names.** `Scope` (namespace, class, template, parameters, block) with `Sym` (type, template, function set, variable, value,
   pack …). The user's global scope is a child of the library's, so a user's name hides one that the library shows.
-- **The library** (`CxxLibrary.cs`): all of it is lexed and indexed by name once per process; a declaration is parsed when its
-  name is first looked up. `//@section` lines say which headers show it: others stay `Hidden` to the user.
+- **The library** (`CxxLibrary.cs`): its tokens and the index by name are made when the driver is built (`tools/Ftlc.Image` writes
+  them, `Front/Prepared.cs` reads them; without the image it is lexed at the start); a declaration is parsed when its name is
+  first looked up. `//@section` lines say which headers show it: others stay `Hidden` to the user.
   Added files, before the prelude: `overlay.hpp` (runtime of exceptions, type_info …), `traits.hpp`, `builtins.hpp` (what the
-  original answers in the compiler: `std::invoke`, `swap`, `visit`, `function` …); after it `vector.hpp`, `string.hpp`.
+  original answers in the compiler: `std::invoke`, `swap`, `visit`, `function` …); after it `vector.hpp`, `string.hpp`, `view.hpp`
+  (`basic_string_view`), `more.hpp` (what libstdc++'s tests ask beyond the original).
   `//@replace NAME…` drops the prelude's own declarations of a name, and a function with a body here wins over one with the
-  same signature there (which often only calls itself).
+  same signature there (which often only calls itself). `//@drop TEXT` drops one declaration.
   `std::ranges::x` is `std::__ranges_x`, `std::views::x` is `std::__views_x` (`Scope.Prefix`).
   A library name that the user's headers do not show gives way to the program's own declaration in `std` (`Sym.Soft`).
+- **What is linked**: a function in a table of virtual functions (`Reloc.Slot`, named by the function that introduced it) counts
+  once something calls through that slot; with one target the call is direct (`Virtuals.cs`, `CxxSlots.cs`). A pointer of the
+  library that nothing sets (`*_hook`) rules out what is behind it (`Gates.cs`). `IR/Exceptions.cs` finds what can throw and
+  drops the other checks. Destructors of statics are a list of their own, not `atexit` (`CxxAtExit.cs`); the standard streams
+  and objects that only free memory are not in it.
+- **After lowering** the trees are let go (`Release.cs`), not with `-g`: `_parser` and `Func.Body` are null from then on.
 - **Order of evaluation**: f(a, b) with effects in both goes from right to left on x86-64, as with GCC and the original, but
   not constructors, operators or braces (`FromRight` in `CxxOverload.cs` and `Lower.cs`).
 - **Thread-local objects** are initialized at first use (`OfThread` in `CxxNames.cs`).
@@ -62,6 +70,7 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxStmt, CxxLambda, CxxCoroutine | statements, range-for, structured bindings, try; closures; coroutines |
 | CxxTemplates, CxxDeduce | declaring and instantiating; deduction, constraints, ordering, CTAD |
 | CxxConst, CxxLibrary | constant evaluation; the library |
+| CxxSlots, CxxAtExit, CxxNoexcept | tables of virtual functions; destructors at the end; what `noexcept` of a call is |
 | CxxContract, CxxModule | contracts; `import std;` |
 | CxxRecover, CxxDebug, CxxWarnings | going on after an error; names for `-g`; warnings |
 | IR/Coroutines, IR/LowerCoroutine | the split into states and a frame; lowering of suspensions |
@@ -70,7 +79,7 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 
 `FTLC_WHY=1` explains each rejected candidate of a failing call, `FTLC_WHY=2` prints every failed constraint, `FTLC_STACK=1`
 shows where in the compiler an error comes from. `--emit-ir=NAME` prints a function. `dotnet/tests/expect.sh 'cxx/*.cpp'` writes the
-expected output of the corpus.
+expected output of the corpus; a first line `// library: libc++ 20` asks for a newer library than those of GCC 14 and Clang 18.
 
 ## State
 
@@ -79,11 +88,26 @@ sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | 792 |
-| g++.dg | 1452 | 1314 | 1179 |
+| g++.old-deja | 862 | 795 | 771 |
+| g++.dg | 1452 | 1314 | 1169 |
 | of it g++.dg/coroutines, -O0 to -O3 with `FTLC_VERIFY=1` | 127 | 127 | 127 |
 
-Hello world with `<iostream>`, AOT build on the busy shared machine: 0.20 s and 36 KB (the original: 0.01 s, 3.8 KB).
+The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`), of those that the original passes:
+
+| Directory | Port / original | Directory | Port / original |
+| --- | --- | --- | --- |
+| 17_intro, 18_support, 19_diagnostics | 70 / 71 | 26_numerics | 224 / 225 |
+| 20_util | 351 / 360 | 27_io | 169 / 170 |
+| 21_strings, 22_locale | 178 / 182 | 28_regex, 29_atomics | 73 / 75 |
+| 23_containers | 384 / 387 | 30_threads | 212 / 212 |
+| 24_iterators, 25_algorithms | 176 / 180 | std, experimental, special_functions | 48 / 61 |
+
+`tests/corpus/cxx/lib-names.cpp` names all 1816 names of the library that GCC 14 and the original both have.
+
+Compile time (CPU, AOT build) and size of the program at -O2, port and original: `<iostream>` hello world 52 ms, 3.2 KB and 5 ms,
+3.2 KB; `lib-format.cpp` 1.08 s, 370 KB and 0.37 s, 370 KB; `lib-ranges.cpp` 1.10 s, 106 KB and 0.21 s, 85 KB; `lib-threads.cpp`
+0.42 s, 147 KB and 0.15 s, 178 KB; `src/unity.cpp` 75 s, 31.5 MB and (at -O3) 12 s, 26.0 MB. Much of the time of a large source
+goes to the garbage collector: with `DOTNET_GCgen0size=60000000` (hexadecimal) it is a fifth less.
 
 **The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (`-O0`) writes, for the C and C++
 corpus and for `src/unity.cpp -O3`, the same bytes as the original. To repeat it (`GEN` has the generated headers, `REF` is
@@ -94,20 +118,12 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 ./u1 -std=c++23 -O3 -w -I../src -I$GEN ../src/unity.cpp -static -o a; $REF (same options) -o b; cmp a b
 ```
 
-### An area that another agent can take
-
-**B. The library beyond the common core**: `format`/`print`, `chrono`, `locale`, `regex`, `filesystem`, `random`, then
-`ranges`/`views`, `mdspan`, `flat_map`, `pmr`, `<thread>` and friends, `move_only_function`. Files: `Front/Cxx/*.hpp` (`overlay`,
-`traits`, `builtins`, `vector`, `string`), `CxxLibrary.cs`, new `.hpp` files next to them. Reference: `src/rt/prelude/*.hpp`,
-and what the original answers in the compiler (`sema_library.cpp`, `sema_*`). Measure: programs as people write them,
-against `g++-14` and `clang++`, into `tests/corpus/cxx/lib-*.cpp`; a program that names everything a header declares.
-
-**Neither changes** (the core, where work goes on): `CxxOverload`, `CxxDeduce`, `CxxTemplates`, `CxxConvert`, `CxxLookup`,
-`CxxNames`, `CxxClass`, `CxxDecl`, `CxxInit`, `CxxConst`, beyond a fix of a few lines with its own corpus program; a bigger
-fault found there goes into the list below with a small program. Nor `src/`, nor the IR passes and back ends.
-
 ### Open
 
+- The library: conversions of `_Float128` to and from text; `<=>` of reverse iterators of `deque`; `atomic<shared_ptr>` from
+  `nullptr`; `volatile atomic_flag`; `propagate_const` and the older names of `<experimental/...>`; `ranges::less` on
+  pointers to unrelated types; `source_location::current()` in a member's initializer names the class, not the constructor.
+- `std::print` of one line links 26 KB (the original: 1.7 KB): the formatter of floating-point numbers comes along.
 - Modules other than `import std;` and `import std.compat;`. Contracts: GCC 13's syntax (`[[pre: x]]`) is an error; that two
   source files give one function different contracts is not noticed.
 - Coroutines: a variable-length array across a suspension; `g++.dg/coroutines` that only compile: pr100772-b (`<cxxabi.h>` has

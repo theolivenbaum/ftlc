@@ -363,7 +363,7 @@ public sealed partial class Preprocessor
             _intrinsics = true;
             SourceFile f = _map.Add("<immintrin.h>", Encoding.UTF8.GetBytes(string.Join('\n', Resource.Lines("hdr/x86intrin").Where(l => !l.Contains("__bf16 "))
                 // Used there before they are declared.
-                .Select(l => GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
+                .Select(l => Cxx ? l : GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
                 .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " __m512 _mm512_set1_ps(float); __m512d _mm512_set1_pd(double);" : l))
                 // The program may not have the headers of these.
                 .Replace(" memcpy(", " __builtin_memcpy(").Replace(" free(p)", " __builtin_free(p)").Replace(" aligned_alloc(", " __builtin_aligned_alloc(")));
@@ -413,7 +413,7 @@ public sealed partial class Preprocessor
 
     private bool _intrinsics;
 
-    /// <summary>The header's vectors are structs; here they are GNU vectors, as with GCC: programs add, index and cast them.</summary>
+    /// <summary>The header's vectors are structs, with operators for C++; in C they are GNU vectors, as with GCC: programs add, index and cast them.</summary>
     [System.Text.RegularExpressions.GeneratedRegex(@"^typedef struct (__m\d+[di]?) \{ _Alignas\((\d+)\) ([a-z ]+) __ftl_v[yz]?\[\d+\]; \} \1;")]
     private static partial System.Text.RegularExpressions.Regex GnuVector();
 

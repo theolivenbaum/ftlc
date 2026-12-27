@@ -984,6 +984,7 @@ public sealed partial class Parser
             case Tok.LBrace: throw Err("a braced list where an expression is needed");
             case Tok.ColonColon or Tok.Tilde: break;
             case Tok.Ident: break;
+            case Tok.EmbedData: throw Unsupported(pos, "#embed outside of braces in C++ yet (C# port)");
             default: throw Err(pos, $"expected primary-expression before {Shown()}");
         }
         if (K == Tok.Tilde) throw Err(pos, "expected primary-expression before '~'");

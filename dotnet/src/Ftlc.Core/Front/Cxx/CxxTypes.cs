@@ -228,6 +228,7 @@ public sealed class ExprInfo
     public TArg[]? Targs;               // Ovl: explicit template arguments
     public bool Qualified, NoAdl, Implicit;
     public int Name;
+    public bool Embed;                  // Str: bytes of #embed
     public int[]? Desig;                // List: the designators, or null
     public CType? DtorOf;               // Pseudo
     public Var? Temp;                   // Obj: where it goes when nobody says otherwise
