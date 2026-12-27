@@ -212,7 +212,15 @@ public sealed partial class Parser
         _noGt = nogt;
         _cLinkage = linkage;
         _autoAt = autos;
-        if (!_lib && x.Tmpl == null && x.Args.Length == 0) { bool inTemplate = false; for (Scope? s = outer; s != null; s = s.Parent) inTemplate |= s.Kind == ScopeKind.Template || (s.Kind == ScopeKind.Class && Info(s.Cls!).Tmpl != null); if (!inTemplate) _checkLater.AddRange(x.Bodies); }
+        if (IsPlain(x, outer)) _checkLater.AddRange(x.Bodies);
+    }
+
+    /// <summary>A class whose functions are checked even if nothing uses them: the user's, and of no template.</summary>
+    private bool IsPlain(ClassInfo x, Scope? around)
+    {
+        if (_lib || x.Tmpl != null || x.Args.Length != 0) return false;
+        for (Scope? s = around; s != null; s = s.Parent) if (s.Kind == ScopeKind.Template || (s.Kind == ScopeKind.Class && Info(s.Cls!).Tmpl != null)) return false;
+        return true;
     }
 
     private readonly List<Func> _checkLater = [];
@@ -350,7 +358,7 @@ public sealed partial class Parser
                     fx.InClass = true;
                     bool body = FunctionTail(f, d, false);
                     if (body && !s.Friend) x.Bodies.Add(f);
-                    if (body && s.Friend && !_lib) _checkLater.Add(f);
+                    if (body && s.Friend && IsPlain(x, x.Scope.Parent)) _checkLater.Add(f);
                     _scope = at;
                     if (body) { _declStart = declStart; return; }
                 }

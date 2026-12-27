@@ -45,7 +45,8 @@ public sealed partial class Parser
 
     private void GoTo(Src s, Scope scope)
     {
-        if (!ReferenceEquals(_t, s.T)) { _t = s.T!; _lib = ReferenceEquals(_t, _libTokens); }
+        _t = s.T!;
+        _lib = ReferenceEquals(_t, _libTokens);         // (Also where synthesized code left it off.)
         _i = s.I;
         _scope = scope;
     }
