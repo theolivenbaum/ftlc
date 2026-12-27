@@ -174,7 +174,7 @@ public sealed partial class Parser
             Var g = NewStatic("compound", t, pos);
             StaticInit(g, items);
             UseVar(g);
-            return new Expr(ExprKind.CompoundLit, t, pos) { V = g };
+            return new Expr(ExprKind.CompoundLit, t, pos) { V = g, Items = items };
         }
         Var v = NewTemp(t, pos);
         v.Ty = t;
@@ -204,32 +204,22 @@ public sealed partial class Parser
             {
                 Advance();
                 Expr e = Promote(Rvalue(CastExpr()));
-                if (!e.Ty.IsArith) throw Err(pos, $"invalid operand '{e.Ty}'");
+                if (!e.Ty.IsArith && !e.Ty.IsComplex && !e.Ty.IsVector) throw Err(pos, $"invalid operand '{e.Ty}'");
                 return e.IsLvalue ? new Expr(ExprKind.Cast, e.Ty.Unq, pos) { A = e } : e;
             }
-            case Tok.Minus:
-            {
-                Advance();
-                Expr e = Promote(Rvalue(CastExpr()));
-                if (!e.Ty.IsArith) throw Err(pos, $"invalid operand '{e.Ty}'");
-                if (e.Kind == ExprKind.Int) return IntLit(Wrap(-e.I, e.Ty), pos, e.Ty);
-                if (e.Kind == ExprKind.Float) return FloatLit(-e.F, e.Ty.Unq, pos);
-                if (e.Kind == ExprKind.LdConst) return new Expr(ExprKind.LdConst, e.Ty, pos) { L = e.L.Negate() };
-                return new Expr(ExprKind.Neg, e.Ty.Unq, e.Pos) { A = e };
-            }
-            case Tok.Tilde:
-            {
-                Advance();
-                Expr e = Promote(Rvalue(CastExpr()));
-                if (!e.Ty.IsInteger) throw Err(pos, $"invalid operand '{e.Ty}'");
-                if (e.Kind == ExprKind.Int) return IntLit(Wrap(~e.I, e.Ty), pos, e.Ty);
-                return new Expr(ExprKind.BitNot, e.Ty.Unq, e.Pos) { A = e };
-            }
+            case Tok.Minus: Advance(); { Expr e = CastExpr(); return e.Kind is ExprKind.Int or ExprKind.Float or ExprKind.LdConst ? Negated(e, pos) : At(e.Pos, Negated(e, pos)); }
+            case Tok.Tilde: Advance(); return Prefix(Complemented(CastExpr(), pos));
             case Tok.Bang: Advance(); return Not(CastExpr());
         }
         switch (CurKw)
         {
             case Kw.Extension: Advance(); return CastExpr();
+            case Kw.Real or Kw.Imag:
+            {
+                bool imag = CurKw == Kw.Imag;
+                Advance();
+                return RealOrImag(Rvalue(CastExpr()), imag, pos);
+            }
             case Kw.Sizeof or Kw.Alignof:
             {
                 bool size = IsKw(Kw.Sizeof);
@@ -290,6 +280,7 @@ public sealed partial class Parser
                     Expr i = Expression();
                     Expect(Tok.RBracket);
                     if (_warn) ArrayBounds(e, i);
+                    if (e.Ty.IsVector || i.Ty.IsVector) { e = e.Ty.IsVector ? VectorElement(e, i, pos) : VectorElement(i, e, pos); break; }
                     e = Rvalue(e);
                     i = Rvalue(i);
                     if (!e.Ty.IsPtr && !i.Ty.IsPtr) throw Err(pos, "subscript of what is neither array nor pointer");
@@ -316,6 +307,13 @@ public sealed partial class Parser
         if (K != Tok.RParen)
             do args.Add(Rvalue(Assignment())); while (Accept(Tok.Comma));
         Expect(Tok.RParen);
+        if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: { } n } } && args.Count > 0)
+        {
+            if (ComplexPart(n, args, pos) is { } part) return part;
+            // Inside the runtime, which has no macros for these.
+            if (_runtime && n is "isnan" or "isinf" or "isfinite" or "signbit" && args[0].Ty is { IsFloat: true, IsMemory: true } or { IsHalf: true })
+                return FloatTest(n == "isinf" ? "isinf_sign" : n, null, args, pos);
+        }
         if (!_warn) return MakeCall(callee, args, pos);
         List<Expr> given = [.. args];
         Expr call = MakeCall(callee, args, pos);
@@ -333,14 +331,16 @@ public sealed partial class Parser
         for (int k = 0; k < args.Count; k++)
         {
             Expr a = args[k];
-            if (k < ft.Params.Length) args[k] = ConvertAssign(a, ft.Params[k], a.Pos);
+            if (k < ft.Params.Length) args[k] = ConvertArgument(a, ft.Params[k]);
             else
             {
                 if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
-                args[k] = a.Ty.Kind == TypeKind.Float ? Cast(a, CType.Double) : Promote(a);
+                args[k] = a.Ty is { Kind: TypeKind.Float, Variant: 0 } ? Cast(a, CType.Double) : a.Ty.IsHalf ? Cast(a, a.Ty) : Promote(a);
             }
         }
         CType r = ft.Base!.Unq;
+        if (!_runtime && ReferenceEquals(r, CType.ComplexRt))
+            return Cast(new Expr(ExprKind.Call, r, pos) { A = callee, Args = [.. args] }, CType.LDouble.Complex);
         if (r.Kind != TypeKind.Void && !r.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{r}'");
         if (callee.Kind == ExprKind.FuncRef && callee.Fn!.Name is "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" && _fn != null) _fn.CallsSetjmp = true;
         // An instruction; the runtime's own definition of sqrt relies on that.
@@ -348,10 +348,24 @@ public sealed partial class Parser
         return new Expr(ExprKind.Call, r, pos) { A = callee, Args = [.. args] };
     }
 
+    private Expr ConvertArgument(Expr a, CType to)
+    {
+        if (to.Struct is { Transparent: true } u && !CType.Same(a.Ty, to))
+        {
+            // The member that takes the argument as it is, else the first one that it converts to.
+            foreach (Field f in u.Fields)
+                if (CType.Same(f.Ty.Unq, a.Ty.Unq)) return MakeCompound(to.Unq, [new InitItem(f.Offset, f.Ty, null, a)], a.Pos);
+            foreach (Field f in u.Fields)
+                if (f.Ty.IsPtr && (IsNull(a) || (a.Ty.IsPtr && (a.Ty.Base!.Kind == TypeKind.Void || f.Ty.Base!.Kind == TypeKind.Void || CType.Same(a.Ty.Base.Unq, f.Ty.Base.Unq)))))
+                    return MakeCompound(to.Unq, [new InitItem(f.Offset, f.Ty, null, Cast(a, f.Ty))], a.Pos);
+        }
+        return ConvertAssign(a, to, a.Pos);
+    }
+
     private Expr RuntimeCall(string name, int pos, params ReadOnlySpan<Expr> args)
     {
         if (!_prog.Runtime.TryGetValue(name, out Func? f)) throw Err(pos, $"FTLC does not support '{name}' yet (C# port)");
-        return MakeCall(FuncPtr(f, pos), [.. args], pos);
+        return FromRuntime(MakeCall(FuncPtr(f, pos), [.. args], pos));
     }
 
     private Expr StringLiteral()
@@ -386,18 +400,7 @@ public sealed partial class Parser
             {
                 Advance();
                 if (Literals.ParseNumber(_names.Bytes(t.Sym)) is not { } n) throw Err(pos, $"invalid number '{_names.Name(t.Sym)}'");
-                if (n.IsFloat)
-                    return n.Long80 ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = n.L } : FloatLit(n.F, n.Single ? CType.Float : CType.Double, pos);
-                if (n.Int > ulong.MaxValue) throw Err(pos, "integer constant is too large for its type");
-                ulong v = (ulong)n.Int;
-                CType ty;
-                if (n.Unsigned) ty = n.Longs == 0 && v <= uint.MaxValue ? CType.UInt : n.Longs == 2 ? CType.ULLong : CType.ULong;
-                else if (n.Longs == 0 && v <= int.MaxValue) ty = CType.Int;
-                else if (n.Longs == 0 && !n.Decimal && v <= uint.MaxValue) ty = CType.UInt;
-                else if (v <= long.MaxValue) ty = n.Longs == 2 ? CType.LLong : CType.Long;
-                else if (n.Decimal) return new Expr(ExprKind.Cast, CType.Int128, pos) { A = IntLit((long)v, pos, CType.ULong) };
-                else ty = n.Longs == 2 ? CType.ULLong : CType.ULong;
-                return IntLit((long)v, pos, ty);
+                return Number(n, pos);
             }
             case Tok.Char:
             {
@@ -438,11 +441,26 @@ public sealed partial class Parser
                 return s;
             }
             if (Peek() == Tok.LParen && TryBuiltin(name, pos) is { } b) return b;
+            if (Peek() == Tok.LParen && name.StartsWith("__ftl_tg_", StringComparison.Ordinal)) return GenericCall(name[9..], pos);
         }
         Advance();
         Symbol? y = Lookup(t.Sym);
-        if (y == null && name.StartsWith("__builtin_", StringComparison.Ordinal) && _prog.Runtime.TryGetValue(name[10..], out Func? rf))
-            return new Expr(ExprKind.FuncRef, rf.Ty, pos) { Fn = rf };
+        if (y == null)
+        {
+            string plain = name.StartsWith("__builtin_", StringComparison.Ordinal) ? name[10..] : name;
+            if ((plain != name || !_prog.Runtime.ContainsKey(name)) && RuntimeNamed(plain) is { } rf) return new Expr(ExprKind.FuncRef, rf.Ty, pos) { Fn = rf };
+            if (K == Tok.LParen)
+            {
+                _i--;
+                if (HeaderCall(name, pos) is { } hc) return hc;
+                _i++;
+            }
+            if (K == Tok.LParen && Suffixed(plain, out string stem, out CType half) && half.IsHalf)
+            {
+                _i--;
+                if (HalfCall(stem, half, Args(0, pos, true), pos) is { } h) return h;
+            }
+        }
         if (y == null && OldC && !_runtime && K == Tok.LParen)
         {
             CType ft = _prog.Runtime.TryGetValue(name, out Func? known) ? known.Ty : CType.Function(CType.Int, [], false, true);
@@ -457,6 +475,33 @@ public sealed partial class Parser
             SymKind.Func => new Expr(ExprKind.FuncRef, y.F!.Ty, pos) { Fn = y.F },
             _ => throw Err(pos, $"unexpected type name '{name}'"),
         };
+    }
+
+    private Expr Number(in Number n, int pos)
+    {
+        Expr e;
+        if (n.Real != null) e = Literal(n.Value, n.Real, pos);
+        else if (n.BitInt)
+        {
+            int bits = Math.Max(128 - (int)UInt128.LeadingZeroCount(n.Int), 1);
+            if (!n.Unsigned) bits = Math.Max(bits + 1, 2);
+            if (bits > 128) throw Err(pos, $"FTLC does not support a _BitInt of {bits} bits: the widest is 128");
+            e = Literal(new Const { I = (long)(ulong)n.Int, Hi = (long)(ulong)(n.Int >> 64) }, CType.BitInt(bits, n.Unsigned), pos);
+        }
+        else
+        {
+            if (n.Int > ulong.MaxValue) throw Err(pos, "integer constant is too large for its type");
+            ulong v = (ulong)n.Int;
+            CType ty;
+            if (n.Unsigned) ty = n.Longs == 0 && v <= uint.MaxValue ? CType.UInt : n.Longs == 2 ? CType.ULLong : CType.ULong;
+            else if (n.Longs == 0 && v <= int.MaxValue) ty = CType.Int;
+            else if (n.Longs == 0 && !n.Decimal && v <= uint.MaxValue) ty = CType.UInt;
+            else if (v <= long.MaxValue) ty = n.Longs == 2 ? CType.LLong : CType.Long;
+            else if (n.Decimal) ty = CType.Int128;
+            else ty = n.Longs == 2 ? CType.ULLong : CType.ULong;
+            e = Literal(new Const { I = (long)v }, ty, pos);
+        }
+        return n.Imaginary ? MakeOf(e.Ty.Unq.Complex, pos, IntLit(0, pos), e) : e;
     }
 
     private Expr GenericSelection()

@@ -173,6 +173,7 @@ public sealed class Compiler
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
             _parser.ParseUser(t);
         }
+        _parser.WrapMain();
     }
 
     private byte[] Link()
@@ -258,15 +259,14 @@ public sealed class Compiler
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
             if (!f.HasBody) continue;
-            // Quad precision is outside the port.
-            try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (e.Message.Contains("_Float128") || e.Message.Contains("f128")) { }
+            Reach(RuntimeFunction(f.Name));
         }
     }
 
     private void Reach(Func f)
     {
         f = f.Resolved;
+        if (f.Weak && !f.HasBody) return;
         if (_seen.Add(f)) _order.Add(f);
     }
 
@@ -278,6 +278,7 @@ public sealed class Compiler
     private void ReachVar(Var v)
     {
         v = v.Resolved;
+        if (v is { Weak: true, Defined: false }) return;
         if (!_vars.Add(v)) return;
         foreach (Reloc r in v.Relocs)
         {

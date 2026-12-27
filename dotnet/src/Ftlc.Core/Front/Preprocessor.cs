@@ -89,6 +89,7 @@ public sealed partial class Preprocessor
         if (_headerMacros) return;
         _headerMacros = true;
         DefineAll(HeaderLines.Value, keep: true);
+        DefineAll(Resource.Lines(Target.Current.Arch == Arch.A64 ? "hdr/arch-a64" : "hdr/arch-x64"), keep: true);
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
 
@@ -350,6 +351,7 @@ public sealed partial class Preprocessor
             if (Verbatim) _out.Add(new Token { Kind = Tok.Other, Flags = TokFlags.LineStart, Pos = pos, Sym = _names.Intern($"#include <{name}>") });
             _builtinRead.Add(name);
             DefineHeaderMacros();
+            OwnMacros(name);
             if (name == "assert.h") RedefineAssert();
             return;
         }
@@ -364,20 +366,20 @@ public sealed partial class Preprocessor
             : HeaderLines.Value.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 
-    private static readonly HashSet<string> Builtin =
-    [
-        "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h", "iso646.h", "limits.h",
-        "locale.h", "math.h", "setjmp.h", "signal.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h",
-        "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "stdnoreturn.h", "string.h", "strings.h", "time.h", "unistd.h",
-        "wchar.h", "wctype.h", "pthread.h", "fcntl.h", "memory.h", "malloc.h", "alloca.h", "features.h", "tgmath.h",
-        "threads.h", "uchar.h", "poll.h", "sched.h", "semaphore.h", "dirent.h", "endian.h", "regex.h", "search.h",
-        "stdbit.h", "stdckdint.h", "getopt.h", "libgen.h", "fnmatch.h", "glob.h", "netdb.h", "termios.h", "values.h",
-    ];
+    private static readonly Lazy<HashSet<string>> KnownHeaders = new(() => [.. Resource.Lines("hdr/names")]);
 
-    private static bool IsBuiltinHeader(string n) =>
-        Builtin.Contains(n) || n.StartsWith("sys/", StringComparison.Ordinal) || n.StartsWith("bits/", StringComparison.Ordinal)
-        || n.StartsWith("linux/", StringComparison.Ordinal) || n.StartsWith("netinet/", StringComparison.Ordinal)
-        || n.StartsWith("arpa/", StringComparison.Ordinal);
+    private static bool IsBuiltinHeader(string n) => KnownHeaders.Value.Contains(n)
+        || n.StartsWith("bits/", StringComparison.Ordinal) || n.StartsWith("linux/", StringComparison.Ordinal);
+
+    /// <summary>What must stay an ordinary name unless this very header is included.</summary>
+    private void OwnMacros(string header)
+    {
+        if (header is "complex.h" or "tgmath.h") DefineAll(Resource.Lines("hdr/complex"), keep: true);
+        if (header == "tgmath.h") DefineAll(Resource.Lines("hdr/tgmath"));
+        if (header == "search.h") DefineAll(["preorder 0", "postorder 1", "endorder 2", "leaf 3", "FIND 0", "ENTER 1"], keep: true);
+        if (header == "iso646.h")
+            DefineAll(["and &&", "and_eq &=", "bitand &", "bitor |", "compl ~", "not !", "not_eq !=", "or ||", "or_eq |=", "xor ^", "xor_eq ^="], keep: true);
+    }
 
     // ---- expansion ----
 
@@ -664,7 +666,7 @@ public sealed partial class Preprocessor
         if (a.Length == 0) return false;
         bool angled = a[0].Kind == Tok.Lt;
         string name = angled ? Spell(a.AsSpan(1, a.Length - 2)).Replace(" ", "") : _names.Name(a[0].Sym).Trim('"');
-        return Resolve(name, angled, pos, false, out _) != null || Builtin.Contains(name);
+        return Resolve(name, angled, pos, false, out _) != null || IsBuiltinHeader(name);
     }
 
     // ---- #if ----
@@ -778,7 +780,7 @@ public sealed partial class Preprocessor
                 case Tok.Num:
                 {
                     var n = Literals.ParseNumber(pp._names.Bytes(t.Sym));
-                    if (n is not { IsFloat: false }) throw pp._map.Error(pos, "bad number in #if");
+                    if (n is not { Real: null, Imaginary: false }) throw pp._map.Error(pos, "bad number in #if");
                     return new((long)n.Value.Int, n.Value.Unsigned || n.Value.Int > long.MaxValue);
                 }
                 case Tok.Char: return new(Literals.CharValue(pp._names.Bytes(t.Sym), out _), false);

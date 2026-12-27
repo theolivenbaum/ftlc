@@ -75,8 +75,6 @@ public sealed class CompilerTests
     [InlineData("struct S; struct S s; int main(void) { return sizeof(struct S); }")]
     [InlineData("int undefined(void); int main(void) { return undefined(); }")]
     // Not ported: an error, never wrong code.
-    [InlineData("typedef int v4 __attribute__((vector_size(16))); v4 a, b; int main(void) { a = a + b; return a[0]; }")]
-    [InlineData("int main(void) { _Complex double z = 1; z = z * z; return (int)__real__ z; }")]
     [InlineData("int main(void) { _BitInt(200) z = 1; return (int)z; }")]
     [InlineData("int main(void) { _Decimal64 z = 1; return (int)z; }")]
     [InlineData("int main(void) { int k = 1; int f(int a) { return a + k; } return f(1); }")]

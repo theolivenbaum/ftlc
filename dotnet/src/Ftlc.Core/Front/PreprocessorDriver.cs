@@ -73,7 +73,7 @@ public sealed partial class Preprocessor : IMacroTrace
     {
         CompileError e = _map.Error(pos, $"'{name}' file not found");
         var s = new Suggester(name);
-        foreach (string h in Builtin) s.Consider(h);
+        foreach (string h in KnownHeaders.Value) s.Consider(h);
         return s.Unique ? e.Help($"did you mean <{s.Best}>?") : e;
     }
 

@@ -88,7 +88,7 @@ public sealed partial class Parser
         v = 0;
         plain = false;
         if (Kind(i) == Tok.Char) { v = Literals.CharValue(_names.Bytes(_t[i].Sym), out _); plain = true; return true; }
-        if (Kind(i) != Tok.Num || Literals.ParseNumber(_names.Bytes(_t[i].Sym)) is not { IsFloat: false } n || n.Int > long.MaxValue) return false;
+        if (Kind(i) != Tok.Num || Literals.ParseNumber(_names.Bytes(_t[i].Sym)) is not { Real: null, Imaginary: false } n || n.Int > long.MaxValue) return false;
         v = (long)n.Int;
         plain = n is { Unsigned: false, Longs: 0 };
         return true;

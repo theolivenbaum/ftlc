@@ -5,7 +5,7 @@ namespace Ftlc.Front;
 public enum TypeKind : byte
 {
     Void, Bool, Char, SChar, UChar, Short, UShort, Int, UInt, Long, ULong, LLong, ULLong, Int128, UInt128,
-    Float, Double, LDouble, Complex, Ptr, Array, Func, Struct,
+    Float16, BFloat16, Float, Double, LDouble, Float128, Complex, Vector, Ptr, Array, Func, Struct,
 }
 
 [Flags]
@@ -24,8 +24,12 @@ public sealed class CType
     public StructDef? Struct;
     public EnumDef? Enum;
     public CType Unq;               // without qualifiers
-    private CType? _ptr;
+    public int Bits;                // of a _BitInt; 0: another type
+    public byte Variant;            // 1: _Float32, _Float32x or _Float64x; 2: _Float64; 0: the type without that name
+    public int OwnAlign;            // of a typedef with an alignment of its own; 0: the kind's
+    private CType? _ptr, _complex;
     private CType?[]? _quals;
+    private Dictionary<long, CType>? _vectors;
 
     public CType(TypeKind kind, int size = 0, int align = 1) { Kind = kind; _size = size; _align = align; Unq = this; }
 
@@ -35,7 +39,7 @@ public sealed class CType
         TypeKind.Array => Count < 0 ? 0 : Count * Base!.Size,
         _ => _size,
     };
-    public int Align => Kind switch
+    public int Align => OwnAlign != 0 ? OwnAlign : Kind switch
     {
         TypeKind.Struct => Struct!.Align,
         TypeKind.Array => Base!.Align,
@@ -43,13 +47,22 @@ public sealed class CType
     };
 
     public bool IsInteger => Kind is >= TypeKind.Bool and <= TypeKind.UInt128;
-    public bool IsFloat => Kind is TypeKind.Float or TypeKind.Double or TypeKind.LDouble;
-    public bool IsArith => Kind is >= TypeKind.Bool and <= TypeKind.LDouble;
+    public bool IsFloat => Kind is >= TypeKind.Float16 and <= TypeKind.Float128;
+    public bool IsArith => Kind is >= TypeKind.Bool and <= TypeKind.Float128;
     public bool IsPtr => Kind == TypeKind.Ptr;
     public bool IsScalar => IsArith || IsPtr;
     public bool Is128 => Kind is TypeKind.Int128 or TypeKind.UInt128;
     /// <summary>Lives in memory in the IR: a struct, or a number the machine has no register for.</summary>
-    public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.LDouble or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex;
+    public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex
+        or TypeKind.Vector or TypeKind.Float128 || IsLd80;
+    /// <summary>A long double that is wider than double.</summary>
+    public bool IsLd80 => Kind == TypeKind.LDouble && Target.Current.X87;
+    /// <summary>A half: in the IR a float, rounded when stored, passed or converted.</summary>
+    public bool IsHalf => Kind is TypeKind.Float16 or TypeKind.BFloat16;
+    public bool IsVector => Kind == TypeKind.Vector;
+    public bool IsComplex => Kind == TypeKind.Complex;
+    /// <summary>Has members or elements, each with a value of its own in a braced initializer.</summary>
+    public bool IsAggregate => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Vector;
     public bool IsUnsigned => Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
         or TypeKind.ULLong or TypeKind.UInt128 or TypeKind.Ptr;
     /// <summary>A variable size anywhere in the type, such as behind a pointer.</summary>
@@ -71,14 +84,56 @@ public sealed class CType
         q |= Q;
         if (q == Q) return this;
         // The qualifiers of an array are its elements'.
-        if (Kind == TypeKind.Array) return new CType(TypeKind.Array) { Base = Base!.With(q), Count = Count, VlaCount = VlaCount };
+        if (Kind == TypeKind.Array) return new CType(TypeKind.Array) { Base = Base!.With(q), Count = Count, VlaCount = VlaCount, OwnAlign = OwnAlign };
         if (Kind == TypeKind.Func) return this;
+        if (OwnAlign != 0 && Kind != TypeKind.Array) return Unq.With(q).WithAlign(OwnAlign);
         CType u = Unq;
         u._quals ??= new CType?[16];
         return u._quals[(int)q] ??= new CType(Kind, _size, _align)
         {
-            Base = u.Base, Count = u.Count, Params = u.Params, Variadic = u.Variadic, Struct = u.Struct, Enum = u.Enum, Q = q, Unq = u,
+            Base = u.Base, Count = u.Count, Params = u.Params, Variadic = u.Variadic, Struct = u.Struct, Enum = u.Enum, Q = q, Unq = u, Bits = u.Bits, Variant = u.Variant,
         };
+    }
+
+    /// <summary>The same type for every rule but its alignment.</summary>
+    public CType WithAlign(int align)
+    {
+        if (align == Align || Kind is TypeKind.Void or TypeKind.Func) return this;
+        var t = new CType(Kind, _size, _align)
+        {
+            Base = Base, Count = Count, VlaCount = VlaCount, Struct = Struct, Enum = Enum, Q = Q, Bits = Bits, Variant = Variant, OwnAlign = align,
+        };
+        if (Kind != TypeKind.Array) t.Unq = Unq;
+        return t;
+    }
+
+    /// <summary>The complex type of this real one.</summary>
+    public CType Complex => Unq._complex ??= new CType(TypeKind.Complex, 2 * (int)Size, Unq.Align) { Base = Unq };
+
+    public CType VectorOf(long n)
+    {
+        CType e = Unq;
+        lock (e)
+        {
+            e._vectors ??= [];
+            if (e._vectors.TryGetValue(n, out CType? t)) return t;
+            int size = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(e.Size * n));
+            return e._vectors[n] = new CType(TypeKind.Vector, size, size) { Base = e, Count = n };
+        }
+    }
+
+    private static readonly Dictionary<int, CType> BitInts = [];
+
+    public static CType BitInt(int bits, bool unsigned)
+    {
+        lock (BitInts)
+        {
+            int key = unsigned ? bits : -bits;
+            if (BitInts.TryGetValue(key, out CType? t)) return t;
+            CType c = bits <= 8 ? unsigned ? UChar : SChar : bits <= 16 ? unsigned ? UShort : Short : bits <= 32 ? unsigned ? UInt : Int
+                : bits <= 64 ? unsigned ? ULong : Long : unsigned ? UInt128 : Int128;
+            return BitInts[key] = new CType(c.Kind, (int)c.Size, Math.Min((int)c.Size, 8)) { Bits = bits };
+        }
     }
 
     public static CType ArrayOf(CType e, long n) => new(TypeKind.Array) { Base = e, Count = n };
@@ -91,21 +146,25 @@ public sealed class CType
         Long = new(TypeKind.Long, 8, 8), ULong = new(TypeKind.ULong, 8, 8), LLong = new(TypeKind.LLong, 8, 8),
         ULLong = new(TypeKind.ULLong, 8, 8), Int128 = new(TypeKind.Int128, 16, 16), UInt128 = new(TypeKind.UInt128, 16, 16),
         Float = new(TypeKind.Float, 4, 4), Double = new(TypeKind.Double, 8, 8), LDouble = new(TypeKind.LDouble, Target.Current.LongDoubleSize, Target.Current.LongDoubleSize),
-        ComplexD = new(TypeKind.Complex, 16, 8) { Base = Double }, ComplexF = new(TypeKind.Complex, 8, 4) { Base = Float },
-        ComplexL = new(TypeKind.Complex, 2 * Target.Current.LongDoubleSize, Target.Current.LongDoubleSize) { Base = LDouble };
+        Float16 = new(TypeKind.Float16, 2, 2), BFloat16 = new(TypeKind.BFloat16, 2, 2), Float128 = new(TypeKind.Float128, 16, 16),
+        Float32 = new(TypeKind.Float, 4, 4) { Variant = 1 }, Float32x = new(TypeKind.Double, 8, 8) { Variant = 1 }, Float64 = new(TypeKind.Double, 8, 8) { Variant = 2 },
+        Float64x = Target.Current.X87 ? new(TypeKind.LDouble, 16, 16) { Variant = 1 } : new(TypeKind.Float128, 16, 16) { Variant = 1 },
+        // What the runtime's functions take for long double _Complex: two doubles.
+        ComplexRt = new(TypeKind.Complex, 16, 8) { Base = Double };
 
     public static bool Same(CType a, CType b, bool quals = false)
     {
         if (ReferenceEquals(a, b)) return true;
         if (quals && (a.Q & ~Quals.Restrict) != (b.Q & ~Quals.Restrict)) return false;
         if (ReferenceEquals(a.Unq, b.Unq)) return true;
-        if (a.Kind != b.Kind) return false;
+        if (a.Kind != b.Kind || a.Bits != b.Bits || a.Variant != b.Variant) return false;
         switch (a.Kind)
         {
             case TypeKind.Ptr: return Same(a.Base!, b.Base!, true);
             case TypeKind.Array: return Same(a.Base!, b.Base!, true) && (a.Count == b.Count || a.Count < 0 || b.Count < 0);
             case TypeKind.Struct: return ReferenceEquals(a.Struct, b.Struct);
-            case TypeKind.Complex: return ReferenceEquals(a.Base, b.Base);
+            case TypeKind.Complex: return Same(a.Base!, b.Base!);
+            case TypeKind.Vector: return a.Count == b.Count && Same(a.Base!, b.Base!);
             case TypeKind.Func:
                 if (!Same(a.Base!, b.Base!)) return false;
                 if (a.NoProto || b.NoProto) return true;
@@ -119,8 +178,11 @@ public sealed class CType
     public override string ToString()
     {
         string q = ((Q & Quals.Const) != 0 ? "const " : "") + ((Q & Quals.Volatile) != 0 ? "volatile " : "") + ((Q & Quals.Atomic) != 0 ? "_Atomic " : "");
+        if (Bits != 0) return $"{q}{(IsUnsigned ? "unsigned " : "")}_BitInt({Bits})";
+        if (Variant != 0) return q + (Kind switch { TypeKind.Float => "_Float32", TypeKind.Double => Variant == 1 ? "_Float32x" : "_Float64", _ => "_Float64x" });
         return Kind switch
         {
+            TypeKind.Vector => $"{q}{Base} __vector({Count})", TypeKind.Float16 => q + "_Float16", TypeKind.BFloat16 => q + "__bf16", TypeKind.Float128 => q + "_Float128",
             TypeKind.Ptr => Base + "*" + (q.Length > 0 ? " " + q.TrimEnd() : ""),
             TypeKind.Array => $"{Base}[{(Count < 0 ? "" : Count)}]",
             TypeKind.Func => $"{Base}({string.Join(", ", Params.Select(p => p.ToString()))}{(Variadic ? ", ..." : "")})",
@@ -147,7 +209,7 @@ public sealed class Field
 public sealed class StructDef
 {
     public string Name = "<anonymous>";
-    public bool IsUnion, Complete;
+    public bool IsUnion, Complete, Transparent;
     public List<Field> Fields = [];
     public long Size;
     public int Align = 1;
@@ -168,7 +230,12 @@ public sealed class Var
     public int GlobalIndex = -1;    // in the module
     public IR.Inst? Slot;           // a local's
     public Var? Fallback;           // the runtime's variable that a declaration without a definition means
-    public Var Resolved => !Defined && Fallback != null ? Fallback : this;
+    public bool Weak;
+    public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
+    public string LinkName => Label ?? Name;
+    public int Unit;                // the file it is from
+    public Var? AliasTo;
+    public Var Resolved => AliasTo != null ? AliasTo.Resolved : !Defined && Fallback != null ? Fallback : this;
 }
 
 /// <summary>An address stored in static data: of one of a variable, a function, or a string; plus an addend.</summary>
@@ -191,12 +258,18 @@ public sealed class Func
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
     public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means
-    public Func Resolved => !HasBody && Fallback != null ? Fallback : this;
+    public bool Weak, HasCleanup;
+    public string? Label, AliasName;    // its name for the linker; what it is an alias of
+    public string LinkName => Label ?? Name;
+    public int Unit;                // the file it is from
+    public int Ctor, Dtor;          // the priority + 1; 0: neither
+    public Func? AliasTo;
+    public Func Resolved => AliasTo != null ? AliasTo.Resolved : !HasBody && Fallback != null ? Fallback.Resolved : this;
 }
 
 public enum ExprKind : byte
 {
-    Int, Float, LdConst, Str, Var, FuncRef, Neg, BitNot, LogNot, Deref, AddrOf, Decay,
+    Int, Float, LdConst, Str, Var, FuncRef, Quad, Make, Neg, BitNot, LogNot, Deref, AddrOf, Decay,
     Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Eq, Ne, Lt, Le, Gt, Ge, LogAnd, LogOr,
     Assign, AssignOp, IncDec, Cond, Call, Cast, Comma, Member, StmtExpr, Init, CompoundLit, Builtin, VaArg, LabelAddr,
 }
@@ -219,9 +292,12 @@ public sealed class Expr(ExprKind kind, CType ty, int pos)
     public Func? Fn;
     public Field? Fld;
     public Stmt? Body;
-    public List<InitItem>? Items;   // Init
+    public List<InitItem>? Items;   // Init, Make (a complex number or vector of its parts)
     public string Name = "";        // Builtin
     public LabelDef? Label;         // LabelAddr
+
+    /// <summary>The bits of a quad constant.</summary>
+    public UInt128 Quad { get => new(L.M, (ulong)I); set { I = (long)(ulong)value; L = new Ld80((ulong)(value >> 64), 0); } }
 
     public bool IsLvalue => Kind is ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit or ExprKind.Member;
 }
@@ -240,13 +316,13 @@ public sealed class Stmt(StmtKind kind, int pos)
 {
     public StmtKind Kind = kind;
     public int Pos = pos;
-    public Expr? E, Step;
+    public Expr? E, Step, Cleanup;  // Cleanup, of a Decl: what runs when its block is left
     public Stmt? Init, Body, Else;
     public List<Stmt>? Items;
     public Var? V;
     public long Lo, Hi;             // Case
     public LabelDef? Label;
-    public bool HasVla;             // Block: declares a variable-length array
+    public bool HasVla;             // Block: declares a variable-length array, or something with a cleanup
     public List<Stmt>? Cases;       // Switch: its Case and Default statements
     public IR.Block? Block;         // Case, Default: where it starts
 }
