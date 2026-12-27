@@ -26,11 +26,10 @@ public sealed class RuntimeSource
         pp.DefineHeaderMacros(generic: false);
         // The runtime's mark, in a member's declaration, for a packed struct.
         pp.Define("__ftl_packed=__attribute__((__ftl_pack_struct__))");
-        var files = new List<SourceFile> { File("os/linux_sys.h") };
+        var files = new List<SourceFile> { File(Target.Current.SysHeader) };
         foreach (string f in Resource.Lines("rt/order.txt"))
             if (f.Trim() is { Length: > 0 } n && !n.StartsWith('#')) files.Add(File("rt/" + n));
-        files.Add(File("arch/x64.c"));
-        files.Add(File("os/linux.c"));
+        foreach (string f in Target.Current.RuntimeFiles) files.Add(File(f));
         Tokens = pp.Run([.. files]);
     }
 

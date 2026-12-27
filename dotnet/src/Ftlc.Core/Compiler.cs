@@ -54,6 +54,7 @@ public sealed class Compiler
 
     private byte[] Run(IReadOnlyList<Source> sources)
     {
+        if (!Target.Current.Supported) throw new CompileError($"error: FTLC does not support the target {Target.Current.Name} yet (C# port)");
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
         foreach (Source s in sources)
         {

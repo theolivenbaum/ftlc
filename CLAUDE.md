@@ -49,3 +49,10 @@ dotnet run -c Release --project tools/Ftlc.Bench -- --help
 - An IR pass keeps `Verifier` happy (`FTLC_VERIFY=1` checks after each pass).
 - Every miscompile fixed gets a minimal program in `tests/corpus`, whose name says what broke.
 - Expected output of a corpus program comes from GCC and Clang agreeing, never from FTLC.
+
+## Working on several parts at once
+
+- `Target.Current` (one per process, `--target=`) carries what differs between targets; do not test for x86-64 Linux by
+  other means.
+- New parts go in new files (partial classes of `Parser`, `Lower`; one file per IR pass), so that parallel work merges.
+- Parity means what the original does, `docs/differences.md` included: what it rejects may stay rejected.

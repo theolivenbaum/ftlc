@@ -64,7 +64,7 @@ public sealed class CType
     };
     public bool Volatile => (Q & Quals.Volatile) != 0;
 
-    public CType Ptr => _ptr ??= new CType(TypeKind.Ptr, 8, 8) { Base = this };
+    public CType Ptr => _ptr ??= new CType(TypeKind.Ptr, Target.Current.PtrSize, Target.Current.PtrSize) { Base = this };
 
     public CType With(Quals q)
     {
@@ -90,9 +90,9 @@ public sealed class CType
         UShort = new(TypeKind.UShort, 2, 2), Int = new(TypeKind.Int, 4, 4), UInt = new(TypeKind.UInt, 4, 4),
         Long = new(TypeKind.Long, 8, 8), ULong = new(TypeKind.ULong, 8, 8), LLong = new(TypeKind.LLong, 8, 8),
         ULLong = new(TypeKind.ULLong, 8, 8), Int128 = new(TypeKind.Int128, 16, 16), UInt128 = new(TypeKind.UInt128, 16, 16),
-        Float = new(TypeKind.Float, 4, 4), Double = new(TypeKind.Double, 8, 8), LDouble = new(TypeKind.LDouble, 16, 16),
+        Float = new(TypeKind.Float, 4, 4), Double = new(TypeKind.Double, 8, 8), LDouble = new(TypeKind.LDouble, Target.Current.LongDoubleSize, Target.Current.LongDoubleSize),
         ComplexD = new(TypeKind.Complex, 16, 8) { Base = Double }, ComplexF = new(TypeKind.Complex, 8, 4) { Base = Float },
-        ComplexL = new(TypeKind.Complex, 32, 16) { Base = LDouble };
+        ComplexL = new(TypeKind.Complex, 2 * Target.Current.LongDoubleSize, Target.Current.LongDoubleSize) { Base = LDouble };
 
     public static bool Same(CType a, CType b, bool quals = false)
     {

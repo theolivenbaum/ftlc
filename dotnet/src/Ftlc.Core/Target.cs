@@ -1,0 +1,37 @@
+namespace Ftlc;
+
+public enum Arch : byte { X64, A64, Wasm }
+public enum Os : byte { Linux, MacOS, Windows, Wasi }
+
+/// <summary>What the program is compiled for (src/targets.h). A process has one target, set before the first compilation:
+/// the types and the runtime's tokens depend on it.</summary>
+public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool CharSigned, bool WcharSigned, bool X87, int LongDoubleSize)
+{
+    public static readonly Target X64Linux = new("x64-linux", Arch.X64, Os.Linux, 8, true, true, true, 16);
+    public static readonly Target A64Linux = new("a64-linux", Arch.A64, Os.Linux, 8, false, false, false, 16);
+    public static readonly Target A64MacOS = new("a64-macos", Arch.A64, Os.MacOS, 8, true, true, false, 8);
+    public static readonly Target X64Windows = new("x64-windows", Arch.X64, Os.Windows, 8, true, true, true, 16);
+    public static readonly Target Wasm64 = new("wasm64-wasi", Arch.Wasm, Os.Wasi, 8, true, true, false, 16);
+    public static readonly Target Wasm32 = new("wasm32-wasi", Arch.Wasm, Os.Wasi, 4, true, true, false, 16);
+    public static readonly Target[] All = [X64Linux, A64Linux, A64MacOS, X64Windows, Wasm64, Wasm32];
+
+    private static Target? _current;
+
+    /// <summary>Reading it fixes it.</summary>
+    public static Target Current => _current ??= X64Linux;
+
+    public static void Select(string name)
+    {
+        Target t = Array.Find(All, x => x.Name == name) ?? throw new Support.CompileError($"error: unknown target '{name}' (known: {string.Join(", ", All.Select(x => x.Name))})");
+        if (_current != null && _current != t) throw new InvalidOperationException($"the target is already {_current.Name}");
+        _current = t;
+    }
+
+    /// <summary>The runtime's own files for this target: before and after the common ones.</summary>
+    public string SysHeader => $"os/{OsName}_sys.h";
+    public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c", $"os/{OsName}.c"];
+    private string OsName => Os.ToString().ToLowerInvariant();
+
+    /// <summary>Whether the port can make programs for it yet.</summary>
+    public bool Supported => this == X64Linux;
+}

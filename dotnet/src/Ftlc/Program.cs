@@ -13,6 +13,7 @@ const string Usage = """
       -run [args]        run the program after compiling it; the rest is its arguments
       -j N               threads
       --emit-ir[=NAME]   print the IR before code generation
+      --target=NAME      x64-linux (default), a64-linux, a64-macos, x64-windows, wasm64-wasi, wasm32-wasi
       --old-c            accept C89: implicit int and functions, parameters without types
       --whole-runtime    include all of the C library, used or not
       --time             print how long it took
@@ -61,6 +62,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
         else if (a == "-g") symbols = true;
         else if (a == "--whole-runtime") whole = true;
         else if (a == "--old-c") oldC = true;
+        else if (a.StartsWith("--target=", StringComparison.Ordinal)) Target.Select(a[9..]);
         else if (a == "--time") time = true;
         else if (a.StartsWith("--emit-ir", StringComparison.Ordinal)) emit = a.Length > 10 ? a[10..] : "";
         else if (a.StartsWith("-W", StringComparison.Ordinal) || a.StartsWith("-std=", StringComparison.Ordinal) || a is "-lm" or "-w" or "-static") { }
