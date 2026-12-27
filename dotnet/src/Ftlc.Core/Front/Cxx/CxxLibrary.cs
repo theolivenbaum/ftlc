@@ -56,6 +56,7 @@ public sealed class Library
         }
         Own("overlay.hpp");
         Own("traits.hpp");
+        Own("builtins.hpp");
         foreach (string f in Resource.Lines("prelude/order.txt"))
         {
             string[] w = f.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -94,7 +95,7 @@ public sealed class Library
         foreach (string d in dropped)
         {
             int id = Names.Intern(d);
-            if (Std.Names.TryGetValue(id, out var l)) l.RemoveAll(x => Map.Find(Tokens[x.Start].Pos)!.Path.StartsWith("<library>/port/", StringComparison.Ordinal));
+            if (Std.Names.TryGetValue(id, out var l)) l.RemoveAll(x => !Map.Find(Tokens[x.Start].Pos)!.Path.StartsWith("<library>/port/", StringComparison.Ordinal));
         }
     }
 
@@ -212,6 +213,7 @@ public sealed class Library
             for (; Tokens[i].Kind != Tok.Semi; i++)
             {
                 if (Tokens[i].Kind is Tok.LParen or Tok.LBrace) { i = Balanced(i) - 1; continue; }
+                if (Is(i, Kw.Operator)) { names.Add(OperatorName(ref i)); i--; continue; }
                 if (names.Count == 0 || Tokens[i].Kind == Tok.Comma) if (Tokens[i + 1].Kind is Tok.Semi or Tok.Comma && Tokens[i].Kind == Tok.Ident) names.Add(Tokens[i].Sym);
             }
             return i + 1;
@@ -484,6 +486,10 @@ public sealed partial class Parser
             _gated[k] = gated;
         }
         Attach(_std, lib.Std);
+        Scope ranges = NewSpace(_std, N("ranges"), false), views = NewSpace(_std, N("views"), false);
+        ranges.Prefix = "__ranges_";
+        views.Prefix = "__views_";
+        ranges.Put(N("views"), new Sym { Kind = SK.Namespace, Ns = views });
         _root.Lazy = new LibraryNames(lib.Global);
     }
 

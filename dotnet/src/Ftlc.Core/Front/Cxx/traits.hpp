@@ -68,3 +68,57 @@ template <class T, class... A> inline constexpr bool is_nothrow_constructible_v 
 template <class T, class... A> inline constexpr bool is_constructible_v = __is_constructible(T, A...);
 /// Whether value initialization gives all bits zero without a call.
 template <class T> inline constexpr bool __ftl_zero_default_v = __is_scalar(T) && !__is_member_pointer(T);
+// What numeric_limits<T> says.
+struct __ftl_nl_none {
+  static constexpr bool is_specialized = false, is_signed = false, is_integer = false, is_exact = false, has_infinity = false, has_quiet_NaN = false,
+      has_signaling_NaN = false, is_iec559 = false, is_bounded = false, is_modulo = false, has_denorm_loss = false, tinyness_before = false, traps = false;
+  static constexpr int digits = 0, digits10 = 0, max_digits10 = 0, radix = 0, min_exponent = 0, min_exponent10 = 0, max_exponent = 0, max_exponent10 = 0,
+      round_style = 0, has_denorm = 0;
+};
+template <class T> struct __ftl_numeric_limits : __ftl_nl_none {
+  static constexpr T min() noexcept { return T(); }
+  static constexpr T max() noexcept { return T(); }
+  static constexpr T lowest() noexcept { return T(); }
+  static constexpr T epsilon() noexcept { return T(); }
+  static constexpr T round_error() noexcept { return T(); }
+  static constexpr T infinity() noexcept { return T(); }
+  static constexpr T quiet_NaN() noexcept { return T(); }
+  static constexpr T signaling_NaN() noexcept { return T(); }
+  static constexpr T denorm_min() noexcept { return T(); }
+};
+template <class T> requires(__is_integral(T)) struct __ftl_numeric_limits<T> : __ftl_nl_none {
+  static constexpr bool is_specialized = true, is_signed = T(-1) < T(0), is_integer = true, is_exact = true, is_bounded = true, is_modulo = !is_signed && !__is_same(T, bool), traps = !__is_same(T, bool);
+  static constexpr int digits = __is_same(T, bool) ? 1 : (int)sizeof(T) * 8 - is_signed, digits10 = digits * 643L / 2136, radix = 2;
+  static constexpr T min() noexcept { return is_signed ? T(-max() - 1) : T(0); }
+  static constexpr T max() noexcept {
+    if constexpr (__is_same(T, bool)) return true;
+    else return T(((T(1) << (digits - 1)) - 1) * 2 + 1);
+  }
+  static constexpr T lowest() noexcept { return min(); }
+  static constexpr T epsilon() noexcept { return T(0); }
+  static constexpr T round_error() noexcept { return T(0); }
+  static constexpr T infinity() noexcept { return T(0); }
+  static constexpr T quiet_NaN() noexcept { return T(0); }
+  static constexpr T signaling_NaN() noexcept { return T(0); }
+  static constexpr T denorm_min() noexcept { return T(0); }
+};
+struct __ftl_nl_float : __ftl_nl_none {
+  static constexpr bool is_specialized = true, is_signed = true, has_infinity = true, has_quiet_NaN = true, has_signaling_NaN = true, is_iec559 = true, is_bounded = true;
+  static constexpr int radix = 2, round_style = 1, has_denorm = 1;
+};
+#define __FTL_NL(T, P, S, B)                                                                                           \
+template <> struct __ftl_numeric_limits<T> : __ftl_nl_float {                                                          \
+  static constexpr int digits = P##_MANT_DIG__, digits10 = P##_DIG__, max_digits10 = P##_DECIMAL_DIG__, min_exponent = P##_MIN_EXP__, \
+      min_exponent10 = P##_MIN_10_EXP__, max_exponent = P##_MAX_EXP__, max_exponent10 = P##_MAX_10_EXP__;              \
+  static constexpr T min() noexcept { return P##_MIN__; }                                                              \
+  static constexpr T max() noexcept { return P##_MAX__; }                                                              \
+  static constexpr T lowest() noexcept { return -P##_MAX__; }                                                          \
+  static constexpr T epsilon() noexcept { return P##_EPSILON__; }                                                      \
+  static constexpr T round_error() noexcept { return (T)0.5; }                                                         \
+  static constexpr T infinity() noexcept { return __builtin_inf##S(); }                                                \
+  static constexpr T quiet_NaN() noexcept { return __builtin_nan##S(""); }                                             \
+  static constexpr T signaling_NaN() noexcept { return __builtin_nans##S(""); }                                        \
+  static constexpr T denorm_min() noexcept { return P##_DENORM_MIN__; }                                                \
+};
+__FTL_NL(float, __FLT, f, ) __FTL_NL(double, __DBL, , ) __FTL_NL(long double, __LDBL, l, )
+#undef __FTL_NL

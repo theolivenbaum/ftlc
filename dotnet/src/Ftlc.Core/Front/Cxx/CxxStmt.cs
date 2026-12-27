@@ -952,7 +952,7 @@ public sealed partial class Parser
         MemInit One()
         {
             int pos = P;
-            if (IsName && Peek() is Tok.LParen or Tok.LBrace && x.Scope.Find(_t[_i].Sym) is { Kind: SK.Field } s) { Advance(); return new MemInit { F = s.Fld, At = Here }; }
+            if (IsName && Peek() is Tok.LParen or Tok.LBrace && x.Scope.Find(_t[_i].Sym) is { Kind: SK.Field or SK.Pack } s) { s = Element(s); Advance(); return new MemInit { F = s.Fld, At = Here }; }
             CType b = ReadName(true) is { } r ? r.Ty ?? (r.CtadOf != null ? BaseOf(x, r.CtadOf) : null) ?? throw Err(pos, $"class '{TypeText(cls)}' does not have any field named '{_names.Name(r.Name)}'") : throw Err(pos, "a member initializer");
             return new MemInit { Base = b.Unq, At = Here };
         }

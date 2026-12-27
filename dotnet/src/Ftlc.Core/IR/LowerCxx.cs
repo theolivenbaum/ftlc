@@ -57,6 +57,8 @@ public sealed partial class Lower
         {
             c.Pad = NewBlock();
             if (!c.Try) _pads.Add(c);
+            // What comes after it is known to be reached before a try block around it is done.
+            if (!c.Try && !c.Terminate) PadOf(c.Up);
         }
         return c.Pad;
     }

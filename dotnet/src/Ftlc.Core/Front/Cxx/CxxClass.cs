@@ -263,6 +263,7 @@ public sealed partial class Parser
             case Kw.Template: TemplateDecl(); return;
             case Kw.Extension: Advance(); return;
         }
+        if (_lib && Peek() == Tok.Ellipsis && _t[_i + 2].Kind == Tok.Ident && _t[_i + 3].Kind == Tok.Semi) { MemberPack(cls, x, aligns); return; }
         Scope at = _scope;
         int declStart = _declStart;
         _declStart = _i;
@@ -329,6 +330,24 @@ public sealed partial class Parser
             _declStart = declStart;
             return;
         }
+    }
+
+    /// <summary>Ts... name; which the library writes for a member of each type.</summary>
+    private void MemberPack(CType cls, ClassInfo x, List<(int, bool)> aligns)
+    {
+        if (Find(_t[_i].Sym) is not { Kind: SK.Pack, Elems: { } types }) throw Err("expected a parameter pack");
+        int name = _t[_i + 2].Sym, pos = _t[_i + 2].Pos;
+        _i += 2;
+        Advance();
+        var l = new List<Sym>();
+        foreach (TArg a in types)
+        {
+            FieldDecl(cls, x, new XSpec { Ty = a.Ty! }, new XDecl { Name = name, Pos = pos }, a.Ty!, aligns);
+            l.Add(x.Scope.Find(name)!);
+            x.Scope.Map!.Remove(name);
+        }
+        x.Scope.Put(name, new Sym { Kind = SK.Pack, SElems = [.. l], User = true, Name = name });
+        Expect(Tok.Semi);
     }
 
     private void FieldDecl(CType cls, ClassInfo x, in XSpec s, XDecl d, CType t, List<(int, bool)> aligns)
@@ -436,7 +455,10 @@ public sealed partial class Parser
         }
         else if (dtor)
         {
-            if (x.Dtor != null) throw Err(d.Pos, $"'{Pretty(x.Dtor)}' cannot be overloaded");
+            // Of several the one whose constraints hold.
+            if (x2.ReqAt.Has && !ReqOk(f)) { if (x.Dtor == null) x.Dtor = f; return f; }
+            if (x.Dtor != null && (x2.ReqAt.Has || x.Dtor.X!.ReqAt.Has)) { if (!x2.ReqAt.Has && x.Dtor.X!.ReqAt.Has && x.Dtor.X.ReqOk) return f; }
+            else if (x.Dtor != null) throw Err(d.Pos, $"'{Pretty(x.Dtor)}' cannot be overloaded");
             x.Dtor = f;
             x.UserDtor = true;
             if (!x2.NoexceptAt.Has) { f.Ty = FnType(CType.Void, [], false, 0, 0, true); x2.NoThrowKnown = true; }

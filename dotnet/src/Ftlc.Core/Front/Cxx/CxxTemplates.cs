@@ -406,6 +406,7 @@ public sealed partial class Parser
                 if (!t.Params[k].Default.Has && prev.Params[k].Default.Has) { t.Params[k].Default = prev.Params[k].Default; t.Params[k].DefaultScope = prev.Params[k].DefaultScope ?? PatternNames(prev); }
             if (t.Body.Has)
             {
+                if (prev.Body.Has && _lib) goto end;        // the port's own stands
                 if (prev.Body.Has) throw Err(pos, $"redefinition of '{_names.Name(name)}'");
                 (prev.Body, prev.Params, prev.HeadReq, prev.Static, prev.Union, prev.Decl) = (t.Body, t.Params, t.HeadReq, t.Static, t.Union, t.Decl);
             }
@@ -519,6 +520,7 @@ public sealed partial class Parser
                 if (!SameTemplate(o, t)) continue;
                 if (body)
                 {
+                    if (o.Body.Has && _lib) return;      // the port's own stands
                     if (o.Body.Has) throw Err(d.Pos, $"redefinition of '{_names.Name(t.Name)}'");
                     o.Def = t;
                     o.Body = t.Body;

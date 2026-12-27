@@ -133,6 +133,7 @@ public sealed partial class Preprocessor
     {
         foreach (string l in HeaderLines.Value)
             if (l.StartsWith("atomic_", StringComparison.Ordinal) || l.StartsWith("kill_dependency(", StringComparison.Ordinal)) Undefine(l[..l.IndexOf('(')]);
+            else if (l.StartsWith("memory_order_", StringComparison.Ordinal)) Undefine(l[..l.IndexOf(' ')]);
         DefineAll(["NULL 0L"]);
     }
 }

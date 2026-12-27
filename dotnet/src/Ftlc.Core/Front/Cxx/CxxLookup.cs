@@ -74,6 +74,7 @@ public sealed partial class Parser
 
     private Sym? InSpace(Scope ns, int name, int depth = 0)
     {
+        if (ns.Prefix != null) return Prefixed(ns, name);
         ns.Lazy?.Load(this, ns, name);
         Sym? s = ns.Find(name);
         if (s == null && ns.Lazy != null && ns.Lazy.LoadAll(this, ns, name, true)) s = ns.Find(name);
@@ -95,6 +96,17 @@ public sealed partial class Parser
         }
         if (s == null && ns.Root) s = ns.Parent == null ? FromC(name) : InSpace(ns.Parent, name);
         return s;
+    }
+
+    private readonly Dictionary<(Scope, int), (int Object, int Name)> _prefixed = [];
+
+    /// <summary>std::ranges::x is std::__ranges_x; where it is not called, the object that stands for the function if there is one.</summary>
+    private Sym? Prefixed(Scope ns, int name)
+    {
+        if (ns.Find(name) is { } own) return own;
+        if (!_prefixed.TryGetValue((ns, name), out var n)) _prefixed[(ns, name)] = n = (ns.Prefix == "__ranges_" ? N("__ranges_obj_" + _names.Name(name)) : 0, N(ns.Prefix + _names.Name(name)));
+        if (n.Object != 0 && K is not (Tok.LParen or Tok.Lt or Tok.ColonColon) && InSpace(_std, n.Object) is { } o) return o;
+        return InSpace(_std, n.Name);
     }
 
     private static Sym Merge(Sym a, Sym b)

@@ -522,6 +522,7 @@ public sealed partial class Parser
     /// <summary>'(' type ')' followed by something that a cast applies to.</summary>
     private bool IsCast()
     {
+        if (PacksAround() && IsFold(_i + 1, Matching(_i))) return false;
         if (!XStartsType(1)) return false;
         int save = _i;
         try

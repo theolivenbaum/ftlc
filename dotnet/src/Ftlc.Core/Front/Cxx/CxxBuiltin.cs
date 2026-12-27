@@ -246,7 +246,7 @@ public sealed partial class Parser
     {
         switch (n)
         {
-            case "field" or "base" or "field_name":
+            case "field" or "base" or "field_name" or "alt":
             {
                 Advance();
                 Expect(Tok.Lt);
@@ -262,6 +262,7 @@ public sealed partial class Parser
                 o = Lvalued(o);
                 if (o.Ty.Kind == TypeKind.Array) return ElementAt(o, o.Ty.Base!, k, pos);
                 Complete(o.Ty);
+                if (n == "alt") { o = FieldOf(o, o.Ty.Struct!.Fields[0], pos); n = "field"; }
                 if (n == "base") return AsBase(o, Info(o.Ty).Bases[(int)k].Ty, pos, false);
                 List<Field> fs = DataMembers(o.Ty);
                 if (k >= fs.Count && n == "field")
@@ -326,6 +327,91 @@ public sealed partial class Parser
     private readonly int _isaAsked = 1;
 
     private static List<Field> DataMembers(CType t) => t.Struct!.Fields.FindAll(f => f.X is not { IsVptr: true } and not { IsBase: true } && f.Name != 0);
+
+    // ---- types that a builtin computes ----
+
+    private static readonly string[] TypeBuiltins = ["", "__underlying_type", "__make_integer_seq", "__remove_cv", "__remove_reference", "__remove_cvref", "__remove_reference_t", "__decay",
+        "__add_pointer", "__add_lvalue_reference", "__add_rvalue_reference", "__type_pack_element", "__make_signed", "__make_unsigned", "__remove_pointer", "__remove_const", "__remove_volatile", "__remove_extent", "__remove_all_extents"];
+    private Dictionary<int, int>? _typeBuiltins;
+
+    private int TypeBuiltin(int i)
+    {
+        if (_t[i].Kind != Tok.Ident || _t[i + 1].Kind is not (Tok.LParen or Tok.Lt)) return 0;
+        if (_typeBuiltins == null)
+        {
+            _typeBuiltins = [];
+            for (int k = 1; k < TypeBuiltins.Length; k++) _typeBuiltins[N(TypeBuiltins[k])] = k;
+        }
+        return _typeBuiltins.TryGetValue(_t[i].Sym, out int n) && (_t[i + 1].Kind == Tok.Lt) == (n is 2 or 11) ? n : 0;
+    }
+
+    private CType BuiltinType(int which, int pos)
+    {
+        int at = _i;
+        Advance();
+        if (which is 2 or 11)
+        {
+            if (_pat)
+            {
+                int end = SkipAngles(_i);
+                var t = new CType(TypeKind.Dep, 1, 1) { X = new CxxType { Key = Key(at, end) } };
+                _i = end;
+                return t;
+            }
+            if (which == 11)
+            {
+                TArg[] e = ReadArgs();
+                long n = e[0].C.I;
+                return n >= 0 && n < e.Length - 1 ? e[n + 1].Ty! : throw Err(pos, "no such element of the pack");
+            }
+            Advance();
+            NameRef s = ReadName(true);
+            Expect(Tok.Comma);
+            CType ty = TypeId();
+            Expect(Tok.Comma);
+            bool g = _noGt;
+            _noGt = true;
+            long k = XConstInt();
+            _noGt = g;
+            Expect(Tok.Gt);
+            if ((s.T ?? s.CtadOf) is not { } seq || k < 0 || k > 1 << 20) throw Err(pos, "a bad integer sequence");
+            var a = new TArg[k + 1];
+            a[0] = TArg.Of(ty);
+            for (long i = 0; i < k; i++) a[i + 1] = TArg.Value(ty, i);
+            return InstClass(seq, a, pos);
+        }
+        Expect(Tok.LParen);
+        if (_pat) return OpaqueTo(Tok.RParen);
+        CType x = TypeId();
+        if (K != Tok.RParen) Expect(Tok.RParen);
+        Advance();
+        switch (which)
+        {
+            case 1:
+                if (x.Unq.Enum is not { } en) throw Err(pos, $"'{TypeText(x)}' is not an enumeration");
+                return en.Under;
+            case 3: return x.Unq;
+            case 4 or 6: return NoRef(x);
+            case 5: return NoRef(x).Unq;
+            case 7: return Decayed(x);
+            case 8: return NoRef(x).Ptr;
+            case 9: return x.Kind == TypeKind.Void ? x : RefTo(x, false);
+            case 10: return x.Kind == TypeKind.Void ? x : RefTo(x, true);
+            case 12 or 13:
+            {
+                CType y = x.Unq.Enum != null ? x.Unq.Enum.Under : x.Unq;
+                CType[] sg = [CType.SChar, CType.Short, CType.Int, CType.Long, CType.LLong, CType.Int128], us = [CType.UChar, CType.UShort, CType.UInt, CType.ULong, CType.ULLong, CType.UInt128];
+                int i = Array.FindIndex(sg, z => z.Size == y.Size);
+                if (ReferenceEquals(y, CType.LLong) || ReferenceEquals(y, CType.ULLong)) i = 4;
+                return (which == 12 ? sg : us)[i].With(CvOf(x));
+            }
+            case 14: return x.Kind == TypeKind.Ptr ? x.Base! : x;
+            case 15: return x.Unq.With(CvOf(x) & ~Quals.Const);
+            case 16: return x.Unq.With(CvOf(x) & ~Quals.Volatile);
+            case 17: return x.Kind == TypeKind.Array ? x.Base! : x;
+            default: return Bare(x);
+        }
+    }
 
     // ---- traits ----
 

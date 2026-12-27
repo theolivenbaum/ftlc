@@ -19,7 +19,7 @@ public sealed partial class Parser
         public Expr? Val;                   // a variable template's or concept's value
         public CType? ConvTy;               // operator T
         public bool Qualified, IsConcept, Dep, Dtor, Operator;
-        public bool IsType => Ty != null || CtadOf != null || IsConcept && Val == null;
+        public bool IsType => Ty != null || CtadOf != null || IsConcept && Val == null && !Dep;
     }
 
     private NameRef PeekName(bool typename = false)
@@ -178,7 +178,7 @@ public sealed partial class Parser
                         r.Args = a;
                         r.End = _i;
                         if (types && (XKw is Kw.Auto or Kw.Decltype)) return r;
-                        if (types && _pat) return r;
+                        if (types && _pat) { r.Dep = true; return r; }
                         if (a.Length > 0 && a.Length + 1 == t.Params.Count(p => !p.Pack) && types) return r;
                         if (_pat && Array.Exists(a, IsDependent)) { r.Dep = true; return r; }
                         r.Val = IntLit(Satisfied(t, a, pos) ? 1 : 0, pos, CType.Bool);

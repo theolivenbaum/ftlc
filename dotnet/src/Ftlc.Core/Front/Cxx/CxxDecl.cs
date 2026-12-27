@@ -69,11 +69,14 @@ public sealed partial class Parser
                 or Kw.Mutable or Kw.Virtual or Kw.Explicit or Kw.Friend or Kw.Alignas or Kw.Attribute;
         }
         if (t.Kind == Tok.ColonColon && KwAt(_i + at + 1) is Kw.New or Kw.Delete) return false;
+        if (TypeBuiltin(_i + at) != 0) return true;
         int save = _i;
         _i += at;
         try { return PeekName().IsType; }
         finally { _i = save; }
     }
+
+    private int _nua;
 
     private XSpec XSpecifiers(bool typeOnly = false, bool member = false)
     {
@@ -90,7 +93,9 @@ public sealed partial class Parser
             bool have = ty != null || any;
             if (K == Tok.ColonColon || k == Kw.CxxCount)
             {
+                if (_lib && member && !have && _t[_i].Sym == (_nua != 0 ? _nua : _nua = N("__ftl_no_unique_address"))) { s.A.NoUnique = true; Advance(); continue; }
                 if (have) break;
+                if (TypeBuiltin(_i) is > 0 and int tb) { ty = BuiltinType(tb, pos); continue; }
                 if (!typeOnly && IsConstructorName(member)) { s.NoType = true; break; }
                 int at = _i;
                 NameRef r = ReadName(true);
@@ -668,7 +673,7 @@ public sealed partial class Parser
             // In an instantiation a pack is as many parameters as it has elements.
             int start = _i, end = ElementEnd(_i, false);
             int dots = -1;
-            if (!_pat) for (int k = start, dp = 0; k < end; k++)
+            for (int k = start, dp = 0; k < end; k++)
             {
                 Tok q = _t[k].Kind;
                 if (q is Tok.LParen or Tok.LBrace or Tok.LBracket) dp++;
@@ -679,7 +684,7 @@ public sealed partial class Parser
             }
             List<Sym>? packs = dots > start ? PacksIn(start, dots) : null;
             int autos0 = _autoAt;
-            if (packs == null && dots > start && _autoAt >= 0 && Find(AutoName(_autoAt)) is { Kind: SK.Pack } ap) packs = [ap];
+            if (!_pat && packs == null && dots > start && _autoAt >= 0 && Find(AutoName(_autoAt)) is { Kind: SK.Pack } ap) packs = [ap];
             if (packs is { Count: > 0 })
             {
                 int n = packs[0].PackSize, name = 0;
@@ -691,7 +696,7 @@ public sealed partial class Parser
                     _i = start;
                     _autoAt = autos0;
                     XParam p = Parameter(ps);
-                    p.Pack = true;
+                    p.Pack = !_pat;         // in a pattern, one of an outer template's bound elements
                     name = p.Name;
                     vs.Add(p);
                     ps.Add(p);
@@ -1359,6 +1364,7 @@ public sealed partial class Parser
         NameRef r = ReadName(true, declarator: true, usingDecl: true);
         if (r.Dep) return;
         if (_scope.Kind == ScopeKind.Class) { UsingMember(r, pos); return; }
+        if (r.S == null && _lib) return;       // of a header that is not included
         if (r.S == null) throw Err(pos, $"'{_names.Name(r.Name)}' has not been declared" + (r.In != null ? $" in '{ScopeText(r.In).TrimEnd(':')}'" : ""));
         Sym s = r.S;
         Sym? here = _scope.Find(r.Name);
@@ -1742,7 +1748,7 @@ public sealed partial class Parser
                 if (y != null) n.Tag = y.Ty;
                 if (into != null) at.Put(d.Name, n);
                 if (!s.Static && !InAnonymous(where) && ((t.Q & Quals.Const) == 0 || s.Extern || s.Inline)) v.X.Decl = new Spec2 { Ty = t };
-                if (where.Root || _cLinkage)
+                if (where.Root || _cLinkage || (_lib && s.Extern))
                     if (Lookup(d.Name) is { Kind: SymKind.Var, V.Runtime: true } r && s.Extern) v.Fallback = r.V;
             }
         }

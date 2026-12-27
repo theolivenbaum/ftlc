@@ -581,12 +581,14 @@ public sealed partial class Parser
             _pat = false;
             _noGt = false;
             _unevaluated++;
-            Expr e = XRvalue(XConditional());
+            Expr e = XRvalue(whole ? XConditional() : XBinary(3));
             if (_i != b) throw Err("unexpected tokens in a constraint");
             if (e.Ty.Kind != TypeKind.Bool) throw Err(e.Pos, "an atomic constraint must be of type 'bool'");
-            return ConstTrue(e);
+            bool yes = ConstTrue(e);
+            if (!yes) Why("false: " + Key(a, b));
+            return yes;
         }
-        catch (CompileError e) when (!e.Fatal) { return false; }
+        catch (CompileError e) when (!e.Fatal) { Why("fails: " + e.Message); return false; }
         finally { _sfinae--; Restore(p); _i = save; }
     }
 
@@ -618,7 +620,7 @@ public sealed partial class Parser
             Advance();
             while (ok && _i < end) ok = Requirement();
         }
-        catch (CompileError e) when (!e.Fatal) { ok = false; }
+        catch (CompileError e) when (!e.Fatal) { Why("requirement: " + e.Message.Split('\n')[0]); ok = false; }
         finally { _sfinae--; Restore(p); }
         _scope = outer;
         _i = end;

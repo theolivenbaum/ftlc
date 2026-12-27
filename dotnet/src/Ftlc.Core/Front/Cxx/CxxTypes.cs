@@ -65,6 +65,7 @@ public sealed class Scope(ScopeKind kind, Scope? parent)
     public List<Scope>? Used;           // using-directives
     public List<Scope>? InlineKids;
     public Func? Fn;                    // Params: whose
+    public string? Prefix;              // std::ranges and std::views: how the library spells their names
     public LibraryNames? Lazy;          // Namespace: declarations of the library not parsed yet
     public Dictionary<int, Scope>? Aliases;
 

@@ -29,6 +29,22 @@ public sealed partial class Parser
         return BestOf(l, out ambiguous);
     }
 
+    // FTLC_WHY=1 tells why each candidate of a call that fails was left out.
+    private static readonly bool WhyOn = Environment.GetEnvironmentVariable("FTLC_WHY") != null;
+    private bool _whying = Environment.GetEnvironmentVariable("FTLC_WHY") == "2";
+
+    private void Why(string s) { if (_whying) Console.Error.WriteLine(new string(' ', _sfinae * 2) + s); }
+
+    private void Why(Template t, string s, Exception? e = null) { if (_whying) Why($"{_names.Name(t.Name)} at {_map.Describe(_t == t.Body.T && t.Body.Has ? t.Body.T![t.Body.I].Pos : t.Pos)}: {s} {e?.Message.Split('\n')[0]}"); }
+
+    private void Explained(List<Func>? fns, List<Template>? tmpls, List<Expr> args, Expr? obj, TArg[]? targs, int pos, ResolveOptions o)
+    {
+        if (!WhyOn || _sfinae > 0 || _whying) return;
+        _whying = true;
+        try { if (fns != null) foreach (Func f in fns) if (Viable(f, args, obj, o) == null) Why("not " + Pretty(f) + $" at {_map.Describe(f.Pos)}"); Gather([], null, tmpls, args, obj, targs, pos, o); }
+        finally { _whying = false; }
+    }
+
     /// <summary>Adds the viable functions.</summary>
     private void Gather(List<Cand> to, List<Func>? fns, List<Template>? tmpls, List<Expr> args, Expr? obj, TArg[]? targs, int pos, in ResolveOptions o)
     {
@@ -45,27 +61,27 @@ public sealed partial class Parser
             Template t = tmpls[k];
             if (o.NoExplicit && t.Proto!.Explicit && !t.Proto.ExplicitAt.Has) continue;
             int n = args.Count + (t.Xobj ? 1 : 0);
-            if (n < t.MinArgs || (n > t.ParamPats.Length && !t.Variadic && !Array.Exists(t.ParamPats, p => p.Kind == TypeKind.Expand))) continue;
-            if (obj != null && t.Owner != null && !t.Static && !t.Ctor && !t.Xobj && !CvAtLeast(t.ThisQ, CvOf(obj.Ty))) continue;
+            if (n < t.MinArgs || (n > t.ParamPats.Length && !t.Variadic && !Array.Exists(t.ParamPats, p => p.Kind == TypeKind.Expand))) { Why(t, "wrong number of arguments"); continue; }
+            if (obj != null && t.Owner != null && !t.Static && !t.Ctor && !t.Xobj && !CvAtLeast(t.ThisQ, CvOf(obj.Ty))) { Why(t, "const"); continue; }
             Func? f = null;
             _sfinae++;
             if (_sfinae > 200) throw Err(pos, "template argument deduction nested too deeply");
             try
             {
                 var d = new Deduction(this, t);
-                if (targs != null && !d.Explicit(targs)) continue;
+                if (targs != null && !d.Explicit(targs)) { Why(t, "explicit arguments"); continue; }
                 List<Expr> given = t.Xobj && obj != null ? [obj, .. args] : args;
-                if (!d.Call(given, o.NoUser)) continue;
-                if (d.Finish(pos, given.Count) is not { } a) continue;
-                if (!Constrained(t, a)) continue;
+                if (!d.Call(given, o.NoUser)) { Why(t, "deduction"); continue; }
+                if (d.Finish(pos, given.Count) is not { } a) { Why(t, "not all deduced"); continue; }
+                if (!Constrained(t, a)) { Why(t, "constraints with " + ArgsText(a)); continue; }
                 f = InstFunc(t, a, pos);
             }
-            catch (CompileError e) when (!e.Fatal) { continue; }
+            catch (CompileError e) when (!e.Fatal) { Why(t, "", e); continue; }
             finally { _sfinae--; }
             if (o.NoExplicit && f.X!.Explicit && IsExplicit(f)) continue;
             // A constructor template never copies by value.
             if (t.Ctor && args.Count == 1 && f.Ty.Params.Length >= 1 && IsClass(f.Ty.Params[0]) && f.Ty.Params[0].Struct == t.Owner!.Struct) continue;
-            if (Viable(f, args, obj, o) is not { } c) continue;
+            if (Viable(f, args, obj, o) is not { } c) { Why(t, "not viable: " + Pretty(f)); continue; }
             c.T = t;
             to.Add(c);
         }
@@ -496,6 +512,7 @@ public sealed partial class Parser
         Cand? c = Resolve(x.Ctors, x.CtorTmpls, args, null, null, pos, new ResolveOptions { NoExplicit = !direct && !list, Class = t }, out bool amb);
         if (c == null && !amb && !list && direct && x.Aggregate && !x.UserCtor && args.Count > 0 && !(args.Count == 1 && IsClass(args[0].Ty) && args[0].Ty.Struct == t.Struct))
             return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos) { Args = [.. args], X = new ExprInfo { Paren = true } }, pos);
+        if (c == null && !amb) Explained(x.Ctors, x.CtorTmpls, args, null, null, pos, new ResolveOptions { NoExplicit = !direct && !list, Class = t });
         if (c == null) throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts(args)})'{(amb ? " is ambiguous" : "")}");
         if (list && !direct && IsExplicit(c.F)) throw Err(pos, $"converting to '{TypeText(t)}' from initializer list would use explicit constructor '{Pretty(c.F)}'");
         return CtorCall(c.F, to, args, pos, complete);
@@ -591,6 +608,7 @@ public sealed partial class Parser
         }
         if (c == null)
         {
+            if (!amb) Explained(fns, tmpls, args, obj, x.Targs, callee.Pos, default);
             string n = x.Name != 0 ? _names.Name(x.Name) : "function";
             string full = (x.Named != null ? TypeText(x.Named.Unq) + "::" : "") + n;
             if (amb) throw Err(pos, $"call of overloaded '{full}({ArgTexts(args)})' is ambiguous");

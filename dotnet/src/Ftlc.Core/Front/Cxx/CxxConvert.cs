@@ -623,7 +623,11 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Obj && e.Ty.Struct == t.Struct) return e;
         if (IsClass(e.Ty) && (e.Ty.Struct == t.Struct || DerivedFrom(e.Ty, t))) return ConstructObj(t, [e], pos, true);
         if (direct) return ConstructObj(t, [e], pos, true);
-        UConv u = FindUser(e, t, false) ?? throw NoConv(e, t, pos);
+        if (FindUser(e, t, false) is not { } u)
+        {
+            Explained(Info(t).Ctors, Info(t).CtorTmpls, [e], null, null, pos, new ResolveOptions { NoExplicit = true, NoUser = true, Class = t });
+            throw NoConv(e, t, pos);
+        }
         if (u.Ambiguous) throw Err(pos, $"conversion from '{TypeText(e.Ty)}' to '{TypeText(t)}' is ambiguous");
         if (u.ByCtor) return CallCtor(u.F, t, [e], pos);
         Expr r = CallMethod(u.F, e, [], pos);
