@@ -118,10 +118,10 @@ public sealed partial class Generator
     {
         int id = _n++, n = _r.Next(2, 6), limit = _r.Next(10, 60);
         string Jump() => $"goto K{id}_{_r.Next(n)};";
-        var l = new List<object> { $"  {{ int c{id} = 0, i{id} = 0, j{id} = 0;\n" };
+        var l = new List<object> { $"  {{ int c{id} = 0, li{id} = 0, lj{id} = 0;\n" };
         for (int k = 0; k < n; k++)
         {
-            string label = $"K{id}_{k}: if (++c{id} > {limit}) goto K{id}x;\n", i = Chance(0.5) ? $"i{id}" : $"j{id}";
+            string label = $"K{id}_{k}: if (++c{id} > {limit}) goto K{id}x;\n", i = Chance(0.5) ? $"li{id}" : $"lj{id}";
             var body = new List<object> { Assign(s), label, Assign(s), Step("if (", Condition(s, 1), ") ", Chance(0.3) ? "break;" : Chance(0.3) ? "continue;" : Jump()), Step($"h({i});") };
             switch (_r.Next(4))
             {
@@ -135,7 +135,7 @@ public sealed partial class Generator
             l.Add(end);
             if (Chance(0.5)) l.Add(Step("if (", Condition(s, 1), ") ", Jump()));
         }
-        l.Add($"  K{id}x: h(c{id}); h(i{id} * 100 + j{id}); }}\n");
+        l.Add($"  K{id}x: h(c{id}); h(li{id} * 100 + lj{id}); }}\n");
         return new Node(NodeKind.Statement, [.. l]);
     }
 
