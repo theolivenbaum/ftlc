@@ -554,7 +554,8 @@ public sealed partial class Parser
             }
             case ExprKind.Cast: return EvalCast(e, t, out c);
             case ExprKind.StmtExpr: return false;
-            case ExprKind.Call: return EvalCall(e, out c);
+            case ExprKind.Call: return EvalCall(e, t, out c);
+            case ExprKind.Builtin when e is { Name: "as", Args: [{ Kind: ExprKind.Call } call] }: return EvalCall(call, t, out c);
         }
         if (e.Kind is < ExprKind.Add or > ExprKind.Ge) return false;
         if (!Eval(e.A!, out Const x) || !Eval(e.B!, out Const y)) return false;

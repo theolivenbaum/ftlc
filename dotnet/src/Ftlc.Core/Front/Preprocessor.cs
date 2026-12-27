@@ -16,7 +16,7 @@ public sealed class Macro
     public Special Special;
 }
 
-public enum Special : byte { None, Line, File, Counter, Level, HasInclude, HasBuiltin, HasAttribute, Date, Time, Pragma, Poisoned }
+public enum Special : byte { None, Line, File, Counter, Level, HasInclude, HasIncludeNext, HasEmbed, HasBuiltin, HasFeature, HasAttribute, HasStdAttribute, BaseFile, Date, Time, Pragma, Poisoned }
 
 /// <summary>Reads files for <c>#include</c>. The driver's answers come from disk; tests may use memory.</summary>
 public interface IFileProvider { byte[]? Read(string path); }
@@ -54,7 +54,7 @@ public sealed partial class Preprocessor
     private int _counter, _includeDepth;
     private bool _headerMacros;
     private readonly int _define, _undef, _include, _ifdef, _ifndef, _elif, _endif, _elifdef, _elifndef, _error,
-        _warning, _pragma, _line, _defined, _vaArgs, _vaOpt, _onceName, _pack, _push, _pop, _includeNext;
+        _warning, _pragma, _line, _defined, _vaArgs, _vaOpt, _onceName, _pack, _push, _pop, _includeNext, _embed;
     private static readonly byte[] Space = " "u8.ToArray();
 
     /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
@@ -64,6 +64,7 @@ public sealed partial class Preprocessor
     {
         (_names, _map, _files, _includeDirs) = (names, map, files, includeDirs);
         _define = names.Intern("define"); _undef = names.Intern("undef"); _include = names.Intern("include");
+        _embed = names.Intern("embed");
         _includeNext = names.Intern("include_next");
         _ifdef = names.Intern("ifdef"); _ifndef = names.Intern("ifndef"); _elif = names.Intern("elif");
         _endif = names.Intern("endif"); _elifdef = names.Intern("elifdef"); _elifndef = names.Intern("elifndef");
@@ -73,8 +74,9 @@ public sealed partial class Preprocessor
         _push = names.Intern("push"); _pop = names.Intern("pop");
         DefineAll(Resource.Lines("hdr/predefined"));
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter), ("__INCLUDE_LEVEL__", Special.Level),
-                     ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin),
-                     ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasAttribute),
+                     ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin), ("__has_include_next", Special.HasIncludeNext), ("__has_embed", Special.HasEmbed),
+                     ("__has_feature", Special.HasFeature), ("__has_extension", Special.HasFeature), ("__BASE_FILE__", Special.BaseFile),
+                     ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasStdAttribute),
                      ("__DATE__", Special.Date), ("__TIME__", Special.Time), ("_Pragma", Special.Pragma) })
         {
             int id = names.Intern(n);
@@ -110,6 +112,7 @@ public sealed partial class Preprocessor
     public Token[] Run(params ReadOnlySpan<SourceFile> files)
     {
         _out.Clear();
+        _base = files[^1].Base;
         foreach (SourceFile f in files) ProcessFile(f);
         if (!Verbatim) Demote(_out);
         _out.Add(new Token { Kind = Tok.Eof, Flags = TokFlags.LineStart, Pos = files[^1].Base + files[^1].Text.Length });
@@ -181,6 +184,7 @@ public sealed partial class Preprocessor
         }
     }
 
+    private int _base;                      // of the main file
     private bool _collecting;
     private bool _space;                    // of an expansion to nothing, for the token after it
     private Stack<Cond> _conds = new();     // of the current file
@@ -217,6 +221,7 @@ public sealed partial class Preprocessor
         else if (n == _define) { int at = i; Define(t, ref at, false, end); }
         else if (n == _undef) _macros.Remove(NameAt(t, i, end, d));
         else if (n == _include || n == _includeNext) Include(t.AsSpan(i, end - i), d.Pos, n == _includeNext);
+        else if (n == _embed) Embed(t.AsSpan(i, end - i), d.Pos);
         else if (n == _error)
         {
             CompileError e = _map.Error(d.Pos, "#error " + Spell(t.AsSpan(i, end - i)));
@@ -502,7 +507,7 @@ public sealed partial class Preprocessor
     }
 
     private ReadOnlySpan<byte> Text(in Token t) =>
-        t.Kind is Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other ? _names.Bytes(t.Sym) : (t.Flags & TokFlags.Digraph) != 0 ? Lexer.DigraphSpelling(t.Kind) : Lexer.Spelling(t.Kind);
+        t.Kind is Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other ? _names.Bytes(t.Sym) : t.Kind == Tok.EmbedData ? EmbedText(_names.Bytes(t.Sym)) : (t.Flags & TokFlags.Digraph) != 0 ? Lexer.DigraphSpelling(t.Kind) : Lexer.Spelling(t.Kind);
 
     private Token Paste(in Token a, in Token b, int pos)
     {
@@ -557,6 +562,7 @@ public sealed partial class Preprocessor
             case Special.Line: text = _map.At(t.Pos).Line.ToString(); break;
             case Special.Counter: text = (_counter++).ToString(); break;
             case Special.File: kind = Tok.Str; text = "\"" + _map.At(t.Pos).File.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
+            case Special.BaseFile: kind = Tok.Str; text = "\"" + _map.At(_base).File.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; break;
             // Fixed, so that a build depends on its input alone.
             case Special.Date: kind = Tok.Str; text = "\"Jan  1 1970\""; break;
             case Special.Time: kind = Tok.Str; text = "\"00:00:00\""; break;
@@ -574,12 +580,7 @@ public sealed partial class Preprocessor
                 }
                 if (m.Special == Special.Pragma) { PragmaOperator(arg, t.Pos); return true; }
                 Token[] a = [.. arg];
-                text = m.Special switch
-                {
-                    Special.HasInclude => HasInclude(a, t.Pos) ? "1" : "0",
-                    Special.HasBuiltin => a.Length > 0 && Builtins.IsKnown(_names.Name(a[0].Sym)) ? "1" : "0",
-                    _ => a.Length > 0 && a[^1].Kind == Tok.Ident && KnownAttribute(_names.Name(a[^1].Sym)) ? "1" : "0",
-                };
+                text = Query(m.Special, a, t.Pos).ToString();
                 break;
             }
         }
@@ -588,20 +589,11 @@ public sealed partial class Preprocessor
         return true;
     }
 
-    private static bool KnownAttribute(string n) => n.Trim('_') is "noinline" or "always_inline" or "packed" or "aligned"
-        or "noreturn" or "unused" or "maybe_unused" or "cold" or "hot" or "pure" or "const" or "nodiscard" or "fallthrough" or "deprecated";
-
-    private bool HasInclude(Token[] a, int pos)
-    {
-        if (a.Length == 0) return false;
-        bool angled = a[0].Kind == Tok.Lt;
-        string name = angled ? Spell(a.AsSpan(1, a.Length - 2)).Replace(" ", "") : _names.Name(a[0].Sym).Trim('"');
-        return Resolve(name, angled, pos, false, out _) != null || IsBuiltinHeader(name);
-    }
-
     // ---- #if ----
 
-    private bool Condition(ReadOnlySpan<Token> line, int pos)
+    private bool Condition(ReadOnlySpan<Token> line, int pos) => Evaluate(line, pos) != 0;
+
+    private long Evaluate(ReadOnlySpan<Token> line, int pos)
     {
         // "defined X" first, then macros, then every name left is 0.
         var t = new List<Token>(line.Length + 1);
@@ -632,11 +624,11 @@ public sealed partial class Preprocessor
             public bool True => V != 0;
         }
 
-        public bool Evaluate()
+        public long Evaluate()
         {
             Val v = Ternary(true);
             if (_t[_i].Kind != Tok.Eof) throw pp._map.Error(pos, "bad #if expression");
-            return v.True;
+            return v.V;
         }
 
         private Val Ternary(bool live)

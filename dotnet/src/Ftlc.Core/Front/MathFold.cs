@@ -11,7 +11,7 @@ public sealed partial class Parser
         return r == 0 || !double.IsFinite(r) ? r : r - Math.FusedMultiplyAdd(r * r, r, -x) / (3 * r * r);      // to the last bit
     }
 
-    private bool EvalCall(Expr e, out Const c)
+    private bool EvalCall(Expr e, CType to, out Const c)
     {
         c = default;
         Func? f = e.A is { Kind: ExprKind.Cast or ExprKind.Decay or ExprKind.AddrOf, A: { Fn: { } inner } } ? inner : e.A?.Fn;
@@ -19,12 +19,15 @@ public sealed partial class Parser
         Span<double> a = stackalloc double[2];
         for (int k = 0; k < e.Args.Length; k++)
         {
-            CType t = e.Args[k].Ty.Unq;
-            if (!t.IsArith || !Eval(e.Args[k], out Const v) || v.IsAddress) return false;
+            Expr arg = e.Args[k];
+            while (arg is { Kind: ExprKind.Builtin, Name: "as" }) arg = arg.Args[0];
+            CType t = arg.Ty.Unq;
+            if (!t.IsArith || !Eval(arg, out Const v) || v.IsAddress) return false;
             a[k] = t.IsFloat ? FloatFormat.Convert(v, t, CType.Double).F : (double)Get(v);
         }
         double x = a[0], y = a[1];
         string n = r.Name;
+        if (n.StartsWith("__ftl_")) n = n[(n.LastIndexOf('_') + 1)..];
         if (e.Args[0].Ty.Kind is TypeKind.Float or TypeKind.LDouble && n is [.., 'f' or 'l'] && n is not ("erf" or "ceil" or "modf")) n = n[..^1];
         double? z = e.Args.Length == 1 ? n switch
         {
@@ -46,7 +49,6 @@ public sealed partial class Parser
         };
         if (z is not { } result || (double.IsNaN(result) && !double.IsNaN(x + y))) return false;
         c.F = result;
-        CType to = e.Ty.Unq;
         if (to.IsFloat) { c = to.Kind == TypeKind.Double ? c : FloatFormat.Convert(c, CType.Double, to); return true; }
         if (!FloatFormat.ToInt(c, CType.Double, to, out Int128 i)) return false;
         c = default;

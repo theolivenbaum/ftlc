@@ -408,6 +408,7 @@ public sealed partial class Parser
         Token t = _t[_i];
         switch (K)
         {
+            case Tok.EmbedData: ExpandEmbed(); return Primary();
             case Tok.Num:
             {
                 Advance();

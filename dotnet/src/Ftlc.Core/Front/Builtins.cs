@@ -11,13 +11,16 @@ public static class Builtins
         "nondeterministic_value", "is_implicit_lifetime", "debugtrap", "readcyclecounter", "counted_by_ref", "preserve_access_index", "allow_runtime_check",
         "align_up", "align_down", "is_aligned", "verbose_trap", "operator_new", "operator_delete", "char_memchr", "assume_separate_storage", "vectorelements",
         "dump_struct", "invoke", "flt_rounds", "set_flt_rounds", "function_start", "setjmp", "longjmp", "apply", "apply_args", "return", "va_arg_pack",
-        "va_arg_pack_len", "bit_cast", "cpu_supports", "cpu_is", "cpu_init", "eh_return", "unwind_init", "tdiv", "has_attribute", "goacc_parlevel_id",
+        "va_arg_pack_len", "bit_cast", "eh_return", "unwind_init", "tdiv", "has_attribute", "goacc_parlevel_id", "clear_padding", "call_with_static_chain", "common_type", "cexpi",
+        "cexpif", "cexpil", "coro_suspended", "dwarf_reg_size", "get_vtable_pointer", "memcmp_eq", "printf_unlocked", "fprintf_unlocked", "puts_unlocked",
+        "source_location", "stack_save", "stack_restore", "structured_binding_size", "trivially_relocate", "tgmath", "next_arg", "addressof",
     ];
 
     private static readonly string[] LacksPrefix =
     [
         "elementwise_", "reduce_", "masked_", "matrix_", "bitreverse", "arm_", "aarch64_", "neon_", "sve_", "mma_", "vsx_", "altivec_", "ppc_", "wasm_",
-        "riscv_", "amdgcn_", "nvvm_", "ptx_", "s390_", "mips_", "msa_", "loongarch_", "lsx_", "lasx_", "hexagon_", "ia32_", "ftl_", "is_", "HEXAGON_",
+        "riscv_", "amdgcn_", "nvvm_", "ptx_", "s390_", "mips_", "msa_", "loongarch_", "lsx_", "lasx_", "hexagon_", "ia32_", "ftl_", "is_", "HEXAGON_", "GOMP_", "GOACC_", "_ITM_", "__asan_", "__sanitizer_",
+        "__ubsan_", "ms_va_", "_CF", "__CF", "goacc_",
     ];
 
     public static bool IsKnown(string name)
@@ -25,6 +28,7 @@ public static class Builtins
         if (name.StartsWith("__atomic_", StringComparison.Ordinal) || name.StartsWith("__sync_", StringComparison.Ordinal)) return true;
         if (!name.StartsWith("__builtin_", StringComparison.Ordinal)) return false;
         string n = name[10..];
+        if (n.EndsWith("d32", StringComparison.Ordinal) || n.EndsWith("d64", StringComparison.Ordinal) || n.EndsWith("d128", StringComparison.Ordinal)) return false;
         return n == "is_constant_evaluated" || (!Lacks.Contains(n) && !Array.Exists(LacksPrefix, p => n.StartsWith(p, StringComparison.Ordinal)));
     }
 }
@@ -79,6 +83,15 @@ public sealed partial class Parser
             case "setjmp" or "longjmp": throw Unsupported(pos, "__builtin_setjmp and __builtin_longjmp");
             case "unreachable": Args(0, pos); return Special("unreachable", CType.Void, pos);
             case "trap": Args(0, pos); return Special("trap", CType.Void, pos);
+            case "cpu_init": Args(0, pos); return IntLit(0, pos);
+            case "cpu_supports" or "cpu_is":
+            {
+                Expr a = Args(1, pos)[0];
+                Expr s = a;
+                while (s.Kind == ExprKind.Cast) s = s.A!;
+                if (s is not { Kind: ExprKind.Decay, A.Kind: ExprKind.Str }) throw Err(pos, $"the argument of __builtin_{n} must be a string literal");
+                return RuntimeCall("__builtin_" + n, pos, a);
+            }
             case "prefetch":
             {
                 Expr p = Args(1, pos, true)[0];

@@ -20,4 +20,6 @@ struct __ftl_cplxl __ftl_cdivl(struct __ftl_cplxl z, struct __ftl_cplxl w) { ret
 #undef isinf
 #undef isnan
 #undef isfinite
+long double dreml(long double x, long double y) { return remainderl(x, y); }
+long double significandl(long double x) { return scalblnl(x, -(long)ilogbl(x)); }
 #endif

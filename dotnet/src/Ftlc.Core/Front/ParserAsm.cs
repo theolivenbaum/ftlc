@@ -42,7 +42,7 @@ public sealed partial class Parser
     }
 
     private readonly List<AsmText> _asm = [];
-    private readonly Dictionary<string, Func> _asmFuncs = [];
+    private readonly Dictionary<(string, int), Func> _asmFuncs = [];
 
     private string AsmString()
     {
@@ -547,7 +547,7 @@ public sealed partial class Parser
 
     private Func AsmFunction(string text, int parameters, Dictionary<string, Const> symbols, int pos)
     {
-        if (symbols.Count == 0 && _asmFuncs.TryGetValue(text, out Func? f)) return f;
+        if (symbols.Count == 0 && _asmFuncs.TryGetValue((text, parameters), out Func? f)) return f;
         var a = new AttAssembler();
         a.Run(text, AsmFile);
         CType[] ps = new CType[parameters];
@@ -557,7 +557,7 @@ public sealed partial class Parser
         if (a.Refs.Count == 0 && a.Labels.TrueForAll(l => l.Name.StartsWith(".L") || char.IsAsciiDigit(l.Name[0])))
         {
             f.Asm!.Inline = f.Asm.Bytes.Length <= 64 && f.Asm.Align <= 1;
-            if (symbols.Count == 0) _asmFuncs.Add(text, f);
+            if (symbols.Count == 0) _asmFuncs.Add((text, parameters), f);
         }
         return f;
     }

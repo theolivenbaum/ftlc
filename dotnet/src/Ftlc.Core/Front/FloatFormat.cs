@@ -79,7 +79,7 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
     }
 
     public static bool IsNaN(in Const c, CType t) => Decode(c, t).C == Class.NaN;
-    private static bool IsQuiet(in Const c, CType t) =>
+    public static bool IsQuiet(in Const c, CType t) =>
         t.Kind == TypeKind.Float128 ? (c.Hi >> 47 & 1) != 0 : t.IsLd80 ? (c.L.M >> 62 & 1) != 0 : (BitConverter.DoubleToInt64Bits(c.F) >> 51 & 1) != 0;
     public static bool IsNegative(in Const c, CType t) => Compare(c, FromInt(0, false, t), t) == -1;
     public delegate bool Test(in Const c, CType t);

@@ -7,7 +7,7 @@ public enum Tok : byte
     Plus, Minus, Star, Slash, Percent, Amp, Pipe, Caret, Tilde, Bang, Assign, Lt, Gt, Le, Ge, EqEq, Ne, AndAnd, OrOr,
     Shl, Shr, PlusPlus, MinusMinus,
     PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq,
-    Ellipsis, Hash, HashHash, Other, PragmaPack, Placemarker,
+    Ellipsis, Hash, HashHash, Other, PragmaPack, Placemarker, EmbedData,
 }
 
 [Flags]

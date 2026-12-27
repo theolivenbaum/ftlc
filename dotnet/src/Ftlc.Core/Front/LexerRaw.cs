@@ -13,7 +13,7 @@ public static partial class Lexer
     private static int RawEnd(ReadOnlySpan<byte> s, int i)
     {
         int open = i + 1;
-        while (open < s.Length && open - i <= 17 && s[open] is not ((byte)'(' or (byte)')' or (byte)'\\' or (byte)'"') && s[open] > ' ') open++;
+        while (open < s.Length && open - i <= 17 && s[open] is not ((byte)'(' or (byte)')' or (byte)'\\') && s[open] > ' ') open++;
         if (open >= s.Length || s[open] != '(') return -1;
         ReadOnlySpan<byte> delimiter = s[(i + 1)..open];
         for (int k = open + 1; k < s.Length; k++)

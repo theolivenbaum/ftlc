@@ -280,6 +280,7 @@ public sealed partial class Parser
     {
         long bits = 0, size = 0;
         int align = 1;
+        long run = 0, left = 0;     // ms_struct: the size of the current unit of bit-fields, and its free bits
         for (int k = 0; k < d.Fields.Count; k++)
         {
             Field f = d.Fields[k];
@@ -287,10 +288,28 @@ public sealed partial class Parser
             int al = packed ? 1 : f.Ty.Align;
             if (pack > 0) al = Math.Min(al, pack);
             al = Math.Max(al, aligns[k].Align);
-            if (d.IsUnion) bits = 0;
+            if (d.IsUnion) bits = run = 0;
+            if (f.BitWidth == 0) run = 0;
             if (f.BitWidth != 0)
             {
                 long unit = f.Ty.Size * 8;
+                if (a.MsStruct)
+                {
+                    // Fields share a unit only when their types have the same size, and a unit takes all of its room.
+                    if (f.BitWidth < 0 && run == 0) continue;
+                    if (f.BitWidth < 0 || run != unit || f.BitWidth > left)
+                    {
+                        run = Math.Max(0, f.BitWidth) == 0 ? 0 : unit;
+                        bits = (bits + al * 8 - 1) / (al * 8) * (al * 8) + run;
+                        left = run;
+                        align = Math.Max(align, al);
+                    }
+                    if (f.BitWidth < 0) continue;
+                    f.Offset = bits - left;
+                    left -= f.BitWidth;
+                    size = Math.Max(size, bits / 8);
+                    continue;
+                }
                 if (f.BitWidth < 0)
                 {
                     bits = (bits + unit - 1) / unit * unit;
@@ -990,6 +1009,16 @@ public sealed partial class Parser
                 Field? fd = fields?[(int)idx];
                 CType et = fd?.Ty ?? ty.Base!;
                 long eo = off + (fd != null ? fd.Offset : idx * et.Size);
+                if (K == Tok.EmbedData && _pendingInit == null)
+                {
+                    long many = EmbedInto(et, eo, limit - idx, items);
+                    if (many > 0)
+                    {
+                        idx += many - 1;
+                        top = Math.Max(top, eo + many);
+                        goto next;
+                    }
+                }
                 if (K == Tok.LBrace && _pendingInit == null && eo < top) Forget(items, eo, et.Size, null);
                 Element(et, eo, items, fd is { BitWidth: > 0 } ? fd : null);
                 top = Math.Max(top, eo + et.Size);

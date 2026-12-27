@@ -79,7 +79,7 @@ public sealed partial class Parser
             : p.IsComplex && p.Base!.Kind == t.Kind ? t.Complex : p;
         f = new Func
         {
-            Name = name, Ty = CType.Function(Named(g.Ty.Base!), [.. g.Ty.Params.Select(Named)], g.Ty.Variadic, false), Pos = g.Pos, Runtime = true, AliasTo = g,
+            Name = name, Ty = CType.Function(stem.StartsWith("ll") ? CType.LLong : Named(g.Ty.Base!), [.. g.Ty.Params.Select(Named)], g.Ty.Variadic, false), Pos = g.Pos, Runtime = true, AliasTo = g,
         };
         _formatFunctions[name] = f;
         _prog.Funcs.Add(f);
@@ -147,6 +147,7 @@ public sealed partial class Parser
         "inf", "huge_val", "nan", "nans", "fabs", "copysign", "sqrt", "floor", "ceil", "trunc", "rint", "nearbyint", "roundeven", "fma", "signbit",
         "isnan", "isinf", "isfinite", "finite", "isnormal", "isinf_sign", "issubnormal", "iszero", "issignaling", "iseqsig", "isgreater", "isgreaterequal", "isless",
         "islessequal", "islessgreater", "isunordered", "fpclassify", "creal", "cimag", "conj",
+        "iceil", "lceil", "llceil", "ifloor", "lfloor", "llfloor", "irint", "iround",
     ];
 
     /// <summary>__builtin_NAME, where NAME may end in the suffix of a type.</summary>
@@ -174,6 +175,12 @@ public sealed partial class Parser
         if (a.Count != want) throw Err(pos, $"wrong number of arguments to '__builtin_{n}'");
         switch (n)
         {
+            case ['i' or 'l', .. "ceil" or "floor" or "rint" or "round"] or "llceil" or "llfloor":
+            {
+                string f = n.StartsWith("ll") ? n[2..] : n[1..];
+                f += t.Kind switch { TypeKind.Float => "f", TypeKind.LDouble => "l", TypeKind.Float128 => "f128", _ => "" };
+                return Cast(MakeCall(FuncPtr(RuntimeNamed(f)!, pos), a, pos), n[0] == 'i' ? CType.Int : n[1] == 'l' ? CType.LLong : CType.Long);
+            }
             case "inf" or "huge_val": return Literal(FloatFormat.Infinity(t), t, pos);
             case "nan" or "nans":
             {
@@ -240,12 +247,17 @@ public sealed partial class Parser
                 _ => Unordered(),
             };
             Expr Unordered() => Binary(ExprKind.LogOr, Binary(ExprKind.Ne, VarRef(x, pos), VarRef(x, pos), pos), Binary(ExprKind.Ne, VarRef(y, pos), VarRef(y, pos), pos), pos);
-            if (t.IsMemory && n is not ("isunordered" or "iseqsig")) two = Binary(ExprKind.LogAnd, Not(Unordered()), two, pos);
             return Then(s0, Then(s1, two));
         }
         if (IsNumber(Cast(last, t)) && FoldTest(n, Cast(last, t), t, a, pos) is { } known) return known;
         if (n == "issignaling")
         {
+            if (t.Kind == TypeKind.Float16 && last is { IsLvalue: true, Ty.Kind: TypeKind.Float16 })
+            {
+                // Reading it as a number would make it quiet.
+                Expr bits = Binary(ExprKind.BitAnd, MakeDeref(Cast(MakeAddr(last, pos), CType.UShort.With(last.Ty.Q).Ptr, true), pos), IntLit(0x7FFF, pos), pos);
+                return Binary(ExprKind.Lt, Cast(Binary(ExprKind.Sub, bits, IntLit(0x7C01, pos), pos), CType.UInt), IntLit(0x1FF, pos, CType.UInt), pos);
+            }
             string f = t.Kind switch { TypeKind.Float or TypeKind.BFloat16 => "__ftl_issignalingf", TypeKind.LDouble when t.IsLd80 => "__ftl_x87_issignaling", TypeKind.Float128 => "__ftl_f128_issignaling", _ => "issignaling" };
             return RuntimeCall(f, pos, Cast(last, t));
         }
@@ -295,6 +307,7 @@ public sealed partial class Parser
         {
             "isnan" => IntLit(nan ? 1 : 0, pos), "isinf" => IntLit(inf ? 1 : 0, pos), "isinf_sign" => IntLit(inf ? neg ? -1 : 1 : 0, pos),
             "isfinite" => IntLit(nan || inf ? 0 : 1, pos), "isnormal" => IntLit(nan || inf || zero || small ? 0 : 1, pos), "iszero" => IntLit(zero ? 1 : 0, pos),
+            "issignaling" => IntLit(nan && !FloatFormat.IsQuiet(c, t) ? 1 : 0, pos),
             "issubnormal" => IntLit(small ? 1 : 0, pos), "fpclassify" => nan ? a[0] : inf ? a[1] : zero ? a[4] : small ? a[3] : a[2], _ => null,
         };
     }
