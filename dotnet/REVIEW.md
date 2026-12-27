@@ -183,8 +183,8 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 `kernels -O2` is now 56 to 76 ms, measured while other work ran on the machine; hello got faster, because only what a program
 uses of the runtime is parsed and compiled. A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.75 times, `-O3` 0.78, original 0.80, GCC
-without vectorizing 1.5, Clang 0.97. @@BENCH@@
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels: port `-O2` 0.71 times, `-O3` 0.71, original 0.80, GCC
+without vectorizing 1.47, Clang 0.96. Slower than the original: `strings` and `nqueens` (15 to 20 %), `trees` (15 to 20 %), `sort` (5 %).
 What closed the gaps to the original: wide constants in registers where a loop uses them, one multiplication for 32-bit divisions, signs
 known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
 read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
