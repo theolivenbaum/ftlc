@@ -100,7 +100,7 @@ public sealed partial class Preprocessor : IMacroTrace
             if (!IsBuiltinHeader(name)) throw new CompileError($"'{name}' file not found");
             return _map.Add("<command line>", Encoding.UTF8.GetBytes($"#include <{name}>\n"));
         }
-        SourceFile f = _map.Add(path, _files.Read(path)!);
+        SourceFile f = _map.Add(path, _files.Read(path)!, cxx: Cxx);
         f.Dir = dir;
         NoteHeader(path, false);
         return f;

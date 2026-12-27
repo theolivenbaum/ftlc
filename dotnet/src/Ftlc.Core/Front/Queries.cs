@@ -46,7 +46,7 @@ public sealed partial class Preprocessor
     private bool HasInclude(ReadOnlySpan<Token> a, int pos, bool next)
     {
         if (a[0].Kind is not (Tok.Lt or Tok.Str)) a = ExpandList(a);
-        return a.Length > 0 && FileName(ref a, out string name, out bool angled) && (Resolve(name, angled, pos, next, out _) != null || IsBuiltinHeader(name));
+        return a.Length > 0 && FileName(ref a, out string name, out bool angled) && (Resolve(name, angled, pos, next, out _) != null || IsBuiltinHeader(name) || (Cxx && CxxNames.Contains(name)));
     }
 
     /// <summary>"name" or &lt;name&gt;, and what follows it.</summary>

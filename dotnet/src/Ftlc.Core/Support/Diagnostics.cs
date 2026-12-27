@@ -7,6 +7,8 @@ namespace Ftlc.Support;
 public sealed class CompileError : Exception
 {
     public Diagnostic Diagnostic { get; }
+    /// <summary>Nothing else is to be tried: the program uses what is not supported.</summary>
+    public bool Fatal => Diagnostic.Message.Contains("FTLC does not support", StringComparison.Ordinal);
     /// <summary>The message is already what the user sees.</summary>
     public bool Rendered { get; init; }
 
@@ -69,12 +71,12 @@ public sealed class SourceFile
     private List<(int From, int Delta, string? File)>? _marks;
 
     /// <summary>With <paramref name="data"/>: no program, so a backslash or a byte order mark is a byte like others.</summary>
-    public SourceFile(string path, byte[] original, int basePos, bool data = false)
+    public SourceFile(string path, byte[] original, int basePos, bool data = false, bool cxx = false)
     {
         if (data) { (Path, Original, Text, Base) = (path, original, original, basePos); return; }
         if (original.AsSpan().StartsWith("\uFEFF"u8)) original = original[3..];
         (Path, Original, Base) = (path, original, basePos);
-        Text = Front.Lexer.JoinLines(original, out _anchors);
+        Text = Front.Lexer.JoinLines(original, out _anchors, cxx);
     }
 
     public string Path { get; }
@@ -152,9 +154,9 @@ public sealed class SourceMap
     public SourceMap() { }
     public SourceMap(SourceMap seed) { _files.AddRange(seed._files); _next = seed._next; }
 
-    public SourceFile Add(string path, byte[] text, bool data = false)
+    public SourceFile Add(string path, byte[] text, bool data = false, bool cxx = false)
     {
-        var f = new SourceFile(path, text, _next, data);
+        var f = new SourceFile(path, text, _next, data, cxx);
         _next = checked(_next + f.Text.Length + 1);
         _files.Add(f);
         return f;
@@ -203,5 +205,8 @@ public sealed class SourceMap
 
     public string Describe(int pos) => At(pos) is { Line: > 0 } p ? $"{p.File}:{p.Line}:{p.Column}" : "ftlc";
 
-    public CompileError Error(int pos, string message) => new(new Diagnostic(pos, message), Describe(pos));
+    // For work on the compiler itself: where an error comes from.
+    private static readonly bool Trace = Environment.GetEnvironmentVariable("FTLC_STACK") == "1";
+
+    public CompileError Error(int pos, string message) => new(new Diagnostic(pos, Trace ? $"{message}\n{Environment.StackTrace}" : message), Describe(pos));
 }

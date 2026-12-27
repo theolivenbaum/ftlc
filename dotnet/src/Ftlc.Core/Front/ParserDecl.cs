@@ -38,6 +38,7 @@ public sealed partial class Parser
 
     private bool StartsType(int at = 0)
     {
+        if (_cxx) return XStartsType(at);
         Token t = _t[_i + at];
         if (t.Kind == Tok.LBracket && _t[_i + at + 1].Kind == Tok.LBracket) return true;
         if (t.Kind != Tok.Ident) return false;
@@ -583,6 +584,7 @@ public sealed partial class Parser
     /// <summary>A type name within an expression. What computes its array sizes has to run before the expression.</summary>
     private CType TypeName(out List<Stmt>? sizes)
     {
+        if (_cxx) { sizes = null; return TypeId(); }
         var outer = _pendingVla;
         _pendingVla = null;
         CType t = TypeName();

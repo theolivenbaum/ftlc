@@ -28,7 +28,7 @@ public static partial class Lexer
     /// <summary>Removes backslash-newline pairs, and adds the newlines back at the end of the logical line, so that the
     /// numbers of later lines do not change. Returns the input itself when there is nothing to do. The anchors say where
     /// the parts came from (see <see cref="SourceFile"/>).</summary>
-    public static byte[] JoinLines(byte[] text, out int[]? anchors)
+    public static byte[] JoinLines(byte[] text, out int[]? anchors, bool cxx = false)
     {
         anchors = null;
         if (text.AsSpan().IndexOf("\\\n"u8) < 0 && text.AsSpan().IndexOf("\\\r\n"u8) < 0) return text;
@@ -87,7 +87,7 @@ public static partial class Lexer
         return i;
     }
 
-    public static Token[] Lex(SourceFile file, Interner names, SourceMap map)
+    public static Token[] Lex(SourceFile file, Interner names, SourceMap map, bool cxx = false)
     {
         ReadOnlySpan<byte> s = file.Text;
         var o = ArrayPool<Token>.Shared.Rent(s.Length / 3 + 64);
@@ -136,10 +136,17 @@ public static partial class Lexer
                 else if (cls != 0)
                 {
                     i = NameEnd(s, i);
-                    if (i < s.Length && s[i] is (byte)'"' or (byte)'\'' && IsPrefix(s[start..i]))
+                    if (cxx && i < s.Length && s[i] == '"' && RawPrefix(s[start..i]) is >= 0 and var pre)
+                    {
+                        kind = Tok.Str;
+                        sym = names.Intern(Raw(s, start, pre, ref i, file, map));
+                    }
+                    else if (i < s.Length && s[i] is (byte)'"' or (byte)'\'' && IsPrefix(s[start..i]))
                     {
                         kind = s[i] == '"' ? Tok.Str : Tok.Char;
                         i = LiteralEnd(s, i, file, map);
+                        if (cxx) i = SuffixEnd(s, i);
+                        sym = names.Intern(s[start..i]);
                     }
                     else if (i < s.Length && s[i] == '"' && s[i - 1] == 'R' && IsRawPrefix(s[start..i]) && RawEnd(s, i) is > 0 and var raw)
                     {
@@ -147,7 +154,8 @@ public static partial class Lexer
                         i = raw;
                     }
                     else kind = Tok.Ident;
-                    if (i < s.Length && s[i] == '\\' && kind == Tok.Ident)
+                    if (sym != 0) { }
+                    else if (i < s.Length && s[i] == '\\' && kind == Tok.Ident)
                     {
                         i = start;
                         List<byte> name = [];
@@ -160,6 +168,7 @@ public static partial class Lexer
                 {
                     kind = c == '"' ? Tok.Str : Tok.Char;
                     i = LiteralEnd(s, i, file, map);
+                    if (cxx) i = SuffixEnd(s, i);
                     sym = names.Intern(s[start..i]);
                 }
                 else
@@ -266,6 +275,7 @@ public static partial class Lexer
                 if (d == '<') { i++; if (e == '=') { i++; return Tok.ShlEq; } return Tok.Shl; }
                 if (d == ':') { i++; return Tok.LBracket; }
                 if (d == '%') { i++; return Tok.LBrace; }
+                if (d == '=' && e == '>') { i += 2; return Tok.Spaceship; }
                 return Eq(d, ref i, Tok.Le, Tok.Lt);
             case (byte)'>':
                 if (d == '>') { i++; if (e == '=') { i++; return Tok.ShrEq; } return Tok.Shr; }
@@ -290,7 +300,7 @@ public static partial class Lexer
         Tok.Question => "?"u8, Tok.Colon => ":"u8, Tok.ColonColon => "::"u8, Tok.Plus => "+"u8, Tok.Minus => "-"u8,
         Tok.Star => "*"u8, Tok.Slash => "/"u8, Tok.Percent => "%"u8, Tok.Amp => "&"u8, Tok.Pipe => "|"u8,
         Tok.Caret => "^"u8, Tok.Tilde => "~"u8, Tok.Bang => "!"u8, Tok.Assign => "="u8, Tok.Lt => "<"u8, Tok.Gt => ">"u8,
-        Tok.Le => "<="u8, Tok.Ge => ">="u8, Tok.EqEq => "=="u8, Tok.Ne => "!="u8, Tok.AndAnd => "&&"u8, Tok.OrOr => "||"u8,
+        Tok.Le => "<="u8, Tok.Spaceship => "<=>"u8, Tok.Ge => ">="u8, Tok.EqEq => "=="u8, Tok.Ne => "!="u8, Tok.AndAnd => "&&"u8, Tok.OrOr => "||"u8,
         Tok.Shl => "<<"u8, Tok.Shr => ">>"u8, Tok.PlusPlus => "++"u8, Tok.MinusMinus => "--"u8, Tok.PlusEq => "+="u8,
         Tok.MinusEq => "-="u8, Tok.StarEq => "*="u8, Tok.SlashEq => "/="u8, Tok.PercentEq => "%="u8, Tok.AmpEq => "&="u8,
         Tok.PipeEq => "|="u8, Tok.CaretEq => "^="u8, Tok.ShlEq => "<<="u8, Tok.ShrEq => ">>="u8, Tok.Ellipsis => "..."u8,
