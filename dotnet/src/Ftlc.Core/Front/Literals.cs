@@ -123,12 +123,13 @@ public static class Literals
             else if (!(suf.SequenceEqual("F64"u8) || suf.SequenceEqual("f64"u8) || suf.SequenceEqual("F32x"u8))) return null;
         }
         exp = Math.Clamp(exp, -100000, 100000);
-        if (!hex && !ld)
+        bool x87 = ld && Target.Current.X87;
+        if (!hex && !x87)
         {
             ReadOnlySpan<byte> text = t[..end];
             double f = single ? float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
                 : double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-            return new Number(0, f, default, true, single, false, false, 0, true);
+            return new Number(0, f, default, true, single, ld, false, 0, true);
         }
         BigInteger num = m, den = 1;
         if (hex)
@@ -141,7 +142,7 @@ public static class Literals
             int e10 = Exponent((long)exp + scale, (long)(m.GetBitLength() * 0.30103), 5200);
             if (e10 >= 0) num *= BigInteger.Pow(10, e10); else den = BigInteger.Pow(10, -e10);
         }
-        if (ld)
+        if (x87)
         {
             var (lm, le) = RoundTo(num, den, 64, -16445, 16383);
             Ld80 v = lm == 0 ? default : le > 16383 ? new Ld80(1UL << 63, 0x7FFF)
@@ -151,7 +152,7 @@ public static class Literals
         var (dm, de) = single ? RoundTo(num, den, 24, -149, 127) : RoundTo(num, den, 53, -1074, 1023);
         int p = single ? 24 : 53, max = single ? 127 : 1023;
         double r = dm == 0 ? 0 : de > max ? double.PositiveInfinity : Math.ScaleB((double)dm, de - (p - 1));
-        return new Number(0, r, default, true, single, false, false, 0, !hex);
+        return new Number(0, r, default, true, single, ld, false, 0, !hex);
     }
 
     /// <summary>The exponent, limited only where the value is far outside every format: one with 20,000 digits can be
@@ -188,7 +189,7 @@ public static class Literals
             if (t[0] == '\\') c = Escape(ref t, out _);
             else if (prefix is 'L' or 'u' or 'U') c = Utf8(ref t);
             else { c = t[0]; t = t[1..]; }
-            v = prefix is 'L' or 'u' or 'U' ? (int)c : count == 0 ? (sbyte)c : v << 8 | (byte)c;
+            v = prefix is 'L' or 'u' or 'U' ? (int)c : count == 0 ? Target.Current.CharSigned ? (sbyte)c : (byte)c : v << 8 | (byte)c;
             count++;
         }
         return v;

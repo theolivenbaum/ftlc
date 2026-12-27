@@ -4,16 +4,17 @@ namespace Ftlc.Backend;
 
 /// <summary>Instruction selection by marking: a folded instruction emits nothing itself; its user emits it as an
 /// immediate, an address, a memory operand or a condition.</summary>
-public sealed class Folding
+public class Folding
 {
-    private readonly bool[] _folded;
-    private readonly Function _f;
+    protected readonly bool[] _folded;
+    protected readonly Function _f;
 
     public bool IsFolded(Inst i) => i.Id < _folded.Length && _folded[i.Id];
 
     public static bool Remat(Inst i) => i.Op is Op.Const or Op.FConst or Op.GlobalAddr or Op.FuncAddr or Op.TlsAddr or Op.LabelAddr or Op.Alloca;
 
-    public Folding(Function f, bool optimize)
+    /// <summary>Nothing folded yet: for the selection of another machine.</summary>
+    protected Folding(Function f)
     {
         _f = f;
         f.Renumber();
@@ -21,6 +22,10 @@ public sealed class Folding
         int n = 0;
         foreach (Block b in f.Blocks) n += b.Insts.Count;
         _folded = new bool[n];
+    }
+
+    public Folding(Function f, bool optimize) : this(f)
+    {
         foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (Remat(i)) _folded[i.Id] = true;
         if (optimize) Mark();
         else
