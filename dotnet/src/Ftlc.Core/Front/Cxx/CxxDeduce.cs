@@ -382,8 +382,8 @@ public sealed partial class Parser
                 {
                     Array.Copy(start, _r, _r.Length);
                     if (f.X!.AutoRet) _p.NeedType(f);
-                    CType a = p.Kind is TypeKind.Ref or TypeKind.RRef ? f.Ty : f.Ty.Ptr;
-                    if (p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam) a = RefTo(f.Ty, false);
+                    CType a = p.Kind is TypeKind.Ref or TypeKind.RRef && !x.Addressed ? f.Ty : f.Ty.Ptr;
+                    if (!x.Addressed && p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam) a = RefTo(f.Ty, false);
                     if (!Unify(q, a)) continue;
                     n++;
                     found = (TArg?[])_r.Clone();
@@ -392,7 +392,7 @@ public sealed partial class Parser
                 return n > 0;
             }
             if (x.Targs != null)
-                try { _p._sfinae++; Expr s = _p.Single(e); return Unify(q, p.Kind is TypeKind.Ref or TypeKind.RRef ? p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam ? RefTo(s.Ty, false) : s.Ty : s.Ty.Ptr); }
+                try { _p._sfinae++; Expr s = _p.Single(e); return Unify(q, p.Kind is TypeKind.Ref or TypeKind.RRef && !x.Addressed ? p.Kind == TypeKind.RRef && q.Kind == TypeKind.TParam ? RefTo(s.Ty, false) : s.Ty : s.Ty.Ptr); }
                 catch (CompileError er) when (!er.Fatal) { return true; }
                 finally { _p._sfinae--; }
             return q.Kind != TypeKind.TParam;

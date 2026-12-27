@@ -33,6 +33,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.List) throw Err(e.Pos, "a braced list where a value is needed");
         if (e.Kind == ExprKind.Pseudo) throw Err(e.Pos, "invalid use of a pseudo-destructor");
         if (e.Ty.Kind == TypeKind.Func && e.Fn != null && e.Kind == ExprKind.Deref) return e.A!;
+        if (e.X?.Value is { Kind: ExprKind.Int } cv && !e.Ty.Volatile && SameType(cv.Ty, e.Ty.Unq)) return CopyLvalue(cv, e.Pos);
         if (e is { Kind: ExprKind.Var, V.X: { Const: { } k, RefConst: false } } && k.Kind is ExprKind.Int && !e.Ty.Volatile && SameType(k.Ty, e.Ty.Unq)) return CopyLvalue(k, e.Pos);
         return Rvalue(e);
     }
@@ -470,7 +471,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl)
         {
             Func g = Pick(e, t) ?? throw NoConv(e, to, pos);
-            return FuncValue(g, t, pos);
+            return e.X?.Drop is { } o ? Then2(Discarded(o), FuncValue(g, t, pos)) : FuncValue(g, t, pos);
         }
         if (IsClass(e.Ty))
         {

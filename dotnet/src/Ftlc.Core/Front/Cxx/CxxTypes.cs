@@ -228,6 +228,9 @@ public sealed class ExprInfo
     public List<Func>? Fns;             // Ovl
     public List<Template>? Tmpls;
     public Expr? Obj;                   // Ovl: the object of a member
+    public Expr? Drop;                  // Ovl: the object before a static member, only evaluated
+    public Expr? Value;                 // of a captured constant: reading it is still constant
+    public (Expr C, Expr A, Expr B)? Bits;  // the value of ?: between bit-fields, which can also be assigned to
     public CType? Named;                // Ovl: the class it was found in
     public TArg[]? Targs;               // Ovl: explicit template arguments
     public bool Qualified, NoAdl, Implicit;

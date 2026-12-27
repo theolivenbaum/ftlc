@@ -1816,7 +1816,7 @@ public sealed partial class Parser
                 Sym n = where.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = !_lib });
                 if (y != null) n.Tag = y.Ty;
                 if (into != null) at.Put(d.Name, n);
-                if (!s.Static && !InAnonymous(where) && ((t.Q & Quals.Const) == 0 || s.Extern || s.Inline)) v.X.Decl = new Spec2 { Ty = t };
+                if (!s.Static && !InAnonymous(where) && ((CvOf(t) & (Quals.Const | Quals.Volatile)) != Quals.Const && !s.Constexpr || s.Extern || s.Inline)) v.X.Decl = new Spec2 { Ty = t };
                 if (where.Root || _cLinkage || (_lib && s.Extern))
                     if (Lookup(d.Name) is { Kind: SymKind.Var, V.Runtime: true } r && s.Extern) v.Fallback = r.V;
             }

@@ -382,6 +382,11 @@ public sealed partial class Parser
             return UserOp("=", [l, r], pos) ?? throw Err(pos, $"no match for 'operator=' (operand types are '{TypeText(l.Ty)}' and '{(r.Kind == ExprKind.List ? "<brace-enclosed initializer list>" : r.Kind == ExprKind.Ovl ? "<overloaded function>" : TypeText(r.Ty))}')");
         }
         if (l.Ty.Enum != null && UserOp("=", [l, r], pos) is { } u) return u;
+        if (l.X?.Bits is var (bc, ba, bb))
+        {
+            var (set, y) = Once(Coerce(r, ba.Ty.Unq, pos));
+            return Before(set, new Expr(ExprKind.Cond, ba.Ty.Unq, pos) { A = bc, B = Plained(XAssign(ba, VarRef(y, pos), pos)), C = Plained(XAssign(bb, VarRef(y, pos), pos)) });
+        }
         CheckModifiable(l, pos, "left operand of assignment");
         l = Lvalued(l);
         Expr v = ParamValue(Coerce(r, l.Ty.Unq, pos), l.Ty.Unq);
@@ -481,6 +486,7 @@ public sealed partial class Parser
             }
             else return CondObj(c, a, b, x.Unq.With(x.Q | y.Q), pos);
         }
+        (Expr, Expr, Expr)? bits = c.Kind != ExprKind.Int && IsLv(a) && IsLv(b) && SameUnq(x, y) && (IsBits(a) || IsBits(b)) && !HasEffects(a) && !HasEffects(b) ? (c, CopyLvalue(a, pos), CopyLvalue(b, pos)) : null;
         a = XRvalue(a);
         b = XRvalue(b);
         x = a.Ty.Unq; y = b.Ty.Unq;
@@ -494,7 +500,7 @@ public sealed partial class Parser
         a = ParamValue(ImplicitTo(a, r, pos), r);
         b = ParamValue(ImplicitTo(b, r, pos), r);
         if (c.Kind == ExprKind.Int) { Expr v = c.I != 0 ? a : b; if (v.X != null) { v = new Expr(ExprKind.Cast, r, pos) { A = v }; } return v; }
-        return new Expr(ExprKind.Cond, r, pos) { A = c, B = a, C = b };
+        return new Expr(ExprKind.Cond, r, pos) { A = c, B = a, C = b, X = bits != null ? new ExprInfo { Bits = bits } : null };
     }
 
     private static bool IsThrow(Expr e) => e.Ty.Kind == TypeKind.Void && e.X is { IsThrow: true };
@@ -695,7 +701,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Ovl)
         {
             if (e.B != null) throw Err(pos, "invalid use of a pointer to member");
-            if (e.X!.Obj != null && !e.X.Implicit && e.X.Fns?.Exists(f => f.X!.Static) == true) { Expr s = new(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = e.X.Fns.FindAll(f => f.X!.Static), Targs = e.X.Targs, Name = e.X.Name, NoAdl = true, Addressed = true } }; return s.X!.Fns!.Count == 1 ? Then2(Discarded(e.X.Obj), XRvalue(Single(s))) : s; }
+            if (e.X!.Obj != null && !e.X.Implicit && e.X.Fns?.Exists(f => f.X!.Static) == true) { Expr s = new(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = e.X.Fns.FindAll(f => f.X!.Static), Targs = e.X.Targs, Name = e.X.Name, NoAdl = true, Addressed = true, Drop = e.X.Obj } }; return s.X!.Fns!.Count == 1 ? Then2(Discarded(e.X.Obj), XRvalue(Single(s))) : s; }
             if (e.X!.Obj != null && !e.X.Implicit) throw Err(pos, "ISO C++ forbids taking the address of a bound member function");
             if (e.X.Named != null && !paren && SingleMember(e) is { } m) return m;
             if (e.X.Fns is { Count: 1 } && e.X.Tmpls is null or [] && e.X.Targs == null) return XRvalue(Single(e));
