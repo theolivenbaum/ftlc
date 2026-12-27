@@ -11,6 +11,7 @@ const string Usage = """
       --count N      programs (default: until interrupted or --seconds)
       --seconds N    stop after that time
       --jobs N       programs at a time (default: half of the processors)
+      --loops        programs of vectorizable loops only
       --ref PATH     also test this FTLC binary (the C++ one)
       --no-port      test only the reference
       --out DIR      failing programs, whole and reduced (default: fuzz-out)
@@ -24,7 +25,7 @@ var files = new List<string>();
 int seed = Environment.TickCount & 0xFFFFFF, count = int.MaxValue, jobs = Math.Max(1, Environment.ProcessorCount / 2), seconds = 0;
 string? reference = null;
 string dir = "fuzz-out", command = "fuzz";
-bool port = true, reduce = true;
+bool port = true, reduce = true, loops = false;
 for (int k = 0; k < args.Length; k++)
 {
     int Number() => int.Parse(args[++k]);
@@ -36,6 +37,7 @@ for (int k = 0; k < args.Length; k++)
         case "--seconds": seconds = Number(); break;
         case "--jobs": jobs = Number(); break;
         case "--ref": reference = args[++k]; break;
+        case "--loops": loops = true; break;
         case "--no-port": port = false; break;
         case "--out": dir = args[++k]; break;
         case "--no-reduce": reduce = false; break;
@@ -43,7 +45,8 @@ for (int k = 0; k < args.Length; k++)
         default: files.Add(args[k]); break;
     }
 }
-if (command == "gen") { Console.Write(new Generator(int.Parse(files[0])).Generate()); return 0; }
+Node Make(int from) => loops ? new Generator(from).GenerateLoops() : new Generator(from).Generate();
+if (command == "gen") { Console.Write(Make(int.Parse(files[0]))); return 0; }
 if (command == "asm") return await Listing.ShowAsync(files[0], files.Count > 1 ? files[1] : null, cancel.Token);
 
 if (seconds > 0) cancel.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -61,7 +64,7 @@ Task producer = Task.Run(async () =>
     try
     {
         if (command == "check") foreach (string f in files) await queue.Writer.WriteAsync((Path.GetFileNameWithoutExtension(f), File.ReadAllText(f)), cancel.Token);
-        else for (int k = 0; k < count; k++) await queue.Writer.WriteAsync(((seed + k).ToString(), new Generator(seed + k).Generate()), cancel.Token);
+        else for (int k = 0; k < count; k++) await queue.Writer.WriteAsync(((seed + k).ToString(), Make(seed + k)), cancel.Token);
     }
     catch (OperationCanceledException) { }
     finally { queue.Writer.Complete(); }

@@ -1,3 +1,4 @@
+using Ftlc.IR;
 using System.Buffers.Binary;
 using System.Text;
 using Ftlc.Front;
@@ -6,7 +7,7 @@ namespace Ftlc.Backend.Windows;
 
 public sealed class WindowsBackEnd : BackEnd
 {
-    public override ICodeGen NewGenerator(IR.VectorPool vectors) => new Codegen(vectors);
+    public override ICodeGen NewGenerator(VectorPool constants) => new Codegen(constants);
     public override bool Provides(Func f) => Win64.Import(f) != null || f.Runtime && f.Name is "__ftl_host_entry" or "__ftl_fnptr_raw" or "sigsetjmp"
         || MachineCode.Is(f) && Array.IndexOf(MachineCode.Linux, f.Name) < 0;
 

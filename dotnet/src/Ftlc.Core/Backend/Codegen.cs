@@ -118,6 +118,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 if (i.Op == Op.Call) outgoing = Math.Max(outgoing, StackArgs(i.Args!));
         _slotBase = outgoing;
         size = outgoing + 8L * _ra.Slots;
+        if (_f.Blocks.Exists(b => b.Insts.Exists(i => i.Op is Op.VX86 or Op.VGather or Op.VStr))) { _parkAt = (int)size; size += 64; }
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
                 if (i.Op == Op.Alloca && i.Uses > 0)
@@ -141,6 +142,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     }
 
     private int _align;
+    private int _parkAt;        // where the registers wait that an instruction with fixed ones takes
     private readonly Dictionary<Inst, long> _allocaAt = [];
 
     private static int StackArgs(Inst[] args)
@@ -1018,7 +1020,9 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             case Op.AsmOp: Asm(i); break;
             case Op.MemCopy: Copy(i.A!, i.B!, i.Imm); break;
             case Op.MemZero: Copy(i.A!, null, i.Imm); break;
-            case >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore: Vector(i); break;
+            case >= Op.VConst and <= Op.VX86 or Op.VMaskLoad or Op.VMaskStore or Op.VGather or Op.VStr: Vector(i); break;
+            case Op.Trap when i.Sym != null: throw new CompileError(i.Sym.Name);
+            case Op.X86Int: X86Integer(i, w); break;
             case Op.Trap: _a.Byte(0x0F); _a.Byte(0x0B); break;
             default: throw new InvalidOperationException($"{_f.Name}: no code for {i}");
         }

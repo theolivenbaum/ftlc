@@ -55,12 +55,18 @@ public sealed class Checker(IReadOnlyList<Tool> tools)
     }
 
     /// <summary>Whether a smaller program still shows a failure of the same kind.</summary>
-    public async Task<bool> StillFailsAsync(Node program, Tool t, bool wrongOutput, int worker, CancellationToken ct)
+    public async Task<bool> StillFailsAsync(Node program, Tool t, bool wrongOutput, int worker, CancellationToken ct, bool quick = false)
     {
         string work = Work(worker), source = Path.Combine(work, "r.c");
         await File.WriteAllTextAsync(source, program.ToString(), ct);
         Outcome o = await TryAsync(t, source, work, ct);
         if (wrongOutput != (o.Ok || !o.Text.StartsWith("compile:", StringComparison.Ordinal))) return false;
+        // Most smaller programs do not fail: the port without optimization says so sooner than two compilers.
+        if (o.Ok && t is Port { Level: > 0 } && await TryAsync(new Port(0), source, work, ct) is { Ok: true } p)
+        {
+            if (p.Text == o.Text) return false;
+            if (quick) return true;
+        }
         if (await JudgeAsync(source, work, ct) is not { Expected: { } e } || (o.Ok && o.Text == e)) return false;
         return await TryAsync(Sanitized, source, work, ct) is { Ok: true } s && s.Text == e;
     }
@@ -76,13 +82,29 @@ public sealed class Checker(IReadOnlyList<Tool> tools)
 /// <summary>Makes a failing program small: removes statements, replaces expressions by simpler ones, while it fails.</summary>
 public sealed class Reducer(Checker checker, Tool tool, int worker)
 {
+    /// <summary>First with the port's own unoptimized code as the judge, which is fast; when the others do not confirm what
+    /// comes out, again with them.</summary>
     public async Task<Node> RunAsync(Node program, CancellationToken ct)
     {
+        var whole = program.All().Select(n => (Node: n, n.Parts)).ToList();
+        _quick = true;
+        await ReduceAsync(program, ct);
+        if (await checker.StillFailsAsync(program, tool, _wrong, worker, ct)) return program;
+        foreach (var (n, parts) in whole) n.Parts = parts;
+        _quick = false;
+        return await ReduceAsync(program, ct);
+    }
+
+    private bool _quick, _wrong;
+
+    private async Task<Node> ReduceAsync(Node program, CancellationToken ct)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(120));
+        limit.CancelAfter(TimeSpan.FromSeconds(_quick ? 60 : 120));
         try
         {
             bool wrong = (await checker.CheckAsync(program, worker, ct)).Failures.Find(f => f.Tool == tool) is { } f0 && !f0.Why.StartsWith("compile:", StringComparison.Ordinal);
+            _wrong = wrong;
             for (bool changed = true; changed;)
             {
                 changed = false;
@@ -101,7 +123,7 @@ public sealed class Reducer(Checker checker, Tool tool, int worker)
                             object[] old = n.Parts;
                             n.Parts = smaller;
                             bool keep = false;
-                            try { keep = await checker.StillFailsAsync(program, tool, wrong, worker, limit.Token); }
+                            try { keep = await checker.StillFailsAsync(program, tool, wrong, worker, limit.Token, _quick); }
                             finally { if (!keep) n.Parts = old; }
                             if (!keep) continue;
                             changed = true;
@@ -128,7 +150,7 @@ public sealed class Reducer(Checker checker, Tool tool, int worker)
                 var old = chunk.Select(n => n.Parts).ToList();
                 foreach (Node n in chunk) n.Parts = [];
                 bool keep = false;
-                try { keep = await checker.StillFailsAsync(program, tool, wrong, worker, ct); }
+                try { keep = await checker.StillFailsAsync(program, tool, wrong, worker, ct, _quick); }
                 finally { if (!keep) for (int k = 0; k < chunk.Count; k++) chunk[k].Parts = old[k]; }
                 any |= keep;
             }

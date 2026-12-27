@@ -245,7 +245,7 @@ public sealed class Unroll
         if (f.NoPromote || f.HasLabels) return false;
         LoopPasses.Preheaders(f);
         List<Loop>? work = null;
-        foreach (Loop l in f.Loops) if (l.Body.Count == 1 && l.Preheader != null) (work ??= []).Add(l);
+        foreach (Loop l in f.Loops) if (l.Body.Count == 1 && !l.Head.Vector && l.Preheader != null) (work ??= []).Add(l);
         if (work == null) return false;
         bool any = false;
         foreach (Loop l in work) any |= Several(f, l);

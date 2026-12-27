@@ -69,6 +69,9 @@ public sealed class Preprocessor
         _vaOpt = names.Intern("__VA_OPT__"); _onceName = names.Intern("once"); _pack = names.Intern("pack");
         _push = names.Intern("push"); _pop = names.Intern("pop");
         DefineAll(TargetMacros.Predefined);
+        if (Target.Current.Arch == Arch.X64)
+            foreach ((string name, bool on) in Isa.Macros())
+                if (on) DefineAll([name + " 1"]); else _macros.Remove(names.Intern(name));
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter),
                      ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin),
                      ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasAttribute),
@@ -324,6 +327,24 @@ public sealed class Preprocessor
             ProcessFileKeepingStack(_map.Add(path, Lexer.JoinLines(text)));
             return;
         }
+        if (Intrinsics.Contains(name) && Target.Current.Arch == Arch.X64)
+        {
+            DefineHeaderMacros();
+            if (_intrinsics) return;
+            _intrinsics = true;
+            ProcessFile(_map.Add("<immintrin.h>", Lexer.JoinLines(Encoding.UTF8.GetBytes(string.Join('\n', Resource.Lines("hdr/x86intrin").Where(l => !l.Contains("__bf16 "))
+                // Used there before they are declared.
+                .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " __m512 _mm512_set1_ps(float); __m512d _mm512_set1_pd(double);" : l))))));
+            // Some of these name functions of the text: they take the constant that has to be an immediate.
+            DefineAll(Resource.Lines("hdr/x86macros"), keep: true);
+            return;
+        }
+        if (name == "cpuid.h" && Target.Current.Arch == Arch.X64)
+        {
+            DefineHeaderMacros();
+            DefineAll(Resource.Lines("hdr/cpuid"));
+            return;
+        }
         if (IsBuiltinHeader(name))
         {
             DefineHeaderMacros();
@@ -351,6 +372,15 @@ public sealed class Preprocessor
         "wchar.h", "wctype.h", "pthread.h", "fcntl.h", "memory.h", "malloc.h", "alloca.h", "features.h", "tgmath.h",
         "threads.h", "uchar.h", "poll.h", "sched.h", "semaphore.h", "dirent.h", "endian.h", "regex.h", "search.h",
         "stdbit.h", "stdckdint.h", "getopt.h", "libgen.h", "fnmatch.h", "glob.h", "netdb.h", "termios.h", "values.h",
+    ];
+
+    private bool _intrinsics;
+
+    /// <summary>The headers of the x86 intrinsics: all of them are one text.</summary>
+    private static readonly HashSet<string> Intrinsics =
+    [
+        "immintrin.h", "x86intrin.h", "emmintrin.h", "xmmintrin.h", "pmmintrin.h", "tmmintrin.h", "smmintrin.h", "nmmintrin.h", "wmmintrin.h",
+        "avxintrin.h", "avx2intrin.h", "bmiintrin.h", "bmi2intrin.h", "lzcntintrin.h", "popcntintrin.h", "ia32intrin.h", "x86gprintrin.h", "mmintrin.h",
     ];
 
     private static bool IsBuiltinHeader(string n) =>
@@ -657,7 +687,7 @@ public sealed class Preprocessor
         if (a.Length == 0) return false;
         bool angled = a[0].Kind == Tok.Lt;
         string name = angled ? Spell(a.AsSpan(1, a.Length - 2)).Replace(" ", "") : _names.Name(a[0].Sym).Trim('"');
-        return Resolve(name, angled, pos) != null || Builtin.Contains(name);
+        return Resolve(name, angled, pos) != null || Builtin.Contains(name) || (Intrinsics.Contains(name) || name == "cpuid.h") && Target.Current.Arch == Arch.X64;
     }
 
     // ---- #if ----

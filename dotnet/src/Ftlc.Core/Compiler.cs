@@ -55,6 +55,7 @@ public sealed class Compiler
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
     {
+        Isa.Check();
         try { return new Compiler(options).Run(sources); }
         catch (AggregateException e) when (e.InnerExceptions.OfType<CompileError>().FirstOrDefault() is { } first) { throw first; }
     }
@@ -103,7 +104,7 @@ public sealed class Compiler
             if (_o.Level > 1) new Inliner(functions, _vars, _o.Level).Run();
             functions = Live(functions, main, exit);
             Summaries.Globals(functions, _vars);
-            Each(functions, Optimizer.Late);
+            Each(functions, f => Optimizer.Late(f, _o.Level));
         }
         foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);

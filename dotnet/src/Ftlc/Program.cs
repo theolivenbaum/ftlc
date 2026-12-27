@@ -16,6 +16,7 @@ const string Usage = """
       --target=NAME      x64-linux (default), a64-linux, a64-macos, x64-windows, wasm64-wasi, wasm32-wasi
       -fwrapv            signed overflow wraps
       -fno-strict-aliasing   accesses through different types may alias
+      -march=CPU -m[no-]EXT  the processor (default haswell; native: this one), and its extensions
       -Wl,--max-memory=N limit the memory of a WebAssembly program (after --target)
       --old-c            accept C89: implicit int and functions, parameters without types
       --whole-runtime    include all of the C library, used or not
@@ -67,6 +68,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
         else if (a == "--whole-runtime") whole = true;
         else if (a == "--old-c") oldC = true;
         else if (a.StartsWith("--target=", StringComparison.Ordinal)) Target.Select(a[9..]);
+        else if (Isa.Apply(a)) { }
         else if (a == "--time") time = true;
         else if (a is "-fwrapv" or "-fno-strict-overflow") wrapv = true;
         else if (a == "-fno-strict-aliasing") anyAlias = true;

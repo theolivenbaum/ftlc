@@ -607,22 +607,23 @@ public sealed partial class Parser
                     return new Expr(ExprKind.Builtin, CType.Long, pos) { Name = "asm_op", I = k, Args = [.. a.Skip(1).Select(x => Cast(x, CType.Long))] };
                 return Asm((int)k & 255, k >> 8, pos, a.Count > 1 ? a[1] : null, a.Count > 2 ? a[2] : null, a.Count > 3 ? a[3] : null);
             }
-            case "vop":
+            // The x86 intrinsics (src/rt/prelude/intrinsics.hpp) and the runtime. The first argument is an encoding or a kind.
+            case "vop" or "vop3" or "vopk" or "vsplat" or "vsplatf" or "vtof" or "vtoint" or "vgop" or "vmaskload" or "vmaskstore" or "vmload" or "vmstore":
             {
-                List<Expr> a = Args(3, pos, true);
-                return new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "vop", I = ConstIntOf(a[0]), Args = [.. a.Skip(1)] };
+                var (least, ty) = n switch
+                {
+                    "vop" => (3, CType.Void), "vop3" => (5, CType.Void), "vopk" => (7, CType.ULong), "vsplat" or "vsplatf" => (3, CType.Void), "vtof" => (2, CType.Double),
+                    "vtoint" => (2, CType.Long), "vgop" => (3, CType.Long), _ => (4, CType.Void),
+                };
+                List<Expr> a = Args(least, pos, n == "vop");
+                if (n is "vsplat" or "vsplatf") a[2] = Cast(a[2], n == "vsplat" ? CType.Long : CType.Double);
+                if (n == "vgop") (a[1], a[2]) = (Cast(a[1], CType.Long), Cast(a[2], CType.Long));
+                if (n == "vopk") a[5] = Cast(a[5], CType.ULong);
+                // Not a constant: an arm of an if that is never taken, or an error when it is.
+                long? k = TryConstInt(a[0], out long enc) ? enc : null;
+                return new Expr(ExprKind.Builtin, ty, pos) { Name = k == null ? "vbad" : n, I = k ?? 0, Args = [.. a.Skip(1)] };
             }
-            case "vtoint":
-            {
-                List<Expr> a = Args(2, pos);
-                return new Expr(ExprKind.Builtin, CType.Long, pos) { Name = "vtoint", I = ConstIntOf(a[0]), Args = [a[1]] };
-            }
-            case "vsplat":
-            {
-                List<Expr> a = Args(3, pos);
-                return new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "vsplat", I = ConstIntOf(a[0]), Args = [a[1], Cast(a[2], CType.Long)] };
-            }
-            case "vmov" or "ymov": return Special(n, CType.Void, pos, [.. Args(2, pos)]);
+            case "vmov" or "ymov" or "zmov": return Special(n, CType.Void, pos, [.. Args(2, pos)]);
             case "mulhi_u64" or "mulhi_s64":
             {
                 List<Expr> a = Args(2, pos);
@@ -639,10 +640,11 @@ public sealed partial class Parser
                 List<Expr> a = Args(2, pos);
                 return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "round", I = ConstIntOf(a[1]), Args = [Cast(a[0], CType.Double)] };
             }
-            case "isa": Args(0, pos, true); return IntLit(Target.Current.Arch switch { Arch.X64 => 0xa68ffff, Arch.A64 => 0x200, _ => 0 }, pos, CType.Long);
+            case "isa": Args(0, pos, true); return IntLit(Target.Current.Arch switch { Arch.X64 => Isa.Bits, Arch.A64 => 0x200, _ => 0 }, pos, CType.Long);
             case "written" or "threads_used": Args(0, pos, true); return IntLit(1, pos);
             case "x87_ld_used" or "avx2": Args(0, pos, true); return IntLit(Target.Current.X87 ? 1 : 0, pos);
-            case "gfni" or "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
+            case "gfni": Args(0, pos, true); return IntLit(Target.Current.Arch == Arch.X64 && Isa.Has(33) ? 1 : 0, pos);
+            case "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
             case "vprefetch": Args(0, pos, true); return Cast(IntLit(0, pos), CType.Void);
         }
         throw Unsupported(pos, $"__builtin_ftl_{n} (C# port)");
