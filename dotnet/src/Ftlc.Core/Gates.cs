@@ -104,5 +104,7 @@ internal sealed class Gates(Front.Program program, bool all, Action<Block> refs)
             if (cut) f.Rebuild();
         }
         if (plain) foreach (Var v in vars) v.Tls = false;
+        _seen.Clear();      // (They would keep every function as it is now in memory.)
+        _waiting.Clear();
     }
 }

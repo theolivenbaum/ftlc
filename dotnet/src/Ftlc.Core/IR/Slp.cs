@@ -58,14 +58,18 @@ public sealed class Slp
     {
         _b = b;
         var groups = new List<List<(Inst Store, long Off)>>();
+        var bases = new List<(Mem, Inst)>();     // of each group
         foreach (Inst i in b.Insts)
         {
             if (i.Op != Op.Store || i.Volatile || i.Mem >= Mem.V128 || i.B!.IsVec) continue;
             var (at, off) = At(i);
-            List<(Inst Store, long Off)>? g = groups.Find(g => g[0].Store.Mem == i.Mem && SameBase(At(g[0].Store).Base, at));
-            if (g == null) groups.Add(g = []);
+            List<(Inst Store, long Off)>? g = null;
+            for (int k = 0; k < groups.Count; k++) if (bases[k] is var (mem, there) && mem == i.Mem && SameBase(there, at)) { g = groups[k]; break; }
+            if (g == null) { groups.Add(g = []); bases.Add((i.Mem, at)); }
             // The same place twice: the second starts another group's life, once the first is done.
-            if (!g.Exists(x => x.Off == off)) g.Add((i, off));
+            bool twice = false;
+            foreach (var (_, o) in g) twice |= o == off;
+            if (!twice) g.Add((i, off));
         }
         foreach (var g in groups)
         {
@@ -356,7 +360,7 @@ public sealed class Slp
                 i.A = Now(i.A); i.B = Now(i.B); i.C = Now(i.C);
                 if (i.Args != null) for (int k = 0; k < i.Args.Length; k++) i.Args[k] = Now(i.Args[k])!;
             }
-        var r = new List<Inst>(_b.Insts.Count + 16);
+        var r = new InstList(_b.Insts.Count + 16);
         foreach (Inst i in _b.Insts)
         {
             if (!stores.Contains(i)) r.Add(i);

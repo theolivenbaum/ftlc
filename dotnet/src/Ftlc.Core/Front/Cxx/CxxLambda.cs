@@ -25,6 +25,7 @@ public sealed partial class Parser
         Advance();
         CType cls = NewClass(0, _scope, false);
         ClassInfo x = Info(cls);
+        x.Captures = K != Tok.RBracket;
         cls.Struct!.Name = "<lambda>";
         x.Lambda = x.Local = true;
         x.LambdaIn = _fn;

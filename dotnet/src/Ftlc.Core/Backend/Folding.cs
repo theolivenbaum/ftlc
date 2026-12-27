@@ -191,8 +191,8 @@ public class Folding
             if (_folded[u.Id])
             {
                 // The comparison happens at its user.
-                end = l.FindIndex(k + 1, i => i.A == u);
-                if (end < 0) continue;
+                do end++; while (end < l.Count && l[end].A != u);
+                if (end == l.Count) continue;
             }
             bool ok = false;
             for (int j = end - 1; j >= 0; j--)

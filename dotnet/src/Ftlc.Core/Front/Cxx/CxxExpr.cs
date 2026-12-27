@@ -1146,7 +1146,7 @@ public sealed partial class Parser
                         }
                     }
                 }
-                else if (s.Owner.Kind == ScopeKind.Block) x.NoAdl = true;
+                else if (s.Owner.Kind == ScopeKind.Block && !s.Using) x.NoAdl = true;       // (a function declared there, not one that 'using' names)
                 else if (_sees != int.MaxValue && s.Fns is { Count: > 1 } && s.Fns.Exists(f => f.X!.Seq > _sees))
                 {
                     var l = s.Fns.FindAll(f => f.X!.Seq <= _sees);

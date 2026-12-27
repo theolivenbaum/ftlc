@@ -13,6 +13,10 @@ public sealed partial class Parser
         "__ftl_cplxf128" => CType.Float128.Complex, _ => null,
     };
 
+    /// <summary>Structs whose values the compiler takes for those of a type that is not passed as its parts.</summary>
+    public static bool StandsForScalar(string name) => name is "__ftl_ld" or "__ftl_f128" or "__ftl_f16" or "__ftl_bf16" or "__ftl_u128" or "__ftl_i128"
+        || name.StartsWith("__ftl_cplx", StringComparison.Ordinal);
+
     private Expr FromRuntime(Expr r) => NumberOf(r.Ty) is { } n ? As(r, n) : r;
 
     /// <summary>The long double functions whose own version in the runtime has all 64 bits.</summary>
@@ -26,21 +30,24 @@ public sealed partial class Parser
     ];
 
     /// <summary>The runtime's long double functions compute in double; those that x87 has better ones for become those.</summary>
-    private void UseWideFunctions()
+    private readonly Dictionary<string, string> _wide = WideNames();
+
+    private static Dictionary<string, string> WideNames()
     {
-        if (!Target.Current.X87) return;
+        var r = new Dictionary<string, string>();
+        if (!Target.Current.X87) return r;
         foreach (string f in WideFunctions)
         {
             int c = f.IndexOf(':');
-            Stand(c < 0 ? f : f[..c], "__ftl_x87_" + f[(c + 1)..]);
+            r[c < 0 ? f : f[..c]] = "__ftl_x87_" + f[(c + 1)..];
         }
-        Stand("ldexpl", "__ftl_port_ldexpl");
-        Stand("scalbnl", "__ftl_port_ldexpl");
+        r["ldexpl"] = r["scalbnl"] = "__ftl_port_ldexpl";
+        return r;
+    }
 
-        void Stand(string name, string by)
-        {
-            if (_prog.Runtime.TryGetValue(name, out Func? f) && _prog.Runtime.TryGetValue(by, out Func? g)) f.AliasTo = g;
-        }
+    private void Stand(string name, string by)
+    {
+        if (_prog.Runtime.TryGetValue(name, out Func? f) && _prog.Runtime.TryGetValue(by, out Func? g)) f.AliasTo = g;
     }
 
     // ---- names with the suffix of a format ----

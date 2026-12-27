@@ -113,4 +113,18 @@ public sealed class CompilerTests
         var e = Assert.Throws<CompileError>(() => Compile("p.c", text, 2));
         Assert.False(string.IsNullOrWhiteSpace(e.Message));
     }
+
+    [Theory]
+    [InlineData("\"{:d}\", \"x\"", "invalid format spec '{:d}' for argument 1")]
+    [InlineData("\"{:.3}\", 5", "invalid format spec '{:.3}' for argument 1")]
+    [InlineData("\"{} {}\", 1", "argument index out of range")]
+    [InlineData("\"{:{}}\", 1", "argument index out of range")]
+    [InlineData("\"{0} {}\", 1, 2", "cannot switch between manual and automatic")]
+    [InlineData("\"{\"", "unmatched '{'")]
+    [InlineData("\"}\"", "unmatched '}'")]
+    public void BadFormatIsAnError(string arguments, string message)
+    {
+        var e = Assert.Throws<CompileError>(() => Compile("p.cpp", $"#include <print>\nint main() {{ std::println({arguments}); }}", 0));
+        Assert.Contains(message, e.Message);
+    }
 }

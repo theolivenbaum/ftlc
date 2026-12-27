@@ -13,6 +13,9 @@
   </PropertyGroup>
   <!-- With -p:Plugins=true: a compiler with the plugins of dotnet/plugins (see PLUGINS.md). -->
   <PropertyGroup Condition="'$(Plugins)' == 'true'"><DefineConstants>$(DefineConstants);PLUGINS</DefineConstants></PropertyGroup>
+  <!-- Memory that may be allocated before the first collection (hexadecimal): most compilations end before that. A collection
+       in the middle of one finds nearly everything alive, and copying it takes a fifth of the time. -->
+  <ItemGroup><IlcArg Include="--runtimeopt:GCgen0size=20000000" /></ItemGroup>
   <!-- The runtime and the C++ library, lexed when the driver is built (Prepared.cs). -->
   <ItemGroup>
     <ProjectReference Include="../../tools/Ftlc.Image/Ftlc.Image.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" OutputItemType="ImageTool" />

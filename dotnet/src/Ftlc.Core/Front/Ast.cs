@@ -310,6 +310,8 @@ public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Add
 
 public sealed class Func
 {
+    /// <summary>Set by lowering: how its parameters and its result are passed.</summary>
+    public (IR.Ty[] Params, IR.Ty Ret)? Passed;
     public required string Name;
     public required CType Ty;
     public int Pos;

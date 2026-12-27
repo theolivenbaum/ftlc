@@ -763,7 +763,7 @@ public sealed partial class Parser
             if (!f.Ty.Variadic && Backend.SysV.Differs(f.Ty))
             {
                 var real = new Func { Name = f.Name, Ty = CType.Function(CType.Void, [], false, false), Pos = f.Pos, Static = true, NoInline = true, Unit = f.Unit, Host = host, HostAt = (int)p.Offset };
-                f.Asm = Backend.SysV.Between(real, f.Ty.Base!, f.Ty.Params, false) ?? throw Unsupported(f.Pos, $"a type in the declaration of '{f.Name}', which asm defines");
+                f.Asm = Backend.SysV.Between(real, f.Ty.Base!, f.Ty.Params, false, t => IR.Lower.PartsOf(t, MayMove)) ?? throw Unsupported(f.Pos, $"a type in the declaration of '{f.Name}', which asm defines");
                 between.Add(real);
             }
             else (f.Host, f.HostAt) = (host, (int)p.Offset);
@@ -835,7 +835,7 @@ public sealed partial class Parser
             if (Defined(name, t.Unit, out AsmPlace p)) return Place(p.At, p.Offset, ref add);
             Func? f = _prog.Funcs.Find(x => x.Static && x.Unit == t.Unit && x.LinkName == name && !x.Runtime) ?? funcs.GetValueOrDefault(name);
             Var? v = f != null ? null : _prog.Globals.Find(x => x.Static && x.Unit == t.Unit && x.LinkName == name && !x.Runtime) ?? vars.GetValueOrDefault(name);
-            f ??= v == null ? _prog.Runtime.GetValueOrDefault(name) : null;
+            if (f == null && v == null) _prog.Runtime.TryGetValue(name, out f);
             if (f is { Ty.Variadic: true } || (f != null && (f.Ty.Base!.IsMemory || f.Ty.Params.Any(x => x.IsMemory))))
                 throw Unsupported(t.Pos, $"a use in asm of '{name}', which has variable arguments, or takes or returns a structure or a wide number");
             return (object?)f ?? v ?? throw Err(t.Pos, $"asm refers to the undefined symbol '{name}'");

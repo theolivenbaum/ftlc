@@ -3,7 +3,7 @@ using Ftlc.Front;
 namespace Ftlc.IR;
 
 /// <summary>A test of the exception flag after a call: gone again when the callee turns out never to throw.</summary>
-public readonly record struct ExcCheck(Inst Call, Inst Test, bool Escapes);
+public readonly record struct ExcCheck(Inst Call, Inst Test, bool Escapes, bool Seen);
 
 // What C++ adds: temporaries and their cleanups, and ways out of a function by an exception. An exception is a pointer
 // in a thread-local variable; after each call that may throw it is tested, and the cleanups that are due run in blocks
@@ -15,7 +15,7 @@ public sealed partial class Lower
         public Expr? E;
         public Inst? Flag;                  // of a conditional part of an expression: whether it is due
         public Clean? Up;
-        public bool EhOnly, Terminate, Try;
+        public bool EhOnly, Terminate, Try, Sees;       // Sees: a try block that does more than to clean up
         public Block? Pad;
         public Stmt? In;                    // the block that it belongs to
     }
@@ -58,14 +58,14 @@ public sealed partial class Lower
     private void Postconditions(Stmt post)
     {
         // The end of main returns 0.
-        if (!_b.Closed) ToPost(_f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+        if (!_b.Closed) ToPost(_result != null || _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
         if (_post == null) return;
         Start(_post);
         _post = null;
         Statement(post);
         if (_b.Closed) return;
         Release();
-        Emit(Op.Ret, Ty.None, _f.Ret == Ty.None || _src.X!.Result is not { } r ? null : Load(SlotOf(r), Held(r)));
+        Return(_f.Ret == Ty.None || _result != null || _src.X!.Result is not { } r ? null : Load(SlotOf(r), Held(r)));
         Dead();
     }
 
@@ -91,16 +91,18 @@ public sealed partial class Lower
 
     private static bool Escapes(Clean? c) { for (; c != null; c = c.Up) if (c.Try || c.Terminate) return false; return true; }
 
+    private static bool Seen(Clean? c) { for (; c is { Terminate: false }; c = c.Up) if (c.Sees) return true; return false; }
+
     /// <summary>After a call that may throw.</summary>
     private void CheckExc(Inst call, bool always)
     {
         if (_b.Closed) return;
         Clean? to = _due;
         // Only something to do or somebody to tell matters.
-        if (always) { (_f.Checks ??= []).Add(new ExcCheck(call, call, Escapes(to))); Go(PadOf(to)); return; }
+        if (always) { (_f.Checks ??= []).Add(new ExcCheck(call, call, Escapes(to), Seen(to))); Go(PadOf(to)); return; }
         Inst p = LoadPtr(ExcAddr());
         Inst t = Emit(Op.Ne, Ty.I32, p, I64(0));
-        (_f.Checks ??= []).Add(new ExcCheck(call, t, Escapes(to)));
+        (_f.Checks ??= []).Add(new ExcCheck(call, t, Escapes(to), Seen(to)));
         Block next = NewBlock();
         CondGo(t, PadOf(to), next);
         Start(next);
@@ -108,7 +110,13 @@ public sealed partial class Lower
 
     private void Unwinding()
     {
-        if (!_b.Closed) { if (Escapes(_due)) (_f.Throwing ??= []).Add(_b); Go(PadOf(_due)); }
+        if (!_b.Closed)
+        {
+            if (Escapes(_due)) (_f.Throwing ??= []).Add(_b);
+            (_f.Throwers ??= []).Add((_b, Seen(_due)));
+            _f.Uncaught ??= _libFunc!("__ftl_uncaught");
+            Go(PadOf(_due));
+        }
         Dead();
     }
 
@@ -197,7 +205,7 @@ public sealed partial class Lower
         Start(_rootPad);
         if (_src.X is { Actor: true }) EndDestroy();
         Release();
-        Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+        Return(null);
     }
 
     private void CallCxx(string name)
@@ -214,7 +222,7 @@ public sealed partial class Lower
         if (s.Kind == StmtKind.Cleanup) { Push(s.E, s.Lo != 0); return; }
         // Try: Body, and what to do with an exception in Else.
         Clean? was = _due;
-        var c = new Clean { Try = true, Up = was, In = _block };
+        var c = new Clean { Try = true, Sees = s.Lo == 0, Up = was, In = _block };
         _due = c;
         Statement(s.Body!);
         _due = was;

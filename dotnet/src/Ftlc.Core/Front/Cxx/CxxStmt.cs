@@ -368,7 +368,7 @@ public sealed partial class Parser
             while (_t[i].Kind == Tok.LParen && Matching(i) == e - 1) { i++; e--; }
             if (IsMemberPointerAt(i)) return true;
             bool star = false;
-            while (_t[i].Kind is Tok.Star or Tok.Amp or Tok.AndAnd || KwAt(i) is Kw.Const) { star = true; i++; }
+            while (_t[i].Kind is Tok.Star or Tok.Amp or Tok.AndAnd || KwAt(i) is Kw.Const or Kw.Volatile or Kw.Restrict) { star = true; i++; }
             if (i >= e) return false;
             if (_t[i].Kind != Tok.Ident || _t[i].Sym < (int)Kw.CxxCount) return false;
             if (star) return after is Tok.LParen or Tok.LBracket or Tok.Semi or Tok.Assign or Tok.Comma && (i + 1 == e || _t[i + 1].Kind is Tok.LBracket or Tok.LParen) && !(after is Tok.Semi && Find(_t[i].Sym) is { Kind: SK.Var });
@@ -1224,7 +1224,7 @@ public sealed partial class Parser
             else if (cls.Struct.IsUnion && (anyUnion || l.Exists(q => q.F != null))) continue;
             else if (m.X.Init.Has)
             {
-                Given g = At(m.X.Init, c.Scope, () => { Expr? old = _this; _this = self; try { return ReadInit(); } finally { _this = old; } });
+                Given g = CalledAt(_fn?.X is { Ctor: true, Synth: Synth.None } ? _t[l.Count == 0 ? _i : _i - 1].Pos : c.Pos, () => At(m.X.Init, c.Scope, () => { Expr? old = _this; _this = self; try { return ReadInit(); } finally { _this = old; } }));
                 code = MemberCode(m, place, g, pos);
             }
             else if (cls.Struct.IsUnion) continue;
@@ -1571,7 +1571,7 @@ public sealed partial class Parser
         // if (it is a T) { ... } else if ... else go on unwinding
         var top = new Stmt(StmtKind.Block, pos) { Items = [] };
         Stmt? tail = null;
-        bool all = false;
+        bool all = false, cleans = false;
         while (AcceptX(Kw.Catch))
         {
             int at = P;
@@ -1612,6 +1612,7 @@ public sealed partial class Parser
             _state!.Handlers++;
             b.Items.Add(XBlock());
             _state.Handlers--;
+            cleans = all && tail == null && _fn is { X.Lib: true } && KwAt(_i - 3) == Kw.Throw;
             if (rethrow) b.Items.Add(new Stmt(StmtKind.Expr, at) { E = Rethrow(at) });
             _scope = outer;
             var one = new Stmt(StmtKind.If, at) { E = Truth(LibCall("__ftl_catch", at, ti, AddrOfVar(p, at))), Body = b };
@@ -1621,7 +1622,7 @@ public sealed partial class Parser
         }
         tail!.Else = new Stmt(StmtKind.Expr, pos) { E = new Expr(ExprKind.Unwind, CType.Void, pos) };
         t.Else = top;
-        t.Hi = all ? 1 : 0;
+        (t.Hi, t.Lo) = (all ? 1 : 0, cleans ? 1 : 0);
     }
 
     private Var LibVar(string name)
@@ -1640,11 +1641,28 @@ public sealed partial class Parser
         return new Expr(ExprKind.Comma, CType.Void, pos) { A = r, B = new Expr(ExprKind.Unwind, CType.Void, pos), X = new ExprInfo { IsThrow = true } };
     }
 
+    /// <summary>The library's 'throw T()' and 'throw T("text")': a call of one function for each T, which is not inlined.</summary>
+    private Expr? PlainThrow()
+    {
+        int k = _i, pos = P;
+        while (_t[k].Kind == Tok.Ident && _t[k].Sym >= (int)Kw.CxxCount && _t[k + 1].Kind == Tok.ColonColon) k += 2;
+        if (_t[k].Kind != Tok.Ident || _t[k].Sym < (int)Kw.CxxCount || _t[k + 1].Kind != Tok.LParen) return null;
+        bool text = _t[k + 2].Kind == Tok.Str;
+        if (_t[k + (text ? 3 : 2)].Kind != Tok.RParen || _t[k + (text ? 4 : 3)].Kind is not (Tok.Semi or Tok.RParen)) return null;
+        int from = _i;
+        CType t = XSpecifiers(typeOnly: true).Ty;
+        if (!IsClass(t)) { _i = from; return null; }
+        List<Expr> args = ArgsOf();
+        Expr call = CallExprX(new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Tmpls = LibSym("__ftl_raise", pos).Tmpls, Targs = [TArg.Of(t)], NoAdl = true, Name = N("__ftl_raise") } }, args, pos);
+        return new Expr(ExprKind.Comma, CType.Void, pos) { A = ToVoid(call, pos), B = new Expr(ExprKind.Unwind, CType.Void, pos), X = new ExprInfo { IsThrow = true } };
+    }
+
     private Expr ThrowExpr()
     {
         int pos = P;
         Advance();
         if (K is Tok.Semi or Tok.RParen or Tok.Comma or Tok.Colon or Tok.RBrace) return Rethrow(pos);
+        if (_fn is { X.Lib: true } && PlainThrow() is { } raise) return raise;
         Expr e = XAssignment();
         if (e.Kind == ExprKind.Ovl) e = Single(e);
         CType t = Decayed(e.Ty);

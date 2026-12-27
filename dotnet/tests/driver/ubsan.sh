@@ -30,7 +30,7 @@ int main(int argc, char **argv)
     char ch = s.last.c[argc];
     nn(0, zero); rn(0);
     *(volatile char *)&s.f = 7; a = s.f;
-    char buf[32] = {0}; int *mis = (int *)(buf + argc); a = *mis; *mis = 3; struct S *ms = (struct S *)(buf + 4); a = ms->a;
+    _Alignas(128) char room[128] = {0}; char *buf = room + 32; /* the report's bytes are in one page */ int *mis = (int *)(buf + argc); a = *mis; *mis = 3; struct S *ms = (struct S *)(buf + 4); a = ms->a;
     a = __builtin_clz(zero); a = __builtin_ctzl(zero);
     char *cp = (char *)16; cp = cp - 32 * argc; cp = (char *)0 + argc; cp = (char*)1; cp -= argc;
     { int n = -3 * argc; int vla[n + 1]; int ok[argc]; (void)vla; (void)ok; }

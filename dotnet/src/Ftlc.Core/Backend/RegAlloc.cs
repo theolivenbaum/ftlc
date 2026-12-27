@@ -112,6 +112,9 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         // The uses of all values, together by value: where they read, which is just before the end of a block for a phi's.
         var start = new int[Count + 1];
         var at = new List<(int V, int Pos, int Block)>();
+        int pos = 0, block = 0;
+        double weight = 0;
+        Action<Inst> use = Use;
         foreach (Block b in f.Blocks)
         {
             double freq = Freq(b);
@@ -123,14 +126,18 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                     for (int p = 0; p < i.Args!.Length; p++)
                     {
                         Block from = b.Preds[p];
-                        double w = Freq(from);
-                        fold.VisitValue(i.Args[p], u => Use(u, 2 * last[from.Order] + 1, from.Order, w));
+                        (pos, block, weight) = (2 * last[from.Order] + 1, from.Order, Freq(from));
+                        fold.VisitValue(i.Args[p], use);
                     }
                 }
-                else if (!fold.IsFolded(i)) fold.VisitUses(i, u => Use(u, 2 * i.Num + 1, b.Order, freq));
+                else if (!fold.IsFolded(i))
+                {
+                    (pos, block, weight) = (2 * i.Num + 1, b.Order, freq);
+                    fold.VisitUses(i, use);
+                }
             }
         }
-        void Use(Inst u, int pos, int block, double weight)
+        void Use(Inst u)
         {
             Of[u.Num]!.Weight += weight;
             start[u.Num]++;
@@ -139,7 +146,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         for (int k = 0, sum = 0; k <= Count; k++) (start[k], sum) = (sum, sum + start[k]);
         var uses = new (int Pos, int Block)[at.Count];
         var fill = start.AsSpan().ToArray();
-        foreach (var (v, pos, block) in at) uses[fill[v]++] = (pos, block);
+        foreach (var (v, p, b) in at) uses[fill[v]++] = (p, b);
 
         // How far into each block the value lives; 0: not at all.
         var end = new int[f.Blocks.Count];

@@ -73,7 +73,7 @@ public sealed partial class Preprocessor
         "cinttypes", "climits", "clocale", "csetjmp", "csignal", "cstdarg", "cstddef", "cstdint", "cstdio", "cstdlib", "cstring",
         "ctime", "cuchar", "cwchar", "cwctype", "ccomplex", "ciso646", "cstdalign", "cstdbool", "ctgmath", "codecvt", "strstream",
         "text_encoding", "debugging", "contracts", "bits/stdc++.h", "cxxabi.h", "ftl/debug.h", "ftl/sha256.h",
-        "experimental/iterator", "experimental/propagate_const", "experimental/type_traits", "experimental/utility",
+        "experimental/iterator", "experimental/string_view", "experimental/memory_resource", "experimental/propagate_const", "experimental/type_traits", "experimental/utility",
     ];
 
     private bool CxxHeader(string name)
@@ -81,6 +81,7 @@ public sealed partial class Preprocessor
         bool c = IsBuiltinHeader(name);
         if (!c && !CxxNames.Contains(name)) return false;
         Headers.Add(name);
+        if (name is "experimental/string_view" or "experimental/memory_resource") Headers.Add(name["experimental/".Length..]);
         DefineHeaderMacros();
         if (name is "cassert" or "assert.h" or "bits/stdc++.h") RedefineAssert();
         return true;
@@ -201,7 +202,7 @@ internal static class CxxHeaders
         if (wide || prim) { h.Add("&wprim"); h.Add("locale"); }
         if (wide) h.Add("&wide");
         if (file) h.Add("&wfile");
-        if ((all || any("format", "print", "chrono")) && (wideText || has("wchar_t") || has("wstring") || has("wformat_context"))) h.Add("&wfmt");
+        if ((all || any("format", "print", "chrono")) && (wideText || has("wchar_t") || has("wstring") || Mentions(used, names, "wformat_context", "wformat_args", "make_wformat_args", "wformat_string", "wformat_parse_context"))) h.Add("&wfmt");
         if (has("pmr") || has("allocator_arg") || has("allocator_arg_t") || Mentions(used, names, "uses_allocator", "using_allocator")) h.Add("@alloc");
         return h;
     }

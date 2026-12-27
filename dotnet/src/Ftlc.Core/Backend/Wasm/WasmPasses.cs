@@ -34,7 +34,7 @@ public static class WasmPasses
         {
             if (!b.Insts.Exists(i => i.Op is Op.MulHU or Op.MulHS or Op.Bswap or Op.FMin or Op.FMax)) continue;
             List<Inst> old = b.Insts;
-            b.Insts = new List<Inst>(old.Count + 32);
+            b.Insts = new InstList(old.Count + 32);
             Inst New(Op op, Ty ty, Inst x, Inst? y = null, Inst? z = null) => b.Add(new Inst(op, ty) { A = x, B = y, C = z });
             Inst K(Ty ty, long v) => b.Add(new Inst(Op.Const, ty) { Imm = v });
             Inst Shr(Inst x, int n) => New(Op.Shr, x.Ty, x, K(Ty.I32, n));
@@ -118,7 +118,7 @@ public static class WasmPasses
         Block d = f.NewBlock();
         var entries = new List<Block>();
         var state = d.Add(new Inst(Op.Phi, Ty.I32) { Args = new Inst[edges.Count] });
-        var at = new List<Block>();
+        var at = new BlockList();
         for (int k = 0; k < edges.Count; k++)
         {
             var (from, to) = edges[k];

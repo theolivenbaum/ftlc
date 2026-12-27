@@ -165,7 +165,7 @@ public sealed partial class Parser
     private Sym? FromC(int name)
     {
         if (_cSyms.TryGetValue(name, out Sym? s)) return s;
-        Symbol? y = Lookup(name);
+        Symbol? y = _names.Name(name) == "atomic_flag" ? null : Lookup(name);        // (The library's is a class.)
         CType? tag = LookupTag(name)?.Ty;
         if (y == null && tag == null) return _cSyms[name] = null;
         s = new Sym { Name = name, Owner = _root, Tag = tag };

@@ -209,33 +209,42 @@ public sealed partial class Lower
         _b = _f.NewBlock();
         foreach (LabelDef l in src.AddrLabels) _f.LabelBlocks[l.AddrId] = LabelBlock(l);
         var ps = new List<Ty>();
-        bool memRet = ret.IsMemory;
-        _f.Ret = memRet ? Ty.None : TyOf(ret);
+        bool memRet = InMemory(ret);
+        _result = memRet ? null : ResultPart(ret);
+        _f.Ret = memRet ? Ty.None : _result is { } part ? TyOf(Held(part.Ty)) : TyOf(ret);
         Inst Arg(Ty t)
         {
             ps.Add(t);
             return Emit(Op.Arg, t, imm: ps.Count - 1);
         }
         if (memRet) _sret = Arg(Ty.I64);
+        else if (_result != null) _sret = Temp(ret);
         Inst? va = src.VaPtr != null ? Arg(Ty.I64) : null;
-        var args = src.Params.Select(p => Arg(TyOf(p.Ty))).ToList();
+        var args = new List<Inst[]>();
+        foreach (Var p in src.Params) args.Add(PartsOf(p.Ty) is { } parts ? Array.ConvertAll(parts, x => Arg(TyOf(Held(x.Ty)))) : [Arg(TyOf(p.Ty))]);
         for (int k = 0; k < args.Count; k++)
         {
             Var p = src.Params[k];
+            if (PartsOf(p.Ty) is { } parts)
+            {
+                p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
+                for (int n = 0; n < parts.Length; n++) StorePart(p.Slot, parts[n], args[k][n]);
+                continue;
+            }
             // A memory-class parameter arrives as the address of a copy that is the callee's.
             if (p.Ty.IsMemory)
             {
-                p.Slot = args[k];
+                p.Slot = args[k][0];
                 if (!DebugVars || !_f.Debug) continue;
                 Inst at = Alloca(8, 8);
-                Emit(Op.Store, Ty.None, at, args[k]).With(Mem.I64);
+                Emit(Op.Store, Ty.None, at, args[k][0]).With(Mem.I64);
                 (_f.DebugVars ??= []).Add((p, at, 0));
                 continue;
             }
             p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
             // It arrives rounded: a signaling NaN stays one.
-            if (p.Ty.Kind == TypeKind.BFloat16) { Emit(Op.Store, Ty.None, p.Slot, Emit(Op.Shr, Ty.I32, Emit(Op.FBits, Ty.I32, args[k]), I32(16))).With(Mem.I16); continue; }
-            Store(p.Slot, args[k], p.Ty.Unq);
+            if (p.Ty.Kind == TypeKind.BFloat16) { Emit(Op.Store, Ty.None, p.Slot, Emit(Op.Shr, Ty.I32, Emit(Op.FBits, Ty.I32, args[k][0]), I32(16))).With(Mem.I16); continue; }
+            Store(p.Slot, args[k][0], p.Ty.Unq);
         }
         if (va != null)
         {
@@ -251,11 +260,12 @@ public sealed partial class Lower
             _f.Pos = src.End;
             // Falling off the end: 0 for main; otherwise the caller must not use the value.
             Release();
-            Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+            Return(null);
         }
         EmitPads();
         foreach (Block b in _f.Blocks) if (!b.Closed) b.Add(new Inst(Op.Unreachable, Ty.None));
         _f.Params = [.. ps];
+        src.Passed = (_f.Params, _f.Ret);
         if (DebugVars && _f.Debug) DescribeVars();
         _f.Rebuild();
         return _f;
@@ -443,7 +453,7 @@ public sealed partial class Lower
                 if (_src.HasCleanup) LeaveTo(null, 0);
                 Release();
                 if (_src.X?.Post != null) { ToPost(v); return; }
-                Emit(Op.Ret, Ty.None, v);
+                Return(v);
                 Dead();
                 return;
             }
@@ -1406,13 +1416,15 @@ public sealed partial class Lower
     {
         Func f = _runtime(name);
         CType ft = f.Ty;
-        bool mem = ft.Base!.IsMemory;
+        bool mem = InMemory(ft.Base!);
+        Part? one = mem ? null : ResultPart(ft.Base!);
         var a = new List<Inst>();
         Inst? result = null;
-        if (mem) a.Add(result = Temp(ft.Base));
+        if (mem) a.Add(result = Temp(ft.Base!));
         for (int k = 0; k < args.Length; k++)
         {
             Inst v = args[k];
+            if (PartsOf(ft.Params[k]) is { } parts) { foreach (Part p in parts) a.Add(LoadPart(v, p)); continue; }
             if (ft.Params[k].IsMemory)
             {
                 Inst c = Temp(ft.Params[k]);
@@ -1422,9 +1434,10 @@ public sealed partial class Lower
             else if (TyOf(ft.Params[k]) != v.Ty) v = v.Ty == Ty.I32 ? Emit(Op.SExt, Ty.I64, v) : Emit(Op.Trunc, Ty.I32, v);
             a.Add(v);
         }
-        Inst call = Emit(Op.Call, mem ? Ty.None : TyOf(ft.Base));
+        Inst call = Emit(Op.Call, mem ? Ty.None : one is { } r ? TyOf(Held(r.Ty)) : TyOf(ft.Base!));
         call.Fn = f;
         call.Args = [.. a];
+        if (one is { } part) StorePart(result = Temp(ft.Base!), part, call);
         return result ?? call;
     }
 
@@ -1437,7 +1450,7 @@ public sealed partial class Lower
         var between = new Func
         {
             Name = f.Name, Ty = t, Pos = e.Pos, Static = true, NoInline = true, NoReturn = f.NoReturn,
-            Asm = Backend.SysV.Between(f, ret, types, true) ?? throw Unsupported(e.Pos, $"an argument of '{f.Name}', which asm defines"),
+            Asm = Backend.SysV.Between(f, ret, types, true, PartsOf) ?? throw Unsupported(e.Pos, $"an argument of '{f.Name}', which asm defines"),
         };
         return Call(new Expr(ExprKind.Call, e.Ty, e.Pos) { A = new Expr(ExprKind.FuncRef, t.Ptr, e.Pos) { Fn = between }, Args = e.Args, C = e.C, Post = e.Post, I = e.I });
     }
@@ -1454,15 +1467,20 @@ public sealed partial class Lower
         Inst? callee = direct == null ? Value(e.A) : null;
         var a = new List<Inst>();
         Inst? result = null;
-        if (ret.IsMemory) a.Add(result = e.C != null ? Addr(e.C) : Temp(ret));
+        bool mem = InMemory(ret);
+        Part? one = mem ? null : ResultPart(ret);
+        if (ret.IsMemory) result = e.C != null ? Addr(e.C) : Temp(ret);
+        if (mem) a.Add(result!);
         int fixedCount = ft.NoProto || (ft.OldStyle && !ft.Variadic) ? e.Args.Length : ft.Params.Length;
         int vaAt = a.Count;
         var named = new Inst[Math.Min(fixedCount, e.Args.Length)];
+        var pass = new List<Inst>();
         Inst[]? early = e.Post ? FromRight(e.Args, (int)e.I) : null;
         for (int k = 0; k < named.Length; k++)
         {
             CType t = e.Args[k].Ty.Unq;
             Inst v = early?[k] ?? Value(e.Args[k]);
+            if (PartsOf(t) is { } parts) { named[k] = v; foreach (Part p in parts) pass.Add(LoadPart(v, p)); continue; }
             if (t.IsMemory && e.Args[k].Kind != ExprKind.Obj)
             {
                 // The callee's own copy.
@@ -1471,6 +1489,7 @@ public sealed partial class Lower
                 v = c;
             }
             named[k] = v;
+            pass.Add(v);
         }
         if (ft.Variadic)
         {
@@ -1495,8 +1514,8 @@ public sealed partial class Lower
             a.Add(slots);
         }
         if (_ub) UbArguments(e, named);
-        a.AddRange(named);
-        Inst call = Emit(Op.Call, ret.IsMemory ? Ty.None : TyOf(ret), callee);
+        a.AddRange(pass);
+        Inst call = Emit(Op.Call, mem ? Ty.None : one is { } r ? TyOf(Held(r.Ty)) : TyOf(ret), callee);
         call.Fn = direct;
         call.Args = [.. a];
         if (e.A is { Kind: ExprKind.Deref, Fn: { } slot }) (_f.Virtual ??= []).Add((call, slot, null));
@@ -1509,6 +1528,7 @@ public sealed partial class Lower
             if (ret.IsMemory) return Temp(ret);
             return TyOf(ret) switch { Ty.None or Ty.I32 => I32(0), Ty.I64 => I64(0), var t => Float(t, 0) };
         }
+        if (one is { } got) StorePart(result!, got, call);
         return result ?? call;
     }
 

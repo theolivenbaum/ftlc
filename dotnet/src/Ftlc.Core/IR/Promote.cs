@@ -179,7 +179,7 @@ public static class Promote
         if (!any) return false;
         foreach (Block b in f.Blocks)
         {
-            var o = new List<Inst>(b.Insts.Count + 8);
+            var o = new InstList(b.Insts.Count + 8);
             Inst Put(Inst i) { i.Block = b; o.Add(i); return i; }
             foreach (Inst i in b.Insts)
             {
@@ -322,7 +322,7 @@ public static class Promote
             Block b = top.B;
             for (int k = undo.Count - 1; k >= top.From; k--) now[undo[k].Slot] = undo[k].Was;
             undo.RemoveRange(top.From, undo.Count - top.From);
-            var o = new List<Inst>(b.Insts.Count);
+            var o = new InstList(b.Insts.Count);
             if (perBlock[b.Order] is { } ps)
                 foreach (var (phi, s) in ps) { o.Add(phi); Set(s, phi); }
             foreach (Inst i in b.Insts)

@@ -205,7 +205,7 @@ public static partial class Passes
             foreach (var (s, preds) in from)
             {
                 int at = s.Preds.IndexOf(b);
-                var now = new List<Block>(s.Preds);
+                BlockList now = [.. s.Preds];
                 foreach (Block p in preds.Distinct())
                 {
                     if (p == b) continue;

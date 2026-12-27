@@ -14,7 +14,8 @@ public static class Optimizer
         {
             bool any = Verify(f, "promote", Promote.Run(f));
             any |= Verify(f, "simplify", Simplify.Run(f));
-            any |= Verify(f, "gvn", Gvn.Run(f));
+            // (Nearly always the second round finds nothing. What is dead or empty by then gives this pass nothing new.)
+            if (round == 0 || any) any |= Verify(f, "gvn", Gvn.Run(f));
             any |= Verify(f, "dce", Passes.Dce(f));
             any |= Verify(f, "cfg", Passes.Cfg(f));
             if (!any) break;

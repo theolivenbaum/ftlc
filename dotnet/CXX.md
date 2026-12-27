@@ -17,12 +17,14 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 - **Failure is an exception.** `_sfinae > 0` means that a `CompileError` is caught as "no match".
 - **Bodies on demand.** `Refer(f)` asks for a function, `NeedBody`/`ReadBodies` read them later, `BodyNow` at once (constexpr, auto).
 - **Exceptions** are a flag (`__ftl_exc`, thread-local) checked after each call that may throw, as in the original; the runtime
-  part of it is in `overlay.hpp`.
+  part of it is in `overlay.hpp`. An exception that no handler on the way can see ends the program where it is thrown
+  (`Function.Uncaught`): then there are no checks and no cleanups for it.
 - **Names.** `Scope` (namespace, class, template, parameters, block) with `Sym` (type, template, function set, variable, value,
   pack …). The user's global scope is a child of the library's, so a user's name hides one that the library shows.
 - **The library** (`CxxLibrary.cs`): its tokens and the index by name are made when the driver is built (`tools/Ftlc.Image` writes
   them, `Front/Prepared.cs` reads them; without the image it is lexed at the start); a declaration is parsed when its name is
-  first looked up. `//@section` lines say which headers show it: others stay `Hidden` to the user.
+  first looked up. The C runtime's functions and variables are declared, and the image's tokens decoded, in the same way: when
+  something asks for them (`RuntimeFunction`, `RuntimeVar`). `//@section` lines say which headers show it: others stay `Hidden` to the user.
   Added files, before the prelude: `overlay.hpp` (runtime of exceptions, type_info …), `traits.hpp`, `builtins.hpp` (what the
   original answers in the compiler: `std::invoke`, `swap`, `visit`, `function` …); after it `vector.hpp`, `string.hpp`, `view.hpp`
   (`basic_string_view`), `more.hpp` (what libstdc++'s tests ask beyond the original).
@@ -41,6 +43,11 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 - **Thread-local objects** are initialized at first use (`OfThread` in `CxxNames.cs`).
 - **Driver**: `UnitOptions.Cxx` (from `-x` or the extension) and `StdCxx`; the diagnostic engine shows the error.
 - **ABI**: a class parameter is the address of the caller's temporary; `this` first; a class result through a hidden pointer.
+  A small class that may be anywhere (trivially copied and destroyed) goes as its scalars instead and comes back as one if it has
+  only one (`IR/LowerParts.cs`), whether called directly or through a pointer.
+- **Literal formats** (`CxxFormat.cs`): `std::format`, `print` … with a literal and arguments of plain types are read and checked in
+  the compiler and become one runtime call for each piece; everything else goes to the library's formatters.
+- **Which constraint says more** (`CxxSubsume.cs`) is proved by cases, without writing out the normal forms.
   No mangling: functions are objects; `CxxLink.cs` binds several source files by signature.
 - **Coroutines**: `CxxCoroutine.cs` makes two functions: the one that is called (allocates the frame, copies the parameters,
   makes the promise and the result) and an actor (`F.resume`, `FuncInfo.Actor`) with the body, where a suspension is a
@@ -102,18 +109,19 @@ The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`),
 
 | Directory | Port / original | Directory | Port / original |
 | --- | --- | --- | --- |
-| 17_intro, 18_support, 19_diagnostics | 70 / 71 | 26_numerics | 224 / 225 |
-| 20_util | 352 / 360 | 27_io | 169 / 170 |
-| 21_strings, 22_locale | 178 / 182 | 28_regex, 29_atomics | 73 / 75 |
-| 23_containers | 384 / 387 | 30_threads | 212 / 212 |
-| 24_iterators, 25_algorithms | 176 / 180 | std, experimental, special_functions | 48 / 61 |
+| 17_intro, 18_support, 19_diagnostics | 71 / 71 | 26_numerics | 225 / 225 |
+| 20_util | 357 / 360 | 27_io | 169 / 170 |
+| 21_strings, 22_locale | 180 / 182 | 28_regex, 29_atomics | 75 / 75 |
+| 23_containers | 387 / 387 | 30_threads | 212 / 212 |
+| 24_iterators, 25_algorithms | 179 / 180 | std, experimental, special_functions | 60 / 61 |
 
 `tests/corpus/cxx/lib-names.cpp` names all 1816 names of the library that GCC 14 and the original both have.
 
-Compile time (CPU, AOT build) and size of the program at -O2, port and original: `<iostream>` hello world 52 ms, 3.2 KB and 5 ms,
-3.2 KB; `lib-format.cpp` 1.08 s, 370 KB and 0.37 s, 370 KB; `lib-ranges.cpp` 1.10 s, 106 KB and 0.21 s, 85 KB; `lib-threads.cpp`
-0.42 s, 147 KB and 0.15 s, 178 KB; `src/unity.cpp` 75 s, 31.5 MB and (at -O3) 12 s, 26.0 MB. Much of the time of a large source
-goes to the garbage collector: with `DOTNET_GCgen0size=60000000` (hexadecimal) it is a fifth less.
+Compile time (CPU, AOT build) at -O2, port and original: `<iostream>` hello world 25 to 30 ms and 6 ms (an empty C file: 9 ms, of
+which 3 ms are the start of the process), `println("hello")` 21 ms and 4 ms, `lib-format.cpp` 0.67 s and 0.36 s, `lib-ranges.cpp`
+0.63 s and 0.2 s, `lib-iostreams.cpp` 0.52 s and 0.27 s, `lib-algorithms.cpp` 0.43 s and 0.13 s, `src/unity.cpp` about 47 s and 12 s
+(at 3.4 to 3.8 GB). Size: hello world 3.2 KB and 3.2 KB, `println("hello")` 1.5 KB and 1.7 KB, `println("{} and {}", 42, "x")` 2.1 KB
+and 10.6 KB, `src/unity.cpp` 27.7 MB and 26.0 MB.
 
 **The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (at `-O1`, `-O2` and `-O3`) writes, for the C and C++
 corpus and for `src/unity.cpp`, the same bytes as the original. To repeat it (delete the old binaries first, and look at the exit
@@ -127,12 +135,13 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 
 ### Open
 
-- Arithmetic of `_Float128` in a constant expression ("not known at compile time").
 - `#` of a name written with `\u` escapes gives the character, not the escape as it was written (also in C).
-- The library: `<=>` of reverse iterators of `deque`; `atomic<shared_ptr>` from
-  `nullptr`; `volatile atomic_flag`; `propagate_const` and the older names of `<experimental/...>`; `ranges::less` on
-  pointers to unrelated types; `source_location::current()` in a member's initializer names the class, not the constructor.
-- `std::print` of one line links 26 KB (the original: 1.7 KB): the formatter of floating-point numbers comes along.
+- A built-in operator that two conversions of a class make ambiguous (`struct X { operator int(); operator const char*(); }`,
+  `X{} < X{}`) is not an error; `ranges::less` of such a class counts as valid.
+- `std::pair<const int&, int>` from a pair, tuple or array of `long`, which would dangle, is constructible (also in the original);
+  the result of `views::as_const` has no `base()`.
+- `source_location::current()` in a member's initializer: function and line are GCC's, the column of an implicit constructor or
+  `new E` is not.
 - Modules other than `import std;` and `import std.compat;`. Contracts: GCC 13's syntax (`[[pre: x]]`) is an error; that two
   source files give one function different contracts is not noticed.
 - Coroutines: `alloca` in one (an error; the original accepts it); `g++.dg/coroutines` that only compile: pr100772-b (`<cxxabi.h>` has

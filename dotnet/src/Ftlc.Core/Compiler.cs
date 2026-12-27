@@ -219,7 +219,7 @@ public sealed partial class Compiler
     {
         _parser.MoreUnits = sources.Count > 1;
         _ = BackEnd.Current;        // an error for a target without one
-        _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
+        _parser.ParseRuntime(RuntimeSource.Instance);
         _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {
@@ -267,8 +267,9 @@ public sealed partial class Compiler
         _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
+        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar, Movable = _parser.MayMove };
         var functions = new List<Function>();
+        bool keeps = Keeps;
         for (int k = 0; k < _order.Count; k++)
         {
             Func f = _order[k];
@@ -287,9 +288,11 @@ public sealed partial class Compiler
             Parse(f);
             if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
+            if (!keeps) (f.Body, f.LazyStart, f.Locals) = (null, 0, []);        // (HasBody stays true.)
             Verify(ir, "lowering");
             if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
+            if (ir.Uncaught != null) Reach(ir.Uncaught);
             _gates.Follow(ir);
             _virtuals.Follow();
         }
@@ -320,7 +323,7 @@ public sealed partial class Compiler
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
         var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
-        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => { code[k] = gen.Run(functions[k], _o.Level > 0); if (!keeps) functions[k] = null!; });
         _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
@@ -412,6 +415,7 @@ public sealed partial class Compiler
 
     private Var RuntimeVar(string name)
     {
+        _parser?.DeclareRuntime(name);
         if (!_runtimeVars.TryGetValue(name, out Var? v)) _runtimeVars[name] = v = _prog.Globals.Find(v => v.Runtime && v.Defined && v.Name == name) ?? throw new InvalidOperationException(name);
         return v;
     }
@@ -424,6 +428,7 @@ public sealed partial class Compiler
 
     private void ReachVar(string name)
     {
+        _parser?.DeclareRuntime(name);
         foreach (Var v in _prog.Globals) if (v.Runtime && v.Defined && v.Name == name) ReachVar(v);
     }
 

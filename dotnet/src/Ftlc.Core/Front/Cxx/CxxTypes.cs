@@ -103,6 +103,7 @@ public sealed class FuncInfo
     public Src NoexceptAt, ExplicitAt, ReqAt;
     public bool Ctor, Dtor, Virtual, Pure, Override, Final, Explicit, Deleted, Defaulted, Constexpr, Consteval, Static, Conv;
     public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, Lib, ReqChecked, ReqOk, Broken, WasAuto, Actor;           // Actor: of the coroutine Of
+    public Constraint? Normal;          // of ReqAt, when it was asked for
     public CType? RetWant;              // the result as declared, with 'auto'
     public byte Access;
     public int Name;                    // the interned name; of an operator its spelling
@@ -193,7 +194,7 @@ public sealed class ClassInfo
     public Scope? ArgScope;
     public Src Body;                    // at '{' or ':', until it is needed
     public string? Text;                // see ClassText
-    public bool Union, Polymorphic, Abstract, Final, Lambda, Aggregate = true, Laid, Empty = true, Completing, User, Local;
+    public bool Union, Polymorphic, Abstract, Final, Lambda, Captures, Aggregate = true, Laid, Empty = true, Completing, User, Local;
     public bool TrivialCopy = true, TrivialMove = true, TrivialAssign = true, TrivialMoveAssign = true, TrivialDtor = true, TrivialDefault = true;
     public bool UserCtor, UserCopy, UserMove, UserCopyAssign, UserMoveAssign, UserDtor, StdLayout = true;
     public bool DefaultDone, CopyDone, DtorDone, AssignDone;
@@ -496,7 +497,7 @@ public sealed partial class Parser
                 var s = new StringBuilder(inner).Append('(').AppendJoin(", ", t.Params.Select(TypeText));
                 if (t.Variadic) s.Append(t.Params.Length > 0 ? ", ..." : "...");
                 s.Append(')');
-                if (t.X is { } x) s.Append((x.FnQ & Quals.Const) != 0 ? " const" : "").Append(x.FnRef == 1 ? " &" : x.FnRef == 2 ? " &&" : "").Append(x.NoThrow ? " noexcept" : x.Class != null ? $" noexcept({TypeText(x.Class)})" : "");
+                if (t.X is { } x) s.Append((x.FnQ & Quals.Const) != 0 ? " const" : "").Append((x.FnQ & Quals.Volatile) != 0 ? " volatile" : "").Append(x.FnRef == 1 ? " &" : x.FnRef == 2 ? " &&" : "").Append(x.NoThrow ? " noexcept" : x.Class != null ? $" noexcept({TypeText(x.Class)})" : "");
                 return Around(t.Base!, s.ToString()[..].Insert(0, inner.StartsWith(' ') ? "" : " "));
             }
         }

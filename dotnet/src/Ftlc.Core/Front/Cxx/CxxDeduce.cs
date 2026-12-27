@@ -569,6 +569,8 @@ public sealed partial class Parser
 
     private static readonly object Busy = new();
 
+    private int _soon;                 // how often a class was asked for something before it was complete
+
     private bool Satisfied(Template c, TArg[] given, int pos)
     {
         TArg[] args;
@@ -586,10 +588,12 @@ public sealed partial class Parser
         c.Sat ??= new(TArgs.Eq);
         if (c.Sat.TryGetValue(args, out bool r)) return r;
         if (!c.Insts.TryAdd(args, Busy)) throw Err(pos, $"satisfaction of concept '{_names.Name(c.Name)}' depends on itself");
+        int early = _soon;
         try { r = At(c.Body, Bind(c, args), () => { _fn = null; _state = null; _this = null; return Constraint(_i, ToSemi(_i)); }); }
         finally { c.Insts.Remove(args); }
         // A class that is not complete yet may give another answer later.
-        if (!Array.Exists(args, a => a.Ty is { Kind: TypeKind.Struct } t && !Info(t).Laid)) c.Sat[args] = r;
+        if (Array.Exists(args, a => a.Ty is { Kind: TypeKind.Struct } t && !Info(t).Laid)) _soon++;
+        if (early == _soon) c.Sat[args] = r;
         return r;
     }
 
@@ -728,9 +732,9 @@ public sealed partial class Parser
 
     private bool MoreConstrainedFn(Func a, Func b)
     {
-        Constraint? x = a.X!.ReqAt.Has ? Normalize(a.X.ReqAt.T!, a.X.ReqAt.I, EndOfReq(a.X.ReqAt), a.X.Scope, []) : null;
-        Constraint? y = b.X!.ReqAt.Has ? Normalize(b.X.ReqAt.T!, b.X.ReqAt.I, EndOfReq(b.X.ReqAt), b.X.Scope, []) : null;
-        return Compare(x, y);
+        return Compare(Of(a.X!), Of(b.X!));
+
+        Constraint? Of(FuncInfo x) => x.ReqAt.Has ? x.Normal ??= Normalize(x.ReqAt.T!, x.ReqAt.I, EndOfReq(x.ReqAt), x.Scope, []) : null;
     }
 
     private int EndOfReq(Src s) => At(s, _scope, () => { _i--; SkipConstraint(); return _i; });
@@ -808,6 +812,12 @@ public sealed partial class Parser
 
     private Constraint OfConcept(Template c, List<string> args)
     {
+        var key = (c, string.Join('\n', args));
+        return _ofConcept.TryGetValue(key, out Constraint? made) ? made : _ofConcept[key] = NewOfConcept(c, args);
+    }
+
+    private Constraint NewOfConcept(Template c, List<string> args)
+    {
         var map = new Dictionary<int, string>();
         for (int k = 0; k < c.Params.Length; k++)
             if (c.Params[k].Name != 0) map[c.Params[k].Name] = c.Params[k].Pack ? string.Join(",", args.Skip(k)) : k < args.Count ? args[k] : "?" + k;
@@ -839,26 +849,6 @@ public sealed partial class Parser
         var m = new System.Text.StringBuilder();
         for (int k = a; k < b; k++) if (_t[k].Kind == Tok.Ident && map.TryGetValue(_t[k].Sym, out string? v)) m.Append(v).Append(';');
         return new Constraint { T = _t, At = a, Map = m.ToString() };
-    }
-
-    private static bool Subsumes(Constraint p, Constraint q)
-    {
-        List<List<Constraint>> dnf = Clauses(p, 1), cnf = Clauses(q, 2);
-        foreach (var d in dnf)
-            foreach (var c in cnf)
-                if (!d.Exists(x => c.Exists(y => ReferenceEquals(x.T, y.T) && x.At == y.At && x.Map == y.Map))) return false;
-        return true;
-    }
-
-    /// <summary>Clauses whose members are joined by <paramref name="inner"/> (1: and, 2: or), themselves joined by the other.</summary>
-    private static List<List<Constraint>> Clauses(Constraint c, int inner)
-    {
-        if (c.Kind == 0) return [[c]];
-        List<List<Constraint>> l = Clauses(c.L!, inner), r = Clauses(c.R!, inner);
-        if (c.Kind != inner) return [.. l, .. r];
-        var o = new List<List<Constraint>>();
-        foreach (var x in l) foreach (var y in r) { o.Add([.. x, .. y]); if (o.Count > 4096) return o; }
-        return o;
     }
 
     // ---- auto ----

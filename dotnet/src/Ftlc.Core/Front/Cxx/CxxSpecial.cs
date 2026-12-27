@@ -63,6 +63,20 @@ public sealed partial class Parser
     /// <summary>Copied by its bytes, and never destroyed: what '...' and registers may take.</summary>
     private bool TrivialToPass(CType t) => !IsClass(t) || Info(t) is { TrivialDtor: true } x && (x.TrivialCopy || x.TrivialMove);
 
+    /// <summary>For lowering: an object of the class may be passed as its members.</summary>
+    public bool MayMove(CType t)
+    {
+        if (Info(t) is not { TrivialDtor: true } x || x.Dtor is { X.Deleted: true }) return false;
+        bool any = false;
+        foreach (Synth k in (ReadOnlySpan<Synth>)[Synth.CopyCtor, Synth.MoveCtor])
+        {
+            if (!Ability(t.Unq, k).Ok) continue;
+            if (!Trivially(t.Unq, k)) return false;
+            any = true;
+        }
+        return any;
+    }
+
     private Func NewSpecial(CType cls, Synth k, CType fn)
     {
         ClassInfo x = Info(cls);
@@ -118,7 +132,7 @@ public sealed partial class Parser
         bool userCopyAny = x.UserCopy || x.UserMove || x.UserCopyAssign || x.UserMoveAssign;
         x.TrivialDtor = x.TrivialDefault = x.TrivialCopy = x.TrivialMove = x.TrivialAssign = x.TrivialMoveAssign = true;
         x.UserCtor = !noCtor || x.CtorTmpls.Count > 0 || x.Ctors.Count > 0;
-        if (x.Lambda) x.UserCtor = false;
+        if (x.Lambda) x.UserCtor = x.Aggregate = false;
         // The destructor first: constructors' deletion depends on it.
         if (x.Dtor == null)
         {
@@ -128,10 +142,11 @@ public sealed partial class Parser
             x.Dtor = d;
         }
         SettleSpecial(cls, x, x.Dtor);
-        if (noCtor && !x.Lambda)
+        if (noCtor)
         {
             x.Ctors.RemoveAll(c => c.Ty.Params.Length == 0);        // an inherited one
             Func f = NewSpecial(cls, Synth.DefaultCtor, FnType(CType.Void, [], false));
+            f.X!.Deleted = x.Captures;
             x.Ctors.Insert(0, f);
         }
         if (!x.UserCopy)
@@ -775,6 +790,12 @@ public sealed partial class Parser
 
         private static string Lit(string n) => n.Length + n;
 
+        private string OfMember(CType f)
+        {
+            Quals q = f.X?.FnQ ?? 0;
+            return ((q & Quals.Volatile) != 0 ? "V" : "") + ((q & Quals.Const) != 0 ? "K" : "") + Type(f);
+        }
+
         private string Type(CType t)
         {
             if ((t.Q & (Quals.Const | Quals.Volatile)) != 0 && t.Kind != TypeKind.Array)
@@ -786,8 +807,8 @@ public sealed partial class Parser
                 case TypeKind.Ref: return Keep(TypeText(t), () => "R" + Type(t.Base!));
                 case TypeKind.RRef: return Keep(TypeText(t), () => "O" + Type(t.Base!));
                 case TypeKind.Array: return Keep(TypeText(t), () => "A" + (t.Count >= 0 ? t.Count : "") + "_" + Type(t.Base!));
-                case TypeKind.Func: return Keep(TypeText(t), () => (t.X?.NoThrow == true ? "Do" : "") + "F" + Type(t.Base!) + (t.Params.Length == 0 && !t.Variadic ? "v" : string.Concat(t.Params.Select(Type))) + (t.Variadic ? "z" : "") + "E");
-                case TypeKind.MemPtr: return Keep(TypeText(t), () => "M" + Type(t.X!.Class!) + ((t.Base!.X?.FnQ ?? 0) != 0 && t.Base.Kind == TypeKind.Func ? "K" : "") + Type(t.Base));
+                case TypeKind.Func: return Keep(TypeText(t), () => (t.X?.NoThrow == true ? "Do" : "") + "F" + Type(t.Base!) + (t.Params.Length == 0 && !t.Variadic ? "v" : string.Concat(t.Params.Select(Type))) + (t.Variadic ? "z" : "") + (t.X?.FnRef switch { 1 => "RE", 2 => "OE", _ => "E" }));
+                case TypeKind.MemPtr: return Keep(TypeText(t), () => "M" + Type(t.X!.Class!) + (t.Base!.Kind == TypeKind.Func ? OfMember(t.Base) : Type(t.Base)));
                 case TypeKind.Complex: return "C" + Type(t.Base!);
                 case TypeKind.Struct:
                 {

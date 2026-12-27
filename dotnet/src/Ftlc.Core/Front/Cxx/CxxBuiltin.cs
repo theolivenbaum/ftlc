@@ -253,7 +253,7 @@ public sealed partial class Parser
     {
         switch (n)
         {
-            case "field" or "base" or "field_name" or "alt":
+            case "field" or "base" or "field_name" or "alt" or "format":
             {
                 Advance();
                 Expect(Tok.Lt);
@@ -262,12 +262,13 @@ public sealed partial class Parser
                 long k = XConstInt();
                 _noGt = g;
                 Expect(Tok.Gt);
+                if (n == "format") return FormatCalls((int)k, ArgsOf(), pos);
                 Expect(Tok.LParen);
                 Expr o = Nested(XAssignment);
                 Expect(Tok.RParen);
                 if (o.Kind == ExprKind.Obj) o = Materialize(o);
                 o = Lvalued(o);
-                if (o.Ty.Kind == TypeKind.Array) return ElementAt(o, o.Ty.Base!, k, pos);
+                if (o.Ty.Kind == TypeKind.Array) return ElementOf(o, k, pos);
                 Complete(o.Ty);
                 if (n == "alt") { o = FieldOf(o, o.Ty.Struct!.Fields[0], pos); n = "field"; }
                 if (n == "base") return AsBase(o, Info(o.Ty).Bases[(int)k].Ty, pos, false);
@@ -275,10 +276,10 @@ public sealed partial class Parser
                 if (k >= fs.Count && n == "field")
                 {
                     // An array inside a class that is one.
-                    if (fs.Count == 1 && fs[0].Ty.Kind == TypeKind.Array && k < fs[0].Ty.Count) return ElementAt(FieldOf(o, fs[0], pos), fs[0].Ty.Base!, k, pos);
+                    if (fs.Count == 1 && fs[0].Ty.Kind == TypeKind.Array && k < fs[0].Ty.Count) return ElementOf(FieldOf(o, fs[0], pos), k, pos);
                     throw Err(pos, "no such member");
                 }
-                if (n == "field" && fs.Count == 1 && fs[0].Ty.Kind == TypeKind.Array) return ElementAt(FieldOf(o, fs[0], pos), fs[0].Ty.Base!, k, pos);
+                if (n == "field" && fs.Count == 1 && fs[0].Ty.Kind == TypeKind.Array) return ElementOf(FieldOf(o, fs[0], pos), k, pos);
                 if (n == "field")
                 {
                     // Of an object that may be moved from, as std::get does it.

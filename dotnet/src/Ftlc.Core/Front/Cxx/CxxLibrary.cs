@@ -19,6 +19,10 @@ public sealed class LibSpace
 
     public LibSpace() { }
 
+    /// <summary>How many declarations it has, when they are numbered.</summary>
+    public int Count { get; init; }
+    public ReadOnlySpan<int> Names => _names;
+
     public ReadOnlyMemory<LibDecl> Of(int name) => Array.BinarySearch(_names, name) is var k and >= 0 ? _decls.AsMemory(_from[k].._from[k + 1]) : default;
 
     internal void Index(Dictionary<int, List<LibDecl>> all)
@@ -32,7 +36,7 @@ public sealed class LibSpace
 
     internal LibSpace(ImageReader r)
     {
-        (Name, Inline) = (r.Text(), r.Int() != 0);
+        (Name, Inline, Count) = (r.Text(), r.Int() != 0, r.Int());
         (_names, _from, _decls, Always) = (r.Raw<int>(), r.Raw<int>(), r.Raw<LibDecl>(), [.. r.Raw<LibDecl>()]);
         for (int n = r.Int(); n > 0; n--) { int k = r.Int(); Kids[k] = new LibSpace(r); }
     }
@@ -41,6 +45,7 @@ public sealed class LibSpace
     {
         w.Text(Name);
         w.Int(Inline ? 1 : 0);
+        w.Int(Count);
         w.Raw<int>(_names);
         w.Raw<int>(_from);
         w.Raw<LibDecl>(_decls);
@@ -60,6 +65,7 @@ public sealed class Library
     public Interner Names { get; }
     public SourceMap Map { get; }
     public Token[] Tokens { get; }
+    public TokenStore Store { get; }
     public LibSpace Std { get; }
     /// <summary>The C runtime's part that only some headers of C declare.</summary>
     public LibSpace Global { get; }
@@ -80,7 +86,8 @@ public sealed class Library
             for (int k = image.Int(); k > 0; k--) Sections.Add(image.Text().Split(' '));
             Std = new LibSpace(image);
             Global = new LibSpace(image);
-            Tokens = image.Tokens();
+            Store = image.Tokens();
+            Tokens = Store.All;
             return;
         }
         Std = new LibSpace { Name = "std" };
@@ -146,6 +153,7 @@ public sealed class Library
             _dropped.Add(f == null ? throw new InvalidDataException("the library has no line " + l) : f.Base + f.Text.AsSpan().IndexOf(want) + 1);
         }
         Tokens = Parser.ForCxx(pp.Run([.. files]), Names);
+        Store = new TokenStore(Tokens);
         int n = Tokens.Length;
         // Concepts that share their name with a function: the original keeps the two apart.
         foreach (string both in (string[])["__ftl_imove"])
@@ -515,6 +523,7 @@ public sealed class LibraryNames(LibSpace index)
 public sealed partial class Parser
 {
     private Token[]? _libTokens;
+    private TokenStore _libStore = null!;
     private bool[] _shown = [], _gated = [];    // by section
     private readonly HashSet<LibDecl> _loadedDecls = [], _again = [];
 
@@ -552,6 +561,7 @@ public sealed partial class Parser
     {
         Library lib = Ftlc.Front.Library.Instance;
         _libTokens = lib.Tokens;
+        _libStore = lib.Store;
         _shown = new bool[lib.Sections.Count];
         bool all = headers.Contains("&all");
         _gated = new bool[_shown.Length];
@@ -583,7 +593,7 @@ public sealed partial class Parser
             Scope c = NewSpace(s, name, k.Inline);
             Attach(c, k);
         }
-        foreach (LibDecl d in x.Always) if (!_gated[d.Section]) At(new Src(_libTokens, d.Start), s, () => { TopDecl(); return 0; });
+        foreach (LibDecl d in x.Always) if (!_gated[d.Section]) { _libStore.Need(d.Start, d.End); At(new Src(_libTokens, d.Start), s, () => { TopDecl(); return 0; }); }
     }
 
     private Scope NewSpace(Scope parent, int name, bool inline)
@@ -612,6 +622,7 @@ public sealed partial class Parser
             foreach (LibDecl d in decls.Span)
             {
                 if (_gated[d.Section]) continue;
+                _libStore.Need(d.Start, d.End);
                 // hash<path> matters to who has path.
                 if (!_shown[d.Section] && d.Section != decls.Span[0].Section && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
                 shown |= _shown[d.Section];

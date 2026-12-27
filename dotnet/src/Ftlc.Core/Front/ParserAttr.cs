@@ -316,8 +316,9 @@ public sealed partial class Parser
     private void ResolveAliases()
     {
         JoinUnits();
-        foreach (Func f in _prog.Funcs)
+        for (int k = 0; k < _prog.Funcs.Count; k++)     // (Asking for the runtime's adds to the list.)
         {
+            Func f = _prog.Funcs[k];
             if (f.AliasName is not { } n || f.HasBody || f.AliasTo != null) continue;
             Func? t = _prog.Funcs.Find(x => x != f && x.LinkName == n && !x.Runtime && (x.HasBody || x.AliasName != null) && (!x.Static || x.Unit == f.Unit));
             // What a weakref names may be missing: then its address is null.

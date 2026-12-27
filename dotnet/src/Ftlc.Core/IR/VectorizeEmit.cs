@@ -748,7 +748,7 @@ public sealed partial class LoopVectorizer
         return Pays();
     }
 
-    private static void SortPhis(Block b) { var l = b.Insts.Where(i => i.Op == Op.Phi).Concat(b.Insts.Where(i => i.Op != Op.Phi)).ToList(); b.Insts = l; }
+    private static void SortPhis(Block b) => b.Insts = [.. b.Insts.Where(i => i.Op == Op.Phi), .. b.Insts.Where(i => i.Op != Op.Phi)];
 
     private static bool Plain(Reduction r) => r.Specials.Count == 0 || r.Nodes.Any(n => !r.Specials.ContainsKey(n));
 

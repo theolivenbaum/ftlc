@@ -18,6 +18,7 @@ public sealed partial class Parser
         CompileError e = Err(pos, $"use of undeclared identifier '{name}'");
         if (!Recovers) return e;
         var s = new Suggester(name);
+        _prog.Runtime.Load?.Invoke(null);
         foreach (string k in SuggestedKeywords) s.Consider(k, 1);
         for (int k = 0; k < _syms.Length; k++) if (_syms[k] is { Kind: not SymKind.Typedef }) s.Consider(_names.Name(k));
         if (!s.Found) foreach (string n in _prog.Runtime.Keys) if (n[0] != '_') s.Consider(n, 1);

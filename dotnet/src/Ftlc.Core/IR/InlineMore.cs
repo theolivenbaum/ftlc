@@ -123,12 +123,14 @@ public sealed partial class Inliner
             Function g = shapes[c.Fn!];
             Block at = c.Block;
             int k = at.Insts.IndexOf(c);
-            Block call = f.NewBlock(), cont = f.NewBlock();
+            Block early = f.NewBlock(), call = f.NewBlock(), cont = f.NewBlock();
             for (int n = k + 1; n < at.Insts.Count; n++) cont.Add(at.Insts[n]);
             at.Insts.RemoveRange(k, at.Insts.Count - k);
             foreach (Block s in cont.Succs) for (int n = 0; n < s.Preds.Count; n++) if (s.Preds[n] == at) s.Preds[n] = cont;
             var map = new Dictionary<Inst, Inst>();
+            Block into = at;
             Inst test = Follow(g.Entry);
+            into = early;           // (What is behind the test may not be possible before it.)
             Block from = g.Entry, to = test.Targets![side];
             Inst? result;
             while (true)
@@ -138,11 +140,13 @@ public sealed partial class Inliner
                 if (t.Op == Op.Ret) { result = t.A == null ? null : Of(t.A); break; }
                 (from, to) = (to, t.Targets![0]);
             }
-            at.Add(new Inst(Op.CondBr, Ty.None) { A = Of(test.A!), Targets = side == 0 ? [cont, call] : [call, cont] });
+            at.Add(new Inst(Op.CondBr, Ty.None) { A = Of(test.A!), Targets = side == 0 ? [early, call] : [call, early] });
+            early.Add(new Inst(Op.Br, Ty.None) { Targets = [cont] });
+            early.Preds = [at];
             call.Preds = [at];
             Inst real = call.Add(c.Clone());
             call.Add(new Inst(Op.Br, Ty.None) { Targets = [cont] });
-            cont.Preds = [at, call];
+            cont.Preds = [early, call];
             if (c.Ty != Ty.None)
             {
                 Inst v = new Inst(Op.Phi, c.Ty) { Block = cont, Args = [result!, real] };
@@ -162,7 +166,7 @@ public sealed partial class Inliner
                     if (x.A != null) x.A = Of(x.A);
                     if (x.B != null) x.B = Of(x.B);
                     if (x.C != null) x.C = Of(x.C);
-                    map[i] = at.Add(x);
+                    map[i] = into.Add(x);
                 }
                 throw new InvalidOperationException("block without an end");
             }

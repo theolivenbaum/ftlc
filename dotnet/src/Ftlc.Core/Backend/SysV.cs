@@ -1,9 +1,10 @@
 using Ftlc.Front;
+using Ftlc.IR;
 
 namespace Ftlc.Backend;
 
 /// <summary>Calls of functions written in assembly, which know only the system's convention. FTLC's own is the same for
-/// numbers and pointers; structures, wide numbers and variable arguments go by address, so what stands between moves them to
+/// numbers and pointers; structures (small ones as their scalars), wide numbers and variable arguments go by address, so what stands between moves them to
 /// the registers and stack places that the x86-64 psABI gives them, and the result back.</summary>
 public static class SysV
 {
@@ -16,7 +17,7 @@ public static class SysV
     public static bool Differs(CType f) => f.Variadic || f.Base!.IsMemory || Array.Exists(f.Params, p => p.IsMemory);
 
     /// <summary>The code between; null: a type that it does not know.</summary>
-    public static AsmCode? Between(Func target, CType ret, ReadOnlySpan<CType> ps, bool variadic)
+    public static AsmCode? Between(Func target, CType ret, ReadOnlySpan<CType> ps, bool variadic, Func<CType, Lower.Part[]?> partsOf)
     {
         var a = new Assembler();
         Class[]? result = ret.Kind == TypeKind.Void ? [] : ClassesOf(ret);
@@ -25,14 +26,25 @@ public static class SysV
         // Where FTLC's convention brings a value: a register's home in the frame, or the caller's stack.
         int ints = 0, floats = 0, stack = 0;
         MemRef Next(bool f) => f ? floats < 8 ? new(Rbp, -64 - 8 * floats++) : new(Rbp, 16 + 8 * stack++) : ints < 6 ? new(Rbp, -8 - 8 * ints++) : new(Rbp, 16 + 8 * stack++);
-        MemRef hidden = ret.IsMemory ? Next(false) : default;
+        // What comes as scalars is put together in the frame: the object, and then its address.
+        int room = 128;
+        var together = new List<(Lower.Part[] Parts, MemRef[] From, int At)>();
+        MemRef Whole(Lower.Part[] parts)
+        {
+            room += 32;
+            together.Add((parts, Array.ConvertAll(parts, p => Next(p.Ty.IsFloat)), -room));
+            return new(Rbp, 16 - room);
+        }
+        Lower.Part? one = partsOf(ret) is [var p1] ? p1 : null;
+        MemRef hidden = one != null ? Whole([]) : ret.IsMemory ? Next(false) : default;
+        int back = -room;
         // Where the psABI wants it.
         int outInts = inMemory ? 1 : 0, outFloats = 0, outStack = 0;
         var inRegs = new List<(CType T, Class[] C, MemRef From, int Int, int Sse)>();
         var onStack = new List<(CType T, MemRef From, int At)>();
         foreach (CType t in ps)
         {
-            MemRef from = Next(t.IsFloat && !t.IsMemory);
+            MemRef from = partsOf(t) is { } parts ? Whole(parts) : Next(t.IsFloat && !t.IsMemory);
             if (t.IsHalf || ClassesOf(t) is not { } c) return null;
             int i = c.Count(x => x == Class.Int), s = c.Count(x => x == Class.Sse);
             if (c[0] is not (Class.Memory or Class.X87) && outInts + i <= 6 && outFloats + s <= 8)
@@ -47,10 +59,20 @@ public static class SysV
         }
         a.Push(Rbp);
         a.MovRR(Rbp, Rsp);
-        a.AluRI(5, Rsp, 128 + outStack, true);
+        a.AluRI(5, Rsp, room + outStack, true);
         a.AluRI(4, Rsp, onStack.Exists(x => AlignOf(x.T) > 16) ? -32 : -16, true);
         for (int k = 0; k < ints; k++) a.RM(0x89, Ints[k], new MemRef(Rbp, -8 - 8 * k), true);
         for (int k = 0; k < floats; k++) a.VexRM(1, 3, 0x11, k, 0, new MemRef(Rbp, -64 - 8 * k));
+        foreach (var (parts, from, at) in together)
+        {
+            for (int k = 0; k < parts.Length; k++)
+            {
+                a.RM(0x8B, Rax, from[k], true);
+                Keep(Rax, new MemRef(Rbp, at + (int)parts[k].At), (int)parts[k].Ty.Size);
+            }
+            a.Lea(Rax, new MemRef(Rbp, at));
+            a.RM(0x89, Rax, new MemRef(Rbp, at + 16), true);
+        }
         foreach (var (t, from, at) in onStack)
         {
             a.RM(0x8B, t.IsMemory ? R11 : Rax, from, true);
@@ -86,12 +108,7 @@ public static class SysV
                 {
                     case Class.Int:
                         int r = i++ == 0 ? Rax : Rdx;
-                        if (left >= 8) { a.RM(0x89, r, to, true); break; }
-                        for (int n = 0; n < left; n++)
-                        {
-                            a.RM(0x88, r, new MemRef(R11, 8 * k + n), false, byteReg: true);
-                            a.ShiftI(5, r, 8, true);
-                        }
+                        Keep(r, to, (int)Math.Min(left, 8));
                         break;
                     case Class.Sse when k + 1 < result.Length && result[k + 1] == Class.SseUp: a.VexRM(1, 0, 0x11, s++, 0, to, l: result.Length == 4); break;
                     case Class.Sse: a.VexRM(1, left >= 8 ? 3 : 2, 0x11, s++, 0, to); break;
@@ -99,8 +116,26 @@ public static class SysV
                 }
             }
         }
+        if (one is { } o)
+        {
+            var from = new MemRef(Rbp, back + (int)o.At);
+            int n = (int)o.Ty.Size;
+            if (o.Ty.IsFloat) a.VexRM(1, n == 8 ? 3 : 2, 0x10, 0, 0, from);
+            else a.RM(n switch { 1 => 0x0FB6, 2 => 0x0FB7, _ => 0x8B }, Rax, from, n == 8);
+        }
         a.Bytes([0xC9, 0xC3]);
         return new AsmCode { Bytes = a.Code.AsSpan(0, a.Pos).ToArray(), Relocs = [.. a.Relocs], Align = 16 };
+
+        // The low bytes of a register, which is not kept.
+        void Keep(int r, MemRef to, int bytes)
+        {
+            if (bytes is 4 or 8) { a.RM(0x89, r, to, bytes == 8); return; }
+            for (int n = 0; n < bytes; n++)
+            {
+                a.RM(0x88, r, to with { Disp = to.Disp + n }, false, byteReg: true);
+                a.ShiftI(5, r, 8, true);
+            }
+        }
     }
 
     private static int AlignOf(CType t) => t.IsMemory ? (int)Math.Max(t.Is128 || t.Kind == TypeKind.Float128 || t.IsX87 ? 16 : t.Align, 8) : 8;
