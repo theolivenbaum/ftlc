@@ -28,6 +28,11 @@ public sealed partial class Lower
 
     private readonly Stack<Scope> _scopes = new();
 
+    /// <summary>-g: instructions carry the position they come from.</summary>
+    public bool Debug { get; init; }
+    /// <summary>-g without optimization: also where variables are.</summary>
+    public bool DebugVars { get; init; }
+
     public Lower(SourceMap map, Func<string, Func> runtime) => (_map, _runtime) = (map, runtime);
 
     private CompileError Unsupported(int pos, string what) => _map.Error(pos, $"FTLC does not support {what} yet (C# port)");
@@ -123,7 +128,7 @@ public sealed partial class Lower
     {
         _src = src;
         CType ret = src.Ty.Base!;
-        _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count] };
+        _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count], Debug = Debug && !src.Runtime, Pos = src.Pos };
         _scopes.Clear();
         _labelScopes = null;
         _allocas = 0;
@@ -145,7 +150,15 @@ public sealed partial class Lower
         {
             Var p = src.Params[k];
             // A memory-class parameter arrives as the address of a copy that is the callee's.
-            if (p.Ty.IsMemory) { p.Slot = args[k]; continue; }
+            if (p.Ty.IsMemory)
+            {
+                p.Slot = args[k];
+                if (!DebugVars || !_f.Debug) continue;
+                Inst at = Alloca(8, 8);
+                Emit(Op.Store, Ty.None, at, args[k]).With(Mem.I64);
+                (_f.DebugVars ??= []).Add((p, at, true));
+                continue;
+            }
             p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
             Store(p.Slot, p.Promoted ? Emit(Op.FTrunc, Ty.F32, args[k]) : args[k], p.Ty.Unq);
         }
@@ -159,20 +172,38 @@ public sealed partial class Lower
         Statement(src.Body!);
         if (!_b.Closed)
         {
+            _f.Pos = src.End;
             // Falling off the end: 0 for main; otherwise the caller must not use the value.
             Release();
             Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
         }
         foreach (Block b in _f.Blocks) if (!b.Closed) b.Add(new Inst(Op.Unreachable, Ty.None));
         _f.Params = [.. ps];
+        if (DebugVars && _f.Debug) DescribeVars();
         _f.Rebuild();
         return _f;
+    }
+
+    private void DescribeVars()
+    {
+        List<(Var V, Inst Slot, bool Indirect)> copies = _f.DebugVars ?? [], all = [];
+        foreach (Var v in _src.Params.Concat(_src.Locals))
+        {
+            if (v.Name.Length == 0 || !(char.IsAsciiLetter(v.Name[0]) || v.Name[0] == '_') || v.Name.StartsWith("__", StringComparison.Ordinal) || v.Name == "vla.n") continue;
+            if (copies.FindIndex(c => c.V == v) is >= 0 and var k) all.Add(copies[k]);
+            else if (v.Slot is { Op: Op.Alloca } slot) all.Add((v, slot, v.Ty.IsVla));
+        }
+        _f.DebugVars = all;
     }
 
     private void Release()
     {
         if (_allocaMark != null) CallRuntime("__ftl_alloca_release", _allocaMark);
     }
+
+    /// <summary>What nobody defines, and where it is first used.</summary>
+    public Dictionary<Var, (Func User, int Pos)> UndefinedVars { get; } = [];
+    public Dictionary<Func, (Func User, int Pos)> UndefinedFuncs { get; } = [];
 
     private Inst SlotOf(Var v)
     {
@@ -185,7 +216,7 @@ public sealed partial class Lower
         if (!v.Global) return v.Ty.IsVla ? Emit(Op.Load, Ty.I64, SlotOf(v)).With(Mem.I64) : SlotOf(v);
         v = v.Resolved;
         if (v is { Defined: false, Data: null, Weak: true }) return I64(0);
-        if (!v.Defined && v.Data == null) throw new CompileError($"error: undefined symbol '{v.Name}'");
+        if (!v.Defined && v.Data == null) UndefinedVars.TryAdd(v, (_src, _f.Pos));
         Inst i = Emit(v.Tls ? Op.TlsAddr : Op.GlobalAddr, Ty.I64);
         i.Sym = v;
         return i;
@@ -195,6 +226,7 @@ public sealed partial class Lower
 
     private void Statement(Stmt s)
     {
+        if (_f.Debug && s.Kind is not (StmtKind.Block or StmtKind.Label or StmtKind.Case or StmtKind.Default)) _f.Pos = s.Pos;
         switch (s.Kind)
         {
             case StmtKind.Block:
@@ -271,7 +303,8 @@ public sealed partial class Lower
                 Go(step);
                 _scopes.Pop();
                 Start(step);
-                if (s.Step != null) Discard(s.Step);
+                if (s.Step != null) { _f.Pos = s.Step.Pos; Discard(s.Step); }
+                if (s.E != null) _f.Pos = s.E.Pos;
                 if (twice && s.E != null) Branch(s.E, body, end); else Go(test);
                 Start(end);
                 if (around != null) Leave(around);
@@ -287,6 +320,7 @@ public sealed partial class Lower
                 Go(test);
                 _scopes.Pop();
                 Start(test);
+                _f.Pos = s.E!.Pos;
                 Branch(s.E!, body, end);
                 Start(end);
                 return;
@@ -701,7 +735,14 @@ public sealed partial class Lower
             case ExprKind.Assign: return Assign(e);
             case ExprKind.AssignOp: return AssignOp(e);
             case ExprKind.IncDec: return IncDec(e, e.Post);
-            case ExprKind.Call: return Call(e);
+            case ExprKind.Call:
+            {
+                int pos = _f.Pos;
+                if (_f.Debug && e.Pos != 0) _f.Pos = e.Pos;
+                Inst v = Call(e);
+                _f.Pos = pos;
+                return v;
+            }
             case ExprKind.Cast: return Convert(Value(e.A!), e.A!.Ty.Unq, t.Unq, e);
             case ExprKind.Builtin: return Builtin(e);
             case ExprKind.VaArg: return VaArg(e);
@@ -1168,7 +1209,7 @@ public sealed partial class Lower
     private Func Target(Func f, int pos)
     {
         f = f.Resolved;
-        if (!f.HasBody && !f.Weak && !Backend.MachineCode.Is(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        if (!f.HasBody && !f.Weak && !Backend.MachineCode.Is(f)) UndefinedFuncs.TryAdd(f, (_src, pos));
         return f;
     }
 

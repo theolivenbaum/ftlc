@@ -34,5 +34,5 @@ public sealed class RuntimeSource
         Tokens = pp.Run([.. files]);
     }
 
-    private SourceFile File(string name) => Map.Add("<runtime>/" + name, Lexer.JoinLines(Resource.Bytes(name)));
+    private SourceFile File(string name) => Map.Add("<runtime>/" + name, Resource.Bytes(name));
 }

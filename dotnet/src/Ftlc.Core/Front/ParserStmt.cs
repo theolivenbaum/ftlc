@@ -28,6 +28,11 @@ public sealed partial class Parser
         CType ret = f.Ty.Base!;
         if (ret.Kind != TypeKind.Void && !ret.IsComplete) throw Err(f.Pos, $"'{f.Name}' returns the incomplete type '{ret}'");
         Enter();
+        _paramDepth = Depth;
+        _vlaScope = null;
+        _gotos.Clear();
+        _labelScopes.Clear();
+        _switchScopes.Clear();
         foreach (Var p in f.Params)
         {
             if (!p.Ty.IsComplete) throw Err(p.Pos, $"parameter '{p.Name}' has incomplete type '{p.Ty}'");
@@ -37,9 +42,24 @@ public sealed partial class Parser
         f.Body = new Stmt(StmtKind.Block, P) { Items = [] };     // so that a recursive reference sees a body
         if (sizes != null)
             foreach (Stmt s in sizes) { f.Locals.Add(s.E!.A!.V!); f.Body.Items!.Add(s); }
+        for (int k = 0; k < f.Params.Count; k++)
+        {
+            Var p = f.Params[k];
+            if (p.Ty.Kind != TypeKind.Float || f.Ty.Params[k].Kind != TypeKind.Double) continue;
+            var d = new Var { Name = "", Ty = CType.Double, Pos = p.Pos };
+            f.Params[k] = d;
+            f.Locals.Add(p);
+            f.Body.Items!.Add(new Stmt(StmtKind.Decl, p.Pos) { V = p, E = Cast(VarRef(d, p.Pos), CType.Float) });
+        }
+        int open = _i;
+        if (_warn) BeginFunctionWarnings();
         f.Body.Items!.Add(Block());
+        f.End = PosOf(_i - 1);
+        if (_warn) FunctionWarnings(f, open);
         Leave();
         foreach (LabelDef l in _labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+        CheckJumps();
+        _paramDepth = -1;
         _fn = null;
     }
 
@@ -63,10 +83,14 @@ public sealed partial class Parser
         Enter();
         Stmt? outer = _block;
         _block = b;
+        VlaScope? vla = _vlaScope;
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
-            BlockItem(b);
+            int at = _i;
+            if (Recovers) GuardedItem(b);
+            else BlockItem(b);
+            if (_warn) UnreachableAfter(at);
         }
         _block = outer;
         while (_localLabels != null && _localLabels.TryPeek(out var local) && local.Block == b)
@@ -75,6 +99,7 @@ public sealed partial class Parser
             if (_labels.Remove(local.Name, out LabelDef? l) && !l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
             if (local.Outer != null) _labels[local.Name] = local.Outer;
         }
+        _vlaScope = vla;
         Leave();
         Advance();
         return b;
@@ -133,6 +158,7 @@ public sealed partial class Parser
             t = TypeAttributes(t, ref d.A, d.Pos);
             FlushVla(b);
             string name = _names.Name(d.Name);
+            if (!s.Typedef && !s.Extern && t.Kind != TypeKind.Func) CheckNew(d.Name, d.Pos);
             if (s.Typedef) { DeclareTypedef(ref d, t); continue; }
             if (t.Kind == TypeKind.Func)
             {
@@ -165,7 +191,8 @@ public sealed partial class Parser
                     else StaticInitializer(v);
                     if (s.Constexpr) RememberConstant(d.Name, v);
                 }
-                else if (!t.IsComplete) throw Err(d.Pos, $"'{name}' has incomplete type '{t}'");
+                else if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
+                if (_warn && !s.Constexpr) NoteLocal(v, d, true);
                 continue;
             }
             if (s.AutoType)
@@ -187,6 +214,7 @@ public sealed partial class Parser
             if (d.A.Cleanup is { } cf) AddCleanup(b, st, cf);
             if (t.IsVla)
             {
+                _vlaScope = new VlaScope(v, _vlaScope);
                 b.HasVla = true;
                 _fn.UsesVla = true;
                 st.E = SizeOf(t, d.Pos);
@@ -216,8 +244,9 @@ public sealed partial class Parser
                         Bind(d.Name, new Symbol { Kind = SymKind.EnumConst, Value = cv, Ty = t.Unq });
                 }
             }
-            if (!t.IsComplete) throw Err(d.Pos, $"'{name}' has incomplete type '{t}'");
+            if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
             b.Items!.Add(st);
+            if (_warn) NoteLocal(v, d, st.E != null);
         } while (Accept(Tok.Comma));
         Expect(Tok.Semi);
     }
@@ -257,6 +286,7 @@ public sealed partial class Parser
             LabelDef l = LabelNamed(Ident(), pos);
             if (l.Defined) throw Err(pos, $"duplicate label '{l.Name}'");
             l.Defined = true;
+            _labelScopes[l] = _vlaScope;
             Advance();
             var a = new Attrs();
             Attributes(ref a);
@@ -273,9 +303,12 @@ public sealed partial class Parser
             case Kw.If:
             {
                 Advance();
+                if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
                 Enter();
+                int c0 = _i, e0 = 0;
                 Expr c = Truth(Expression());
+                int c1 = _i, b0 = _i + 1;
                 Expect(Tok.RParen);
                 // What a constant condition rules out is still parsed, but needs nothing; a label in it can still be reached.
                 bool dead = c.Kind == ExprKind.Int && !HasLabel(_i);
@@ -283,19 +316,23 @@ public sealed partial class Parser
                 if (dead && c.I == 0) _unevaluated++;
                 s.Body = Substatement();
                 if (dead && c.I == 0) { _unevaluated--; s.Body = new Stmt(StmtKind.Empty, pos); }
+                int b1 = _i;
                 if (AcceptKw(Kw.Else))
                 {
+                    e0 = _i;
                     dead = c.Kind == ExprKind.Int && c.I != 0 && !HasLabel(_i);
                     if (dead) _unevaluated++;
                     s.Else = Substatement();
                     if (dead) { _unevaluated--; s.Else = null; }
                 }
+                if (_warn) IfWarnings(s, c, c0, c1, b0, b1, e0, _i);
                 Leave();
                 return s;
             }
             case Kw.While:
             {
                 Advance();
+                if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
                 Enter();
                 Expr c = Truth(Expression());
@@ -310,6 +347,7 @@ public sealed partial class Parser
                 Enter();
                 Stmt body = LoopBody();
                 if (!AcceptKw(Kw.While)) throw Err("expected 'while' after the body of 'do'");
+                if (_warn) AssignInCondition();
                 Expect(Tok.LParen);
                 Expr c = Truth(Expression());
                 Expect(Tok.RParen);
@@ -337,17 +375,19 @@ public sealed partial class Parser
                 if (!Accept(Tok.Semi)) { s.E = Truth(Expression()); Expect(Tok.Semi); }
                 if (K != Tok.RParen) s.Step = Rvalue(Expression());
                 Expect(Tok.RParen);
+                int loop = _warn ? LoopBegins(s) : 0;
                 s.Body = LoopBody();
+                if (_warn) LoopEnds(loop);
                 Leave();
                 return s;
             }
             case Kw.Break:
-                if (_loops == 0 && _switches.Count == 0) throw Err("'break' outside a loop or switch");
+                if (_loops == 0 && _switches.Count == 0) throw Err("break statement not within loop or switch");
                 Advance();
                 Expect(Tok.Semi);
                 return new Stmt(StmtKind.Break, pos);
             case Kw.Continue:
-                if (_loops == 0) throw Err("'continue' outside a loop");
+                if (_loops == 0) throw Err("continue statement not within a loop");
                 Advance();
                 Expect(Tok.Semi);
                 return new Stmt(StmtKind.Continue, pos);
@@ -358,7 +398,9 @@ public sealed partial class Parser
                 CType ret = _fn!.Ty.Base!;
                 if (K != Tok.Semi)
                 {
+                    int from = _i;
                     Expr e = Expression();
+                    if (_warn) ReturnWarnings(e, from);
                     if (ret.Kind == TypeKind.Void)
                     {
                         if (Rvalue(e).Ty.Kind != TypeKind.Void && !_runtime) throw Err(pos, "a void function returns a value");
@@ -382,6 +424,7 @@ public sealed partial class Parser
                 {
                     LabelDef l = LabelNamed(Ident(), pos);
                     Expect(Tok.Semi);
+                    _gotos.Add((l, _vlaScope, pos));
                     return new Stmt(StmtKind.Goto, pos) { Label = l };
                 }
             case Kw.Switch:
@@ -389,27 +432,37 @@ public sealed partial class Parser
                 Advance();
                 Expect(Tok.LParen);
                 Enter();
-                Expr e = Promote(Rvalue(Expression()));
-                if (!e.Ty.IsInteger || e.Ty.Is128) throw Err(pos, "a switch needs an integer");
+                int c0 = _i;
+                Expr e = Rvalue(Expression());
+                CType type = e.Ty;
+                e = Promote(e);
+                int c1 = _i;
+                if (!e.Ty.IsInteger || e.Ty.Is128) throw Err(pos, "switch quantity is not an integer");
                 Expect(Tok.RParen);
                 var s = new Stmt(StmtKind.Switch, pos) { E = e, Cases = [] };
                 _switches.Push(s);
                 _switchTypes.Push(e.Ty.Unq);
+                _switchScopes.Push(_vlaScope);
                 s.Body = Substatement();
                 Leave();
                 _switches.Pop();
                 _switchTypes.Pop();
+                _switchScopes.Pop();
+                if (_warn) SwitchWarnings(s, type, c0, c1);
                 return s;
             }
             case Kw.Case:
             {
-                if (_switches.Count == 0) throw Err("'case' outside a switch");
+                int at = _i;
+                if (_switches.Count == 0) throw Err("'case' label not within a switch statement");
+                CheckCase(pos);
                 Advance();
                 CType t = _switchTypes.Peek();
                 long lo = Wrap(ConstInt(), t), hi = lo;
                 if (Accept(Tok.Ellipsis)) hi = Wrap(ConstInt(), t);
                 Expect(Tok.Colon);
                 var s = new Stmt(StmtKind.Case, pos) { Lo = lo, Hi = hi };
+                if (_warn) _caseTokens[s] = (at, _i - 1);
                 bool u = t.IsUnsigned;
                 if (u ? (ulong)hi >= (ulong)lo : hi >= lo)
                 {
@@ -422,18 +475,22 @@ public sealed partial class Parser
             }
             case Kw.Default:
             {
-                if (_switches.Count == 0) throw Err("'default' outside a switch");
+                if (_switches.Count == 0) throw Err("'default' label not within a switch statement");
+                CheckCase(pos);
                 Advance();
                 Expect(Tok.Colon);
                 var s = new Stmt(StmtKind.Default, pos);
-                if (_switches.Peek().Cases!.Any(c => c.Kind == StmtKind.Default)) throw Err(pos, "two default labels in one switch");
+                if (_warn) _caseTokens[s] = (_i - 2, _i - 1);
+                if (_switches.Peek().Cases!.Any(c => c.Kind == StmtKind.Default)) throw Err(pos, "multiple default labels in one switch");
                 _switches.Peek().Cases!.Add(s);
                 s.Body = Labelled();
                 return s;
             }
             case Kw.Asm: return AsmStatement();
         }
+        int first = _i;
         Expr x = Expression();
+        if (_warn && K == Tok.Semi) Discarded(x, first);
         Expect(Tok.Semi);
         // Of a struct or volatile the value is still read.
         return new Stmt(StmtKind.Expr, pos) { E = Rvalue(x) };

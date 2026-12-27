@@ -13,6 +13,9 @@ public sealed partial class Parser
         public string? Mode, Alias, Section;
         public Func? Cleanup;
         public int Ctor, Dtor;      // the priority + 1; 0: none
+        public bool Unused;         // for warnings
+        public string? Deprecated, NoDiscard;
+        public int Format;
     }
 
     private const int DefaultPriority = 65536;
@@ -34,6 +37,7 @@ public sealed partial class Parser
                     if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }
                     if (gnu) { Attribute(ref a); continue; }
                     if (!scoped && _names.Name(_t[_i].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
+                    if (_warn && !scoped) WarningAttribute(ref a, _names.Name(_t[_i].Sym).Trim('_'), _i + 1);
                     Advance();
                     if (K == Tok.LParen) SkipBalanced();
                 }
@@ -64,6 +68,7 @@ public sealed partial class Parser
         string n = _names.Name(_t[_i].Sym).Trim('_');
         int pos = P;
         Advance();
+        if (_warn) WarningAttribute(ref a, n, _i);
         bool has = K == Tok.LParen;
         switch (n)
         {
@@ -217,7 +222,7 @@ public sealed partial class Parser
         if (Lookup(d.Name) is { } old && old.Depth == Depth && !_runtime)
         {
             if (old.Kind != SymKind.Typedef) throw Err(d.Pos, $"'{_names.Name(d.Name)}' redeclared as a different kind of symbol");
-            if (!CType.Same(old.Ty!, t, true)) throw Err(d.Pos, $"conflicting types for '{_names.Name(d.Name)}': '{t}' after '{old.Ty}'");
+            if (!CType.Same(old.Ty!, t, true)) throw Err(d.Pos, $"conflicting types for '{_names.Name(d.Name)}' ('{t}', declared before as '{old.Ty}')");
             if (t.IsVariable) throw Err(d.Pos, $"redefinition of typedef '{_names.Name(d.Name)}' with a variably modified type");
         }
         Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t });
@@ -260,6 +265,7 @@ public sealed partial class Parser
     /// <summary>After all files: what aliases stand for.</summary>
     private void ResolveAliases()
     {
+        JoinUnits();
         foreach (Func f in _prog.Funcs)
         {
             if (f.AliasName is not { } n || f.HasBody) continue;

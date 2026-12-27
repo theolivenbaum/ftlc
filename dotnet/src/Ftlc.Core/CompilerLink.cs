@@ -1,0 +1,53 @@
+using Ftlc.Backend;
+using Ftlc.Front;
+using Ftlc.IR;
+using Ftlc.Support;
+
+namespace Ftlc;
+
+/// <summary>What is used and not defined, over all sources.</summary>
+public sealed partial class Compiler
+{
+    private List<Func> _listed = [];
+
+    private static bool Listed(Func f) => f is { Runtime: false, HasBody: true, AliasTo: null } && (!f.Inline || f.Exported) && !f.Static;
+
+    private static bool Missing(Func f) => !f.HasBody && !f.Weak && !MachineCode.Is(f);
+
+    private void Report(CompileError e)
+    {
+        if (_engine == null) throw e;
+        _engine.Error(e.Diagnostic);
+    }
+
+    private CompileError NeverDefined(int pos, string what) => pos == 0 ? new CompileError($"error: undefined symbol '{what}'") : _map.Error(pos, $"'{what}' is declared but never defined");
+
+    private void UndefinedVars(Lower lower)
+    {
+        foreach (var (v, (user, _)) in lower.UndefinedVars)
+        {
+            if (_o.Listing) { v.Defined = true; continue; }
+            CompileError e = NeverDefined(v.Pos, v.Name);
+            if (!user.Runtime && user.Pos != 0) e = e.Second(user.Pos, 0, $"used in '{user.Signature}'");
+            Report(e);
+        }
+        if (_engine is { Errors: > 0 }) throw new Parser.TooManyErrors();
+    }
+
+    /// <summary>Of functions only those that are still called after optimization.</summary>
+    private void UndefinedFuncs(Lower lower)
+    {
+        if (_o.Listing) return;
+        foreach (Func f in _order)
+        {
+            if (!Missing(f)) continue;
+            CompileError e = NeverDefined(f.Pos, f.Signature);
+            if (lower.UndefinedFuncs.TryGetValue(f, out var use) && use.Pos != 0 && !use.User.Runtime) e = e.Second(use.Pos, 0, $"used here, in '{use.User.Signature}'");
+            if (f.Pos != 0 && Path.GetExtension(_map.At(f.Pos).File).StartsWith(".h", StringComparison.Ordinal))
+                e = e.Note("if a library defines it, add the library's sources to the command (FTLC does not link prebuilt libraries)");
+            if (_units.Count > 1)
+                e = e.Note($"defined by none of the {_units.Count} units linked: {string.Join(", ", _units.Take(4))}{(_units.Count > 4 ? $", and {_units.Count - 4} more" : "")}");
+            Report(e);
+        }
+    }
+}

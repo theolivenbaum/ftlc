@@ -218,14 +218,14 @@ public sealed class StructDef
     public int Unit;                // the file it is from
 }
 
-public sealed class EnumDef { public string Name = "<anonymous>"; public CType Under = CType.UInt; public bool Complete; }
+public sealed class EnumDef { public string Name = "<anonymous>"; public CType Under = CType.UInt; public bool Complete; public List<(string Name, long Value)> Values = []; }
 
 public sealed class Var
 {
     public required string Name;
     public required CType Ty;
     public int Pos;
-    public bool Global, Tls, Defined, Static, Runtime, Used, IsString;
+    public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused;
     public bool AddrTaken;
     public bool Promoted;           // a float parameter that callers without a prototype pass as a double
     public int Align;               // 0: the type's
@@ -251,6 +251,7 @@ public sealed class Func
     public required string Name;
     public required CType Ty;
     public int Pos;
+    public int End;                 // of the body: its closing brace
     public int Align;               // of its code, when an attribute asks for more
     public bool Runtime, Static, Inline, NoInline, AlwaysInline, NoReturn, Referenced;
     public bool HasBody => Body != null || LazyStart >= 0 || Asm != null || Host != null;
@@ -266,8 +267,10 @@ public sealed class Func
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
     public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means
+    public bool Exported;           // declared once other than as inline alone: its body is for all files
     public bool Weak, HasCleanup;
     public string? Label, AliasName;    // its name for the linker; what it is an alias of
+    public string Signature => $"{Name}({(Ty.NoProto ? "" : string.Join(", ", Ty.Params.Select(p => p.ToString())) + (Ty.Variadic ? ", ..." : ""))})";
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
     public int Ctor, Dtor;          // the priority + 1; 0: neither

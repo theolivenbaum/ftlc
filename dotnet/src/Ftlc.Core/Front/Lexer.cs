@@ -26,11 +26,14 @@ public static partial class Lexer
     }
 
     /// <summary>Removes backslash-newline pairs, and adds the newlines back at the end of the logical line, so that the
-    /// numbers of later lines do not change. Returns the input itself when there is nothing to do.</summary>
-    public static byte[] JoinLines(byte[] text)
+    /// numbers of later lines do not change. Returns the input itself when there is nothing to do. The anchors say where
+    /// the parts came from (see <see cref="SourceFile"/>).</summary>
+    public static byte[] JoinLines(byte[] text, out int[]? anchors)
     {
+        anchors = null;
         if (text.AsSpan().IndexOf("\\\n"u8) < 0 && text.AsSpan().IndexOf("\\\r\n"u8) < 0) return text;
         var o = new byte[text.Length];
+        var from = new List<int>();
         int n = 0, owed = 0, raw = 0;
         List<(int From, int To)> keep = RawStrings(text);
         for (int k = 0; k < text.Length; k++)
@@ -48,11 +51,14 @@ public static partial class Lexer
             {
                 int e = k + 1;
                 if (e < text.Length && text[e] == '\r') e++;
-                if (e < text.Length && text[e] == '\n') { owed++; k = e; continue; }
+                if (e < text.Length && text[e] == '\n') { owed++; k = e; from.AddRange([n, k + 1]); continue; }
             }
             o[n++] = b;
-            if (b == '\n') for (; owed > 0; owed--) o[n++] = (byte)'\n';
+            if (b != '\n' || owed == 0) continue;
+            for (; owed > 0; owed--) o[n++] = (byte)'\n';
+            from.AddRange([n, k + 1]);
         }
+        anchors = [.. from];
         return o.AsSpan(0, n).ToArray();
     }
 

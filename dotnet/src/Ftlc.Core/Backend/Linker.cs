@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 using Ftlc.Front;
 using Ftlc.Support;
 
@@ -15,7 +14,7 @@ public sealed class Linker
     private readonly Dictionary<long, long> _pool = [];
     private long _tcb;
 
-    public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols)
+    public byte[] Link(IReadOnlyList<FuncCode> code, Func main, Func exit, IEnumerable<Var> extra, bool symbols, Dwarf? dwarf = null)
     {
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
         var globals = new List<Var>();
@@ -153,12 +152,16 @@ public sealed class Linker
             (1, 6, rwOff, rwStart, rwEnd - rwStart, bssEnd - rwStart, Page),
             (0x6474E551, 6, 0, 0, 0, 0, 16),
         ]);
-        return symbols ? AddSymbols(file, code.Prepend(start)) : file;
+        if (!symbols && dwarf == null) return file;
+        var layout = new ImageLayout(start.Address, textEnd, start.Address - Base, roStart, roEnd, roOff, rwStart, rwEnd, bssEnd, rwOff);
+        FuncCode[] all = [start, .. code];
+        IEnumerable<(Var, long)> placed = globals.Select(v => (v, _at[v]));
+        return ElfSections.Append(file, layout, all, placed, dwarf?.Sections(all, start.Address, textEnd, placed) ?? []);
     }
 
     private static long Align(long v, long a) => (v + a - 1) / a * a;
     private static int AlignOf(Var v) => Math.Max(Math.Max(v.Align, v.Ty.Align), v.Ty.Kind == TypeKind.Array && v.Ty.Size >= 32 ? 16 : 1);
-    private static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
+    internal static long SizeOf(Var v) => Math.Max(v.Ty.Size, v.Data?.Length ?? 0);
     private static bool IsZero(Var v) => v.Relocs.Count == 0 && (v.Data == null || !v.Data.AsSpan().ContainsAnyExcept((byte)0)) && !(v.Runtime && v.Name == "__ftl_tls_info");
 
     private static bool ReadOnly(Var v)
@@ -226,67 +229,5 @@ public sealed class Linker
             BinaryPrimitives.WriteInt64LittleEndian(p[40..], s.Mem);
             BinaryPrimitives.WriteInt64LittleEndian(p[48..], s.Align);
         }
-    }
-
-    /// <summary>A symbol table of the functions, for objdump and debuggers.</summary>
-    private static byte[] AddSymbols(byte[] file, IEnumerable<FuncCode> code)
-    {
-        using var o = new MemoryStream();
-        o.Write(file);
-        while (o.Length % 8 != 0) o.WriteByte(0);
-        var strings = new MemoryStream();
-        strings.WriteByte(0);
-        long symAt = o.Length;
-        Span<byte> e = stackalloc byte[24];
-        e.Clear();
-        o.Write(e);
-        int locals = 1;
-        long lo = long.MaxValue, hi = 0;
-        foreach (FuncCode c in code)
-        {
-            e.Clear();
-            BinaryPrimitives.WriteInt32LittleEndian(e, (int)strings.Length);
-            e[4] = 2;
-            BinaryPrimitives.WriteUInt16LittleEndian(e[6..], 1);
-            BinaryPrimitives.WriteInt64LittleEndian(e[8..], c.Address);
-            BinaryPrimitives.WriteInt64LittleEndian(e[16..], c.Code.Length);
-            o.Write(e);
-            strings.Write(Encoding.UTF8.GetBytes(c.Name));
-            strings.WriteByte(0);
-            locals++;
-            lo = Math.Min(lo, c.Address);
-            hi = Math.Max(hi, c.Address + c.Code.Length);
-        }
-        long symSize = o.Length - symAt, strAt = o.Length;
-        o.Write(strings.ToArray());
-        long namesAt = o.Length;
-        o.Write("\0.text\0.symtab\0.strtab\0.shstrtab\0"u8);
-        while (o.Length % 8 != 0) o.WriteByte(0);
-        long table = o.Length;
-        void Section(int name, int type, long flags, long addr, long off, long size, int link, int info, long align, long entry)
-        {
-            Span<byte> s = stackalloc byte[64];
-            BinaryPrimitives.WriteInt32LittleEndian(s, name);
-            BinaryPrimitives.WriteInt32LittleEndian(s[4..], type);
-            BinaryPrimitives.WriteInt64LittleEndian(s[8..], flags);
-            BinaryPrimitives.WriteInt64LittleEndian(s[16..], addr);
-            BinaryPrimitives.WriteInt64LittleEndian(s[24..], off);
-            BinaryPrimitives.WriteInt64LittleEndian(s[32..], size);
-            BinaryPrimitives.WriteInt32LittleEndian(s[40..], link);
-            BinaryPrimitives.WriteInt32LittleEndian(s[44..], info);
-            BinaryPrimitives.WriteInt64LittleEndian(s[48..], align);
-            BinaryPrimitives.WriteInt64LittleEndian(s[56..], entry);
-            o.Write(s);
-        }
-        Section(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        Section(1, 1, 6, lo, lo - Base, hi - lo, 0, 0, 16, 0);
-        Section(7, 2, 0, 0, symAt, symSize, 3, locals, 8, 24);
-        Section(15, 3, 0, 0, strAt, strings.Length, 0, 0, 1, 0);
-        Section(23, 3, 0, 0, namesAt, 33, 0, 0, 1, 0);
-        byte[] all = o.ToArray();
-        BinaryPrimitives.WriteInt64LittleEndian(all.AsSpan(40), table);
-        BinaryPrimitives.WriteUInt16LittleEndian(all.AsSpan(60), 5);
-        BinaryPrimitives.WriteUInt16LittleEndian(all.AsSpan(62), 4);
-        return all;
     }
 }

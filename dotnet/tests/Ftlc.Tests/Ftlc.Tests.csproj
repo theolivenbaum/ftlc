@@ -10,6 +10,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1" />
     <ProjectReference Include="../../src/Ftlc.Core/Ftlc.Core.csproj" />
     <ProjectReference Include="../../tools/Ftlc.Fuzz/Ftlc.Fuzz.csproj" />
+    <ProjectReference Include="../../src/Ftlc/Ftlc.csproj" />
+    <Content Include="../debug/**" LinkBase="debug" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../corpus/**" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
