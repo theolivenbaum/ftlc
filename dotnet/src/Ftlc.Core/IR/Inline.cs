@@ -199,6 +199,7 @@ public static class Optimizer
     public static void Late(Function f, int level)
     {
         if (Passes.Licm(f)) { Verify(f, "licm"); Passes.Gvn(f); Verify(f, "gvn"); }
+        if (level >= 2) { f.Dominators(); if (SinkStores.Run(f)) Verify(f, "sink stores"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Passes.Gvn(f); Verify(f, "gvn");
