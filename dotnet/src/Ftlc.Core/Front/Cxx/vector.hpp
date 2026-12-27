@@ -104,8 +104,8 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
     if (cap < n) cap = n > 2 * __n ? n : 2 * __n;
     T* d = __get(cap);
     for (long i = 0; i < k; i++) make(d + at + i, i);
-    for (long i = 0; i < at; i++) ::new ((void*)(d + i)) T(static_cast<T&&>(__p[i]));
-    for (long i = at + cut; i < __n; i++) ::new ((void*)(d + i - cut + k)) T(static_cast<T&&>(__p[i]));
+    for (long i = 0; i < at; i++) ::new ((void*)(d + i)) T(std::move_if_noexcept(__p[i]));
+    for (long i = at + cut; i < __n; i++) ::new ((void*)(d + i - cut + k)) T(std::move_if_noexcept(__p[i]));
     __kill(__p, __n);
     __drop(__p);
     __p = d;
@@ -286,7 +286,7 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
   }
   constexpr void resize(size_type n) {
     if consteval {
-      if ((long)n <= __n) erase(__p + n, __p + __n);
+      if ((long)n <= __n) __kill(__p + n, __n - (long)n), __n = (long)n;
       else __splice(__n, 0, (long)n - __n, [](T* p, long) { ::new ((void*)p) T(); });
     } else {
       __m::resize(n);
@@ -294,7 +294,7 @@ template <class T> class vector<T, allocator<T>> : public __ftl_vec_members<T> {
   }
   constexpr void resize(size_type n, const T& x) {
     if consteval {
-      if ((long)n <= __n) erase(__p + n, __p + __n);
+      if ((long)n <= __n) __kill(__p + n, __n - (long)n), __n = (long)n;
       else __splice(__n, 0, (long)n - __n, [&](T* p, long) { ::new ((void*)p) T(x); });
     } else {
       __m::resize(n, x);

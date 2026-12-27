@@ -73,7 +73,7 @@ public sealed partial class Preprocessor
         "cinttypes", "climits", "clocale", "csetjmp", "csignal", "cstdarg", "cstddef", "cstdint", "cstdio", "cstdlib", "cstring",
         "ctime", "cuchar", "cwchar", "cwctype", "ccomplex", "ciso646", "cstdalign", "cstdbool", "ctgmath", "codecvt", "strstream",
         "text_encoding", "debugging", "contracts", "bits/stdc++.h", "cxxabi.h", "ftl/debug.h", "ftl/sha256.h",
-        "experimental/iterator", "experimental/propagate_const", "experimental/type_traits", "experimental/utility",
+        "experimental/iterator", "experimental/string_view", "experimental/memory_resource", "experimental/propagate_const", "experimental/type_traits", "experimental/utility",
     ];
 
     private bool CxxHeader(string name)
@@ -81,6 +81,7 @@ public sealed partial class Preprocessor
         bool c = IsBuiltinHeader(name);
         if (!c && !CxxNames.Contains(name)) return false;
         Headers.Add(name);
+        if (name is "experimental/string_view" or "experimental/memory_resource") Headers.Add(name["experimental/".Length..]);
         DefineHeaderMacros();
         if (name is "cassert" or "assert.h" or "bits/stdc++.h") RedefineAssert();
         return true;

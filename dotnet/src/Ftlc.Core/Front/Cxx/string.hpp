@@ -71,7 +71,8 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
       return (const char*)memchr(p, c, n);
     }
   }
-  template <class T> static constexpr bool __svl = is_convertible_v<const T&, string_view> && !is_convertible_v<const T&, const char*>;
+  template <class T> static constexpr bool __svl = is_convertible_v<const T&, string_view> && !is_convertible_v<const T&, const char*>
+      && !is_convertible_v<const T*, const basic_string*>;
 
  public:
   using __ftl_reloc = true_type;

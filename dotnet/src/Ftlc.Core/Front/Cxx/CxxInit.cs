@@ -763,7 +763,7 @@ public sealed partial class Parser
         else
         {
             bool cst = (CvOf(t) & Quals.Const) != 0 && (CvOf(t) & Quals.Volatile) == 0;
-            if ((isConstexpr || cst) && !g.None)
+            if ((isConstexpr || cst) && (!g.None || (isConstexpr && code != null)))
             {
                 if (t.IsScalar && code is { Kind: ExprKind.Assign, B: { } b })
                 {

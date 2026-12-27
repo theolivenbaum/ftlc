@@ -569,6 +569,8 @@ public sealed partial class Parser
 
     private static readonly object Busy = new();
 
+    private int _soon;                 // how often a class was asked for something before it was complete
+
     private bool Satisfied(Template c, TArg[] given, int pos)
     {
         TArg[] args;
@@ -586,10 +588,12 @@ public sealed partial class Parser
         c.Sat ??= new(TArgs.Eq);
         if (c.Sat.TryGetValue(args, out bool r)) return r;
         if (!c.Insts.TryAdd(args, Busy)) throw Err(pos, $"satisfaction of concept '{_names.Name(c.Name)}' depends on itself");
+        int early = _soon;
         try { r = At(c.Body, Bind(c, args), () => { _fn = null; _state = null; _this = null; return Constraint(_i, ToSemi(_i)); }); }
         finally { c.Insts.Remove(args); }
         // A class that is not complete yet may give another answer later.
-        if (!Array.Exists(args, a => a.Ty is { Kind: TypeKind.Struct } t && !Info(t).Laid)) c.Sat[args] = r;
+        if (Array.Exists(args, a => a.Ty is { Kind: TypeKind.Struct } t && !Info(t).Laid)) _soon++;
+        if (early == _soon) c.Sat[args] = r;
         return r;
     }
 
