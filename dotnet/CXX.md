@@ -57,8 +57,8 @@ sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 798 | 781 |
-| g++.dg (first 1120 by name) | 1120 | 868 | 711 (127 of the difference are coroutines) |
+| g++.old-deja | 862 | 795 | 781 |
+| g++.dg | 1452 | 1314 | 966 (coroutines are 127 of the difference) |
 
 ### Areas that someone else can take now
 
@@ -66,13 +66,13 @@ Each has its own files and its own measure; none needs changes in the others.
 
 | Area | Where | Reference | Measure |
 | --- | --- | --- | --- |
-| **Coroutines** (not started) | `CxxCoroutine.cs` (new), `IR/Coroutines.cs` (new); `XItem` reports the keywords | `src/front/sema_coro*`, `src/ir/coroutines.cpp`, `prelude/coroutine.hpp` | `g++.dg/coroutines` (127) |
-| **Contracts** (not started) | `CxxContract.cs` (new), called where attributes and function bodies are read | `grep -n contract src/front` | `g++.dg/contracts` |
+| **Coroutines** (not started) | `CxxCoroutine.cs` (new), `IR/Coroutines.cs` (new); `XItem` reports the keywords | `src/front/sema_coroutines.cpp`, `src/ir/coroutines.cpp`, `prelude/coroutine.hpp` | `g++.dg/coroutines` (127) |
+| **Contracts** (not started) | `CxxContract.cs` (new), called where attributes and function bodies are read | `src/front/sema_contracts.cpp` | `g++.dg/contracts` |
 | **`import std`, modules** (not started) | `CxxUnit.cs`, `CxxTokens.cs` | `src/front/*module*` | own programs |
 | **Library: formatting** | `chrono`, `format`, `locale`, `wide_*` | `prelude/*.hpp`, compile-time parts in `sema_*` | programs against g++-14 |
 | **Library: text** | `regex*`, `codecvt`, `filesystem` | same | same |
 | **Library: containers** | `map_set`, `unordered`, `sequences`, `alloc_*`, `mdspan_flat`, `ranges`, `adaptors` | same | same |
-| **Constant evaluation** | `CxxConst.cs` alone: reads of uninitialized objects, active union member, constants that own memory | `src/front/sema_const*` | `g++.dg/cpp1y`, `cpp2a` `constexpr-*` |
+| **Constant evaluation** | `CxxConst.cs` alone: reads of uninitialized objects, active union member, constants that own memory | `src/front/sema_consteval.cpp` | `g++.dg/cpp1y`, `cpp2a` `constexpr-*` |
 
 ### Open
 
