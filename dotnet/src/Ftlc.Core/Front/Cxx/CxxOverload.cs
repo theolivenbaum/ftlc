@@ -352,6 +352,15 @@ public sealed partial class Parser
         return before == null ? r : Before(before, r);
     }
 
+    /// <summary>f(a, b), but not a op b: with effects in several arguments the last comes first, as with GCC.</summary>
+    private static Expr FromRight(Expr r)
+    {
+        Expr? c = r;
+        while (c != null && c.Kind != ExprKind.Call) c = c.Kind is ExprKind.Comma ? c.B : c.Kind is ExprKind.Deref or ExprKind.Obj ? c.A : null;
+        if (c is { A: { Kind: ExprKind.FuncRef, Fn.X: { } x }, Args.Length: > 1 }) (c.Post, c.I) = (true, x.This != null ? 1 : 0);
+        return r;
+    }
+
     private static Expr AsValueOf(Expr p) => p.IsLvalue ? new Expr(ExprKind.Cast, p.Ty.Unq, p.Pos) { A = p } : p;
 
     private static bool CallsBack(Func f) => f.Name is "qsort" or "bsearch" or "qsort_r" or "atexit" or "call_once" or "pthread_once";
@@ -545,7 +554,7 @@ public sealed partial class Parser
         if (IsClass(callee.Ty)) return CallObject(callee, args, pos);
         callee = XRvalue(callee);
         if (!callee.Ty.IsPtr || callee.Ty.Base!.Kind != TypeKind.Func) throw Err(pos, $"expression of type '{TypeText(callee.Ty)}' cannot be used as a function");
-        if (callee is { Kind: ExprKind.FuncRef, Fn.X: not null }) return BuildCall(callee.Fn, null, Checked(callee.Fn, args, pos), pos);
+        if (callee is { Kind: ExprKind.FuncRef, Fn.X: not null }) return FromRight(BuildCall(callee.Fn, null, Checked(callee.Fn, args, pos), pos));
         return CallPointer(callee, callee.Ty.Base!, args, null, pos);
     }
 
@@ -590,7 +599,7 @@ public sealed partial class Parser
         Cand? c = BestOf(l, out bool amb);
         if (c == null) throw Err(pos, amb ? $"call of '({TypeText(obj.Ty)}) ({ArgTexts(args)})' is ambiguous" : $"no match for call to '({TypeText(obj.Ty)}) ({ArgTexts(args)})'");
         CheckAccess(c.F.X!.Cls!, c.F.X.Access, pos, "operator()");
-        return BuildCall(c.F, obj, args, pos);
+        return FromRight(BuildCall(c.F, obj, args, pos));
     }
 
     private Expr CallSet(Expr callee, List<Expr> args, int pos)
@@ -628,7 +637,7 @@ public sealed partial class Parser
             CheckAccess(f.X.Cls, f.X.Access, callee.Pos, Pretty(f), x.Obj?.Ty ?? x.Named);
             if (!f.X.Static && obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
         }
-        return BuildCall(f, obj, args, pos, x.Qualified);
+        return FromRight(BuildCall(f, obj, args, pos, x.Qualified));
     }
 
     /// <summary>Why the only function there is does not take these arguments.</summary>

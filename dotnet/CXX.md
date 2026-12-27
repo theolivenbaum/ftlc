@@ -27,6 +27,11 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
   `//@replace NAME…` drops the prelude's own declarations of a name, and a function with a body here wins over one with the
   same signature there (which often only calls itself).
   `std::ranges::x` is `std::__ranges_x`, `std::views::x` is `std::__views_x` (`Scope.Prefix`).
+  A library name that the user's headers do not show gives way to the program's own declaration in `std` (`Sym.Soft`).
+- **Order of evaluation**: f(a, b) with effects in both goes from right to left on x86-64, as with GCC and the original, but
+  not constructors, operators or braces (`FromRight` in `CxxOverload.cs` and `Lower.cs`).
+- **Thread-local objects** are initialized at first use (`OfThread` in `CxxNames.cs`).
+- **Driver**: `UnitOptions.Cxx` (from `-x` or the extension) and `StdCxx`; the diagnostic engine shows the error.
 - **ABI**: a class parameter is the address of the caller's temporary; `this` first; a class result through a hidden pointer.
   No mangling: functions are objects; `CxxUnit.LinkUnits` binds several source files by signature.
 - **Constant evaluation** (`CxxConst.cs`): an interpreter of the typed tree over byte-addressed objects.
@@ -57,27 +62,49 @@ sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | 781 |
-| g++.dg | 1452 | 1314 | 966 (coroutines are 127 of the difference) |
+| g++.old-deja | 862 | 795 | 791 |
+| g++.dg | 1452 | 1314 | 1052 (coroutines are 127 of the difference) |
 
-### Areas that someone else can take now
+Hello world with `<iostream>`, AOT build on the busy shared machine: 0.20 s and 36 KB (the original: 0.01 s, 3.8 KB).
 
-Each has its own files and its own measure; none needs changes in the others.
+**The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (`-O0`) writes, for the C and C++
+corpus and for `src/unity.cpp -O3`, the same bytes as the original. To repeat it (`GEN` has the generated headers, `REF` is
+the original):
 
-| Area | Where | Reference | Measure |
-| --- | --- | --- | --- |
-| **Coroutines** (not started) | `CxxCoroutine.cs` (new), `IR/Coroutines.cs` (new); `XItem` reports the keywords | `src/front/sema_coroutines.cpp`, `src/ir/coroutines.cpp`, `prelude/coroutine.hpp` | `g++.dg/coroutines` (127) |
-| **Contracts** (not started) | `CxxContract.cs` (new), called where attributes and function bodies are read | `src/front/sema_contracts.cpp` | `g++.dg/contracts` |
-| **`import std`, modules** (not started) | `CxxUnit.cs`, `CxxTokens.cs` | `src/front/*module*` | own programs |
-| **Library: formatting** | `chrono`, `format`, `locale`, `wide_*` | `prelude/*.hpp`, compile-time parts in `sema_*` | programs against g++-14 |
-| **Library: text** | `regex*`, `codecvt`, `filesystem` | same | same |
-| **Library: containers** | `map_set`, `unordered`, `sequences`, `alloc_*`, `mdspan_flat`, `ranges`, `adaptors` | same | same |
-| **Constant evaluation** | `CxxConst.cs` alone: reads of uninitialized objects, active union member, constants that own memory | `src/front/sema_consteval.cpp` | `g++.dg/cpp1y`, `cpp2a` `constexpr-*` |
+```sh
+dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../src/unity.cpp -static -o u1
+./u1 -std=c++23 -O3 -w -I../src -I$GEN ../src/unity.cpp -static -o a; $REF (same options) -o b; cmp a b
+```
+
+### Two areas that other agents can take now
+
+**A. Coroutines, then contracts, then `import std`.**
+Files: `Front/Cxx/CxxCoroutine.cs` (now a stub), new `IR/Coroutines.cs`, `CxxContract.cs`, `CxxModule.cs`. Reference:
+`src/front/sema_coroutines.cpp`, `src/ir/coroutines.cpp`, `src/front/sema_contracts.cpp`, modules: `grep module src/front/*.cpp`,
+`prelude/coroutine.hpp`. Hooks: `XItem` in `CxxStmt.cs` reports the keywords (the range should be `CoAwait..CoReturn`);
+`ReadBody` in `CxxStmt.cs` is where a function body becomes known. Measure: `g++.dg/coroutines` (127 tests, none passes),
+`g++.dg/contracts`, `std::generator`.
+
+**B. The library beyond the common core**: `format`/`print`, `chrono`, `locale`, `regex`, `filesystem`, `random`, then
+`ranges`/`views`, `mdspan`, `flat_map`, `pmr`, `<thread>` and friends, `move_only_function`. Files: `Front/Cxx/*.hpp` (`overlay`,
+`traits`, `builtins`, `vector`, `string`), `CxxLibrary.cs`, new `.hpp` files next to them. Reference: `src/rt/prelude/*.hpp`,
+and what the original answers in the compiler (`sema_library.cpp`, `sema_*`). Measure: programs as people write them,
+against `g++-14` and `clang++`, into `tests/corpus/cxx/lib-*.cpp`; a program that names everything a header declares.
+
+**Neither changes** (the core, where work goes on): `CxxOverload`, `CxxDeduce`, `CxxTemplates`, `CxxConvert`, `CxxLookup`,
+`CxxNames`, `CxxClass`, `CxxDecl`, `CxxInit`, `CxxConst`, beyond a fix of a few lines with its own corpus program; a bigger
+fault found there goes into the list below with a small program. Nor `src/`, nor the IR passes and back ends. A and B do
+not meet: B leaves `coroutine.hpp` and `<generator>` to A.
 
 ### Open
 
 - Coroutines, contracts, `import std`, modules.
-- `__ftl_tls_atexit` (destructors of thread-local objects), dynamic initialization of thread-locals on first use from another file.
-- A variadic virtual function of a second base; a label on a declaration of a class object; bit-fields wider than their type.
-- Structured bindings of tuples with static storage.
-- Targets other than x86-64 Linux.
+- After an error in a C++ file nothing more is parsed: one error per run, and no warnings. `ParserRecover.cs` does it for C.
+- `-g` for C++: positions only as far as C's code goes; not tested.
+- Constant evaluation: reads of uninitialized objects, the active member of a union, constants that own memory at run time.
+- Destructors of the main thread's thread-local objects run through `atexit`; their order among statics is approximate.
+- A variadic virtual function of a second base; bit-fields wider than their type; VLAs of class type.
+- `friend` operators declared `operator ->*`, specialized member functions defined after use as `template<> void S::f(T*)`,
+  template template parameters that differ in arity, `A<bool(1)>`, partial specialization on `-N`, a throwing destructor of a
+  returned object, an implicit `operator=` that overrides a virtual one.
+- Targets other than x86-64 Linux (an error).

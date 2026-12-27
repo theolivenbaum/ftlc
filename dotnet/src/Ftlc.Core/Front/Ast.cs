@@ -311,7 +311,7 @@ public sealed class Expr(ExprKind kind, CType ty, int pos)
     public Expr[] Args = [];
     public long Hi;                 // Int of 128 bits, in C++: the high half
     public long I;                  // Int: the value (sign- or zero-extended from its type); IncDec: the step
-    public bool Post;               // IncDec: the value before; Add: of &a[i], where i may be the number of elements
+    public bool Post;               // IncDec: the value before; Add: of &a[i], where i may be the number of elements; Call: the arguments after the first I from right to left
     public double F;
     public Ld80 L;
     public CType? Calc;             // AssignOp, IncDec: the type to compute in; Add: the array of a[i], with checks

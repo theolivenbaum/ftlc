@@ -1371,10 +1371,11 @@ public sealed partial class Lower
         int fixedCount = ft.NoProto ? e.Args.Length : ft.Params.Length;
         int vaAt = a.Count;
         var named = new Inst[Math.Min(fixedCount, e.Args.Length)];
+        Inst[]? early = e.Post ? FromRight(e.Args, (int)e.I) : null;
         for (int k = 0; k < named.Length; k++)
         {
             CType t = e.Args[k].Ty.Unq;
-            Inst v = Value(e.Args[k]);
+            Inst v = early?[k] ?? Value(e.Args[k]);
             if (t.IsMemory && e.Args[k].Kind != ExprKind.Obj)
             {
                 // The callee's own copy.
@@ -1394,7 +1395,7 @@ public sealed partial class Lower
             for (int k = fixedCount; k < e.Args.Length; k++)
             {
                 CType t = e.Args[k].Ty.Unq;
-                Inst v = Value(e.Args[k]);
+                Inst v = early?[k] ?? Value(e.Args[k]);
                 if (t.IsMemory) Copy(Offset(slots, at), v, t.Size);
                 else if (t.IsHalf) StoreHalf(slots, v, t, at);
                 else
@@ -1421,6 +1422,35 @@ public sealed partial class Lower
             return TyOf(ret) switch { Ty.None or Ty.I32 => I32(0), Ty.I64 => I64(0), var t => Float(t, 0) };
         }
         return result ?? call;
+    }
+
+    /// <summary>The arguments' values, computed from the last one to the first when that can be seen: as GCC does on this
+    /// machine, and FTLC where they make no objects. Null: from the left.</summary>
+    private Inst[]? FromRight(Expr[] args, int first)
+    {
+        if (Ftlc.Target.Current.Arch == Arch.A64 || args.Length < first + 2) return null;
+        int effects = 0;
+        bool loads = false, scalar = true;
+        for (int k = first; k < args.Length; k++)
+        {
+            if (Any(args[k], static x => x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.AssignOp or ExprKind.IncDec or ExprKind.StmtExpr)) effects++;
+            else loads |= Any(args[k], static x => x.Kind == ExprKind.Deref || x is { Kind: ExprKind.Var, V: { Global: true } or { AddrTaken: true } });
+            scalar &= !Any(args[k], static x => x.Kind is ExprKind.StmtExpr or ExprKind.Init or ExprKind.Obj or ExprKind.Live
+                || (x.Kind is ExprKind.Call or ExprKind.Assign or ExprKind.Cond && x.Ty.IsMemory));
+        }
+        if (!scalar || effects < 1 || (effects < 2 && !loads)) return null;
+        var v = new Inst[args.Length];
+        for (int k = 0; k < first; k++) v[k] = Value(args[k]);
+        for (int k = args.Length - 1; k >= first; k--) v[k] = Value(args[k]);
+        return v;
+    }
+
+    private static bool Any(Expr? e, Predicate<Expr> f)
+    {
+        if (e == null) return false;
+        if (f(e) || Any(e.A, f) || Any(e.B, f) || Any(e.C, f)) return true;
+        foreach (Expr x in e.Args) if (Any(x, f)) return true;
+        return false;
     }
 
     /// <summary>What a variable argument takes of the caller's slots; a long double that is computed as double is passed as one.</summary>

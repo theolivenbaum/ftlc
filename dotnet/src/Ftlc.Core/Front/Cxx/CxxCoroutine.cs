@@ -13,7 +13,7 @@ public sealed partial class Parser
                 case Tok.LBrace: d++; break;
                 case Tok.RBrace: if (--d == 0) return false; break;
                 case Tok.Eof: return false;
-                case Tok.Ident when _t[i].Sym is >= (int)Kw.CoAwait and <= (int)Kw.CoYield && d > 0: return true;
+                case Tok.Ident when _t[i].Sym is >= (int)Kw.CoAwait and <= (int)Kw.CoReturn && d > 0: return true;
             }
         }
     }
