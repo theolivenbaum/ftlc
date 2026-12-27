@@ -12,7 +12,7 @@ public sealed partial class Generator
     public Node GenerateLoops()
     {
         var main = new List<object>();
-        for (int k = _r.Next(3, 7); k > 0; k--) VectorLoop(main);
+        for (int k = _r.Next(3, 7); k > 0; k--) if (Chance(0.3)) VectorLines(main); else VectorLoop(main);
         return new Node(NodeKind.Fixed, [Prelude, .. _program, new Node(NodeKind.Fixed, ["int main(void) {\n", .. main, "  return 0;\n}\n"])]);
     }
 
@@ -136,6 +136,45 @@ public sealed partial class Generator
             args.Add(_r.Next(4) switch { 0 => _r.Next(Longest + 1), 1 => _r.Next(5), 2 => 8 * _r.Next(12) + _r.Next(-1, 2) is var q && q < 0 ? 0 : q, _ => _r.Next(70) } + "");
             string reset = string.Concat(types.Distinct().Select(t => $"rw{N(t)}({_r.Next(1, 1 << 30)}); ")), digest = string.Concat(types.Distinct().Select(t => $"dw{N(t)}(); "));
             main.Add(new Node(NodeKind.Statement, $"  H = {c}; {reset}{name}({string.Join(", ", args)}); {digest}printf(\"{name} %016lx\\n\", H);\n"));
+        }
+    }
+
+    /// <summary>The same computation for elements next to each other, written out: with lanes that differ, values that something
+    /// else reads, and other accesses in between.</summary>
+    private void VectorLines(List<object> main)
+    {
+        string name = New("l");
+        CTy t0 = Pick(LoopTypes), t1 = Chance(0.8) ? t0 : Pick(LoopTypes);
+        CTy[] types = [t0, t0, t1];
+        var l = new Loop { I = "@" };
+        for (int k = 0; k < 3; k++) { WorkArray(types[k]); l.Reads.Add(("abc"[k].ToString(), types[k])); }
+        l.Scalars.Add(("x0", t0));
+        l.Scalars.Add(("x1", t1));
+        int n = Pick([2, 3, 4, 4, 5, 8, 9, 16]);
+        string t = N(t0), v = LoopValue(l, t0, _r.Next(1, 4)).ToString();
+        string At(string e, int k) => e.Replace("@", k.ToString(), StringComparison.Ordinal);
+        string Value(int k) => At(Chance(0.06) ? LoopValue(l, t0, 1).ToString() : v, k);
+        int[] order = [.. Enumerable.Range(0, n)];
+        if (Chance(0.2)) _r.Shuffle(order);
+        string index = LoopIndex(l, true);
+        var body = new List<object>();
+        bool first = Chance(0.5);
+        if (first) foreach (int k in order) body.Add(new Node(NodeKind.Statement, $"  {t} y{k} = {Value(k)};\n"));
+        if (first && Chance(0.3)) _r.Shuffle(order);
+        foreach (int k in order)
+        {
+            if (Chance(0.05)) body.Add(new Node(NodeKind.Statement, $"  {Pick(["a", "a", "c"])}[{_r.Next(12)}] += 1;\n"));
+            body.Add(new Node(NodeKind.Statement, $"  a[{At(index, k)}] = {(first ? $"y{k}" : Value(k))};\n"));
+        }
+        if (first) foreach (int k in order) if (Chance(0.15)) body.Add(new Node(NodeKind.Statement, $"  {Hash(t0, $"y{k}")}\n"));
+        // Lanes declared twice would not compile; a statement that goes leaves its uses, and such a program is no smaller one.
+        _program.Add(new Node(NodeKind.Statement, [$"static {(Chance(0.7) ? "NOINLINE " : "")}void {name}({t}* a, const {t}* b, {N(t1)}* c, {t} x0, {N(t1)} x1) {{\n", .. body, "}\n"]));
+        for (int c = _r.Next(4, 8); c > 0; c--)
+        {
+            int near = Rim + _r.Next(20);
+            string Place() => $"{near + (Chance(0.5) ? _r.Next(9) : 40 * _r.Next(6))}";
+            string reset = string.Concat(types.Distinct().Select(t => $"rw{N(t)}({_r.Next(1, 1 << 30)}); ")), digest = string.Concat(types.Distinct().Select(t => $"dw{N(t)}(); "));
+            main.Add(new Node(NodeKind.Statement, $"  H = {c}; {reset}{name}(w{t} + {Place()}, w{t} + {Place()}, w{N(t1)} + {Place()}, {ArgLiteral(t0)}, {ArgLiteral(t1)}); {digest}printf(\"{name} %016lx\\n\", H);\n"));
         }
     }
 

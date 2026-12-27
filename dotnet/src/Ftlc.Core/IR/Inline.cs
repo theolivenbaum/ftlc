@@ -206,8 +206,12 @@ public static class Optimizer
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Passes.Dce(f); Verify(f, "dce");
         Passes.Cfg(f); Verify(f, "cfg");
-        if (level < 2 || !LoopVectorizer.Run(f)) return;
-        Verify(f, "vectorize");
+        if (level < 2) return;
+        bool loops = LoopVectorizer.Run(f);
+        if (loops) Verify(f, "vectorize");
+        bool lines = Slp.Run(f);
+        if (lines) Verify(f, "slp");
+        if (!loops && !lines) return;
         Simplify.Run(f, late: true); Verify(f, "late simplify");
         Passes.Gvn(f); Verify(f, "gvn");
         Passes.Licm(f); Verify(f, "licm");
