@@ -363,8 +363,8 @@ public sealed partial class Preprocessor
             _intrinsics = true;
             SourceFile f = _map.Add("<immintrin.h>", Encoding.UTF8.GetBytes(string.Join('\n', Resource.Lines("hdr/x86intrin").Where(l => !l.Contains("__bf16 "))
                 // Used there before they are declared.
-                // C++ has them as the classes that the text declares, with their operators.
-                .Select(l => Cxx ? l : GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
+                // In C++ too, where the text has classes: as in GCC, all operators of vectors work on them.
+                .Select(l => GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
                 .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " __m512 _mm512_set1_ps(float); __m512d _mm512_set1_pd(double);" : l))
                 // The program may not have the headers of these.
                 .Replace(" memcpy(", " __builtin_memcpy(").Replace(" free(p)", " __builtin_free(p)").Replace(" aligned_alloc(", " __builtin_aligned_alloc(")));

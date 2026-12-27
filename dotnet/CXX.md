@@ -81,18 +81,19 @@ expected output of the corpus.
 ## State
 
 Measured on the execution tests of GCC 13's `g++.dg` and `g++.old-deja` (the ones the original can be asked: no plugins,
-sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original passes 2109.
+sanitizers, OpenMP, modules), at `-O2`:
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | 792 |
-| g++.dg | 1452 | 1314 | 1179 |
-| of it g++.dg/coroutines, -O0 to -O3 with `FTLC_VERIFY=1` | 127 | 127 | 127 |
+| g++.old-deja | 862 | 795 | @OLD@ |
+| g++.dg | 1452 | 1314 | @DG@ |
+| of it g++.dg/coroutines | 127 | 127 | @CO@ |
 
-Hello world with `<iostream>`, AOT build on the busy shared machine: 0.20 s and 36 KB (the original: 0.01 s, 3.8 KB).
+Hello world with `<iostream>` at `-O2`, AOT build on the busy shared machine: @HW@ and @SZ@ (the original: 0.01 s, 3.2 KB).
 
-**The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (`-O0`) writes, for the C and C++
-corpus and for `src/unity.cpp -O3`, the same bytes as the original. To repeat it (`GEN` has the generated headers, `REF` is
+**The compiler itself**: the port compiles `src/unity.cpp` as it is, and the FTLC so made (at `-O1`, `-O2` and `-O3`) writes, for the C and C++
+corpus and for `src/unity.cpp`, the same bytes as the original. To repeat it (delete the old binaries first, and look at the exit
+code of each build; `GEN` has the generated headers, `REF` is
 the original):
 
 ```sh
