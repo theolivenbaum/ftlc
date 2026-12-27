@@ -195,9 +195,9 @@ public sealed partial class Parser
         own.Put(N("__a"), new Sym { Kind = SK.Pack, VElems = [.. ps.Select(p => p == self ? obj! : p)], User = true });
         _scope = own;
         Expr made = Unevaluated(() => Settled(CallMember(Probe(promise, true), "get_return_object", [], pos)));
-        if (made.Ty.Kind == TypeKind.Void && ret.Kind != TypeKind.Void) throw Err(pos, $"cannot initialize a return object of type '{TypeText(ret)}' with an rvalue of type 'void'");
+        if (made.Ty.Kind == TypeKind.Void && ret.Kind != TypeKind.Void && !IsClass(ret)) throw Err(pos, $"cannot initialize a return object of type '{TypeText(ret)}' with an rvalue of type 'void'");
         bool same = IsClass(ret) && SameType(made.Ty.Unq, ret.Unq) && !IsGl(made);
-        string tail = ret.Kind == TypeKind.Void ? "void" : !same ? "other" : Ability(ret.Unq, Synth.MoveCtor).Ok || Ability(ret.Unq, Synth.CopyCtor).Ok ? "same" : "fixed";
+        string tail = ret.Kind == TypeKind.Void ? "void" : made.Ty.Kind == TypeKind.Void ? "none" : !same ? "other" : Ability(ret.Unq, Synth.MoveCtor).Ok || Ability(ret.Unq, Synth.CopyCtor).Ok ? "same" : "fixed";
         Text("__ftl_co_ramp_text", own, into, () =>
         {
             // The copies that the promise's constructor gets, once the frame is there.
@@ -256,7 +256,7 @@ public sealed partial class Parser
     {
         CoState co = _state?.Co ?? throw Err(pos, "only the library's coroutines use this");
         Advance();
-        if (n is "co_initial" or "co_final") { Expect(Tok.LParen); Expr a = XExpression(); Expect(Tok.RParen); return Await(a, n == "co_initial", false, _fn!.Pos); }
+        if (n is "co_initial" or "co_final") { Expect(Tok.LParen); Expr a = XExpression(); Expect(Tok.RParen); return Await(a, n == "co_initial", _fn!.Pos); }
         List<Expr> args = ArgsOf();
         if (n == "co_actor") return FuncPtr(co.Actor, pos);
         if (n == "co_size") return new Expr(ExprKind.Builtin, CType.ULong, pos) { Name = n, Args = [XRvalue(args[0])], Fn = co.Actor };
@@ -278,7 +278,6 @@ public sealed partial class Parser
 
     private CoState InCoroutine(string word, int pos)
     {
-        if (_unevaluated > 0) throw Err(pos, $"'{word}' cannot be used in an unevaluated operand");
         if (_state?.Co is not { H: not null } co) throw Err(pos, $"'{word}' cannot be used outside a function");
         if (_state.Handlers > 0 && word != "co_return") throw Err(pos, $"'{word}' expressions are not permitted in handlers");
         return co;
@@ -292,7 +291,7 @@ public sealed partial class Parser
         Expr a = XCastExpr();
         if (a.Kind == ExprKind.Ovl) a = Single(a);
         if (MemberOf(co.P, N("await_transform")) != null) a = CallMember(co.Promise!, "await_transform", [a], pos);
-        return Await(a, false, true, pos);
+        return Await(a, false, pos);
     }
 
     private Expr CoYield()
@@ -300,7 +299,7 @@ public sealed partial class Parser
         int pos = P;
         CoState co = InCoroutine("co_yield", pos);
         Advance();
-        return Await(CallMember(co.Promise!, "yield_value", [InitClause()], pos), false, true, pos);
+        return Await(CallMember(co.Promise!, "yield_value", [InitClause()], pos), false, pos);
     }
 
     private Stmt CoReturn()
@@ -340,14 +339,13 @@ public sealed partial class Parser
     }
 
     /// <summary>co_await of what is an awaitable by now. The initial one also notes that the body begins.</summary>
-    private Expr Await(Expr a, bool initial, bool user, int pos)
+    private Expr Await(Expr a, bool initial, int pos)
     {
         CoState co = _state!.Co!;
         if (a.Kind == ExprKind.List) throw Err(pos, "expected an expression before '{'");
         if (UserOp("co_await", [a], pos) is { } u) a = u;
         if (!IsClass(a.Ty)) throw Err(pos, $"awaitable type '{TypeText(a.Ty)}' is not a structure");
         Complete(a.Ty);
-        if (!initial && !user) MustNotThrow(a, "final_suspend");
         Expr h() => new(ExprKind.Var, co.H!.Ty, pos) { V = co.H };
         Expr begun() => new(ExprKind.Assign, CType.Char, pos) { A = DerefOf(PtrAdd(h(), CoBegun, CType.Char.Ptr, pos), pos), B = IntLit(1, pos, CType.Char) };
         Expr suspend(int code) => new(ExprKind.Builtin, CType.Void, pos) { Name = "co_suspend", Args = [h(), IntLit(code, pos)], Throws = true };
@@ -371,22 +369,10 @@ public sealed partial class Parser
         Expr w() => CopyLvalue(a, pos);
         Expr ready = Truthy(CallMember(a, "await_ready", [], pos), pos);
         if (MemberOf(a.Ty, N("await_suspend")) == null) throw Err(pos, $"no member named 'await_suspend' in '{TypeText(a.Ty.Unq)}'");
-        if (!initial && !user)
-        {
-            MustNotThrow(CallMember(a, "await_ready", [], pos), "await_ready");
-            MustNotThrow(CallMember(a, "await_resume", [], pos), "await_resume");
-            CType handle = InstClass(LibSym("coroutine_handle", pos).T!, [TArg.Of(co.P)], pos);
-            MustNotThrow(Unevaluated(() => CallMember(a, "await_suspend", [Probe(handle, true)], pos)), "await_suspend");
-        }
         Expr stop = both(LibTemplateCall("__ftl_co_want", pos, h(), CopyLvalue(co.Promise!, pos), w()), suspend(1));
         Expr go = new(ExprKind.Cond, CType.Void, pos) { A = ready, B = new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) }, C = stop };
         if (first != null) go = both(first, go);
         if (initial) go = both(go, begun());
         return Before(go, CallMember(a, "await_resume", [], pos));
-    }
-
-    private void MustNotThrow(Expr e, string what)
-    {
-        if (MayThrow(e)) throw Err(_fn!.Pos, $"the coroutine's final suspension must not throw, but '{what}' is not noexcept");
     }
 }

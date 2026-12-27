@@ -234,6 +234,12 @@ template <class> void __ftl_co_ramp_void() {
   __g.f = nullptr;
   __ftl_co_start(&__f->h);
 }
+template <class> void __ftl_co_ramp_none() {
+  ((__P*)__f->pr)->get_return_object();
+  __g.f = nullptr;
+  __ftl_co_start(&__f->h);
+  return __R();
+}
 template <class> void __ftl_co_ramp_same() {
   __R __r = ((__P*)__f->pr)->get_return_object();
   __g.f = nullptr;
