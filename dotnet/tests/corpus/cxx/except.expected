@@ -1,0 +1,19 @@
+G100 G0 ~G0 r0 ~G100 
+G100 G1 ~G1 ~G100 int42 
+G100 G2 ~G2 ~G100 Err 2 ~Err2 
+G100 G3 ~G3 ~G100 Err2 3 ~Err3 
+G100 G4 ~G4 ~G100 str 
+G100 G5 ~G5 ~G100 ex rt 
+G100 G6 ~G6 ~G100 ex oor 
+G1 ~G1 mem5
+in out1
+6
+fin1 dots
+fin0 
+T1 T2 ~T2 ~T1 arr3
+args3
+G0 ~G0 it0 G1 ~G1 G2 ~G2 
+saved
+2
+copy val9 ~Err9 ~Err9 
+0 0

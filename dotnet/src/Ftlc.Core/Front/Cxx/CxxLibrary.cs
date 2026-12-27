@@ -99,7 +99,6 @@ public sealed class Library
                 if (Tokens[k].Sym == id && Tokens[k].Kind == Tok.Ident && (Tokens[k + 1].Kind == Tok.Lt || (Tokens[k - 1].Kind == Tok.Ident && Tokens[k - 1].Sym == (int)Kw.Concept))) Tokens[k].Sym = own;
         }
         Index(0, n - 1, null);
-        if (Environment.GetEnvironmentVariable("FTLC_NAMES") is { } nf) { using var w = new StreamWriter(nf); void D(LibSpace q) { foreach (int id in q.Names.Keys) w.WriteLine(Names.Name(id)); foreach (var k in q.Kids.Values) D(k); } D(Std); D(Global); w.WriteLine("----"); for (int k = 0; k < n; k++) if (Tokens[k].Kind == Tok.Ident) w.WriteLine(Names.Name(Tokens[k].Sym)); }
         foreach (string d in dropped)
         {
             int id = Names.Intern(d);

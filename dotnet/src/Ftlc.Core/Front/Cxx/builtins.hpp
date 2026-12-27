@@ -374,3 +374,7 @@ namespace chrono { using namespace std::literals; }
 
 //@section cmath math.h
 inline double fabs(double x) { return __builtin_fabs(x); }
+inline long double fabs(long double x) { return fabsl(x); }
+template <class T> requires is_integral_v<T> double fabs(T x) { return __builtin_fabs((double)x); }
+template <class T> requires is_integral_v<T> double sqrt(T x) { return sqrt((double)x); }
+inline long double sqrt(long double x) { return sqrtl(x); }

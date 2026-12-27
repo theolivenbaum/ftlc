@@ -1,0 +1,10 @@
+2 ~D ~B ~1 ~2 
+2 ~D ~B 1
+0 none yes
+1 str
+std::get: wrong index for variant
+5 2.5 z 3
+42
+1 c
+3
+str 0

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Ftlc.Tests;
 
-/// <summary>Compiles C programs with the port, runs them, and compares with what GCC and Clang agreed on.</summary>
+/// <summary>Compiles C and C++ programs with the port, runs them, and compares with what GCC and Clang agreed on.</summary>
 public sealed class CompilerTests
 {
     private static readonly string Corpus = Path.Combine(AppContext.BaseDirectory, "corpus");
@@ -16,7 +16,9 @@ public sealed class CompilerTests
     {
         var d = new TheoryData<string, int>();
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
-            for (int o = 0; o <= 3; o++) d.Add(Path.GetFileNameWithoutExtension(f), o);
+            for (int o = 0; o <= 3; o++) d.Add(Path.GetFileName(f), o);
+        foreach (string f in Directory.EnumerateFiles(Path.Combine(Corpus, "cxx"), "*.cpp").Order(StringComparer.Ordinal))
+            for (int o = 0; o <= 2; o += 2) d.Add("cxx/" + Path.GetFileName(f), o);
         return d;
     }
 
@@ -38,7 +40,7 @@ public sealed class CompilerTests
     [Theory, MemberData(nameof(Programs))]
     public async Task CorpusMatchesGccAndClang(string name, int level)
     {
-        string path = Path.Combine(Corpus, name + ".c");
+        string path = Path.Combine(Corpus, name);
         Outcome o = await RunAsync(Compile(path, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), level));
         Assert.True(o.Ok, o.Text);
         Assert.Equal(await File.ReadAllTextAsync(Path.ChangeExtension(path, ".expected"), TestContext.Current.CancellationToken), o.Text);
