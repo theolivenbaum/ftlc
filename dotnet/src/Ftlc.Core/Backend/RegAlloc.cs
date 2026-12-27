@@ -177,8 +177,9 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                 if (v.Ranges.Count > 0 && v.Ranges[^1].To >= from) v.Ranges[^1] = (v.Ranges[^1].From, to); else v.Ranges.Add((from, to));
             }
         }
-        static double Freq(Block b) => Math.Pow(8, Math.Min(b.LoopDepth, 8));
     }
+
+    private double Freq(Block b) => IR.Profile.Frequency(f, b);
 
     private static int Lower(List<(int At, uint, uint)> l, int p)
     {
@@ -207,14 +208,14 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         void Fixed(Inst a, int reg, double w) { a = fold.Value(a); if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
         foreach (Block b in f.Blocks)
         {
-            double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
+            double freq = Freq(b);
             foreach (Inst i in b.Insts)
             {
                 if (fold.IsFolded(i)) continue;
                 switch (i.Op)
                 {
                     case Op.Phi:
-                        for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], Math.Pow(8, Math.Min(b.Preds[k].LoopDepth, 8)));
+                        for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], Freq(b.Preds[k]));
                         break;
                     case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor: Pair(i, i.A!, freq); Pair(i, i.B!, freq * 0.9); break;
                     case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap or Op.Copy: Pair(i, i.A!, freq); break;

@@ -12,7 +12,7 @@
   unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
   a function after every pass
 - [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`, `reassoc`,
-  `narrow`, math functions of constants, profiles, alignment of loops. Against the original, `nqueens` lacks values that are saved
+  `narrow`, math functions of constants, alignment of loops. Against the original, `nqueens` lacks values that are saved
   only around the inner loops (the allocator reloads, it does not move spills outwards)
 - [x] Sums and products of recursive calls as loops, constants of loops in registers, ranges of counters from the exit test
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
@@ -46,10 +46,15 @@
 - [x] Diagnostics: carets, notes, fix-its (`--fix`), JSON, recovery; the C warnings and lints
 - [x] `-g` (DWARF 4: lines, types, variables at `-O0`) on x86-64 Linux; on other targets a symbol table at most
 - [x] `-fsanitize=undefined`, `-fstack-protector*` (x86-64), `-fhardened`, `-ftrapv`, `-fwrapv`
-- [x] Plugins: `__load` with JSON, CSV and TOML (`dotnet/PLUGINS.md`)
-- [ ] Plugins of C++: tagged literals, `__import`, `__collect`
-- [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`
+- [x] Plugins: `__load` with JSON, CSV and TOML, in C and C++ (`dotnet/PLUGINS.md`)
+- [x] Plugins of C++: tagged literals (regex), template strings, `__import` (SQL), `__collect`, `--emit-vscode`
+- [ ] Hooks of the original's plugins that no plugin in this repository uses and `docs/plugins.md` does not name: derive, check, emit
+      (`--plugin-out`), explain; call sites in `__collect`
+- [x] Profiles: `--pgo-train`, `-fprofile-generate`, `-fprofile-use` (not run on Windows and macOS)
+- [ ] `ftlc upgrade` (it installs releases of the original)
 - [ ] `-S` for Windows, macOS and WebAssembly, as in the original
+- Not in the original either, so not missing: objects and archives of other compilers (`docs/differences.md`; the same error), a
+  language server (there is only `--emit-vscode`, the highlighting of plugins, which the port has)
 
 ## 3a. C++ (see `dotnet/CXX.md` for what is open)
 
@@ -60,7 +65,6 @@
 - [x] The other targets: ARM64 Linux and macOS, WebAssembly, Windows (coroutines and contracts too)
 - [ ] Less common parts of the library
 - [ ] Named modules other than `std`, as in the original
-- [ ] Language server, objects and archives of other compilers
 
 ## 4. Correctness (see `dotnet/REVIEW.md`)
 

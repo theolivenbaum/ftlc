@@ -15,7 +15,7 @@ public enum Warn : byte
     TemplateString, DeprecatedEnumEnum, DeprecatedEnumFloat, ArrayCompare, ShiftCountOverflow, ShiftCountNegative,
     FormatSecurity, WriteStrings, FunctionPointerCast, Narrowing, DiscardedQualifiers, PackedBitfieldLayout,
     InvalidNumberLiteral, InvalidPaste, SwitchNonInteger, ReadOnlyAssignment, RvalueRefToLvalue, ReorderInitList,
-    ConstexprOffEnd, IncompleteParameter, RangeForListDecay, IntegerComplex, IncompatiblePointerTypes,
+    ConstexprOffEnd, IncompleteParameter, RangeForListDecay, IntegerComplex, IncompatiblePointerTypes, Plugin,
     Count,
 }
 
@@ -86,10 +86,20 @@ public sealed class WarningOptions
         return eq > 0 && LeveledNames.Contains(n[..eq]) ? n[..eq] : null;
     }
 
+    private HashSet<string>? _pluginsOff;
+    /// <summary>Whether the warnings of one plugin are on: not after -Wno-plugin-NAME.</summary>
+    public bool OnFor(string plugin) => _pluginsOff?.Contains(plugin) != true;
+
     /// <summary>-W<paramref name="name"/> or -Wno-...; false when this compiler has no such warning.</summary>
     public bool Set(string name, bool on)
     {
         name = Alias(name);
+        if (name.StartsWith("plugin-", StringComparison.Ordinal))
+        {
+            if (on) _pluginsOff?.Remove(name[7..]);
+            else (_pluginsOff ??= []).Add(name[7..]);
+            return true;
+        }
         if (IsGroup(name))
         {
             _groups.Add((name, on));
@@ -343,5 +353,6 @@ public sealed class WarningOptions
         ("range-for-list-decay", WarnGroups.Default),
         ("integer-complex", WarnGroups.Default),
         ("incompatible-pointer-types", WarnGroups.Default | WarnGroups.All),
+        ("plugin", WarnGroups.Default | WarnGroups.All),
     ];
 }

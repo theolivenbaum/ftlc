@@ -18,6 +18,19 @@ public sealed partial class Compiler
     /// <summary>What the code of -fstack-protector calls.</summary>
     private string[] Guard => _o.StackProtector == 0 ? [] : ["__stack_chk_fail", "__ftl_ssp_init"];
 
+    /// <summary>What the code of -fprofile-generate calls. (With -fprofile-use too until the counts are read: the program is to be the same.)</summary>
+    private string[] Counting => _o.Profile == ProfileUse.None || _profileRead ? [] : IR.Profile.Roots;
+    private bool _profileRead, _profiled;
+
+    private void Profile(List<Function> functions, Func main)
+    {
+        if (_o.Profile == ProfileUse.None) return;
+        var p = new Profile(functions);
+        if (_o.Profile == ProfileUse.Generate) foreach (Var v in p.Instrument(functions, main, _prog.Runtime, _o.ProfilePath, _gates.Threads)) ReachVar(v);
+        else (_profiled, _profileRead) = (p.Attach(_o.ProfileData), true);
+        foreach (Function f in functions) Verify(f, "profile");
+    }
+
     private readonly List<Func> _exported = [];
 
     /// <summary>What export_name and -Wl,--export name, and the checks of all functions with such names.</summary>

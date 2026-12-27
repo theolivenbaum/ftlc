@@ -67,6 +67,11 @@ public static class Main
         if (o.CacheCommand != null) return BuildCache.Command(o);
         if (o.VsCode != null) { await VsCode.EmitAsync(o.VsCode, ct); return 0; }
         if (o.Verbose) await Console.Error.WriteAsync(Help.Version());
+        if (o.PgoTrain.Length > 0)
+        {
+            if (o is { CompileOnly: false, Preprocess: false, SyntaxOnly: false, Assembly: false }) return await TrainCommand.RunAsync(o, args, color, ct);
+            o.Warnings.Add("--pgo-train has no effect: nothing is linked");
+        }
         return await Driver.DeliverAsync(await BuildAsync(o, args, color, ct), o.Diagnostics.Json, color, ct);
     }
 

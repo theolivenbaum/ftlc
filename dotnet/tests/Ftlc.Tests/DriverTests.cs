@@ -11,7 +11,7 @@ public sealed class DriverTests
 {
     private static readonly string Dir = Path.Combine(AppContext.BaseDirectory, "driver");
 
-    [Theory, InlineData("options"), InlineData("units"), InlineData("flags"), InlineData("protect"), InlineData("ubsan"), InlineData("diagnostics"), InlineData("reports"), InlineData("load"), InlineData("targets"), InlineData("cxx"), InlineData("cxx-warnings")]
+    [Theory, InlineData("options"), InlineData("units"), InlineData("flags"), InlineData("protect"), InlineData("ubsan"), InlineData("diagnostics"), InlineData("reports"), InlineData("load"), InlineData("targets"), InlineData("profile"), InlineData("literals"), InlineData("cxx"), InlineData("cxx-warnings")]
     public async Task Session(string name)
     {
         Fuzz.Outcome o = await Proc.RunAsync("/bin/sh", [Path.Combine(Dir, "run.sh"), Path.Combine(Dir, name + ".sh"), "dotnet", Path.Combine(AppContext.BaseDirectory, "ftlc.dll")],
@@ -56,7 +56,7 @@ public sealed class DriverTests
     [Theory, InlineData("-fstack-protector", 1), InlineData("-fhardened", 2), InlineData("-fhardened -fno-stack-protector", 0), InlineData("-fstack-protector-all -fhardened", 3)]
     public void StackProtector(string line, int level) => Assert.Equal(level, Parse(line + " a.c").StackProtector);
 
-    [Theory, InlineData("-o"), InlineData("-O2 --no-such"), InlineData("-fno-such a.c"), InlineData("-std=c98 a.c"), InlineData("-x ada a.c"), InlineData("--pgo-train ./a a.c")]
+    [Theory, InlineData("-o"), InlineData("-O2 --no-such"), InlineData("-fno-such a.c"), InlineData("-std=c98 a.c"), InlineData("-x ada a.c")]
     public void Mistakes(string line) => Assert.Throws<UsageError>(() => Parse(line));
 
     [Fact]

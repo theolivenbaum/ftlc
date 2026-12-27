@@ -35,7 +35,7 @@ public static partial class Lexer
         var o = new byte[text.Length];
         var from = new List<int>();
         int n = 0, owed = 0, raw = 0;
-        List<(int From, int To)> keep = RawStrings(text);
+        List<(int From, int To)> keep = RawStrings(text, cxx);
         for (int k = 0; k < text.Length; k++)
         {
             if (raw < keep.Count && k == keep[raw].From)
@@ -181,6 +181,14 @@ public static partial class Lexer
                     kind = c == '"' ? Tok.Str : Tok.Char;
                     i = LiteralEnd(s, i, file, map);
                     if (cxx) i = SuffixEnd(s, i);
+                    sym = names.Intern(s[start..i]);
+                }
+                else if (c == Tick && cxx)
+                {
+                    int tag = TagStart(s, 0, i);
+                    if (tag < i && n > 0 && o[n - 1].Kind == Tok.Ident && o[n - 1].Pos == file.Base + tag) (start, flags) = (tag, o[--n].Flags);
+                    kind = Tok.Literal;
+                    i = BacktickToken(s, i);
                     sym = names.Intern(s[start..i]);
                 }
                 else

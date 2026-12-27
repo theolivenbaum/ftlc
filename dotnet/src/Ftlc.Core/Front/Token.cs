@@ -8,6 +8,7 @@ public enum Tok : byte
     Shl, Shr, PlusPlus, MinusMinus,
     PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq,
     Ellipsis, Hash, HashHash, Other, PragmaPack, Placemarker, EmbedData, Spaceship,
+    Literal,        // in backticks, its tag included; until the preprocessor expands it
 }
 
 [Flags]

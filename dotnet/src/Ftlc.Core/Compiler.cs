@@ -53,6 +53,12 @@ public sealed record CompileOptions
     /// <summary>-Os: no copies of loops and calls that make the program larger, no padding.</summary>
     public bool ForSize { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
+    /// <summary>--plugin-trace: shows what plugins write.</summary>
+    public Action<string>? PluginTrace { get; init; }
+    /// <summary>-fprofile-generate, with where the program writes the counts, or -fprofile-use, with what one wrote.</summary>
+    public ProfileUse Profile { get; init; }
+    public string ProfilePath { get; init; } = "";
+    public byte[] ProfileData { get; init; } = [];
 }
 
 /// <summary>A source file: its name as diagnostics give it, and its bytes.</summary>
@@ -100,6 +106,8 @@ public sealed record CompileResult(byte[]? Image, string Diagnostics, int Errors
     public IReadOnlyList<string> Undefined { get; init; } = [];
     /// <summary>With <see cref="CompileOptions.Listing"/>: the functions to show.</summary>
     public IReadOnlyList<string> Functions { get; init; } = [];
+    /// <summary>With <see cref="ProfileUse.Use"/>: whether the counts were this program's.</summary>
+    public bool ProfileUsed { get; init; }
 }
 
 public enum Stage : byte { Preprocess, Macros, Check, Link }
@@ -155,6 +163,7 @@ public sealed partial class Compiler
             else
             {
                 c._parser.WholeProgram = stage == Stage.Link && sources.Count == 1;
+                c._parser.MakeTables = stage == Stage.Link && !options.Listing;
                 c.Read(sources);
                 if (stage == Stage.Link && d.Errors == 0) image = c.Link();
             }
@@ -163,7 +172,7 @@ public sealed partial class Compiler
         catch (Parser.TooManyErrors) { }
         return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
         {
-            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._shown,
+            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._shown, ProfileUsed = c._profiled,
         };
     }
 
@@ -182,7 +191,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap, Trace = _o.PluginTrace };
         if (_engine != null) _engine.Macros = pp;
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
         if (_o.ForSize) pp.Define("__OPTIMIZE_SIZE__");
@@ -218,6 +227,7 @@ public sealed partial class Compiler
     private void Read(IReadOnlyList<Source> sources)
     {
         _parser.MoreUnits = sources.Count > 1;
+        _parser.PluginTrace = _o.PluginTrace;
         _ = BackEnd.Current;        // an error for a target without one
         _parser.ParseRuntime(RuntimeSource.Instance);
         _input = sources.Count > 0 ? sources[0].Path : "";
@@ -257,7 +267,7 @@ public sealed partial class Compiler
         BackEnd back = BackEnd.Current;
         if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
-        foreach (string f in (IEnumerable<string>)["__ftl_exit", .. back.Roots, .. Guard]) if (_prog.Runtime.TryGetValue(f, out Func? root)) _parser.Refer(root);
+        foreach (string f in (IEnumerable<string>)["__ftl_exit", .. back.Roots, .. Guard, .. Counting]) if (_prog.Runtime.TryGetValue(f, out Func? root)) _parser.Refer(root);
         _parser.ResolveFallbacks();
         List<(string Name, Func Fn)> exports = Exported();
         _parser.ReadReferenced();
@@ -303,6 +313,7 @@ public sealed partial class Compiler
         Exceptions.Prune(functions);
         UndefinedVars(lower);
         LetGo();
+        Profile(functions, main);
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -400,6 +411,7 @@ public sealed partial class Compiler
         _listed.ForEach(Reach);
         _exported.ForEach(Reach);
         foreach (string f in Guard) Reach(_prog.Runtime[f]);
+        foreach (string f in Counting) Reach(_prog.Runtime[f]);
     }
 
     private void Reach(Func f)

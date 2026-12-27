@@ -28,7 +28,7 @@ assembly and compiled by the port together with the user's program, as FTLC does
 | `dotnet/plugins` | `plugins/` (C# classes, linked with `-p:Plugins=true`; see `dotnet/PLUGINS.md`) |
 | `dotnet/tools/Ftlc.Fuzz` | new: random programs, N-way comparison, reduction |
 | `dotnet/tools/Ftlc.Bench` | new: warmed-up benchmarks |
-| `dotnet/tests` | new: `corpus/*.c` and the xunit runner; `expect.sh FILE.c` writes the expected output |
+| `dotnet/tests` | new: `corpus/*.c`, `driver/*.sh` (sessions with the command line), `plugins/` and the xunit runner; `expect.sh FILE.c` writes the expected output |
 | `dotnet/REVIEW.md` | new: bugs found in the port and in the original, measurements |
 
 ## Commands (from `dotnet/`)

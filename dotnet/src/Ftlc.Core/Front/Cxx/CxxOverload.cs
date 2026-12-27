@@ -677,7 +677,7 @@ public sealed partial class Parser
             string n = x.Name != 0 ? _names.Name(x.Name) : "function";
             string full = (x.Named != null ? TypeText(x.Named.Unq) + "::" : "") + n;
             if (amb) throw Err(pos, $"call of overloaded '{full}({ArgTexts(args)})' is ambiguous");
-            if (fns.Count == 0 && tmpls.Count == 0) throw Err(callee.Pos, $"'{n}' was not declared in this scope");
+            if (fns.Count == 0 && tmpls.Count == 0) throw Undeclared(n, callee.Pos);
             if (fns.Count == 1 && tmpls.Count == 0 && _sfinae == 0) Explain(fns[0], args, obj, pos);
             throw Err(pos, $"no matching function for call to '{full}({ArgTexts(args)})'");
         }

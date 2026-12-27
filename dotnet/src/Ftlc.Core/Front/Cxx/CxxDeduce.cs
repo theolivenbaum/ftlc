@@ -591,8 +591,8 @@ public sealed partial class Parser
         int early = _soon;
         try { r = At(c.Body, Bind(c, args), () => { _fn = null; _state = null; _this = null; return Constraint(_i, ToSemi(_i)); }); }
         finally { c.Insts.Remove(args); }
-        // A class that is not complete yet may give another answer later.
-        if (Array.Exists(args, a => a.Ty is { Kind: TypeKind.Struct } t && !Info(t).Laid)) _soon++;
+        // A class that is not complete yet may give another answer later; one of the library that nobody needed yet will not.
+        if (Array.Exists(args, a => a.Ty is { Kind: TypeKind.Struct } t && Info(t) is { Laid: false } x && !(x is { Completing: false, LazyAttrs: not null } && x.Body.Has))) _soon++;
         if (early == _soon) c.Sat[args] = r;
         return r;
     }

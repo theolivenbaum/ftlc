@@ -54,10 +54,10 @@ public sealed partial class Inliner
 
     private static Function Copy(Function f)
     {
-        var g = new Function { Name = f.Name, Source = f.Source, Ret = f.Ret, Params = f.Params };
+        var g = new Function { Name = f.Name, Source = f.Source, Ret = f.Ret, Params = f.Params, Profiled = f.Profiled };
         var blocks = new Dictionary<Block, Block>();
         var map = new Dictionary<Inst, Inst>();
-        foreach (Block b in f.Blocks) blocks[b] = g.NewBlock();
+        foreach (Block b in f.Blocks) (blocks[b] = g.NewBlock()).Count = b.Count;
         foreach (Block b in f.Blocks)
         {
             Block to = blocks[b];

@@ -84,6 +84,7 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxSlots, CxxAtExit, CxxNoexcept | tables of virtual functions; destructors at the end; what `noexcept` of a call is |
 | CxxContract, CxxModule | contracts; `import std;` |
 | CxxLink, CxxMemberTraits, CxxVector | binding several files by signature; `is_corresponding_member` and its like; GNU vectors and complex numbers |
+| CxxPlugins, CxxCollect, CxxLoad | what plugins need: messages, `__collect`'s tables, `__load` as an initializer (`PLUGINS.md`) |
 | CxxRecover, CxxDebug, CxxWarnings, CxxWarn* | going on after an error; names for `-g`; warnings |
 | IR/Coroutines, IR/LowerCoroutine | the split into states and a frame; lowering of suspensions |
 

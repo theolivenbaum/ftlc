@@ -129,6 +129,18 @@ public sealed class CommandLine
     public ColorMode Color { get; private set; }
     public List<(int At, string Name)> Libs { get; } = [];
     public List<string> LibDirs { get; } = [];
+    /// <summary>-fprofile-generate, -fprofile-use, and their file; empty: the output's name and .ftlprof.</summary>
+    public IR.ProfileUse Profile { get; private set; }
+    public string ProfilePath { get; private set; } = "";
+    /// <summary>--pgo-train: the command that runs the program for its profile.</summary>
+    public string PgoTrain { get; private set; } = "";
+    /// <summary>The same command with a profile, and for the program that only counts another output.</summary>
+    public CommandLine WithProfile(IR.ProfileUse use, string path, string? output)
+    {
+        (Profile, ProfilePath) = (use, path);
+        if (output != null) (Output, Deps) = (output, false);
+        return this;
+    }
     public string PluginOut { get; private set; } = "";
     public bool PluginTrace { get; private set; }
     /// <summary>What to warn about before compiling.</summary>
@@ -214,7 +226,7 @@ public sealed class CommandLine
             }
             if (For.Name != "x64-linux" && TargetOption(a, args, ref i)) continue;
             bool more = i + 1 < args.Count;
-            if (a.StartsWith("-f") && !a.Contains("diagnostics") && a is not "-fsyntax-only" && !Starts(a, "-ferror") && !Starts(a, "-fmax")) CodeFlags.Add(a);
+            if (a.StartsWith("-f") && !a.Contains("diagnostics") && a is not "-fsyntax-only" && !Starts(a, "-ferror") && !Starts(a, "-fmax") && !Starts(a, "-fprofile-")) CodeFlags.Add(a);
             if (TakesValue(a) && !more) throw new UsageError(a is "-D" or "-U" ? $"'{a}': missing macro name" : $"'{a}': missing argument");
             // The value of an option that may be joined to it.
             string Value(int n) => a.Length > n ? a[n..] : args[++i];
@@ -259,7 +271,7 @@ public sealed class CommandLine
                 case "--emit-ir": EmitIr = true; continue;
                 case "--time": Time = true; continue;
                 case "--time=json": TimeJson = true; continue;
-                case "--pgo-train": throw NoPgo();
+                case "--pgo-train": PgoTrain = args[++i]; continue;
                 case "-h" or "--help": Answer = c => Help.Text(null, c); continue;
                 case "--version" or "-V": Answer = _ => Help.Version(); continue;
                 case "-v": Verbose = true; continue;
@@ -342,7 +354,7 @@ public sealed class CommandLine
             else if (Starts(a, "-D") || Starts(a, "-U")) MacroOption(a, Value(2));
             else if (Starts(a, "--cache=")) throw new UsageError($"'{a}': expected on, off, stats or clear");
             else if (Starts(a, "--facts=")) Facts = a[8..];
-            else if (Starts(a, "--pgo-train=")) throw NoPgo();
+            else if (Starts(a, "--pgo-train=")) PgoTrain = a[12..];
             else if (Starts(a, "--help=")) Answer = c => Help.Text(Help.GccTopic(a[7..]), c);
             else if (Starts(a, "--emit-vscode=")) VsCode = a[14..];
             else if (Starts(a, "--plugin-out=")) PluginOut = a[13..];
@@ -516,7 +528,6 @@ public sealed class CommandLine
         return true;
     }
 
-    private static UsageError NoPgo() => new("FTLC does not support --pgo-train yet (C# port)");
 
     private void FOption(string a)
     {
@@ -562,7 +573,8 @@ public sealed class CommandLine
         {
             int n = a[10] == 'g' ? 18 : 13;
             if (a.Length > n && a[n] != '=') throw new UsageError($"unrecognized command-line option '{a}'");
-            throw new UsageError($"FTLC does not support '{a}' yet (C# port)");
+            (Profile, ProfilePath) = (a[10] == 'g' ? IR.ProfileUse.Generate : IR.ProfileUse.Use, a.Length > n ? a[(n + 1)..] : "");
+            return;
         }
         if (a is "-fno-omit-frame-pointer" or "-fomit-frame-pointer") FramePointer = a[2] == 'n';
         if (a is "-fopenmp" or "-fopenacc" || Starts(a, "-fopenmp-")) throw new UsageError($"'{a}': FTLC does not support OpenMP or OpenACC");

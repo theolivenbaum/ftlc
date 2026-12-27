@@ -28,6 +28,8 @@ public interface IMacroTrace
     (string Name, int Defined)? UseAt(int pos);
     /// <summary>Where <paramref name="word"/> is written in the macro used at a place, or in one that it uses.</summary>
     (int Pos, string Macro)? Spelled(int use, string word);
+    /// <summary>What wrote the code at a place, and where it was asked to.</summary>
+    (string What, int At)? ExpansionAt(int pos);
     /// <summary>The places of uses between two positions, in order.</summary>
     IEnumerable<int> UsesIn(int from, int to);
 }
@@ -113,6 +115,14 @@ public sealed partial class DiagnosticEngine(SourceMap map, DiagnosticOptions op
         if (error) { Errors++; _warningErrors++; } else WarningCount++;
         d.Warning = w;
         Add(d, w, error ? -1 : (int)w);
+    }
+
+    /// <summary>A warning of a plugin: -Wno-plugin-NAME turns it off.</summary>
+    public void PluginWarning(string plugin, Diagnostic d)
+    {
+        if (!_o.Warnings.OnFor(plugin)) return;
+        d.Plugin = plugin;
+        Warning(Warn.Plugin, d);
     }
 
     /// <summary>A warning that no option names; only -w turns it off.</summary>
