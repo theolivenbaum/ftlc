@@ -37,6 +37,12 @@ public sealed class CommandLine
     public string? VsCode { get; private set; }
     public bool Verbose { get; private set; }
     public string? Target { get; private set; }
+    /// <summary>What <see cref="Target"/> names: some options depend on it. <see cref="Ftlc.Target.Current"/> is not chosen yet.</summary>
+    public Target For { get; private set; } = Ftlc.Target.X64Linux;
+    /// <summary>The program's file without -o.</summary>
+    public string DefaultOutput => For.Os == Os.Windows ? "a.exe" : "a.out";
+    /// <summary>-Wl,--max-memory=N, in bytes; 0: no limit.</summary>
+    public long MaxMemory { get; private set; }
     /// <summary>--help, --version and others that answer a question: the text to print, and nothing else is done.</summary>
     public Func<bool, string>? Answer { get; private set; }
 
@@ -185,6 +191,8 @@ public sealed class CommandLine
     {
         Lang lang = Lang.ByExtension;
         bool sspGiven = false, unknownOff = false;
+        if (args.FindLast(a => Starts(a, "--target=")) is { } target) For = Ftlc.Target.Of(target[9..]);
+        if (For.Arch == Arch.Wasm) args = [.. args.Where(a => !WasmFeature(a))];
         for (int i = 0; i < args.Count && Answer == null; i++)
         {
             string a = args[i];
@@ -226,11 +234,14 @@ public sealed class CommandLine
                     continue;
                 case "-fstack-protector" or "-fstack-protector-strong" or "-fstack-protector-all" or "-fno-stack-protector":
                     sspGiven = true;
+                    if (!HasStackProtector && a[2] != 'n') AddOnce(_hardening, a);
                     StackProtector = a switch { "-fstack-protector" => 1, "-fstack-protector-strong" => 2, "-fstack-protector-all" => 3, _ => 0 };
                     continue;
                 case "-fhardened": Hardened = true; continue;
                 case "-ftrapv": Sanitize |= Checks.SignedOverflow; SanitizeAborts |= Checks.SignedOverflow; continue;
                 case "-fshort-enums" or "-fpack-struct": throw new UsageError($"FTLC does not support '{a}'");
+                case "-mexec-model=command" when For.Arch == Arch.Wasm: continue;
+                case "-mexec-model=reactor" when For.Arch == Arch.Wasm: throw new UsageError("FTLC does not support -mexec-model=reactor yet (C# port)");
                 case "-mexec-model=reactor" or "-mexec-model=command": throw new UsageError($"'{a}' is a WebAssembly option: this ftlc does not write WebAssembly");
                 case "-fx87-long-double" or "-fstrict-std" or "-fno-contracts" or "-fopenmp-simd" or "-fno-openmp-simd": continue;
                 case "-fno-x87-long-double": throw new UsageError("FTLC does not support -fno-x87-long-double yet (C# port)");
@@ -364,9 +375,51 @@ public sealed class CommandLine
             if (v.Length == 0) continue;
             if (kind == 'l') Libs.Add((Inputs.Count, v)); else LibDirs.Add(v);
         }
+        if (For.Arch == Arch.Wasm) { WasmLinker(a, w); return; }
         if (a.Contains(",--export=", StringComparison.Ordinal)) throw new UsageError($"'{a}' is a WebAssembly option: this ftlc does not write WebAssembly");
         if (a.Contains(",stack-size=", StringComparison.Ordinal))
             throw new UsageError($"FTLC does not support '{a}': the main thread's stack size comes from the system (ulimit -s)");
+    }
+
+    private bool HasStackProtector => For.Arch == Arch.X64;
+
+    private void WasmLinker(string a, string[] w)
+    {
+        for (int k = 0; k < w.Length; k++)
+        {
+            if (Starts(w[k], "--export=")) throw new UsageError("FTLC does not support -Wl,--export yet (C# port)");
+            if (Starts(w[k], "--max-memory="))
+            {
+                if (!long.TryParse(w[k].AsSpan(13), System.Globalization.NumberStyles.None, null, out long n) || n == 0 || n % 65536 != 0 || (For.PtrSize == 4 && n > 1L << 32))
+                    throw new UsageError($"'{a}': the size must be a multiple of 65536 bytes{(For.PtrSize == 4 ? ", at most 4 GiB" : "")}", 1);
+                MaxMemory = n;
+            }
+            else if (w[k] == "-z" && k + 1 < w.Length && Starts(w[k + 1], "stack-size="))
+            {
+                if (!long.TryParse(w[++k].AsSpan(11), System.Globalization.NumberStyles.None, null, out long n) || n > 8 << 20)
+                    throw new UsageError($"'{a}': the stack of FTLC's WebAssembly modules is a fixed 8 MiB", 1);
+            }
+            else if (!Starts(w[k], "-l") && !Starts(w[k], "-L"))
+            {
+                string word = w[k] == "-z" && k + 1 < w.Length ? "-z " + w[++k] : w[k];
+                _noEffect.Add($"'{word}' in {a} is ignored: FTLC's WebAssembly linker acts on -l, -L, --export=NAME, --max-memory=N and -z stack-size=N");
+            }
+        }
+    }
+
+    /// <summary>-msimd128 and its like: true when the option changes nothing.</summary>
+    private bool WasmFeature(string a)
+    {
+        if (!Starts(a, "-m")) return false;
+        bool off = Starts(a, "-mno-");
+        string f = a[(off ? 5 : 2)..];
+        bool used = f is "simd128" or "bulk-memory" or "bulk-memory-opt" or "sign-ext" or "nontrapping-fptoint" or "multivalue" or "tail-call"
+            or "exception-handling" or "mutable-globals" || (f == "memory64" && For.PtrSize == 8);
+        if (!used && f is not ("memory64" or "relaxed-simd" or "reference-types" or "extended-const" or "multimemory" or "atomics" or "fp16" or "gc"
+            or "wide-arithmetic" or "call-indirect-overlong")) return false;
+        if (used && off) throw new UsageError($"'{a}': FTLC's WebAssembly modules may use {f}: it cannot be turned off", 1);
+        if (!used && !off) throw new UsageError($"'{a}': FTLC's WebAssembly modules do not use {f}", 1);
+        return true;
     }
 
     private void MacroOption(string a, string d)
@@ -575,11 +628,16 @@ public sealed class CommandLine
 
     private void Finish(bool sspGiven, bool unknownOff)
     {
-        if (Hardened && !sspGiven) StackProtector = 2;
+        if (Hardened && !sspGiven)
+        {
+            StackProtector = 2;
+            if (!HasStackProtector) _hardening.Add("-fstack-protector-strong (from -fhardened)");
+        }
+        if (!HasStackProtector) StackProtector = 0;
         if (!Diagnostics.Warnings.None)
         {
             if (!unknownOff) Warnings.AddRange(_unknown);
-            Warnings.AddRange(_hardening.Select(h => h + " is ignored: FTLC does not implement this hardening"));
+            Warnings.AddRange(_hardening.Select(h => h + " is ignored: " + (!HasStackProtector && Starts(h, "-fstack-protector") ? "stack canaries are not implemented for " + For.Name : "FTLC does not implement this hardening")));
             Warnings.AddRange(_noEffect);
         }
         if (Inputs.Count == 0)

@@ -25,7 +25,7 @@ public sealed record Unit
     public IReadOnlyList<string> Defined { get; init; } = [];
     public IReadOnlyList<string> Undefined { get; init; } = [];
 
-    public CommandLine Options { get => field ??= CommandLine.Parse([.. Flags, "x.c"]); }
+    public CommandLine Options { get => field ??= CommandLine.Parse([.. Flags, "--target=" + Target, "x.c"]); }
 
     public Source Source => new(Path, Text)
     {

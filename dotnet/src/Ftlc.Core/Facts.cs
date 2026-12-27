@@ -118,7 +118,7 @@ public sealed partial class Compiler
     private string NotInlined(Function f, Inst call, Function? g)
     {
         if (call.Fn is not { } fn) return "indirect call";
-        if (MachineCode.Is(fn)) return fn.Name[0] == 'm' ? "a block copy or fill in machine code" : "machine code";
+        if (BackEnd.Current.Provides(fn)) return fn.Name[0] == 'm' ? "a block copy or fill in machine code" : "machine code";
         if (g == null) return "no definition in the program";
         if (fn == f.Source) return "recursive (calls itself)";
         if (fn.NoInline) return "declared noinline";

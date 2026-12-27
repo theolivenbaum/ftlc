@@ -41,7 +41,7 @@ public sealed class CType
     };
     public int Align => OwnAlign != 0 ? OwnAlign : Kind switch
     {
-        TypeKind.Struct => Struct!.Align,
+        TypeKind.Struct => (Q & Quals.Atomic) != 0 && Size is 2 or 4 or 8 or 16 ? Math.Max((int)Size, Struct!.Align) : Struct!.Align,
         TypeKind.Array => Base!.Align,
         _ => _align,
     };
@@ -57,6 +57,7 @@ public sealed class CType
         or TypeKind.Vector or TypeKind.Float128 || IsLd80;
     /// <summary>A long double that is wider than double.</summary>
     public bool IsLd80 => Kind == TypeKind.LDouble && Target.Current.X87;
+    public bool IsX87 => IsLd80;
     /// <summary>A half: in the IR a float, rounded when stored, passed or converted.</summary>
     public bool IsHalf => Kind is TypeKind.Float16 or TypeKind.BFloat16;
     public bool IsVector => Kind == TypeKind.Vector;

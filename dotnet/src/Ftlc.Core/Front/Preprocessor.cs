@@ -16,14 +16,14 @@ public sealed class Macro
     public Special Special;
 }
 
-public enum Special : byte { None, Line, File, Counter, HasInclude, HasBuiltin, HasAttribute, Date, Time, Pragma, Poisoned }
+public enum Special : byte { None, Line, File, Counter, HasInclude, HasBuiltin, HasAttribute, HasPlugin, Date, Time, Pragma, Poisoned }
 
 /// <summary>Reads files for <c>#include</c>. The driver's answers come from disk; tests may use memory.</summary>
 public interface IFileProvider { byte[]? Read(string path); }
 
 public sealed class DiskFiles : IFileProvider
 {
-    public byte[]? Read(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
+    public byte[]? Read(string path) => Support.Glob.Read(path) ?? (File.Exists(path) ? File.ReadAllBytes(path) : null);
 }
 
 public sealed partial class Preprocessor
@@ -57,10 +57,6 @@ public sealed partial class Preprocessor
         _warning, _pragma, _line, _defined, _vaArgs, _vaOpt, _onceName, _pack, _push, _pop, _includeNext;
     private static readonly byte[] Space = " "u8.ToArray();
 
-    /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
-    private static readonly Lazy<string[]> HeaderLines = new(() =>
-        [.. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
-
     public Preprocessor(Interner names, SourceMap map, IFileProvider files, IReadOnlyList<string> includeDirs)
     {
         (_names, _map, _files, _includeDirs) = (names, map, files, includeDirs);
@@ -72,9 +68,9 @@ public sealed partial class Preprocessor
         _line = names.Intern("line"); _defined = names.Intern("defined"); _vaArgs = names.Intern("__VA_ARGS__");
         _vaOpt = names.Intern("__VA_OPT__"); _onceName = names.Intern("once"); _pack = names.Intern("pack");
         _push = names.Intern("push"); _pop = names.Intern("pop");
-        DefineAll(Resource.Lines("hdr/predefined"));
+        DefineAll(TargetMacros.Predefined);
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter),
-                     ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin),
+                     ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin), ("__has_ftlc_plugin", Special.HasPlugin),
                      ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasAttribute),
                      ("__DATE__", Special.Date), ("__TIME__", Special.Time), ("_Pragma", Special.Pragma) })
         {
@@ -90,7 +86,7 @@ public sealed partial class Preprocessor
         if (_headerMacros) return;
         _headerMacros = true;
         if (!Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
-        DefineAll(HeaderLines.Value, keep: true);
+        DefineAll(TargetMacros.Headers, keep: true);
         DefineAll(Resource.Lines(Target.Current.Arch == Arch.A64 ? "hdr/arch-a64" : "hdr/arch-x64"), keep: true);
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
@@ -369,7 +365,7 @@ public sealed partial class Preprocessor
         int ndebug = _names.Intern("NDEBUG");
         DefineAll([_macros.ContainsKey(ndebug)
             ? "assert(...) ((void)0)"
-            : HeaderLines.Value.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
+            : TargetMacros.Headers.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 
     private static readonly Lazy<HashSet<string>> KnownHeaders = new(() => [.. Resource.Lines("hdr/names")]);
@@ -653,6 +649,7 @@ public sealed partial class Preprocessor
                 text = m.Special switch
                 {
                     Special.HasInclude => HasInclude(a, t.Pos) ? "1" : "0",
+                    Special.HasPlugin => a.Length > 0 && Plugins.Plugin.All.Any(p => p.Name == _names.Name(a[0].Sym)) ? "1" : "0",
                     Special.HasBuiltin => a.Length > 0 && Builtins.IsKnown(_names.Name(a[0].Sym)) ? "1" : "0",
                     _ => a.Length > 0 && a[^1].Kind == Tok.Ident && KnownAttribute(_names.Name(a[^1].Sym)) ? "1" : "0",
                 };

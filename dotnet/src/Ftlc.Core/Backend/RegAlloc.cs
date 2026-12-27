@@ -50,7 +50,7 @@ public sealed class Interval
 
 /// <summary>Priority register allocation over live intervals with holes: the values used most per unit of length choose
 /// first; what finds no register lives in memory.</summary>
-public sealed class RegAlloc(Function f, Folding fold)
+public sealed class RegAlloc(Function f, Folding fold, RegFile file)
 {
     public const uint CallerSaved = 1u << R.Rax | 1u << R.Rcx | 1u << R.Rdx | 1u << R.Rsi | 1u << R.Rdi | 1u << R.R8 | 1u << R.R9;
     public const uint Allocatable = 0xFFFF & ~(1u << R.Rsp | 1u << R.R10 | 1u << R.R11);
@@ -59,7 +59,7 @@ public sealed class RegAlloc(Function f, Folding fold)
     public Interval?[] Of = [];
     public int Slots;
     public uint Reserved;           // not to be used
-    public uint UsedSaved;          // callee-saved registers that are used
+    public uint UsedSaved, UsedSavedFloat;      // callee-saved registers that are used
     public int Count;
 
     /// <summary>Registers an instruction destroys, besides writing its result.</summary>
@@ -179,7 +179,7 @@ public sealed class RegAlloc(Function f, Folding fold)
         var clobbers = new List<(int At, uint Int, uint Float)>();
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (Clobbers(i) is var c && (c.Int | c.Float) != 0) clobbers.Add((2 * i.Num, c.Int, c.Float));
+                if (file.Clobbers(i) is var c && (c.Int | c.Float) != 0) clobbers.Add((2 * i.Num, c.Int, c.Float));
         foreach (Interval v in values)
         {
             int c = Lower(clobbers, v.Start);
@@ -250,20 +250,20 @@ public sealed class RegAlloc(Function f, Folding fold)
                     case Op.Select: Pair(i, i.C!, freq); Pair(i, i.B!, freq * 0.9); break;
                     case Op.Arg:
                     {
-                        int k = ArgReg(f.Params, (int)i.Imm);
+                        int k = file.ArgReg(f.Params, (int)i.Imm);
                         if (k >= 0) Fixed(i, k, 1);
                         break;
                     }
                     case Op.Call:
                     {
                         var tys = i.Args!.Select(a => a.Ty).ToArray();
-                        for (int k = 0; k < tys.Length; k++) if (ArgReg(tys, k) is >= 0 and var r) Fixed(i.Args![k], r, freq);
+                        for (int k = 0; k < tys.Length; k++) if (file.ArgReg(tys, k) is >= 0 and var r) Fixed(i.Args![k], r, freq);
                         if (i.Ty != Ty.None) Fixed(i, 0, freq);
                         break;
                     }
                     case Op.Ret: if (i.A != null) Fixed(i.A, 0, freq); break;
-                    case Op.SDiv or Op.UDiv: Fixed(i, R.Rax, freq); Fixed(i.A!, R.Rax, freq); break;
-                    case Op.SRem or Op.URem or Op.MulHS or Op.MulHU: Fixed(i, R.Rdx, freq); Fixed(i.A!, R.Rax, freq); break;
+                    case Op.SDiv or Op.UDiv when file.FixedDivision: Fixed(i, R.Rax, freq); Fixed(i.A!, R.Rax, freq); break;
+                    case Op.SRem or Op.URem or Op.MulHS or Op.MulHU when file.FixedDivision: Fixed(i, R.Rdx, freq); Fixed(i.A!, R.Rax, freq); break;
                 }
             }
         }
@@ -292,7 +292,7 @@ public sealed class RegAlloc(Function f, Folding fold)
             Interval x = Root(a), y = Root(b);
             if (x == y || x.Float != y.Float || Overlap(x.Ranges, y.Ranges)) continue;
             // What a call would push out of its register does not take others along.
-            uint all = x.Float ? AllocatableFloat : Allocatable;
+            uint all = x.Float ? file.AllocatableFloat : file.Allocatable;
             if ((all & ~(x.Forbidden | y.Forbidden)) == 0 && ((all & ~x.Forbidden) != 0 || (all & ~y.Forbidden) != 0)) continue;
             var w = new Interval { V = x.V, Float = x.Float, Weight = x.Weight + y.Weight, Forbidden = x.Forbidden | y.Forbidden, Ranges = Union(x.Ranges, y.Ranges), Hints = [.. x.Hints, .. y.Hints] };
             x.Web = y.Web = w;
@@ -341,8 +341,8 @@ public sealed class RegAlloc(Function f, Folding fold)
 
     private void Assign(List<Interval> values)
     {
-        var taken = new List<(int From, int To)>[32];
-        for (int k = 0; k < 32; k++) taken[k] = [];
+        var taken = new List<(int From, int To)>[64];
+        for (int k = 0; k < 64; k++) taken[k] = [];
         var order = values.Where(v => v.V.Uses > 0 || v.V.HasEffect).ToList();
         static int Length(Interval v) { int n = 0; foreach (var (a, b) in v.Ranges) n += b - a; return n; }
         var keys = order.Select(v => -v.Weight / (Length(v) + 4)).ToArray();
@@ -356,11 +356,12 @@ public sealed class RegAlloc(Function f, Folding fold)
             if (b - a > 1) Array.Sort(sorted, a, b - a, Comparer<Interval>.Create((x, y) => x.V.Num.CompareTo(y.V.Num)));
             a = b;
         }
-        Span<double> score = stackalloc double[16];
+        Span<double> score = stackalloc double[32];
         foreach (Interval v in sorted)
         {
-            uint free = (v.Float ? AllocatableFloat : Allocatable & ~Reserved) & ~v.Forbidden;
-            int bank = v.Float ? 16 : 0;
+            uint free = (v.Float ? file.AllocatableFloat : file.Allocatable & ~Reserved) & ~v.Forbidden, saved = ~(v.Float ? file.CallerSavedFloat : file.CallerSaved);
+            ref uint used = ref v.Float ? ref UsedSavedFloat : ref UsedSaved;
+            int bank = v.Float ? 32 : 0;
             score.Clear();
             foreach (var (other, reg, w) in v.Hints)
             {
@@ -376,15 +377,15 @@ public sealed class RegAlloc(Function f, Folding fold)
             {
                 int r = BitOperations.TrailingZeroCount(m);
                 double s = score[r];
-                if (!v.Float && (CallerSaved >> r & 1) == 0) s -= (UsedSaved >> r & 1) != 0 ? 0.01 : 0.5;
+                if ((saved >> r & 1) != 0) s -= (used >> r & 1) != 0 ? 0.01 : 0.5;
                 if (s <= top || !Fits(taken[bank + r], v)) continue;
                 (best, top) = (r, s);
             }
             // A fresh callee-saved register costs a push and a pop: not for a value that is hardly used.
-            if (best >= 0 && !v.Float && (CallerSaved >> best & 1) == 0 && (UsedSaved >> best & 1) == 0 && v.Weight < 2.5) best = -1;
+            if (best >= 0 && (saved & ~used & 1u << best) != 0 && v.Weight < 2.5) best = -1;
             if (best < 0) continue;
             v.Reg = best;
-            if (!v.Float && (CallerSaved >> best & 1) == 0) UsedSaved |= 1u << best;
+            used |= saved & 1u << best;
             Insert(taken[bank + best], v);
         }
     }

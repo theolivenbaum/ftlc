@@ -114,13 +114,18 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
 
     private CompileOptions Core(int level) => new()
     {
-        Level = level, Debug = o.Debug, Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
+        Level = level, Debug = o.Debug && Ftlc.Target.Current == Ftlc.Target.X64Linux, Symbols = o.Debug, MaxMemory = o.MaxMemory, OutputName = Path.GetFileName(o.Output ?? o.DefaultOutput), Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
         Wrapv = o.Wrapv, AnyAlias = !o.StrictAliasing, Rounding = o.RoundingMath,
         FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
 
     private async Task CompileAsync()
     {
+        if (o.Assembly && !o.Preprocess && !o.CompileOnly && !o.SyntaxOnly && o.For.Name != "x64-linux")
+        {
+            if (o.For.Name == "a64-linux") throw new Fatal("FTLC does not support -S for a64-linux yet (C# port)");
+            throw new Fatal($"-S: no listing for target {o.For.Name} yet ({(o.For.Os == Os.MacOS ? "objdump -d shows an executable's code; -g adds a symbol table" : "wasm2wat prints the module ftlc writes")})");
+        }
         CheckMachine();
         if (o.Preprocess) { await PreprocessAsync(); return; }
         if (o.CompileOnly || o.SyntaxOnly) { await ObjectsAsync(); return; }
@@ -292,7 +297,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (o.Time) _r.Err.Append(FormattableString.Invariant($"ftlc: {ms:F1} ms, {r.Image!.Length} bytes\n"));
         if (o.TimeJson) _r.Err.Append(FormattableString.Invariant($"{{\"total\": {ms / 1000:F6}, \"bytes\": {r.Image!.Length}}}\n"));
-        string output = o.Output ?? "a.out";
+        string output = o.Output ?? o.DefaultOutput;
         if (o.Deps && o.Inputs.Find(f => !CommandLine.IsObject(f.Path)) is { } first) WriteDeps(first, r.Headers, output);
         _r.Files.Add((output, r.Image!, true));
     }

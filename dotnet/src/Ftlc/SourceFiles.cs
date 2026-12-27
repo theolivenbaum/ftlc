@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Ftlc.Front;
+using Ftlc.Support;
 
 namespace Ftlc.Cli;
 
@@ -15,7 +16,7 @@ public sealed class SourceFiles : IFileProvider
     public byte[]? Read(string path)
     {
         if (_files.TryGetValue(path, out byte[]? b)) return b;
-        try { b = File.Exists(path) ? File.ReadAllBytes(path) : null; }
+        try { b = Glob.Read(path) ?? (File.Exists(path) ? File.ReadAllBytes(path) : null); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { b = null; }
         _files[path] = b;
         _order.Add(path);

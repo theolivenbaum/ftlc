@@ -7,7 +7,7 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>The machine code of one function. Addresses in it are relocations.</summary>
-public sealed class FuncCode
+public class FuncCode
 {
     public required string Name;
     public Func? Fn;
@@ -21,7 +21,7 @@ public sealed class FuncCode
 }
 
 /// <summary>x86-64 code for one function, for a CPU with AVX2, BMI2 and FMA.</summary>
-public sealed class Codegen
+public sealed class Codegen : ICodeGen
 {
     private const int S0 = R.R10, S1 = R.R11, F0 = 14, F1 = 15;     // never allocated
 
@@ -58,7 +58,7 @@ public sealed class Codegen
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold) { Reserved = FramePointer ? 1u << R.Rbp : 0 };
+        _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Reserved = FramePointer ? 1u << R.Rbp : 0 };
         _ra.Run();
         _marker = FramePointer || (Debug && !optimize && f.Debug);
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
@@ -129,20 +129,21 @@ public sealed class Codegen
         size = outgoing + 8L * _ra.Slots;
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Alloca && i.Uses > 0 && (!guarded || i.Imm <= 8))
+                if (i.Op == Op.Alloca && i.Uses > 0 && (!guarded || !Array(i)))
                     Place(i);
         if (guarded)
         {
             // Arrays next to the canary: what runs over their end reaches it before anything else.
             // Those of characters come last, as nearly all overruns are theirs.
             var arrays = new List<Inst>();
-            foreach (Block b in _f.Blocks) arrays.AddRange(b.Insts.Where(i => i.Op == Op.Alloca && i.Uses > 0 && i.Imm > 8));
+            foreach (Block b in _f.Blocks) arrays.AddRange(b.Insts.Where(i => i.Op == Op.Alloca && i.Uses > 0 && Array(i)));
             foreach (Inst i in arrays) if (i.Align > 1) Place(i);
             foreach (Inst i in arrays) if (i.Align <= 1) Place(i);
             size = (size + 7) & ~7;
             _canary = size;
             size += 8;
         }
+        static bool Array(Inst i) => i.Imm > 8 || (i.Align <= 1 && i.Imm > 1);
         void Place(Inst i)
         {
             int al = Math.Max(i.Align, 1);
@@ -166,11 +167,11 @@ public sealed class Codegen
     private int _align;
     private readonly Dictionary<Inst, long> _allocaAt = [];
 
-    private bool WantsCanary() => StackProtector != 0 && _f.Name != "__ftl_ssp_init" && (StackProtector == 3
+    // The canary of the thread on Windows is set below the last four.
+    private bool WantsCanary() => StackProtector != 0 && !(_f.Source.Runtime && _f.Name is "__ftl_ssp_init" or "__ftl_host_init" or "__ftl_win_set_tcb" or "__ftl_host_thread" or "__ftl_host_attach") && (StackProtector == 3
         || _f.Blocks.Exists(b => b.Insts.Exists(i => i.Op == Op.Alloca && i.Uses > 0 && (StackProtector == 2 || i is { Imm: >= 8, Align: <= 1 }))));
 
-    /// <summary>The canary is where GCC has it: at %fs:0x28.</summary>
-    private void Canary(int op) => _a.RM(op, S1, new MemRef(R.None, 0x28) { Tls = true }, true);
+    private void Canary(int op) => _a.RM(op, S1, Windows.Win64.Canary, true);
 
     private static int StackArgs(Inst[] args)
     {
@@ -198,11 +199,11 @@ public sealed class Codegen
         {
             _a.MovRR(S1, R.Rsp);
             Frame(11, 8 + pushed, 0, pushed / 8);
-            _a.AluRI(5, R.Rsp, _frame, true);
+            Windows.Win64.Grow(_a, _frame);
             _a.AluRI(4, R.Rsp, -_align, true);
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
-        else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
+        else if (_frame > 0) Windows.Win64.Grow(_a, _frame);
         if (_frame > 0) FrameOfBody();
         if (_canary >= 0)
         {
@@ -306,7 +307,7 @@ public sealed class Codegen
             case Op.LabelAddr: _a.MovRAddr(r, RelocKind.LabelAbs, null, null, v.Imm); break;
             case Op.Alloca: _a.Lea(r, new MemRef(R.Rsp, _allocaAt[v])); break;
             case Op.TlsAddr:
-                _a.RM(0x8B, r, new MemRef(R.None) { Tls = true }, true);
+                _a.RM(0x8B, r, Windows.Win64.ThreadPointer, true);
                 _a.Lea(r, new MemRef(r) { HasReloc = true, Kind = RelocKind.TlsOff, Sym = v.Sym, Disp = v.Imm });
                 break;
             case Op.Load: Load(v, r); break;
@@ -378,7 +379,7 @@ public sealed class Codegen
                         (m.HasReloc, m.Kind, m.Sym) = (true, RelocKind.VarAbs, x.Sym);
                         m.Disp += x.Imm;
                         return;
-                    case Op.TlsAddr when !m.HasReloc && x == p:
+                    case Op.TlsAddr when !m.HasReloc && x == p && Target.Current.Os != Os.Windows:
                         (m.HasReloc, m.Kind, m.Sym, m.Tls) = (true, RelocKind.TlsOff, x.Sym, true);
                         m.Disp += x.Imm;
                         return;

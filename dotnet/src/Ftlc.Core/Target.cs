@@ -26,8 +26,8 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
     public static void Select(string name)
     {
         Target t = Of(name);
-        if (_current != null && _current != t) throw new InvalidOperationException($"the target is already {_current.Name}");
-        _current = t;
+        if (_current != null && _current.Name != t.Name) throw new InvalidOperationException($"the target is already {_current.Name}");
+        _current ??= t;
     }
 
     /// <summary>-funsigned-char, -fsigned-char: before anything is compiled.</summary>
@@ -35,12 +35,14 @@ public sealed record Target(string Name, Arch Arch, Os Os, int PtrSize, bool Cha
     {
         if (Current.CharSigned != signed) _current = Current with { CharSigned = signed };
     }
+    /// <summary>Instructions that the passes ask for: the high half of a 64-bit product, a fused multiply-add.</summary>
+    public bool MulHigh => Arch != Arch.Wasm;
+    public bool FusedMultiply => Arch != Arch.Wasm;
 
     /// <summary>The runtime's own files for this target: before and after the common ones.</summary>
     public string SysHeader => $"os/{OsName}_sys.h";
-    public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c", $"os/{OsName}.c"];
+    public string[] RuntimeFiles => [$"arch/{(Arch switch { Arch.X64 => "x64", Arch.A64 => "a64", _ => "wasm" })}.c",
+        // macOS and Windows replace the system calls and keep the rest of Linux's part.
+        .. Os is Os.MacOS or Os.Windows ? ["os/linux.c"] : (ReadOnlySpan<string>)[], $"os/{OsName}.c"];
     private string OsName => Os.ToString().ToLowerInvariant();
-
-    /// <summary>Whether the port can make programs for it yet.</summary>
-    public bool Supported => Name == X64Linux.Name;
 }

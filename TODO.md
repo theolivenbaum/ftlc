@@ -17,13 +17,22 @@
 - [ ] `<fenv.h>` constants, signaling NaN constants, `__builtin_*_overflow_p`, storage classes in compound literals
 - [ ] `__builtin_object_size` always answers "unknown", which is allowed but useless
 
-## 2. Not started
+## 2. Other targets
+
+- [x] ARM64 Linux (`--target=a64-linux`): encoder, instruction selection, atomics, ELF; the corpus passes under qemu
+- [x] ARM64 macOS (`--target=a64-macos`): Mach-O with an ad-hoc signature; the corpus passes in `dotnet/tests/macho.c` under
+      qemu. Never run on a Mac
+- [ ] ARM64: vector instructions (the vector operations of the IR give an error there)
+- [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
+- [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; no `simd128`, no `import_module`/`export_name` attributes
+- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`, `-mwindows`
+
+## 3. Not started
 
 - [ ] C++ front end
-- [ ] ARM64, WebAssembly, Windows, macOS
 - [ ] Plugins, lints, language server, objects and archives of other compilers
 
-## 3. Correctness (see `dotnet/REVIEW.md`)
+## 4. Correctness (see `dotnet/REVIEW.md`)
 
 - [x] Corpus of C programs, expected output agreed on by GCC and Clang
 - [x] Fuzzer: random programs, N-way comparison, assembly side by side, reduction
@@ -31,7 +40,7 @@
 - [ ] Fix the bugs found in the original, in `src/`
 - [ ] Fuzzer: unions, pointers between structs, `goto` in and out of loops, `long double` library calls
 
-## 4. Measurements
+## 5. Measurements
 
 - [x] Benchmarks after warm-up (`dotnet/tools/Ftlc.Bench`)
 - [x] NativeAOT: works, one file of about 5 MB

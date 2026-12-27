@@ -13,15 +13,10 @@ public sealed partial class Compiler
 
     private static bool Listed(Func f) => f is { Runtime: false, HasBody: true, AliasTo: null } && (!f.Inline || f.Exported) && !f.Static;
 
-    private static bool Missing(Func f) => !f.HasBody && !f.Weak && !MachineCode.Is(f);
+    private static bool Missing(Func f) => !f.HasBody && !f.Weak && !BackEnd.Current.Provides(f);
 
     /// <summary>What the code of -fstack-protector calls.</summary>
-    private void ReachGuard()
-    {
-        if (_o.StackProtector == 0) return;
-        Reach(_prog.Runtime["__stack_chk_fail"]);
-        Reach(_prog.Runtime["__ftl_ssp_init"]);
-    }
+    private string[] Guard => _o.StackProtector == 0 ? [] : ["__stack_chk_fail", "__ftl_ssp_init"];
 
     private void Report(CompileError e)
     {
@@ -50,7 +45,7 @@ public sealed partial class Compiler
         foreach (Func f in _order)
         {
             if (!Missing(f)) continue;
-            CompileError e = NeverDefined(f.Pos, f.Signature);
+            CompileError e = AbsentFunctions.Why(f.Name) is { } why ? _map.Error(lower.UndefinedFuncs.GetValueOrDefault(f).Pos, why) : NeverDefined(f.Pos, f.Signature);
             if (lower.UndefinedFuncs.TryGetValue(f, out var use) && use.Pos != 0 && !use.User.Runtime) e = e.Second(use.Pos, 0, $"used here, in '{use.User.Signature}'");
             if (f.Pos != 0 && Path.GetExtension(_map.At(f.Pos).File).StartsWith(".h", StringComparison.Ordinal))
                 e = e.Note("if a library defines it, add the library's sources to the command (FTLC does not link prebuilt libraries)");

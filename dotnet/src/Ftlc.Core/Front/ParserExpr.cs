@@ -405,7 +405,7 @@ public sealed partial class Parser
         var bytes = new List<byte>();
         for (; K == Tok.Str; Advance()) Literals.DecodeString(_names.Bytes(_t[_i].Sym), width, bytes);
         for (int k = 0; k < width; k++) bytes.Add(0);
-        CType e = prefix switch { 'L' => CType.Int, 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Char };
+        CType e = prefix switch { 'L' => Target.Current.WcharSigned ? CType.Int : CType.UInt, 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Char };
         return MakeString([.. bytes], e, pos);
     }
 
@@ -434,7 +434,7 @@ public sealed partial class Parser
                 Advance();
                 if (!_runtime && _names.Bytes(t.Sym)[^2] == '\'' && _names.Bytes(t.Sym).IndexOf((byte)'\'') == _names.Bytes(t.Sym).Length - 2) throw Err(pos, "empty character constant");
                 int v = Literals.CharValue(_names.Bytes(t.Sym), out char prefix);
-                CType ty = prefix switch { 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Int };
+                CType ty = prefix switch { 'L' when !Target.Current.WcharSigned => CType.UInt, 'U' => CType.UInt, 'u' => CType.UShort, '8' => CType.UChar, _ => CType.Int };
                 return IntLit(Wrap(v, ty), pos, ty);
             }
             case Tok.Str: return StringLiteral();
@@ -499,6 +499,7 @@ public sealed partial class Parser
             Func f = DeclareFunction(new Declared { Name = t.Sym, Pos = pos }, new Spec { Ty = ft }, ft);
             return new Expr(ExprKind.FuncRef, f.Ty, pos) { Fn = f };
         }
+        if (y == null && (name is "__load" or "__load_lax")) throw Err(pos, LoadPlace.Replace("__load", name));
         if (y == null) throw Undeclared(t.Sym, pos);
         if (y is { Kind: SymKind.Func, F.Runtime: true, Depth: 0 }) CheckIncluded(name, pos);
         return y.Kind switch

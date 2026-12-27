@@ -67,7 +67,7 @@ public sealed class BuildCache
 
     private static string Observe(string path)
     {
-        try { return File.Exists(path) ? Digest.Of(File.ReadAllBytes(path)) : "-"; }
+        try { return Support.Glob.Read(path) is { } l ? Digest.Of(l) : File.Exists(path) ? Digest.Of(File.ReadAllBytes(path)) : "-"; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "-"; }
     }
 

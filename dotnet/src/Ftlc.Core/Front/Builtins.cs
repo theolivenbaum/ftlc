@@ -574,8 +574,9 @@ public sealed partial class Parser
                 List<Expr> a = Args(2, pos);
                 return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "round", I = ConstIntOf(a[1]), Args = [Cast(a[0], CType.Double)] };
             }
-            case "isa": Args(0, pos, true); return IntLit(0xa68ffff, pos, CType.Long);
-            case "x87_ld_used" or "written" or "threads_used" or "avx2": Args(0, pos, true); return IntLit(1, pos);
+            case "isa": Args(0, pos, true); return IntLit(Target.Current.Arch switch { Arch.X64 => 0xa68ffff, Arch.A64 => 0x200, _ => 0 }, pos, CType.Long);
+            case "written" or "threads_used": Args(0, pos, true); return IntLit(1, pos);
+            case "x87_ld_used" or "avx2": Args(0, pos, true); return IntLit(Target.Current.X87 ? 1 : 0, pos);
             case "gfni": Args(0, pos, true); return IntLit(0, pos);
             case "hardened": Args(0, pos, true); return IntLit(Hardened ? 1 : 0, pos);
             case "stack_protector": Args(0, pos, true); return IntLit(StackProtector, pos);

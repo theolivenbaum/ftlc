@@ -165,7 +165,8 @@ public sealed partial class Parser
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
                 if (Accept(Tok.Assign))
                 {
-                    if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty; StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
+                    if (AtLoad) Load(v, s.AutoType);
+                    else if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty; StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
                     else StaticInitializer(v);
                     if (s.Constexpr) RememberConstant(d.Name, v);
                 }
@@ -176,7 +177,8 @@ public sealed partial class Parser
             if (s.AutoType)
             {
                 Expect(Tok.Assign);
-                Expr e = Rvalue(Assignment());
+                CType loaded = CType.Int;
+                Expr e = AtLoad ? LoadCopy(name, ref loaded, true, d.Pos) : Rvalue(Assignment());
                 v = new Var { Name = name, Ty = e.Ty.Unq.With(s.Ty.Q), Pos = d.Pos, Align = d.A.Align };
                 _fn!.Locals.Add(v);
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
@@ -205,7 +207,12 @@ public sealed partial class Parser
             }
             else if (Accept(Tok.Assign))
             {
-                if (t.Kind is TypeKind.Array or TypeKind.Struct || (t.IsVector && K == Tok.LBrace))
+                if (AtLoad)
+                {
+                    st.E = LoadCopy(name, ref t, false, d.Pos);
+                    v.Ty = t;
+                }
+                else if (t.Kind is TypeKind.Array or TypeKind.Struct || (t.IsVector && K == Tok.LBrace))
                 {
                     var items = new List<InitItem>();
                     long n = Initializer(t, items);
@@ -538,7 +545,7 @@ public sealed partial class Parser
                 Expect(Tok.LParen);
                 Expr e = Expression();
                 Expect(Tok.RParen);
-                (part == 0 ? outs : ins).Add(part == 0 ? e : Rvalue(e));
+                (part == 0 ? outs : ins).Add(part == 0 || (cons[^1] == "m" && text.Length > 0) ? e : Rvalue(e));
             } while (Accept(Tok.Comma));
         }
         Expect(Tok.RParen);
@@ -564,6 +571,7 @@ public sealed partial class Parser
         }
         Expr? Out(string c) => cons.FindIndex(0, outs.Count, x => x == c) is var k and >= 0 ? outs[k] : null;
         Expr Raw(int kind, Expr a, Expr b, Expr c) => new(ExprKind.Builtin, CType.Long, pos) { Name = "asm_op", I = kind, Args = [a, b, c] };
+        Expr FloatState(int op, Expr p) => Raw(AsmKind.Fenv | op << 8, IntLit(0, pos, CType.Long), p, IntLit(0, pos, CType.Long));
         var body = new Stmt(StmtKind.Block, pos) { Items = [] };
         void Do(Expr e) => body.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = e });
         void Set(Expr? to, Expr v) { if (to != null) Do(MakeAssign(to, Cast(v, to.Ty.Unq), pos)); }
@@ -600,6 +608,10 @@ public sealed partial class Parser
                 Set(Out("=a"), VarRef(x, pos)); Set(Out("=d"), Hi(x));
                 break;
             }
+            case "fninit": Do(FloatState(8, IntLit(0, pos, CType.Long))); break;
+            case "stmxcsr %0" or "ldmxcsr %0" or "fnstcw %0" or "fldcw %0" when outs.Count + ins.Count == 1 && cons[0].EndsWith('m'):
+                Do(FloatState(text[0] == 's' ? 0 : text[0] == 'l' ? 1 : text[1] == 'n' ? 2 : 3, Cast(MakeAddr(outs.Count > 0 ? outs[0] : ins[0], pos), CType.Long)));
+                break;
             default: throw Unsupported(pos, "inline asm with instructions (C# port)");
         }
         return body;

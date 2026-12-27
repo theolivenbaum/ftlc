@@ -28,6 +28,7 @@ public sealed partial class Parser
         TypeKind.UShort => (ushort)v,
         TypeKind.Int => (int)v,
         TypeKind.UInt => (uint)v,
+        TypeKind.Ptr when Target.Current.PtrSize == 4 => (uint)v,
         _ => v,
     };
 
