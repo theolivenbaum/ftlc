@@ -28,19 +28,19 @@ public sealed partial class Parser
         public FnState? State;
         public Expr? This;
         public List<Expr>? Live;
-        public bool InFull, Gt;
+        public bool InFull, Gt, C, Block;
     }
 
     private Spot Save() => new()
     {
         T = _t, I = _i, Unevaluated = _unevaluated, Loops = _loops, Scope = _scope, Lib = _lib, Pat = _pat, Runtime = _runtime, Fn = _fn, State = _state,
-        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth,
+        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, C = _cLinkage, Block = _externBlock,
     };
 
     private void Restore(in Spot p)
     {
         (_t, _i, _unevaluated, _loops, _scope, _lib, _pat, _runtime, _fn, _state) = (p.T, p.I, p.Unevaluated, p.Loops, p.Scope, p.Lib, p.Pat, p.Runtime, p.Fn, p.State);
-        (_this, _inFull, _flags, _noGt, _patDepth) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth);
+        (_this, _inFull, _flags, _noGt, _patDepth, _cLinkage, _externBlock) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.C, p.Block);
     }
 
     private void GoTo(Src s, Scope scope)
@@ -60,7 +60,8 @@ public sealed partial class Parser
         try
         {
             GoTo(s, scope);
-            _noGt = false;
+            _noGt = _externBlock = false;
+            if (ReferenceEquals(s.T, _libTokens)) _cLinkage = false;
             return read();
         }
         finally { _nest--; Restore(p); }

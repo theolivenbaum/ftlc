@@ -293,7 +293,7 @@ public sealed partial class Lower
         if (v is { Defined: false, Data: null, Weak: true }) return I64(0);
         if (!v.Defined && v.Data == null) UndefinedVars.TryAdd(v, (_src, _f.Pos));
         Inst i = Emit(v.Tls ? Op.TlsAddr : Op.GlobalAddr, Ty.I64);
-        i.Sym = v;
+        i.Sym = v.Resolved;
         return i;
     }
 
