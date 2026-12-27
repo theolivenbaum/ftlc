@@ -3,7 +3,7 @@ namespace Ftlc.Fuzz;
 /// <summary>Random C programs without undefined, unspecified or implementation-dependent behaviour (beyond x86-64 Linux).
 /// The range of every integer expression is known, so signed arithmetic is written plainly where it cannot overflow and
 /// through unsigned types elsewhere: the compiler sees both.</summary>
-public sealed class Generator(int seed)
+public sealed partial class Generator(int seed)
 {
     private readonly Random _r = new(seed);
     private readonly List<Node> _program = [];
@@ -86,6 +86,7 @@ public sealed class Generator(int seed)
         int count = _r.Next(6, 14);
         var main = new List<object>();
         for (int k = 0; k < count; k++) Function(globals, main);
+        if (Chance(0.3)) VectorLoop(main);
         var reset = new List<object> { "static NOINLINE void reset(u32 s) {\n" };
         foreach (Arr a in globals.Arrs)
             reset.Add(CTypes.IsFloat(a.Ty)

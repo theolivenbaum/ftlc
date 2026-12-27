@@ -100,7 +100,7 @@ public sealed partial class LoopVectorizer
             }
         }
         else if (v.IsConst) s = K(v.Ty, v.Imm);
-        else if (v.A == null || v.C != null || v.Ty is Ty.F32 or Ty.F64) { Inst c = v.Clone(); c.A = v.A == null ? null : Start(v.A); c.B = v.B == null ? null : Start(v.B); c.C = v.C == null ? null : Start(v.C); s = Put(c); }
+        else if (v.A == null || v.C != null || v.Op == Op.Load || v.Imm != 0 || v.Ty is Ty.F32 or Ty.F64) { Inst c = v.Clone(); c.A = v.A == null ? null : Start(v.A); c.B = v.B == null ? null : Start(v.B); c.C = v.C == null ? null : Start(v.C); s = Put(c); }
         else if (v.Op == Op.Sub && v.B!.IsConst) s = Do(Op.Add, v.Ty, Start(v.A), K(v.Ty, unchecked(-v.B.Imm)));
         else s = Do(v.Op, v.Ty, Start(v.A), v.B == null ? null : Start(v.B));
         return _starts[v] = s;
