@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
+using Ftlc.Plugins;
 using Ftlc.Support;
 
 namespace Ftlc.Front;
@@ -115,6 +116,8 @@ public sealed partial class Preprocessor
         if (Cxx) CxxMacros();
         foreach (SourceFile f in files) ProcessFile(f);
         if (!Verbatim && !Cxx) Demote(_out);
+        if (Cxx) { Imports(); if (Plugin.AnyCollects) Collects(); else NoCollects(); }
+        if (_plugins != null) AddSupport();
         _out.Add(new Token { Kind = Tok.Eof, Flags = TokFlags.LineStart, Pos = files[^1].Base + files[^1].Text.Length });
         return [.. _out];
     }
@@ -146,6 +149,7 @@ public sealed partial class Preprocessor
             Token t = Next();
             if (t.Kind == Tok.Eof) break;
             if (t.Kind == Tok.Ident && Expand(t)) continue;
+            if (t.Kind == Tok.Literal) { ExpandLiteral(t); continue; }
             _out.Add(t);
         }
         _depth = bottom;
@@ -313,6 +317,7 @@ public sealed partial class Preprocessor
         int from = i;
         while (More(i)) i++;
         m.Body = t.AsSpan(from, i - from).ToArray();
+        if (m.Params != null && Cxx && Array.Exists(m.Body, b => b.Kind == Tok.Literal)) m.Body = HolesInBody(m);
         if (keep) _macros.TryAdd(name, m);
         else _macros[name] = m;
     }
@@ -538,6 +543,7 @@ public sealed partial class Preprocessor
                 if (Expand(t)) continue;
                 if (_blocked) t.Flags |= TokFlags.NoExpand;
             }
+            else if (t.Kind == Tok.Literal) { ExpandLiteral(t); continue; }
             o.Add(t);
         }
         _depth = bottom;
@@ -550,12 +556,12 @@ public sealed partial class Preprocessor
     private bool HasMacro(ReadOnlySpan<Token> list)
     {
         foreach (ref readonly Token t in list)
-            if (t.Kind == Tok.Ident && _macros.ContainsKey(t.Sym)) return true;
+            if (t.Kind == Tok.Ident && _macros.ContainsKey(t.Sym) || t.Kind == Tok.Literal) return true;
         return false;
     }
 
     private ReadOnlySpan<byte> Text(in Token t) =>
-        t.Kind == Tok.Ident && (t.Flags & TokFlags.Universal) is > 0 and var u ? _names.Bytes(_names.Spelled(t.Sym, (int)u >> 5)) : t.Kind is Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other ? _names.Bytes(t.Sym) : t.Kind == Tok.EmbedData ? EmbedText(_names.Bytes(t.Sym)) : (t.Flags & TokFlags.Digraph) != 0 ? Lexer.DigraphSpelling(t.Kind) : Lexer.Spelling(t.Kind);
+        t.Kind == Tok.Ident && (t.Flags & TokFlags.Universal) is > 0 and var u ? _names.Bytes(_names.Spelled(t.Sym, (int)u >> 5)) : t.Kind is Tok.Ident or Tok.Num or Tok.Str or Tok.Char or Tok.Other or Tok.Literal ? _names.Bytes(t.Sym) : t.Kind == Tok.EmbedData ? EmbedText(_names.Bytes(t.Sym)) : (t.Flags & TokFlags.Digraph) != 0 ? Lexer.DigraphSpelling(t.Kind) : Lexer.Spelling(t.Kind);
 
     private Token Paste(in Token a, in Token b, int pos)
     {

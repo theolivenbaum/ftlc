@@ -38,10 +38,11 @@ public static partial class Lexer
     }
 
     /// <summary>Where the raw strings of a text are, so that nothing in them is joined.</summary>
-    private static List<(int From, int To)> RawStrings(ReadOnlySpan<byte> s)
+    private static List<(int From, int To)> RawStrings(ReadOnlySpan<byte> s, bool cxx)
     {
         var all = new List<(int, int)>();
-        if (s.IndexOf("R\""u8) < 0) return all;
+        cxx = cxx && s.Contains(Tick);
+        if (!cxx && s.IndexOf("R\""u8) < 0) return all;
         for (int i = 0; i < s.Length;)
         {
             byte c = s[i];
@@ -65,6 +66,12 @@ public static partial class Lexer
                 if (e < 0) continue;
                 all.Add((from, e));
                 i = e;
+            }
+            else if (c == Tick && cxx)
+            {
+                int e = BacktickToken(s, i);
+                all.Add((i, e));
+                i = Math.Max(e, i + 1);
             }
             else i++;
         }

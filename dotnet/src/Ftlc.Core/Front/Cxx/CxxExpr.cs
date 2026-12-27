@@ -747,7 +747,7 @@ public sealed partial class Parser
             Expect(Tok.LParen);
             int name = Ident();
             Expect(Tok.RParen);
-            Sym s = Find(name) ?? throw Err(pos, $"'{_names.Name(name)}' was not declared in this scope");
+            Sym s = Find(name) ?? throw Undeclared(_names.Name(name), pos);
             if (s.Kind != SK.Pack) throw Err(pos, $"'{_names.Name(name)}' is no parameter pack");
             return IntLit(s.PackSize, pos, CType.ULong);
         }
@@ -1122,7 +1122,7 @@ public sealed partial class Parser
                 if (!r.Qualified) return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Name = r.Name, Targs = K == Tok.Lt ? ReadArgs() : null } };
             }
             if (r.In is { Kind: ScopeKind.Class } hc) throw Err(pos, $"'{n}' is not a member of '{TypeText(hc.Cls!)}'");
-            throw Err(pos, r.Qualified ? $"'{n}' is not a member of '{(r.In == null || r.In.Root ? "::" : ScopeText(r.In).TrimEnd(':'))}'" : $"'{n}' was not declared in this scope");
+            throw Err(pos, r.Qualified ? $"'{n}' is not a member of '{(r.In == null || r.In.Root ? "::" : ScopeText(r.In).TrimEnd(':'))}'" : Undeclared(n, pos).Diagnostic.Message);
         }
         switch (s.Kind)
         {

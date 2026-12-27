@@ -28,6 +28,8 @@ public interface IMacroTrace
     (string Name, int Defined)? UseAt(int pos);
     /// <summary>Where <paramref name="word"/> is written in the macro used at a place, or in one that it uses.</summary>
     (int Pos, string Macro)? Spelled(int use, string word);
+    /// <summary>What wrote the code at a place, and where it was asked to.</summary>
+    (string What, int At)? ExpansionAt(int pos);
     /// <summary>The places of uses between two positions, in order.</summary>
     IEnumerable<int> UsesIn(int from, int to);
 }

@@ -15,7 +15,7 @@ public enum Warn : byte
     TemplateString, DeprecatedEnumEnum, DeprecatedEnumFloat, ArrayCompare, ShiftCountOverflow, ShiftCountNegative,
     FormatSecurity, WriteStrings, FunctionPointerCast, Narrowing, DiscardedQualifiers, PackedBitfieldLayout,
     InvalidNumberLiteral, InvalidPaste, SwitchNonInteger, ReadOnlyAssignment, RvalueRefToLvalue, ReorderInitList,
-    ConstexprOffEnd, IncompleteParameter, RangeForListDecay, IntegerComplex, IncompatiblePointerTypes,
+    ConstexprOffEnd, IncompleteParameter, RangeForListDecay, IntegerComplex, IncompatiblePointerTypes, Plugin,
     Count,
 }
 
@@ -343,5 +343,6 @@ public sealed class WarningOptions
         ("range-for-list-decay", WarnGroups.Default),
         ("integer-complex", WarnGroups.Default),
         ("incompatible-pointer-types", WarnGroups.Default | WarnGroups.All),
+        ("plugin", WarnGroups.Default | WarnGroups.All),
     ];
 }

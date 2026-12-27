@@ -53,6 +53,8 @@ public sealed record CompileOptions
     /// <summary>-Os: no copies of loops and calls that make the program larger, no padding.</summary>
     public bool ForSize { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
+    /// <summary>--plugin-trace: shows what plugins write.</summary>
+    public Action<string>? PluginTrace { get; init; }
     /// <summary>-fprofile-generate, with where the program writes the counts, or -fprofile-use, with what one wrote.</summary>
     public ProfileUse Profile { get; init; }
     public string ProfilePath { get; init; } = "";
@@ -161,6 +163,7 @@ public sealed partial class Compiler
             else
             {
                 c._parser.WholeProgram = stage == Stage.Link && sources.Count == 1;
+                c._parser.MakeTables = stage == Stage.Link && !options.Listing;
                 c.Read(sources);
                 if (stage == Stage.Link && d.Errors == 0) image = c.Link();
             }
@@ -188,7 +191,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap, Trace = _o.PluginTrace };
         if (_engine != null) _engine.Macros = pp;
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
         if (_o.ForSize) pp.Define("__OPTIMIZE_SIZE__");
@@ -224,6 +227,7 @@ public sealed partial class Compiler
     private void Read(IReadOnlyList<Source> sources)
     {
         _parser.MoreUnits = sources.Count > 1;
+        _parser.PluginTrace = _o.PluginTrace;
         _ = BackEnd.Current;        // an error for a target without one
         _parser.ParseRuntime(RuntimeSource.Instance);
         _input = sources.Count > 0 ? sources[0].Path : "";

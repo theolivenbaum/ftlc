@@ -429,7 +429,7 @@ public sealed partial class Parser
     public static bool SameType(CType a, CType b)
     {
         if (ReferenceEquals(a, b)) return true;
-        if (a.Kind != b.Kind || a.Q != b.Q || a.Enum != b.Enum || (a.Variant != b.Variant && a.Kind != TypeKind.Ptr)) return false;
+        if (a.Kind != b.Kind || a.Q != b.Q || (a.Enum != b.Enum && !SameInProgram(a, b)) || (a.Variant != b.Variant && a.Kind != TypeKind.Ptr)) return false;
         switch (a.Kind)
         {
             case TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Expand: return SameType(a.Base!, b.Base!);
@@ -437,7 +437,7 @@ public sealed partial class Parser
             case TypeKind.Vector: return a.Count == b.Count && SameType(a.Base!, b.Base!);
             case TypeKind.Array: return a.Count == b.Count && SameType(a.Base!, b.Base!) && a.VlaCount == b.VlaCount
                 && (a.X?.Class == null) == (b.X?.Class == null) && (a.X?.Class == null || SameType(a.X.Class, b.X!.Class!));
-            case TypeKind.Struct: return a.Struct == b.Struct;
+            case TypeKind.Struct: return a.Struct == b.Struct || SameInProgram(a, b);
             case TypeKind.Func: return SameSig(a, b) && (a.X?.NoThrow ?? false) == (b.X?.NoThrow ?? false);
             case TypeKind.MemPtr: return SameType(a.X!.Class!, b.X!.Class!) && SameType(a.Base!, b.Base!);
             case TypeKind.TParam: return a.X!.Index == b.X!.Index && a.X.Depth == b.X.Depth;

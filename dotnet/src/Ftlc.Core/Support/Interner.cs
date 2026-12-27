@@ -96,6 +96,20 @@ public sealed class Interner
         }
     }
 
+    /// <summary>The id of a name that is known already; -1: it is not.</summary>
+    public int Find(ReadOnlySpan<byte> s)
+    {
+        uint h = Hash(s);
+        int mask = _table.Length - 1;
+        for (int k = (int)h & mask; ; k = (k + 1) & mask)
+        {
+            int e = _table[k];
+            if (e == 0) return -1;
+            ref readonly Entry x = ref _entries[e - 1];
+            if (x.Hash == h && _text.AsSpan(x.Offset, x.Length).SequenceEqual(s)) return e - 1;
+        }
+    }
+
     public int Intern(string s)
     {
         int max = Encoding.UTF8.GetMaxByteCount(s.Length);

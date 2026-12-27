@@ -14,7 +14,10 @@ public sealed class PluginTests
         public byte[]? Read(string path) => f.TryGetValue(path, out string? t) ? Encoding.UTF8.GetBytes(t) : null;
     }
 
-    static PluginTests() => Plugin.Use(new Data.Toml(), new Data.Csv(), new Data.Json());
+    // Once: the plugins are those of the process.
+    static PluginTests() => Plugin.Use(new Data.Toml(), new Data.Csv(), new Data.Json(), new Data.Re(), new Data.Sql(), new TestPlugin());
+
+    internal static void Register() { }
 
     private static CompileResult Build(string source, string file, string text) => Compiler.Build([new Source("p.c", Encoding.UTF8.GetBytes(source))],
         new CompileOptions { Level = 1, Files = new Files(new() { [file] = text }) });

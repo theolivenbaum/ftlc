@@ -479,7 +479,7 @@ public sealed partial class Parser
                 return e;
             }
             case Tok.Ident: break;
-            default: throw Err(pos, $"expected an expression but found {Shown()}");
+            default: throw Err(pos, K == Tok.Other && _t[_i].Sym == N("`") ? "tagged literals and template strings are C++ only" : $"expected an expression but found {Shown()}");
         }
         switch (CurKw)
         {
@@ -488,7 +488,7 @@ public sealed partial class Parser
             case Kw.False: Advance(); return IntLit(0, pos, CType.Bool);
             case Kw.Nullptr: Advance(); return IntLit(0, pos, CType.NullptrT);
             case Kw.Generic: return GenericSelection();
-            default: throw Err(pos, $"expected an expression but found {Shown()}");
+            default: throw Err(pos, K == Tok.Other && _t[_i].Sym == N("`") ? "tagged literals and template strings are C++ only" : $"expected an expression but found {Shown()}");
         }
         string name = _names.Name(t.Sym);
         if (name.StartsWith("__", StringComparison.Ordinal) || name is "alloca")

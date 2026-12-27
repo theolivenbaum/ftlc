@@ -15,6 +15,7 @@
     <ProjectReference Include="../../plugins/Ftlc.Plugins.csproj" />
     <Content Include="../debug/**" LinkBase="debug" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../driver/**" LinkBase="driver" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../plugins/**" LinkBase="plugins" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../hosts/**" LinkBase="hosts" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../wasi.mjs" Link="wasi.mjs" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../macho.c" Link="macho.c" CopyToOutputDirectory="PreserveNewest" />

@@ -116,7 +116,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     {
         Level = level, Debug = o.Debug && Ftlc.Target.Current == Ftlc.Target.X64Linux, Symbols = o.Debug, MaxMemory = o.MaxMemory, Reactor = o.Reactor, Exports = o.Exports, WindowsGui = o.WindowsGui, ForSize = o.ForSize, OutputName = Path.GetFileName(o.Output ?? o.DefaultOutput), Checks = new CheckOptions(o.Sanitize, o.SanitizeAborts, o.SanitizeTraps), StackProtector = o.StackProtector, Hardened = o.Hardened,
         Wrapv = o.Wrapv, AnyAlias = !o.StrictAliasing, Rounding = o.RoundingMath,
-        FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
+        FramePointer = o.FramePointer, Threads = o.Jobs, WholeRuntime = o.WholeRuntime, PluginTrace = o.PluginTrace ? s => _r.Err.Append(s).Append('\n') : null, Diagnostics = o.Diagnostics, NoLineMarkers = o.NoLineMarkers,
     };
 
     private async Task CompileAsync()

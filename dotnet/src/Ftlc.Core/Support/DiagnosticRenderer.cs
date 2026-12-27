@@ -242,7 +242,11 @@ public sealed partial class DiagnosticEngine
     /// <summary>What is settled when a diagnostic is made: marks in a macro's text, and marks too far away for one picture.</summary>
     private void Finish(Diagnostic d, bool error)
     {
-        if (error && d.Pos != 0) MacroOrigin(d);
+        if (error && d.Pos != 0)
+        {
+            MacroOrigin(d);
+            if (Macros?.ExpansionAt(d.Pos) is var (what, where)) d.Notes.Add(new Note($"in expansion of {what}", where));
+        }
         if (SpotOf(d.SpanPos != 0 ? d.SpanPos : d.Pos) is not { } at) return;
         for (int k = 0; k < d.Seconds.Count; k++)
         {

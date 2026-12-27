@@ -235,7 +235,7 @@ public sealed partial class Parser
             else if (longs == 1) ty = uns ? CType.ULong : CType.Long;
             else if (isInt || uns || sgn) ty = uns ? CType.UInt : CType.Int;
             else if (s.NoType || (!typeOnly && (K == Tok.Tilde || XKw == Kw.Operator || IsConversionName()))) { s.NoType = true; ty = CType.Void; }
-            else throw Err(pos, $"unknown type name {Shown()}");
+            else throw K == Tok.Ident && _names.Name(_t[_i].Sym) == ImportMark ? Undeclared(ImportMark, pos) : Err(pos, $"unknown type name {Shown()}");
         }
         if (cplx) ty = ty.Complex;
         s.Ty = AddQ(Attributed(ty, ref s.A, pos), q);
@@ -1293,6 +1293,7 @@ public sealed partial class Parser
                 return;
             }
         }
+        if (!_lib && AtImportMark) { Advance(); return; }
         if (!_lib && IsName && ModuleLine()) return;
         SimpleDecl(null);
     }

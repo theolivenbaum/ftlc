@@ -19,7 +19,8 @@ public sealed partial class Parser
             _root.Put(_nStd, new Sym { Kind = SK.Namespace, Ns = _std });
             _scope = _root;
         }
-        StartLibrary(CxxHeaders.Wanted(headers, tokens, _names));
+        HashSet<string> wanted = CxxHeaders.Wanted(headers, tokens, _names);
+        StartLibrary(wanted);
         _scope = _global = new Scope(ScopeKind.Namespace, _root) { Root = true };
         _roots[_global] = ++_unit;
         _t = tokens;
@@ -36,6 +37,7 @@ public sealed partial class Parser
             GuardedX(null);
         }
         Drain();
+        if (Plugins.Plugin.AnyCollects) FindMarks(wanted);
         UnitWarnings();
         _warnOn = false;
         _poison.Clear();
@@ -57,6 +59,7 @@ public sealed partial class Parser
     {
         if (_root == null!) return;
         _cxx = true;
+        if (_unitHeaders.Count > 0 && MakeTables) Collect();
         LinkUnits();
         SettleAtExit();
         if (_libInits.Count + _inits.Count + _early.Count > 0 && _prog.Main is { } main)

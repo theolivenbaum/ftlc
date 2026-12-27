@@ -1,0 +1,90 @@
+$ ftlc t.cpp -o t
+$ ./t
+a=4 \`x\` 7 {b}
+plain
+x=3 4
+x=5 6
+`q ${a}` z
+G(`q${a}`)
+two `x` 3 ${a}
+spl\
+ice $x }` } 3 $ \\ {{}}
+in deep 3 a,b } 1000
+6 f4|x{}
+a,b3,c
+"quoted" \n é ??/
+block n 3
+
+  more
+$ ftlc w.cpp -o w
+w.cpp:2:23: warning: block literal indentation mixes tabs and spaces: only the common prefix is stripped [-Wtemplate-string]
+  2 │ int main(){ std::puts(`
+    │                       ^
+
+1 warning
+$ ./w
+	x
+  	y
+3
+$ ftlc -Wno-template-string w.cpp -o w
+$ ftlc bad.cpp
+bad.cpp:1:39: error: empty hole: write an expression between the braces
+  1 │ int main() { int a = 3; auto s = `x ${} y`; }
+    │                                       ^
+    note: in expansion of template string
+  1 │ int main() { int a = 3; auto s = `x ${} y`; }
+    │                                  -
+
+1 error
+exit 1
+$ ftlc bad.cpp
+bad.cpp:1:23: error: no plugin provides the literal kind 'foo' (available: template strings (untagged))
+  1 │ int main() { auto s = foo`x`; }
+    │                       ^^^
+
+1 error
+exit 1
+$ ftlc bad.cpp
+bad.cpp:1:31: error: 'bb' was not declared in this scope
+  1 │ int main() { auto s = `x${1 + bb}`; }
+    │                               ^^
+    note: in expansion of template string
+  1 │ int main() { auto s = `x${1 + bb}`; }
+    │                       -
+
+1 error
+exit 1
+$ ftlc bad.cpp
+bad.cpp:1:23: error: unterminated literal (no closing backtick)
+  1 │ int main() { auto s = `x
+    │                       ^
+
+1 error
+exit 1
+$ ftlc bad.cpp
+bad.cpp:1:23: error: unterminated literal (no closing backtick fence)
+  1 │ int main() { auto s = ``x`; }
+    │                       ^
+
+1 error
+exit 1
+$ ftlc c.c
+c.c:1:18: error: tagged literals and template strings are C++ only
+  1 │ int main(void) { `x`; }
+    │                  ^
+
+1 error
+exit 1
+$ ftlc --plugins
+$ ftlc --plugin-trace w.cpp -o w -w
+w.cpp:2:23: template string -> std::string( "\tx\n  \ty" , 7UL)
+w.cpp:5:35: template string -> std::string( "a\nb" , 3UL)
+$ ftlc i.cpp
+i.cpp:1:10: error: 'x.sql' file not found
+  1 │ __import("x.sql");
+    │          ^^^^^^^
+
+1 error
+exit 1
+$ ftlc -x c++ t.ii -o t2
+same
