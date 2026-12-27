@@ -8,7 +8,7 @@ public sealed partial class Compiler
     /// collector would look at all of it again and again while the optimizer runs.</summary>
     private void LetGo()
     {
-        if (_o.Debug || _o.Facts != null || _o.Listing) return;
+        if (_o.Debug || _o.Facts != null || _o.Listing || _parser.FollowUsers) return;
         _parser = null!;
         foreach (Func f in _prog.Funcs)
         {

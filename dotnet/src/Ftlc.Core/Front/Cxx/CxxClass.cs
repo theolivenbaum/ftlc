@@ -185,6 +185,7 @@ public sealed partial class Parser
         _scope = x.Scope;
         _access = (byte)(isClass ? 2 : 0);
         Expect(Tok.LBrace);
+        int first = _i;
         var aligns = new List<(int Align, bool Packed)>();
         while (K != Tok.RBrace)
         {
@@ -206,23 +207,16 @@ public sealed partial class Parser
         cls.Struct!.Complete = true;
         DeclareSpecials(cls);
         if (_warn && attrs.NoDiscard != null) _noDiscard.Add(cls.Struct);
-        if (_warn && x.Tmpl == null) ClassWarnings(cls, x);
+        if (_warn && attrs.Deprecated != null) _deprecated[cls.Struct] = attrs.Deprecated;
+        if (_warn && x.Tmpl == null) ClassWarnings(cls, x, first);
         _scope = outer;
         _access = access;
         _noGt = nogt;
         _cLinkage = linkage;
         _autoAt = autos;
-        if (IsPlain(x, outer)) _checkLater.AddRange(x.Bodies);
     }
 
-    /// <summary>A class whose functions are checked even if nothing uses them: the user's, and of no template.</summary>
-    private bool IsPlain(ClassInfo x, Scope? around)
-    {
-        if (_lib || x.Tmpl != null || x.Args.Length != 0) return false;
-        for (Scope? s = around; s != null; s = s.Parent) if (s.Kind == ScopeKind.Template || (s.Kind == ScopeKind.Class && Info(s.Cls!).Tmpl != null)) return false;
-        return true;
-    }
-
+    /// <summary>Functions that are read even when nothing uses them: friends that a class defines, and lambdas; not members, as in the original.</summary>
     private readonly List<Func> _checkLater = [];
 
     private CType? _based;      // the class whose bases are being read: its name stands for it there already
@@ -358,7 +352,7 @@ public sealed partial class Parser
                     fx.InClass = true;
                     bool body = FunctionTail(f, d, false);
                     if (body && !s.Friend) x.Bodies.Add(f);
-                    if (body && s.Friend && IsPlain(x, x.Scope.Parent)) _checkLater.Add(f);
+                    if (body && s.Friend && !_lib && !InTemplate(at)) _checkLater.Add(f);
                     _scope = at;
                     if (body) { _declStart = declStart; return; }
                 }

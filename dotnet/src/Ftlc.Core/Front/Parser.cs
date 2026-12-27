@@ -242,6 +242,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     /// <summary>The function a use means: the definition, else the runtime's function of that name.</summary>
     public Func Refer(Func f)
     {
+        if (_onlyUser != null) NoteUser(f);
         if (f.Referenced) return f;
         f.Referenced = true;
         if (f.AliasTo is { } to) Refer(to);
