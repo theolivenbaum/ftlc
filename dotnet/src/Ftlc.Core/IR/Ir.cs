@@ -32,7 +32,7 @@ public sealed class Inst(Op op, Ty ty)
     public Op Op = op;
     public Ty Ty = ty;
     public Mem Mem;
-    public bool Signed, Volatile;
+    public bool Signed, Volatile;   // Signed, of a float comparison: a quiet one
     public Inst? A, B, C;
     public Inst[]? Args;
     /// <summary>Const: the value (I32: sign-extended). FConst: the bits. Load/Store: the offset. Alloca, MemCopy, MemZero:

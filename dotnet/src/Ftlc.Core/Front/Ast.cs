@@ -152,6 +152,8 @@ public sealed class CType
         // What the runtime's functions take for long double _Complex: two doubles.
         ComplexRt = new(TypeKind.Complex, 16, 8) { Base = Double };
 
+    public static readonly CType NullptrT = new(TypeKind.Ptr, Target.Current.PtrSize, Target.Current.PtrSize) { Base = Void, Variant = 9 };
+
     public static bool Same(CType a, CType b, bool quals = false)
     {
         if (ReferenceEquals(a, b)) return true;
@@ -179,7 +181,7 @@ public sealed class CType
     {
         string q = ((Q & Quals.Const) != 0 ? "const " : "") + ((Q & Quals.Volatile) != 0 ? "volatile " : "") + ((Q & Quals.Atomic) != 0 ? "_Atomic " : "");
         if (Bits != 0) return $"{q}{(IsUnsigned ? "unsigned " : "")}_BitInt({Bits})";
-        if (Variant != 0) return q + (Kind switch { TypeKind.Float => "_Float32", TypeKind.Double => Variant == 1 ? "_Float32x" : "_Float64", _ => "_Float64x" });
+        if (Variant != 0) return q + (Kind switch { TypeKind.Ptr => "nullptr_t", TypeKind.Float => "_Float32", TypeKind.Double => Variant == 1 ? "_Float32x" : "_Float64", _ => "_Float64x" });
         return Kind switch
         {
             TypeKind.Vector => $"{q}{Base} __vector({Count})", TypeKind.Float16 => q + "_Float16", TypeKind.BFloat16 => q + "__bf16", TypeKind.Float128 => q + "_Float128",
@@ -213,6 +215,7 @@ public sealed class StructDef
     public List<Field> Fields = [];
     public long Size;
     public int Align = 1;
+    public int Unit;                // the file it is from
 }
 
 public sealed class EnumDef { public string Name = "<anonymous>"; public CType Under = CType.UInt; public bool Complete; }
@@ -224,6 +227,7 @@ public sealed class Var
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString;
     public bool AddrTaken;
+    public bool Promoted;           // a float parameter that callers without a prototype pass as a double
     public int Align;               // 0: the type's
     public byte[]? Data;            // a global's initial bytes; null: zeros
     public List<Reloc> Relocs = [];
@@ -240,7 +244,7 @@ public sealed class Var
 }
 
 /// <summary>An address stored in static data: of one of a variable, a function, or a string; plus an addend.</summary>
-public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null);
+public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null, LabelDef? Minus = null, int Size = 8);
 
 public sealed class Func
 {
@@ -288,7 +292,7 @@ public sealed class Expr(ExprKind kind, CType ty, int pos)
     public Expr? A, B, C;
     public Expr[] Args = [];
     public long I;                  // Int: the value (sign- or zero-extended from its type); IncDec: the step
-    public bool Post;               // IncDec: the value before
+    public bool Post;               // IncDec: the value before; a float comparison: quiet, a NaN raises nothing
     public double F;
     public Ld80 L;
     public CType? Calc;             // AssignOp, IncDec: the type to compute in

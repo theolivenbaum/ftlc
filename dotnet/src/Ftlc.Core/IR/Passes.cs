@@ -332,7 +332,7 @@ public static class Passes
                 if (i.IsPure)
                 {
                     Inst? x = i.A, y = i.B;
-                    var key = new Key(i.Op, i.Ty, x, y, i.C, i.Imm, (object?)i.Sym ?? i.Fn);
+                    var key = new Key(i.Op, i.Ty, x, y, i.C, i.IsFCmp && i.Signed ? 1 : i.Imm, (object?)i.Sym ?? i.Fn);
                     ref List<Inst>? l = ref CollectionsMarshal.GetValueRefOrAddDefault(table, key, out _);
                     Inst? found = null;
                     if (l != null) foreach (Inst c in l) if (c.Block == b || c.Block.Dominates(b)) { found = c; break; }

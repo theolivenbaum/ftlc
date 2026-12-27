@@ -122,9 +122,20 @@ public sealed partial class Parser
             int pos = P;
             Advance();
             CType t = TypeName(out var sizes);
+            Spec spec = _typeSpec;
             Expect(Tok.RParen);
             if (K == Tok.LBrace)
             {
+                if (_fn != null && (spec.Static || spec.Tls))
+                {
+                    // One object, initialized once.
+                    Func fn = _fn;
+                    _fn = null;
+                    Expr one = CompoundLiteral(t, pos);
+                    _fn = fn;
+                    one.V!.Tls = spec.Tls;
+                    return Postfix(one);
+                }
                 if (sizes != null) throw Unsupported(pos, "a compound literal of variably modified type (C# port)");
                 return Postfix(CompoundLiteral(t, pos));
             }
@@ -401,7 +412,7 @@ public sealed partial class Parser
             case Kw.Count: break;
             case Kw.True: Advance(); return IntLit(1, pos, CType.Bool);
             case Kw.False: Advance(); return IntLit(0, pos, CType.Bool);
-            case Kw.Nullptr: Advance(); return IntLit(0, pos, CType.Void.Ptr);
+            case Kw.Nullptr: Advance(); return IntLit(0, pos, CType.NullptrT);
             case Kw.Generic: return GenericSelection();
             default: throw Err(pos, $"expected an expression before {Shown()}");
         }

@@ -552,11 +552,12 @@ public sealed class Codegen
             // a < b is b > a, whose code is false for a NaN.
             if (c.Op is Op.FLt or Op.FLe) (x, y) = (y, x);
             int pp = x.Ty == Ty.F64 ? 1 : 0;
-            if (InMemory(y) && y is not { Op: Op.FConst, Imm: 0 } && MemF(y) is { Tls: false } m) _a.VexRM(1, pp, 0x2E, UseF(x, F1), 0, m);
+            byte op = c.Op is Op.FLt or Op.FLe && !c.Signed ? (byte)0x2F : (byte)0x2E;      // comisd: a NaN is invalid
+            if (InMemory(y) && y is not { Op: Op.FConst, Imm: 0 } && MemF(y) is { Tls: false } m) _a.VexRM(1, pp, op, UseF(x, F1), 0, m);
             else
             {
                 int ry = UseF(y, F0);
-                _a.VexRR(1, pp, 0x2E, UseF(x, F1), 0, ry);
+                _a.VexRR(1, pp, op, UseF(x, F1), 0, ry);
             }
             return c.Op switch { Op.FLt => 7, Op.FLe => 3, _ => 5 };
         }

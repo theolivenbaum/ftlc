@@ -132,7 +132,10 @@ public sealed class Linker
             {
                 long a = r.Label is { } l ? _code[l.Owner!].Address + _code[l.Owner!].Labels[l.AddrId]
                     : r.Fn != null ? AddressOf(r.Fn) : _at[r.Target!.Resolved];
-                BinaryPrimitives.WriteInt64LittleEndian(o[(int)r.Offset..], a + r.Addend);
+                if (r.Minus is { } m) a -= _code[m.Owner!].Address + _code[m.Owner!].Labels[m.AddrId];
+                a += r.Addend;
+                if (r.Size == 8) BinaryPrimitives.WriteInt64LittleEndian(o[(int)r.Offset..], a);
+                else BinaryPrimitives.WriteInt32LittleEndian(o[(int)r.Offset..], (int)a);
             }
             if (v.Runtime && v.Name == "__ftl_tls_info")
             {

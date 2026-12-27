@@ -210,7 +210,7 @@ public sealed partial class Parser
             Tag? g = LookupTag(name);
             // "struct s;" alone declares a new type in this scope.
             if (g != null && !(K == Tok.Semi && g.Depth != Depth && !(!_runtime && Depth == 1 && g.Ty.IsComplete))) return g.Ty;
-            t = new CType(TypeKind.Struct) { Struct = new StructDef { Name = _names.Name(name), IsUnion = isUnion } };
+            t = new CType(TypeKind.Struct) { Struct = new StructDef { Unit = _unit, Name = _names.Name(name), IsUnion = isUnion } };
             BindTag(name, t);
             return t;
         }
@@ -218,7 +218,7 @@ public sealed partial class Parser
         else
         {
             if (name != 0 && LookupTag(name) is { } dup && dup.Depth == Depth && !_runtime) throw Err(pos, $"redefinition of '{_names.Name(name)}'");
-            t = new CType(TypeKind.Struct) { Struct = new StructDef { IsUnion = isUnion } };
+            t = new CType(TypeKind.Struct) { Struct = new StructDef { Unit = _unit, IsUnion = isUnion } };
             if (name != 0) { t.Struct.Name = _names.Name(name); BindTag(name, t); }
         }
         StructDef d = t.Struct!;
@@ -603,6 +603,7 @@ public sealed partial class Parser
                 Func f = DeclareFunction(d, s, t);
                 if (K == Tok.LBrace)
                 {
+                    if (f.HasBody && f.Unit != _unit && (s.Inline || f.Inline)) f = InlineAgain(d, s, t, f);
                     if (f.HasBody && !f.Weak) throw Err(d.Pos, $"redefinition of '{f.Name}'");
                     if (f.HasBody && d.A.Weak)
                     {
@@ -614,6 +615,7 @@ public sealed partial class Parser
                         throw Unsupported(d.Pos, $"a definition of '{f.Name}' of one's own (C# port)");
                     // The definition's own parameters, whatever declarations came before.
                     f.Ty = t;
+                    f.Unit = _unit;
                     f.Params = d.Params ?? [];
                     f.Pos = d.Pos;
                     if (_runtime)
@@ -651,13 +653,12 @@ public sealed partial class Parser
                 else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
                 string name = d.Name == 0 ? "" : _names.Name(d.Name);
                 if (ps.Find(p => p.Name == name) is not { } v) throw Err(d.Pos, $"'{name}' is not a parameter");
-                // Callers without a prototype pass a double.
-                if (pt.Kind == TypeKind.Float) throw Unsupported(d.Pos, "a float parameter without a prototype (C# port)");
+                v.Promoted = pt is { Kind: TypeKind.Float, Variant: 0 };
                 v.Ty = pt;
             } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
         }
-        return CType.Function(t.Base!, [.. ps.Select(p => p.Ty.Unq)], false, false);
+        return CType.Function(t.Base!, [.. ps.Select(p => p.Promoted ? CType.Double : p.Ty.Unq)], false, false);
     }
 
     private Func DeclareFunction(in Declared d, in Spec s, CType t)
@@ -670,6 +671,8 @@ public sealed partial class Parser
         else if (old != null && old.Depth == Depth && old.Kind != SymKind.Func) throw Err(d.Pos, $"'{name}' redeclared as a different kind of symbol");
         string link = d.Label ?? name;
         if (f == null && !s.Static && !_runtime) _externFuncs.TryGetValue(link, out f);
+        Func? elsewhere = null;
+        if (f != null && f.Unit != _unit && !_runtime && !f.Runtime && !CType.Same(f.Ty, t)) (elsewhere, f) = (f, null);
         if (f != null && !_runtime && !CType.Same(f.Ty, t) && f.Fallback?.Ty != f.Ty) throw Err(d.Pos, $"conflicting types for '{name}': '{t}' after '{f.Ty}'");
         if (f == null)
         {
@@ -678,8 +681,13 @@ public sealed partial class Parser
             if (_runtime) _prog.Runtime[name] = f;
             else
             {
-                if (!s.Static) _externFuncs[link] = f;
-                if (RuntimeNamed(link) is { } r) UseFallback(f, r);
+                if (elsewhere is { HasBody: true }) f.Fallback = elsewhere;
+                else
+                {
+                    if (!s.Static) _externFuncs[link] = f;
+                    if (elsewhere != null) elsewhere.Fallback = f;
+                    if (RuntimeNamed(link) is { } r) UseFallback(f, r);
+                }
             }
         }
         else if (f.Ty.NoProto) f.Ty = t;
@@ -687,6 +695,16 @@ public sealed partial class Parser
         FunctionAttributes(f, d);
         if (f.Fallback is { NoReturn: true }) f.NoReturn = true;
         if (old?.F != f) Bind(d.Name, new Symbol { Kind = SymKind.Func, F = f });
+        return f;
+    }
+
+    /// <summary>An inline function that another file defined too: this file's own.</summary>
+    private Func InlineAgain(in Declared d, in Spec s, CType t, Func other)
+    {
+        var f = new Func { Name = other.Name, Ty = t, Pos = d.Pos, Static = true, Inline = s.Inline, Label = d.Label, Unit = _unit };
+        _prog.Funcs.Add(f);
+        FunctionAttributes(f, d);
+        Bind(d.Name, new Symbol { Kind = SymKind.Func, F = f });
         return f;
     }
 
@@ -714,7 +732,13 @@ public sealed partial class Parser
         }
         else
         {
-            if (!CType.Same(v.Ty, t)) throw Err(d.Pos, $"conflicting types for '{name}': '{t}' after '{v.Ty}'");
+            if (!CType.Same(v.Ty, t))
+            {
+                // Each file has its own idea of a struct.
+                if (v.Unit == _unit || v.Runtime || (v.Ty.IsComplete && t.IsComplete && v.Ty.Size != t.Size)) throw Err(d.Pos, $"conflicting types for '{name}': '{t}' after '{v.Ty}'");
+                if (t.IsComplete) v.Ty = t;
+                v.Unit = _unit;
+            }
             if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = t;
         }
         if (old?.V != v) Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
@@ -881,19 +905,20 @@ public sealed partial class Parser
             if (_pendingInit == null)
             {
                 if (braced && K == Tok.RBrace) return max;
-                bool desig = K == Tok.Dot || (K == Tok.LBracket);
+                bool old = fields != null && K == Tok.Ident && Peek() == Tok.Colon;     // GNU: name: value
+                bool desig = K is Tok.Dot or Tok.LBracket || old;
                 if (desig && (braced || designated))
                 {
                     designated = false;
                     long repeat = 1;
                     if (fields != null)
                     {
-                        if (K != Tok.Dot) throw Err("expected '.name'");
-                        int name = _t[_i + 1].Sym;
+                        if (K != Tok.Dot && !old) throw Err("expected '.name'");
+                        int name = _t[old ? _i : _i + 1].Sym;
                         int f = fields.FindIndex(x => x.Name == name || (x.Name == 0 && x.Ty.Kind == TypeKind.Struct && FindField(x.Ty, name) != null));
                         if (f < 0) throw Err($"no field '{_names.Name(name)}' in '{ty}'");
                         idx = f;
-                        if (fields[f].Name != 0) { Advance(); Advance(); }
+                        if (fields[f].Name != 0) { Advance(); if (!old || Accept(Tok.Colon)) { if (!old) Advance(); } }
                     }
                     else
                     {
@@ -992,6 +1017,14 @@ public sealed partial class Parser
     /// <summary>Evaluates constant initializers into the variable's bytes and relocations.</summary>
     private void StaticInit(Var v, List<InitItem> items)
     {
+        bool outer = _static;
+        _static = true;
+        StaticValues(v, items);
+        _static = outer;
+    }
+
+    private void StaticValues(Var v, List<InitItem> items)
+    {
         if (!v.Ty.IsComplete) throw Err(v.Pos, $"'{v.Name}' has incomplete type '{v.Ty}'");
         long size = v.Ty.Size;
         foreach (InitItem it in items) size = Math.Max(size, it.Offset + it.Ty.Size);   // a flexible array member
@@ -1026,8 +1059,8 @@ public sealed partial class Parser
             }
             if (c.IsAddress)
             {
-                if (it.Ty.Size != 8) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
-                v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label));
+                if (it.Ty.Size != 8 && !(c.Minus != null && it.Ty.Size == 4)) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
+                v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label, c.Minus, (int)it.Ty.Size));
                 continue;
             }
             WriteScalar(to, it.Ty, c);

@@ -140,14 +140,14 @@ public sealed partial class Lower
         }
         if (memRet) _sret = Arg(Ty.I64);
         Inst? va = src.VaPtr != null ? Arg(Ty.I64) : null;
-        var args = src.Params.Select(p => Arg(TyOf(p.Ty))).ToList();
+        var args = src.Params.Select(p => Arg(p.Promoted ? Ty.F64 : TyOf(p.Ty))).ToList();
         for (int k = 0; k < args.Count; k++)
         {
             Var p = src.Params[k];
             // A memory-class parameter arrives as the address of a copy that is the callee's.
             if (p.Ty.IsMemory) { p.Slot = args[k]; continue; }
             p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
-            Store(p.Slot, args[k], p.Ty.Unq);
+            Store(p.Slot, p.Promoted ? Emit(Op.FTrunc, Ty.F32, args[k]) : args[k], p.Ty.Unq);
         }
         if (va != null)
         {
@@ -724,7 +724,9 @@ public sealed partial class Lower
                 Inst a = Value(e.A!);
                 Inst b = Value(e.B!);
                 if (e.A!.Ty.IsVector) return VectorBinary(e, a, b);
-                return Arith(e.Kind, a, b, e.A!.Ty.Unq, e.Pos);
+                Inst r = Arith(e.Kind, a, b, e.A!.Ty.Unq, e.Pos);
+                if (e.Post && r.IsFCmp) r.Signed = true;
+                return r;
             }
         }
     }
@@ -815,7 +817,7 @@ public sealed partial class Lower
             if (from.IsLd80) return CallRuntime("__ftl_ld_to_u128", v)!;
             if (from.IsFloat)
             {
-                if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
+                if (v.Ty == Ty.F32) v = Emit(Op.FExt, Ty.F64, v);
                 return CallRuntime("__ftl_u128_from_f64", v, I32(to.IsUnsigned ? 0 : 1))!;
             }
             Inst lo = v.Ty == Ty.I64 ? v : Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
@@ -833,7 +835,7 @@ public sealed partial class Lower
         }
         if (to.Kind == TypeKind.LDouble)
         {
-            if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
+            if (v.Ty == Ty.F32) v = Emit(Op.FExt, Ty.F64, v);
             if (from.IsFloat) return CallRuntime("__ftl_ld_from_f64", v)!;
             if (v.Ty == Ty.I32) v = Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
             return CallRuntime(from.IsUnsigned && from.Size == 8 ? "__ftl_ld_from_u64" : "__ftl_ld_from_i64", v)!;

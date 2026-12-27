@@ -11,7 +11,7 @@ public enum Tok : byte
 }
 
 [Flags]
-public enum TokFlags : byte { None = 0, Space = 1, LineStart = 2, NoExpand = 4 }
+public enum TokFlags : byte { None = 0, Space = 1, LineStart = 2, NoExpand = 4, Digraph = 8 }
 
 /// <summary>A token: 12 bytes. The text of a name or literal is in the interner; punctuators are their kind.</summary>
 public struct Token

@@ -79,6 +79,10 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
     }
 
     public static bool IsNaN(in Const c, CType t) => Decode(c, t).C == Class.NaN;
+    private static bool IsQuiet(in Const c, CType t) =>
+        t.Kind == TypeKind.Float128 ? (c.Hi >> 47 & 1) != 0 : t.IsLd80 ? (c.L.M >> 62 & 1) != 0 : (BitConverter.DoubleToInt64Bits(c.F) >> 51 & 1) != 0;
+    public static bool IsNegative(in Const c, CType t) => Compare(c, FromInt(0, false, t), t) == -1;
+    public delegate bool Test(in Const c, CType t);
     public static bool IsZero(in Const c, CType t) => Decode(c, t) is { C: Class.Finite, M.IsZero: true };
     public static Const Infinity(CType t, bool neg = false) => Make(t, neg, 0, 0, true);
     public static Const One(CType t) => Encode(t, false, 1, 1);
@@ -116,7 +120,13 @@ public sealed class FloatFormat(int bits, int minBit, int maxExp)
     {
         Big x = Decode(a, t), y = Decode(b, t);
         r = default;
-        if (x.C == Class.NaN || y.C == Class.NaN) return false;
+        if (x.C == Class.NaN || y.C == Class.NaN)
+        {
+            // The first quiet one goes on; what a signaling one does is for run time.
+            if ((x.C == Class.NaN && !IsQuiet(a, t)) || (y.C == Class.NaN && !IsQuiet(b, t))) return false;
+            r = x.C == Class.NaN ? a : b;
+            return true;
+        }
         if (op == ExprKind.Sub) { y = y with { Neg = !y.Neg }; op = ExprKind.Add; }
         bool neg = x.Neg != y.Neg;
         if (op == ExprKind.Add)

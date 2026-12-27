@@ -11,7 +11,7 @@ public struct Const
     public Ld80 L;
     public Var? Base;
     public Func? Fn;
-    public LabelDef? Label;
+    public LabelDef? Label, Minus;  // Minus: the label whose address is subtracted
     public readonly bool IsAddress => Base != null || Fn != null || Label != null;
 }
 
@@ -193,7 +193,7 @@ public sealed partial class Parser
 
     private static bool IsNull(Expr e)
     {
-        while (e is { Kind: ExprKind.Cast, Ty.Kind: TypeKind.Ptr }) e = e.A!;
+        while (e is { Kind: ExprKind.Cast, Ty: { Kind: TypeKind.Ptr, Base: { Kind: TypeKind.Void, Q: Quals.None } } }) e = e.A!;
         return e is { Kind: ExprKind.Int, I: 0 } && (e.Ty.IsInteger || e.Ty.Base!.Kind == TypeKind.Void);
     }
 
@@ -283,6 +283,7 @@ public sealed partial class Parser
             double r = op switch { ExprKind.Add => a.F + b.F, ExprKind.Sub => a.F - b.F, ExprKind.Mul => a.F * b.F, _ => a.F / b.F };
             // An invalid operation keeps the machine's sign of the NaN.
             if (!double.IsNaN(r)) return new Expr(ExprKind.Float, t, pos) { F = t.Kind == TypeKind.Float || t.IsHalf ? (float)r : r };
+            return Fold(new Expr(op, rt, pos) { A = a, B = b });
         }
         return t.IsMemory ? Fold(new Expr(op, rt, pos) { A = a, B = b }) : new Expr(op, rt, pos) { A = a, B = b };
     }
@@ -556,6 +557,7 @@ public sealed partial class Parser
             }
             case ExprKind.Cast: return EvalCast(e, t, out c);
             case ExprKind.StmtExpr: return false;
+            case ExprKind.Call: return EvalCall(e, out c);
         }
         if (e.Kind is < ExprKind.Add or > ExprKind.Ge) return false;
         if (!Eval(e.A!, out Const x) || !Eval(e.B!, out Const y)) return false;
@@ -570,6 +572,12 @@ public sealed partial class Parser
                 if (e.Kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(e.Kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
             }
             if (e.Kind is ExprKind.Eq or ExprKind.Ne && (x.IsAddress != y.IsAddress) && (x.IsAddress ? y.I : x.I) == 0) { c.I = e.Kind == ExprKind.Ne ? 1 : 0; return true; }
+            if (e.Kind == ExprKind.Sub && x is { Label: not null, Minus: null } && y is { Label: not null, Minus: null })
+            {
+                c = x;
+                (c.I, c.Minus) = (x.I - y.I, y.Label);
+                return true;
+            }
             return false;
         }
         if (ot.IsMemory && ot.IsFloat)
@@ -666,7 +674,7 @@ public sealed partial class Parser
         {
             c = a;
             if (t.Kind == TypeKind.Bool) { c = new Const { I = 1 }; return true; }
-            return t.IsPtr || (t.IsInteger && t.Size == 8);
+            return t.IsPtr || (t.IsInteger && (t.Size == 8 || (t.Size == 4 && a.Minus != null)));
         }
         if (f.IsFloat)
         {

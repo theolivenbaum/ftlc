@@ -43,6 +43,17 @@ public sealed partial class Parser
         _fn = null;
     }
 
+    private Stack<(Stmt Block, int Name, LabelDef? Outer)>? _localLabels;       // __label__
+
+    /// <summary>A statement that is a scope of its own, as the parts of other statements are.</summary>
+    private Stmt Substatement()
+    {
+        Enter();
+        Stmt s = Statement();
+        Leave();
+        return s;
+    }
+
     private Stmt? _block;       // the innermost, while it is parsed
 
     private Stmt Block()
@@ -58,6 +69,12 @@ public sealed partial class Parser
             BlockItem(b);
         }
         _block = outer;
+        while (_localLabels != null && _localLabels.TryPeek(out var local) && local.Block == b)
+        {
+            _localLabels.Pop();
+            if (_labels.Remove(local.Name, out LabelDef? l) && !l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+            if (local.Outer != null) _labels[local.Name] = local.Outer;
+        }
         Leave();
         Advance();
         return b;
@@ -69,7 +86,12 @@ public sealed partial class Parser
         if (IsKw(Kw.Label))
         {
             Advance();
-            do Ident(); while (Accept(Tok.Comma));
+            do
+            {
+                int name = Ident();
+                (_localLabels ??= new()).Push((b, name, _labels.GetValueOrDefault(name)));
+                _labels.Remove(name);
+            } while (Accept(Tok.Comma));
             Expect(Tok.Semi);
             return;
         }
@@ -252,39 +274,46 @@ public sealed partial class Parser
             {
                 Advance();
                 Expect(Tok.LParen);
+                Enter();
                 Expr c = Truth(Expression());
                 Expect(Tok.RParen);
                 // What a constant condition rules out is still parsed, but needs nothing; a label in it can still be reached.
                 bool dead = c.Kind == ExprKind.Int && !HasLabel(_i);
                 var s = new Stmt(StmtKind.If, pos) { E = c };
                 if (dead && c.I == 0) _unevaluated++;
-                s.Body = Statement();
+                s.Body = Substatement();
                 if (dead && c.I == 0) { _unevaluated--; s.Body = new Stmt(StmtKind.Empty, pos); }
                 if (AcceptKw(Kw.Else))
                 {
                     dead = c.Kind == ExprKind.Int && c.I != 0 && !HasLabel(_i);
                     if (dead) _unevaluated++;
-                    s.Else = Statement();
+                    s.Else = Substatement();
                     if (dead) { _unevaluated--; s.Else = null; }
                 }
+                Leave();
                 return s;
             }
             case Kw.While:
             {
                 Advance();
                 Expect(Tok.LParen);
+                Enter();
                 Expr c = Truth(Expression());
                 Expect(Tok.RParen);
-                return new Stmt(StmtKind.While, pos) { E = c, Body = LoopBody() };
+                var s = new Stmt(StmtKind.While, pos) { E = c, Body = LoopBody() };
+                Leave();
+                return s;
             }
             case Kw.Do:
             {
                 Advance();
+                Enter();
                 Stmt body = LoopBody();
                 if (!AcceptKw(Kw.While)) throw Err("expected 'while' after the body of 'do'");
                 Expect(Tok.LParen);
                 Expr c = Truth(Expression());
                 Expect(Tok.RParen);
+                Leave();
                 Expect(Tok.Semi);
                 return new Stmt(StmtKind.DoWhile, pos) { E = c, Body = body };
             }
@@ -359,13 +388,15 @@ public sealed partial class Parser
             {
                 Advance();
                 Expect(Tok.LParen);
+                Enter();
                 Expr e = Promote(Rvalue(Expression()));
                 if (!e.Ty.IsInteger || e.Ty.Is128) throw Err(pos, "a switch needs an integer");
                 Expect(Tok.RParen);
                 var s = new Stmt(StmtKind.Switch, pos) { E = e, Cases = [] };
                 _switches.Push(s);
                 _switchTypes.Push(e.Ty.Unq);
-                s.Body = Statement();
+                s.Body = Substatement();
+                Leave();
                 _switches.Pop();
                 _switchTypes.Pop();
                 return s;
@@ -426,7 +457,7 @@ public sealed partial class Parser
     private Stmt LoopBody()
     {
         _loops++;
-        Stmt s = Statement();
+        Stmt s = Substatement();
         _loops--;
         return s;
     }

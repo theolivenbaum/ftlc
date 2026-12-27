@@ -186,8 +186,17 @@ public sealed partial class Parser
                 Bin(ExprKind.Div, Bin(ExprKind.Sub, Bin(ExprKind.Mul, ai, br), Bin(ExprKind.Mul, ar, bi)), d));
         }
 
+        bool Any(FloatFormat.Test test)
+        {
+            foreach (Expr x in (ReadOnlySpan<Expr>)[ar, ai, br, bi]) if (Eval(x, out Const c) && test(c, t)) return true;
+            return false;
+        }
+
         Expr? FoldComplex()
         {
+            // A NaN operand makes a NaN, unless an infinity is there to win.
+            if (Any(FloatFormat.IsNaN) && !Any((in Const c, CType x) => !FloatFormat.IsNaN(c, x) && FloatFormat.Compare(FloatFormat.Largest(x), FloatFormat.IsNegative(c, x) ? FloatFormat.Negate(c, x) : c, x) < 0))
+                return MakeOf(t.Complex, pos, Literal(FloatFormat.NaN(t, 0, true), t, pos), Literal(FloatFormat.NaN(t, 0, true), t, pos));
             Expr m = op == ExprKind.Mul ? IntComplexMul() : IntComplexDiv();
             return IsConstMake(m) && m.Items!.TrueForAll(i => Eval(i.Value, out Const c) && !FloatFormat.IsNaN(c, t) && FloatFormat.Compare(FloatFormat.Infinity(t), c, t) > 0) ? m : null;
         }
