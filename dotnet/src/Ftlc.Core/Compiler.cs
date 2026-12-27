@@ -12,7 +12,13 @@ public sealed record CompileOptions
     public IReadOnlyList<string> IncludeDirs { get; init; } = [];
     /// <summary>NAME or NAME=VALUE.</summary>
     public IReadOnlyList<string> Defines { get; init; } = [];
+    /// <summary>With it, <see cref="Compiler.Build"/> reports every error, and warnings.</summary>
+    public DiagnosticOptions? Diagnostics { get; init; }
     public bool Symbols { get; init; }
+    /// <summary>-S: all functions of the sources, with or without a main and definitions of what they use.</summary>
+    public bool Listing { get; init; }
+    /// <summary>-g: DWARF, and at level 0 also where variables are.</summary>
+    public bool Debug { get; init; }
     /// <summary>The name that the output file will have; only a signed Mach-O file contains it.</summary>
     public string OutputName { get; init; } = "a.out";
     public int Threads { get; init; } = Environment.ProcessorCount;
@@ -21,22 +27,83 @@ public sealed record CompileOptions
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
     public bool OldC { get; init; }
+    public CheckOptions Checks { get; init; }
+    /// <summary>1 -fstack-protector, 2 -strong, 3 -all.</summary>
+    public int StackProtector { get; init; }
+    /// <summary>-fhardened: the runtime's checks of the heap.</summary>
+    public bool Hardened { get; init; }
+    public bool FramePointer { get; init; }
+    /// <summary>--facts: gets the text.</summary>
+    public Action<string>? Facts { get; init; }
+    /// <summary>-fwrapv; -fno-strict-aliasing; -frounding-math: what is inexact is not computed by the compiler.</summary>
+    public bool Wrapv { get; init; }
+    public bool AnyAlias { get; init; }
+    public bool Rounding { get; init; }
+    /// <summary>Paths of sources that were compiled and reported before: they give errors, not warnings.</summary>
+    public IReadOnlyList<string> QuietSources { get; init; } = [];
+    /// <summary>-P: the preprocessed text without the lines that say where it is from.</summary>
+    public bool NoLineMarkers { get; init; }
     /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
     public long MaxMemory { get; init; }
+    /// <summary>-mwindows: a Windows program without a console.</summary>
+    public bool WindowsGui { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
 /// <summary>A source file: its name as diagnostics give it, and its bytes.</summary>
-public readonly record struct Source(string Path, byte[] Text);
+public readonly record struct Source(string Path, byte[] Text)
+{
+    /// <summary>What differs from the options of the whole compilation.</summary>
+    public UnitOptions? Unit { get; init; }
+}
+
+/// <summary>What one source file is preprocessed and parsed with.</summary>
+public sealed record UnitOptions
+{
+    public IReadOnlyList<string> IncludeDirs { get; init; } = [];
+    /// <summary>How many of the directories only <c>#include "..."</c> searches.</summary>
+    public int QuoteCount { get; init; }
+    /// <summary>The directories from this one on have system headers.</summary>
+    public int SystemFrom { get; init; } = int.MaxValue;
+    /// <summary>In order: NAME, NAME=VALUE, or -NAME to undefine.</summary>
+    public IReadOnlyList<string> Defines { get; init; } = [];
+    /// <summary>-include: read before the source.</summary>
+    public IReadOnlyList<string> Forced { get; init; } = [];
+    public bool OldC { get; init; }
+    /// <summary>__STDC_VERSION__ of the C standard to follow; 0 for C90.</summary>
+    public int StdC { get; init; } = 202311;
+    /// <summary>-fgnu89-inline; -fcommon.</summary>
+    public bool Gnu89Inline { get; init; }
+    public bool Common { get; init; }
+    /// <summary>-fmacro-prefix-map: for __FILE__.</summary>
+    public IReadOnlyList<(string From, string To)> PrefixMap { get; init; } = [];
+    public IFileProvider Files { get; init; } = new DiskFiles();
+}
+
+/// <summary>What a compilation gave. <see cref="Image"/> is null when there were errors, or nothing was to be made.</summary>
+public sealed record CompileResult(byte[]? Image, string Diagnostics, int Errors, IReadOnlyList<Fix> Fixes, IReadOnlyList<(string Path, bool System)> Headers)
+{
+    /// <summary>-E: the preprocessed text.</summary>
+    public string? Text { get; init; }
+    /// <summary>The names with external linkage that the sources define, and those that they use and do not define.</summary>
+    public IReadOnlyList<string> Defined { get; init; } = [];
+    public IReadOnlyList<string> Undefined { get; init; } = [];
+    /// <summary>With <see cref="CompileOptions.Listing"/>: the functions to show.</summary>
+    public IReadOnlyList<string> Functions { get; init; } = [];
+}
+
+public enum Stage : byte { Preprocess, Macros, Check, Link }
 
 /// <summary>C source to a static ELF executable. Synchronous; parallel per function; the same input gives the same bytes.</summary>
-public sealed class Compiler
+public sealed partial class Compiler
 {
     private readonly CompileOptions _o;
     private readonly Interner _names;
     private readonly SourceMap _map;
     private readonly Front.Program _prog = new();
     private readonly Parser _parser;
+    private readonly DiagnosticEngine? _engine;
+    private readonly List<(string, bool)> _headers = [];
     private readonly List<Func> _order = [];
     private readonly HashSet<Func> _seen = [];
     private readonly HashSet<Var> _vars = [];
@@ -47,38 +114,125 @@ public sealed class Compiler
         RuntimeSource rt = RuntimeSource.Instance;
         _names = new Interner(rt.Names);
         _map = new SourceMap(rt.Map);
-        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC };
+        if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
+        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
     {
-        Isa.Check();
-        try { return new Compiler(options).Run(sources); }
-        catch (AggregateException e) when (e.InnerExceptions.OfType<CompileError>().FirstOrDefault() is { } first) { throw first; }
+        var c = new Compiler(options with { Diagnostics = null });
+        c.Read(sources);
+        return c.Link();
     }
 
-    private byte[] Run(IReadOnlyList<Source> sources)
+    /// <summary>As <see cref="Compile"/>, up to a stage; errors of the program do not throw, they are in the result.</summary>
+    public static CompileResult Build(IReadOnlyList<Source> sources, CompileOptions options, Stage stage = Stage.Link)
     {
-        BackEnd back = BackEnd.Current;
-        _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
+        var c = new Compiler(options.Diagnostics != null ? options : options with { Diagnostics = new DiagnosticOptions() });
+        DiagnosticEngine d = c._engine!;
+        d.MainPath = sources.Count > 0 ? sources[0].Path : "";
+        byte[]? image = null;
+        string? text = null;
+        try
+        {
+            if (stage <= Stage.Macros) text = c.Preprocessed(sources, stage == Stage.Macros, options.NoLineMarkers);
+            else
+            {
+                c.Read(sources);
+                if (stage == Stage.Link && d.Errors == 0) image = c.Link();
+            }
+        }
+        catch (CompileError e) { d.Error(e.Diagnostic); }
+        catch (Parser.TooManyErrors) { }
+        return new CompileResult(d.Errors == 0 ? image : null, d.Text(), d.Errors, d.Fixes, c._headers)
+        {
+            Text = text, Defined = c.Names(true), Undefined = c.Names(false), Functions = c._shown,
+        };
+    }
+
+    private List<string> Names(bool defined)
+    {
+        IEnumerable<string> f = _prog.Funcs.Where(f => !f.Runtime && !f.Static && f.HasBody == defined && (defined || f.Referenced)).Select(f => f.Name);
+        IEnumerable<string> v = _prog.Globals.Where(v => !v.Runtime && !v.Static && v.Defined == defined).Select(v => v.Name);
+        return [.. f.Concat(v).Where(n => !n.StartsWith('.')).Distinct()];
+    }
+
+    private Preprocessor NewPreprocessor(in Source s, bool verbatim)
+    {
+        UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap };
+        if (_engine != null) _engine.Macros = pp;
+        if (!verbatim) pp.DefineHeaderMacros();
+        if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
+        foreach (string d in (IEnumerable<string>)[.. _o.Defines, .. u.Defines])
+            if (d.StartsWith('-')) pp.Undefine(d[1..]);
+            else pp.Define(d);
+        return pp;
+    }
+
+    private Token[] Tokens(Preprocessor pp, in Source s)
+    {
+        SourceFile main = _map.Add(s.Path, s.Text);
+        main.System = _o.QuietSources.Contains(s.Path);
+        SourceFile[] files = [.. (s.Unit?.Forced ?? []).Select(pp.Forced), main];
+        try { return pp.Run(files); }
+        finally { _headers.AddRange(pp.HeadersRead); }
+    }
+
+    private string Preprocessed(IReadOnlyList<Source> sources, bool macros, bool noMarkers)
+    {
+        var o = new System.Text.StringBuilder();
+        _input = sources.Count > 0 ? sources[0].Path : "";
         foreach (Source s in sources)
         {
-            var pp = new Preprocessor(_names, _map, _o.Files, _o.IncludeDirs);
-            pp.DefineHeaderMacros();
-            if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
-            foreach (string d in _o.Defines) pp.Define(d);
-            _parser.ParseUser(pp.Run(_map.Add(s.Path, Lexer.JoinLines(s.Text))));
+            Preprocessor pp = NewPreprocessor(s, true);
+            Token[] t = Tokens(pp, s);
+            o.Append(macros ? pp.PrintMacros() : pp.Print(t, noMarkers));
         }
-        if (_prog.Main is not { } main) throw new CompileError("error: undefined function 'main'");
-        _parser.ParseReferenced(["__ftl_exit", .. back.Roots]);
+        return o.ToString();
+    }
+
+    /// <summary>The front end: the runtime's declarations and all sources.</summary>
+    private void Read(IReadOnlyList<Source> sources)
+    {
+        _ = BackEnd.Current;        // an error for a target without one
+        _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
+        _input = sources.Count > 0 ? sources[0].Path : "";
+        foreach (Source s in sources)
+        {
+            _units.Add(s.Path);
+            Preprocessor pp = NewPreprocessor(s, false);
+            Token[] t = Tokens(pp, s);
+            _parser.Included = pp.Included;
+            _parser.OldC = _o.OldC || s.Unit is { OldC: true };
+            _parser.StdC = s.Unit?.StdC ?? 202311;
+            (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
+            UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
+            _parser.Loads = new LoadContext(u.Files, u.IncludeDirs, f => { if (!_headers.Contains((f, false))) _headers.Add((f, false)); });
+            _parser.ParseUser(t);
+            if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
+        }
+        _parser.WrapMain();
+    }
+
+    private string _input = "";
+    private readonly List<string> _units = [];
+
+    private byte[] Link()
+    {
+        BackEnd back = BackEnd.Current;
+        if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
+        if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
+        _parser.ParseReferenced(["__ftl_exit", .. back.Roots, .. Guard]);
         _parser.ResolveFallbacks();
         _parser.ParseReferenced([]);
 
         // Lowering finds what is reachable, in one order whatever happens later.
-        Func exit = _prog.Runtime["__ftl_exit"];
+        Func exit = _prog.Runtime["__ftl_exit"], main = _prog.Main ?? exit;
+        _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction) { MissingAborts = _o.WholeRuntime };
+        var lower = new Lower(_map, RuntimeFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -88,12 +242,15 @@ public sealed class Compiler
                 foreach (string c in back.Callees(f)) Reach(RuntimeFunction(c));
                 continue;
             }
+            if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
             Verify(ir, "lowering");
+            if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
             Refs(ir);
         }
 
+        UndefinedVars(lower);
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
@@ -101,28 +258,47 @@ public sealed class Compiler
             functions = Live(functions, main, exit);
             Each(functions, f => Optimizer.Late(f, _o.Level));
         }
+        UndefinedFuncs(lower);
+        if (_engine is { Errors: > 0 }) return [];
         foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);
 
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
-        var vectors = new VectorPool();
-        Parallel.For(0, functions.Count, Parallelism, () => back.NewGenerator(vectors), (k, _, gen) =>
-        {
-            code[k] = gen.Run(functions[k], _o.Level > 0);
-            return gen;
-        }, _ => { });
+        var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
+        ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => code[k] = gen.Run(functions[k], _o.Level > 0));
+        _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
             if (back.Provides(f) && back.Make(f, n => _prog.Runtime[n]) is { } made) all.Add(made);
-        Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name))];
-        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols, _o.OutputName, _o.MaxMemory));
+        if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
+        if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = [0x0F, 0x0B] });
+        Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
+        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
+        {
+            Gui = _o.WindowsGui,
+            Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
+        });
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };
 
-    private void Each(List<Function> l, Action<Function> a) => Parallel.For(0, l.Count, Parallelism, k => a(l[k]));
+    /// <summary>In parallel. When several fail, the error of the first in order is the one that is thrown.</summary>
+    private void ForEach<T>(int n, Func<T> state, Action<int, T> a)
+    {
+        var failed = new CompileError?[n];
+        bool any = false;
+        Parallel.For(0, n, Parallelism, state, (k, _, s) =>
+        {
+            try { a(k, s); }
+            catch (CompileError e) { failed[k] = e; Volatile.Write(ref any, true); }
+            return s;
+        }, _ => { });
+        if (any) throw failed.First(e => e != null)!;
+    }
+
+    private void Each(List<Function> l, Action<Function> a) => ForEach(l.Count, () => 0, (k, _) => a(l[k]));
 
     private static void Verify(Function f, string after) { if (Verifier.Enabled) Verifier.Check(f, after); }
 
@@ -140,9 +316,9 @@ public sealed class Compiler
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
             if (!f.HasBody || Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal)) continue;
-            // Quad precision is outside the port; a system other than Linux lacks some of its calls.
+            // A system other than Linux lacks some of its calls.
             try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (e.Message.Contains("_Float128") || Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
+            catch (CompileError e) when (Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
         }
     }
 
@@ -152,11 +328,14 @@ public sealed class Compiler
         Reach(exit);
         foreach (string f in BackEnd.Current.Roots) Reach(_prog.Runtime[f]);
         foreach (string v in BackEnd.Current.RootVars) ReachVar(v);
+        _listed.ForEach(Reach);
+        foreach (string f in Guard) Reach(_prog.Runtime[f]);
     }
 
     private void Reach(Func f)
     {
         f = f.Resolved;
+        if (f.Weak && !f.HasBody) return;
         if (_seen.Add(f)) _order.Add(f);
     }
 
@@ -168,6 +347,7 @@ public sealed class Compiler
     private void ReachVar(Var v)
     {
         v = v.Resolved;
+        if (v is { Weak: true, Defined: false }) return;
         if (!_vars.Add(v)) return;
         foreach (Reloc r in v.Relocs)
         {

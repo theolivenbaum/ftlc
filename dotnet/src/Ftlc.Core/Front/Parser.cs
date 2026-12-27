@@ -8,6 +8,7 @@ public sealed class Program
     public List<Func> Funcs = [];
     public List<Var> Globals = [];
     public Func? Main;
+    public List<Func> Constructors = [], Destructors = [];
     /// <summary>The runtime's functions by name, for calls that lowering makes itself.</summary>
     public Dictionary<string, Func> Runtime = [];
 }
@@ -26,6 +27,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         public CType? Ty;
         public long Value;
         public int Depth;
+        public bool Runtime;
         public Symbol? Outer;
     }
 
@@ -54,7 +56,13 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     private List<Stmt>? _pendingVla;
 
     /// <summary>Accepts what C99 and C23 took away: implicit int and functions, parameters without types.</summary>
-    public bool OldC { get; init; }
+    public bool OldC { get; set; }
+    /// <summary>__STDC_VERSION__</summary>
+    public int StdC { get; set; } = 202311;
+    public bool Gnu89Inline { get; set; }
+    public bool CommonVars { get; set; }
+    public bool Rounding { get; init; }
+    private bool _constant;         // in the initializer of a static variable
     private int _unevaluated;
 
     private int Depth => _marks.Count;
@@ -92,7 +100,11 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
 
     private void Expect(Tok k)
     {
-        if (!Accept(k)) throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' before {Shown()}");
+        if (Accept(k)) return;
+        int before = PosOf(Math.Max(_i - 1, 0));
+        if (k == Tok.Semi && Recovers && _fn != null && _map.At(before).Line < _map.At(P).Line)
+            Soft(Err("expected ';'").After(before).Label("add ';' here").Fix(new Support.Edit(Support.EditKind.AfterToken, ";", before)));
+        else throw Err($"expected '{System.Text.Encoding.UTF8.GetString(Lexer.Spelling(k))}' but found {Shown()}");
     }
 
     private string Shown() => K switch
@@ -116,7 +128,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
 
     private int Ident()
     {
-        if (K != Tok.Ident || _t[_i].Sym < (int)Kw.Count) throw Err($"expected a name before {Shown()}");
+        if (K != Tok.Ident || _t[_i].Sym < (int)Kw.Count) throw Err($"expected a name but found {Shown()}");
         int s = _t[_i].Sym;
         Advance();
         return s;
@@ -144,6 +156,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     {
         if (s >= _syms.Length) Array.Resize(ref _syms, Math.Max(s + 1, _syms.Length * 2));
         x.Depth = Depth;
+        x.Runtime = _runtime;
         x.Outer = _syms[s];
         _syms[s] = x;
         _undo.Push((s, false));
@@ -163,25 +176,31 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     {
         _runtime = true;
         _runtimeTokens = tokens;
-        // Opaque: declarations with it are fine, arithmetic on it is an error where it is used.
-        foreach (var (n, size) in new[] { ("_Float128", 16), ("_Float16", 2), ("__bf16", 2) })
+        foreach (var (n, t) in new[]
         {
-            var t = new CType(TypeKind.Struct) { Struct = new StructDef { Name = n + " (not supported by the C# port)", Complete = true, Size = size, Align = size } };
-            t.Struct.Fields.Add(new Field { Name = _names.Intern(".bits"), Ty = CType.ArrayOf(CType.UShort, size / 2) });
+            ("_Float16", CType.Float16), ("__bf16", CType.BFloat16), ("_Float32", CType.Float32), ("_Float64", CType.Float64), ("_Float32x", CType.Float32x),
+            ("_Float64x", CType.Float64x), ("_Float128", CType.Float128),
+        })
             Bind(_names.Intern(n), new Symbol { Kind = SymKind.Typedef, Ty = t });
-        }
         Bind(_names.Intern("__int128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.Int128 });
         Bind(_names.Intern("__uint128_t"), new Symbol { Kind = SymKind.Typedef, Ty = CType.UInt128 });
         ParseUnit(tokens);
+        UseWideFunctions();
         _runtime = false;
     }
 
     /// <summary>One source file of the user, in a scope of its own inside the runtime's.</summary>
     public void ParseUser(Token[] tokens)
     {
+        _unit++;
+        _externVars.Clear();
+        _externFuncs.Clear();
         Enter();
+        _warn = Recovers && !Engine!.Warnings.None;
         ParseUnit(tokens);
+        _warn = false;
         Leave();
+        _poison.Clear();
     }
 
     /// <summary>Parses the bodies of the runtime functions that are referred to, and of those that they refer to.</summary>
@@ -205,15 +224,17 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     {
         if (f.Referenced) return f;
         f.Referenced = true;
-        if (f.LazyStart >= 0) _lazy.Enqueue(f);
+        if (f.AliasTo is { } to) Refer(to);
+        else if (f.LazyStart >= 0) _lazy.Enqueue(f);
         return f;
     }
 
     /// <summary>After all files: binds declarations without a definition to the runtime.</summary>
     public void ResolveFallbacks()
     {
+        ResolveAliases();
         foreach (Func f in _prog.Funcs)
-            if (f.Referenced && !f.HasBody && f.Fallback is { } r) Refer(r);
+            if (f.Referenced && !f.HasBody && f.AliasTo == null && f.Fallback is { } r) Refer(r);
     }
 
     private void ParseUnit(Token[] tokens)
@@ -225,7 +246,8 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         while (K != Tok.Eof)
         {
             if (Accept(Tok.Semi)) continue;
-            ExternalDecl();
+            if (Recovers) GuardedDecl();
+            else ExternalDecl();
         }
     }
 

@@ -11,7 +11,7 @@ public sealed class CrossTests
         .Select(d => Path.Combine(d, "qemu-aarch64")).FirstOrDefault(File.Exists);
 
     /// <summary>They print the bits, or the digits, of an 80-bit long double.</summary>
-    private static readonly string[] OnlyX87 = ["bug_long_constants", "float_ops"];
+    private static readonly string[] OnlyX87 = ["bug_long_constants", "float_formats", "float_ops", "long_double_math"];
 
     public static TheoryData<string, int> Programs()
     {

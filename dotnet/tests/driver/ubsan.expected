@@ -1,0 +1,69 @@
+$ ftlc -w -fsanitize=undefined ub.c -o ub
+$ ./ub
+ub.c:12:9: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+ub.c:13:7: runtime error: signed integer overflow: 2147483647 - -1 cannot be represented in type 'int'
+ub.c:14:7: runtime error: signed integer overflow: 2147483647 * 2 cannot be represented in type 'int'
+ub.c:15:10: runtime error: signed integer overflow: 9223372036854775807 + 1 cannot be represented in type 'long int'
+ub.c:16:7: runtime error: signed integer overflow: 9223372036854775807 * 3 cannot be represented in type 'long int'
+ub.c:17:7: runtime error: signed integer overflow: -9223372036854775807 - 2 cannot be represented in type 'long int'
+ub.c:18:7: runtime error: negation of -2147483648 cannot be represented in type 'int'; cast to an unsigned type to negate this value to itself
+ub.c:19:14: runtime error: signed integer overflow: 7 + 2147483647 cannot be represented in type 'int'
+ub.c:20:23: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+ub.c:22:11: runtime error: shift exponent 40 is too large for 32-bit type 'int'
+ub.c:22:23: runtime error: shift exponent -1 is negative
+ub.c:22:37: runtime error: shift exponent 8589934592 is too large for 32-bit type 'int'
+ub.c:22:51: runtime error: shift exponent 70 is too large for 64-bit type 'long int'
+ub.c:23:13: runtime error: left shift of negative value -1
+ub.c:23:25: runtime error: left shift of 3 by 31 places cannot be represented in type 'int'
+ub.c:23:40: runtime error: left shift of 2147483647 by 1 places cannot be represented in type 'int'
+ub.c:25:28: runtime error: index 5 out of bounds for type 'int [5]'
+ub.c:25:34: runtime error: index -1 out of bounds for type 'int [5]'
+ub.c:25:60: runtime error: index 3 out of bounds for type 'int [3][4]'
+ub.c:25:84: runtime error: index 4 out of bounds for type 'int [4]'
+ub.c:26:27: runtime error: index 6 out of bounds for type 'int [5]'
+ub.c:28:14: runtime error: index 5 out of bounds for type 'int [4]'
+ub.c:30:5: runtime error: null pointer passed as argument 1, which is declared to never be null
+ub.c:5:66: runtime error: null pointer returned from function declared to never return null
+ub.c:31:35: runtime error: load of value 7, which is not a valid value for type '_Bool'
+ub.c:32:59: runtime error: load of misaligned address 0x7ff? for type 'int', which requires 4 byte alignment
+0x7ff?: note: pointer points here
+ 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00
+              ^ 
+ub.c:32:72: runtime error: store to misaligned address 0x7ff? for type 'int', which requires 4 byte alignment
+0x7ff?: note: pointer points here
+ 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00
+              ^ 
+ub.c:32:119: runtime error: member access within misaligned address 0x7ff? for type 'struct S', which requires 8 byte alignment
+0x7ff?: note: pointer points here
+  00 03 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00
+              ^ 
+ub.c:33:9: runtime error: passing zero to clz(), which is not a valid argument
+ub.c:33:34: runtime error: passing zero to ctz(), which is not a valid argument
+ub.c:34:31: runtime error: pointer index expression with base 0x000000000010 overflowed to 0xfffffffffffffff0
+ub.c:35:30: runtime error: variable length array bound evaluates to non-positive value -2
+1 1 4294967295 0 0
+$ ftlc -fsanitize=undefined -fno-sanitize-recover=undefined one.c -o one
+$ ./one
+one.c:2:57: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+exit 1
+$ ftlc -fsanitize=shift one.c -o one
+$ ./one
+one.c:2:91: runtime error: shift exponent 32 is too large for 32-bit type 'int'
+-2147483648
+end
+$ ftlc -fsanitize=signed-integer-overflow -fsanitize-trap=undefined one.c -o one
+$ ./one
+Illegal instruction
+exit 132
+$ ftlc -ftrapv one.c -o one
+$ ./one
+one.c:2:57: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+exit 1
+$ ftlc -fsanitize=undefined -fno-sanitize=signed-integer-overflow,shift one.c -o one
+$ ./one
+-2147483648
+end
+$ ftlc -fwrapv one.c -o one
+$ ./one
+-2147483648
+end

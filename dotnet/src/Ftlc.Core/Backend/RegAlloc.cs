@@ -58,6 +58,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
 
     public Interval?[] Of = [];
     public int Slots;               // units of 8 bytes; a vector takes two or four
+    public uint Reserved;           // not to be used
     public uint UsedSaved, UsedSavedFloat;      // callee-saved registers that are used
     public int Count;
 
@@ -361,7 +362,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         Span<double> score = stackalloc double[32];
         foreach (Interval v in sorted)
         {
-            uint free = (v.Float ? file.AllocatableFloat : file.Allocatable) & ~v.Forbidden, saved = ~(v.Float ? file.CallerSavedFloat : file.CallerSaved);
+            uint free = (v.Float ? file.AllocatableFloat : file.Allocatable & ~Reserved) & ~v.Forbidden, saved = ~(v.Float ? file.CallerSavedFloat : file.CallerSaved);
             ref uint used = ref v.Float ? ref UsedSavedFloat : ref UsedSaved;
             int bank = v.Float ? 32 : 0;
             score.Clear();

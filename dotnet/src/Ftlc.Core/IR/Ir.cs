@@ -54,6 +54,7 @@ public sealed class Inst(Op op, Ty ty)
     public Block[]? Targets;
     public long[]? Cases;           // Switch: lo, hi pairs; Targets[0] is the default
     public Block Block = null!;
+    public int Pos;                 // in the source, with -g
 
     // ---- scratch of the passes and the back end ----
     public int Id;
@@ -97,15 +98,15 @@ public sealed class Inst(Op op, Ty ty)
     public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore
         or Op.Trap || (Op == Op.Load && Volatile);
 
-    /// <summary>The value depends on the operands alone.</summary>
-    public bool IsPure => Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select;
+    /// <summary>The value depends on the operands alone. (Volatile arithmetic: also on the rounding mode.)</summary>
+    public bool IsPure => !Volatile && (Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select);
 
     public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VMaskStore;
 
     public Inst Clone() => new(Op, Ty)
     {
         Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Bits = Bits, Fn = Fn,
-        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align,
+        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align, Pos = Pos,
     };
 
     public override string ToString()
@@ -150,7 +151,16 @@ public sealed class Block
 
     public bool Dominates(Block b) => DomIn <= b.DomIn && b.DomOut <= DomOut;
 
-    public Inst Add(Inst i) { i.Block = this; Insts.Add(i); return i; }
+    /// <summary>With -g: the function being lowered, whose position new instructions get.</summary>
+    public Function? Of;
+
+    public Inst Add(Inst i)
+    {
+        i.Block = this;
+        if (Of != null) i.Pos = Of.Pos;
+        Insts.Add(i);
+        return i;
+    }
 }
 
 public sealed class Function
@@ -165,12 +175,18 @@ public sealed class Function
     public bool HasLabels;              // the address of a block is taken
     public Block?[] LabelBlocks = [];
     public int NextBlock;
+    public FunctionFacts? Facts;        // --facts
+    public bool Rounding;               // -frounding-math
+    public bool Debug;                  // -g: instructions get positions
+    public int Pos;
+    /// <summary>The named locals that are in memory, for a debugger; indirect: their address is.</summary>
+    public List<(Var V, Inst Slot, bool Indirect)>? DebugVars;
 
     public Block Entry => Blocks[0];
 
     public Block NewBlock()
     {
-        var b = new Block { Id = NextBlock++ };
+        var b = new Block { Id = NextBlock++, Of = Debug ? this : null };
         Blocks.Add(b);
         return b;
     }

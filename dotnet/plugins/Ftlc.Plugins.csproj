@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../src/Ftlc.Core/Ftlc.Core.csproj" />
+  </ItemGroup>
+</Project>

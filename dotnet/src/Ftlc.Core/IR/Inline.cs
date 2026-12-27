@@ -101,6 +101,7 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
 
     private static void Expand(Function f, Inst call, Function g)
     {
+        f.Facts?.Inlined.Add((g.Name, call.Pos));
         Block at = call.Block;
         int k = at.Insts.IndexOf(call);
         Block cont = f.NewBlock();
