@@ -154,6 +154,9 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
     (`load_variable` from `src/front/parse_decls.cpp:7256` makes the variable without looking at `inline`); `docs/plugins.md` tells
     people to write this. The port accepts it.
 26. (Fixed: "__load fills a long double") `__load` into a `long double` says "expected an object, got a number" (`src/plugin/load.cpp`). The port fills it.
+27. (Fixed: "Format arguments: an index that does not fit a long is past the end") `format_args::get` and `format_context::arg`
+    compared the index as a `long` (`src/rt/prelude/format.hpp`), so `get((size_t)-1)` read out of bounds, and
+    `std::vformat("{18446744073709551617}", args)` printed argument 1. The port compiles the same file.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined

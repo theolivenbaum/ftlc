@@ -786,7 +786,7 @@ template <class Ctx> struct basic_format_args {
   long __n = 0;
   template <unsigned long N> basic_format_args(const __ftl_fmt_store<N>& s) noexcept : __a(s.__a), __n((long)N) {}
   basic_format_arg<Ctx> get(unsigned long i) const noexcept {
-    if ((long)i >= __n) return {};
+    if (i >= (unsigned long)__n) return {};
     basic_format_arg<format_context> a = __a[i].ba(__a[i].ptr());
     if constexpr (is_same_v<Ctx, format_context>) return a;
     else {
@@ -798,7 +798,7 @@ template <class Ctx> struct basic_format_args {
 };
 inline long __ftl_fmt_nargs(const format_args* a) { return a->__n; }
 inline basic_format_arg<format_context> format_context::arg(unsigned long id) const noexcept {
-  if (!__args || (long)id >= __args->__n) return {};
+  if (!__args || id >= (unsigned long)__args->__n) return {};
   return __args->__a[id].ba(__args->__a[id].ptr());
 }
 template <class Ctx = format_context, class... A>
@@ -840,7 +840,8 @@ inline string vformat(string_view fmt, const format_args& args) {
     }
     long idx = -1;
     if (p != e && *p == '0' && p + 1 != e && p[1] >= '0' && p[1] <= '9') throw format_error("format error: invalid arg-id in format string");
-    while (p != e && *p >= '0' && *p <= '9') idx = (idx < 0 ? 0 : idx * 10) + (*p++ - '0');
+    for (; p != e && *p >= '0' && *p <= '9'; ++p)
+      if (idx < 1000000) idx = (idx < 0 ? 0 : idx * 10) + (*p - '0');
     pick(idx);
     const char* spec = p;
     if (p != e && *p == ':') spec = ++p;
