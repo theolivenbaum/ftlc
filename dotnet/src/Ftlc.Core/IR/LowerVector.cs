@@ -11,7 +11,7 @@ public sealed partial class Lower
     private Inst EmitVec(Op op, Ty t, Mem lane, Inst? a, Inst? b = null, Inst? c = null, long imm = 0) =>
         _b.Add(new Inst(op, t) { A = a, B = b, C = c, Mem = lane, Imm = imm });
 
-    private Inst VectorBuiltin(Expr e)
+    private Inst X86Builtin(Expr e)
     {
         Expr[] x = e.Args!;
         long enc = e.I;

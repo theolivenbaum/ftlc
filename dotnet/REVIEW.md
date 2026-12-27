@@ -27,6 +27,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | `[0 ... 5].a[1 ... 2] = x` set only the first element | GCC tests | `bug_initializer_ranges` |
 | A `switch` on a constant above `INT_MAX` took the default | fuzzer | `bug_switch_constant_unsigned` |
 | A bit-field's promotion was lost through a comma, an assignment or `++` | Csmith | `bug_bitfield_promotion` |
+| ARM64 Linux, WebAssembly: `*` and `/` of `long double _Complex` read the imaginary part from the padding | corpus | `complex` |
 | The compiler did not end on a cycle of empty blocks | Csmith | `bug_empty_endless_loop` |
 | A crash on inlining a call through a cast function pointer | GCC tests | `bug_torture` |
 | `goto` out of the scope of a variable-length array never freed it | GCC tests | `bug_torture` |
@@ -71,10 +72,32 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 7. `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
    values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
 
+8. What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
+   `src/front/parse_exprs.cpp:36`), `switch` on a `double` (`parse_stmts.cpp:3767`), `1lul` and `1e` (`lexer_raw.cpp:1627`). Without a
+   word: `void g(void); void g(int);`, an enumerator defined twice, a pointer compared with an integer, arguments to `void f();` in C23.
+9. `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
+10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
+    the low 32 bits of a shift count, and misses `3 << 31` as a constant.
+
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
 overflow, floating-point exceptions of folded operations. The searches covered C only: nothing is known about C++,
 WebAssembly or Windows.
+
+## Diagnostics against the original
+
+`tests/compare-diagnostics.py PORT ORIGINAL DIRECTORY` compiles every file of a directory with both. With GCC's `gcc.dg` tests that carry
+`dg-warning` or `dg-error` (2,037 files), and its `gcc.c-torture/execute` (1,627 files):
+
+| | `gcc.dg` | `execute` |
+| --- | --- | --- |
+| Same verdict | 1,866 | 1,622 |
+| Only the port rejects / accepts | 104 / 58 | 2 / 3 |
+| Both reject: first error on the same line | 483 of 602 | 669 of 670 |
+| Warnings of both / only the original / only the port | 712 / 418 / 122 | 65 / 19 / 8 |
+
+Of the 418, 198 are in one file (`c90-intconst-1.c`) and 130 are about `_Complex` integers. About half of what only the port rejects
+GCC accepts: `ifunc`, constants computed by calls of the math library, overflow in some constant expressions.
 
 ## Differences that are not bugs of FTLC
 

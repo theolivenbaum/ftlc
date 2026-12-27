@@ -27,12 +27,23 @@
 - [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
 - [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; loops and straight code use `simd128`, without
       a switch to turn it off; no `import_module`/`export_name` attributes
-- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`, `-mwindows`
+- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`
 
-## 3. Not started
+## 3. Around the compiler
+
+- [x] Command line, response files, `-E`, `-M*`, `-S`, `-c` and archives of FTLC's objects, `ftlc run`, cache, `-Winclude`, `--facts`
+- [x] Diagnostics: carets, notes, fix-its (`--fix`), JSON, recovery; the C warnings and lints
+- [x] `-g` (DWARF 4: lines, types, variables at `-O0`) on x86-64 Linux; on other targets a symbol table at most
+- [x] `-fsanitize=undefined`, `-fstack-protector*` (x86-64), `-fhardened`, `-ftrapv`, `-fwrapv`
+- [x] Plugins: `__load` with JSON, CSV and TOML (`dotnet/PLUGINS.md`)
+- [ ] Plugins of C++: tagged literals, `__import`, `__collect`
+- [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`; `-Os` is `-O2`
+- [ ] `-S` for ARM64 Linux, `-Wl,--export` and `-mexec-model=reactor` for WebAssembly
+
+## 3a. Not started
 
 - [ ] C++ front end
-- [ ] Plugins, lints, language server, objects and archives of other compilers
+- [ ] Language server, objects and archives of other compilers
 
 ## 4. Correctness (see `dotnet/REVIEW.md`)
 

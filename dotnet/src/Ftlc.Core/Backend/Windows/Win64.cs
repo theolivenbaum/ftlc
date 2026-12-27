@@ -13,6 +13,9 @@ public static class Win64
 
     public static MemRef ThreadPointer => new(R.None, Target.Current.Os == Os.Windows ? TcbSlot : 0) { Tls = true };
 
+    /// <summary>The canary of -fstack-protector: where GCC has it, at %fs:0x28, or in a slot next to the thread pointer's.</summary>
+    public static MemRef Canary => new(R.None, Target.Current.Os == Os.Windows ? TcbSlot - 8 : 0x28) { Tls = true };
+
     private static ReadOnlySpan<int> Ints => [R.Rcx, R.Rdx, R.R8, R.R9];
     private static ReadOnlySpan<int> UserInts => [R.Rdi, R.Rsi, R.Rdx, R.Rcx, R.R8, R.R9];
 

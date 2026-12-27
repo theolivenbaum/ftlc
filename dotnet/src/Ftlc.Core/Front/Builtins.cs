@@ -5,18 +5,28 @@ namespace Ftlc.Front;
 /// <summary>The names <c>__has_builtin</c> says yes to.</summary>
 public static class Builtins
 {
-    private static readonly HashSet<string> Known =
+    /// <summary>What GCC or Clang has and FTLC does not.</summary>
+    private static readonly HashSet<string> Lacks =
     [
-        "expect", "unreachable", "trap", "constant_p", "types_compatible_p", "choose_expr", "offsetof", "clz", "clzl", "clzll", "ctz",
-        "ctzl", "ctzll", "popcount", "popcountl", "popcountll", "parity", "ffs", "ffsl", "ffsll", "clrsb", "bswap16", "bswap32", "bswap64",
-        "add_overflow", "sub_overflow", "mul_overflow", "va_start", "va_end", "va_arg", "va_copy", "inf", "inff", "huge_val", "nan", "nanf",
-        "fabs", "fabsf", "sqrt", "sqrtf", "copysign", "isnan", "isinf", "isfinite", "signbit", "alloca", "memcpy", "memmove", "memset", "memcmp",
-        "strlen", "strcmp", "assume_aligned", "prefetch", "object_size", "rotateleft32", "rotateright32", "rotateleft64", "rotateright64", "abs",
+        "nondeterministic_value", "is_implicit_lifetime", "debugtrap", "readcyclecounter", "counted_by_ref", "preserve_access_index", "allow_runtime_check",
+        "align_up", "align_down", "is_aligned", "verbose_trap", "operator_new", "operator_delete", "char_memchr", "assume_separate_storage", "vectorelements",
+        "dump_struct", "invoke", "flt_rounds", "set_flt_rounds", "function_start", "setjmp", "longjmp", "apply", "apply_args", "return", "va_arg_pack",
+        "va_arg_pack_len", "bit_cast", "cpu_supports", "cpu_is", "cpu_init", "eh_return", "unwind_init", "tdiv", "has_attribute", "goacc_parlevel_id",
     ];
 
-    public static bool IsKnown(string name) =>
-        name.StartsWith("__atomic_", StringComparison.Ordinal) || name.StartsWith("__sync_", StringComparison.Ordinal)
-        || (name.StartsWith("__builtin_", StringComparison.Ordinal) && Known.Contains(name[10..]));
+    private static readonly string[] LacksPrefix =
+    [
+        "elementwise_", "reduce_", "masked_", "matrix_", "bitreverse", "arm_", "aarch64_", "neon_", "sve_", "mma_", "vsx_", "altivec_", "ppc_", "wasm_",
+        "riscv_", "amdgcn_", "nvvm_", "ptx_", "s390_", "mips_", "msa_", "loongarch_", "lsx_", "lasx_", "hexagon_", "ia32_", "ftl_", "is_", "HEXAGON_",
+    ];
+
+    public static bool IsKnown(string name)
+    {
+        if (name.StartsWith("__atomic_", StringComparison.Ordinal) || name.StartsWith("__sync_", StringComparison.Ordinal)) return true;
+        if (!name.StartsWith("__builtin_", StringComparison.Ordinal)) return false;
+        string n = name[10..];
+        return n == "is_constant_evaluated" || (!Lacks.Contains(n) && !Array.Exists(LacksPrefix, p => n.StartsWith(p, StringComparison.Ordinal)));
+    }
 }
 
 public sealed partial class Parser
@@ -35,6 +45,9 @@ public sealed partial class Parser
 
     private static Expr Special(string name, CType t, int pos, params Expr[] args) => new(ExprKind.Builtin, t, pos) { Name = name, Args = args };
 
+    public bool Hardened { get; init; }
+    public int StackProtector { get; init; }
+
     private Expr Asm(int kind, long size, int pos, Expr? rax = null, Expr? rdi = null, Expr? rsi = null)
     {
         Expr Z(Expr? e) => e == null ? IntLit(0, pos, CType.Long) : e.Ty.IsPtr || e.Ty.IsInteger ? Cast(e, CType.Long) : Cast(Special("bits", e.Ty.Size == 4 ? CType.Int : CType.Long, pos, e), CType.Long);
@@ -49,6 +62,9 @@ public sealed partial class Parser
         if (name == "alloca") name = "__builtin_alloca";
         if (!name.StartsWith("__builtin_", StringComparison.Ordinal)) return null;
         string n = name[10..];
+        if (FloatBuiltin(n, pos) is { } fb) return fb;
+        if (n is "shuffle" or "shufflevector" or "convertvector") return VectorBuiltin(n, pos);
+        if (ExtBuiltin(n, pos) is { } xb) return xb;
         if (n.StartsWith("ftl_", StringComparison.Ordinal)) return FtlBuiltin(n[4..], pos);
         switch (n)
         {
@@ -77,7 +93,7 @@ public sealed partial class Parser
                 _unevaluated++;
                 Expr e = Args(1, pos)[0];
                 _unevaluated--;
-                return IntLit(e.Kind is ExprKind.Int or ExprKind.Float or ExprKind.LdConst || (e.Kind == ExprKind.Decay && e.A!.Kind == ExprKind.Str) ? 1 : 0, pos);
+                return IntLit(IsNumber(e) || (e.Kind == ExprKind.Decay && e.A!.Kind == ExprKind.Str) ? 1 : 0, pos);
             }
             case "types_compatible_p":
             {
@@ -127,7 +143,9 @@ public sealed partial class Parser
                 Expr a = Cast(Args(1, pos)[0], n.Length == 3 ? CType.UInt : CType.ULong);
                 if (a is { Kind: ExprKind.Int, I: not 0 })
                     return IntLit(n[1] == 'l' ? System.Numerics.BitOperations.LeadingZeroCount((ulong)a.I) - (a.Ty.Size == 4 ? 32 : 0) : System.Numerics.BitOperations.TrailingZeroCount(a.I), pos);
-                return Special(n[..3], CType.Int, pos, a);
+                Expr r = Special(n[..3], CType.Int, pos, a);
+                r.I = 1;        // the user's: a check looks for 0
+                return r;
             }
             case "popcount" or "popcountl" or "popcountll" or "parity" or "parityl" or "parityll":
             {
@@ -138,13 +156,17 @@ public sealed partial class Parser
             }
             case "ffs" or "ffsl" or "ffsll":
             {
-                var (set, v) = Once(Cast(Args(1, pos)[0], n.EndsWith('l') ? CType.ULong : CType.UInt));
+                Expr a = Cast(Args(1, pos)[0], n.EndsWith('l') ? CType.ULong : CType.UInt);
+                if (a.Kind == ExprKind.Int) return IntLit(a.I == 0 ? 0 : System.Numerics.BitOperations.TrailingZeroCount(a.I) + 1, pos);
+                var (set, v) = Once(a);
                 return Then(set, MakeCond(VarRef(v, pos), Binary(ExprKind.Add, Special("ctz", CType.Int, pos, VarRef(v, pos)), IntLit(1, pos), pos), IntLit(0, pos), pos));
             }
             case "clrsb" or "clrsbl" or "clrsbll":
             {
                 CType s = n.EndsWith('l') ? CType.Long : CType.Int, u = s == CType.Long ? CType.ULong : CType.UInt;
-                var (set, v) = Once(Cast(Args(1, pos)[0], s));
+                Expr a = Cast(Args(1, pos)[0], s);
+                if (a.Kind == ExprKind.Int) return IntLit(System.Numerics.BitOperations.LeadingZeroCount((ulong)(a.I ^ a.I >> 63)) - (64 - (int)s.Size * 8) - 1, pos);
+                var (set, v) = Once(a);
                 Expr x = Binary(ExprKind.BitXor, VarRef(v, pos), Binary(ExprKind.Shr, VarRef(v, pos), IntLit(s.Size * 8 - 1, pos), pos), pos);
                 x = Binary(ExprKind.BitOr, Binary(ExprKind.Shl, Cast(x, u), IntLit(1, pos), pos), IntLit(1, pos), pos);
                 return Then(set, Special("clz", CType.Int, pos, x));
@@ -197,121 +219,26 @@ public sealed partial class Parser
                 Expect(Tok.Comma);
                 CType t = TypeName(out var sizes);
                 Expect(Tok.RParen);
+                if (t.Kind == TypeKind.Func) throw Err(pos, "second argument to 'va_arg' is a function type");
                 if (t.Kind == TypeKind.Array) t = t.Base!.Ptr;
                 return After(sizes, new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap });
             }
-            case "inf" or "huge_val": Args(0, pos); return FloatLit(double.PositiveInfinity, CType.Double, pos);
-            case "inff" or "huge_valf": Args(0, pos); return FloatLit(double.PositiveInfinity, CType.Float, pos);
-            case "infl" or "huge_vall": Args(0, pos); return FloatLit(double.PositiveInfinity, CType.LDouble, pos);
-            case "nan" or "nanf" or "nanl":
-            {
-                Args(1, pos);
-                double q = BitConverter.Int64BitsToDouble(0x7FF8000000000000);
-                return FloatLit(q, n == "nan" ? CType.Double : n == "nanf" ? CType.Float : CType.LDouble, pos);
-            }
-            case "nans" or "nansf": throw Unsupported(pos, "signaling NaN constants yet (C# port)");
-            case "fabs" or "fabsf" or "sqrt" or "sqrtf":
-            {
-                CType t = n.EndsWith('f') ? CType.Float : CType.Double;
-                Expr a = Cast(Args(1, pos)[0], t);
-                if (a.Kind == ExprKind.Float && (n[0] == 'f' || a.F >= 0)) return FloatLit(n[0] == 'f' ? Math.Abs(a.F) : t == CType.Float ? MathF.Sqrt((float)a.F) : Math.Sqrt(a.F), t, pos);
-                return Special(n[0] == 'f' ? "fabs" : "sqrt", t, pos, a);
-            }
-            case "fabsl": return Fabs(Cast(Args(1, pos)[0], CType.LDouble), pos);
-            case "copysign" or "copysignf":
-            {
-                List<Expr> a = Args(2, pos);
-                CType t = n.EndsWith('f') ? CType.Float : CType.Double;
-                return Special("copysign", t, pos, Cast(a[0], t), Cast(a[1], t));
-            }
-            case "floor" or "ceil" or "trunc" or "rint" or "nearbyint" or "roundeven" or "floorf" or "ceilf" or "truncf" or "rintf" or "nearbyintf" or "roundevenf":
-            {
-                CType t = n.EndsWith('f') ? CType.Float : CType.Double;
-                int mode = n[0] switch { 'f' => 9, 'c' => 10, 't' => 11, 'r' => n[1] == 'i' ? 4 : 8, _ => 12 };
-                return new Expr(ExprKind.Builtin, t, pos) { Name = "round", I = mode, Args = [Cast(Args(1, pos)[0], t)] };
-            }
-            case "fma" or "fmaf":
-            {
-                List<Expr> a = Args(3, pos);
-                CType t = n == "fma" ? CType.Double : CType.Float;
-                return Special("fma", t, pos, Cast(a[0], t), Cast(a[1], t), Cast(a[2], t));
-            }
-            case "isnan" or "isinf" or "isfinite" or "isnormal" or "isinf_sign":
-            {
-                Expr a = Args(1, pos)[0];
-                if (!a.Ty.IsFloat) a = Cast(a, CType.Double);
-                var (set, v) = Once(a);
-                Expr x = VarRef(v, pos), r;
-                CType t = v.Ty;
-                if (n == "isnan") r = Binary(ExprKind.Ne, x, x, pos);
-                else if (n == "isinf") r = Binary(ExprKind.Eq, Fabs(x, pos), FloatLit(double.PositiveInfinity, t, pos), pos);
-                else if (n == "isinf_sign")
-                    r = MakeCond(Binary(ExprKind.Eq, x, FloatLit(double.PositiveInfinity, t, pos), pos), IntLit(1, pos),
-                        MakeCond(Binary(ExprKind.Eq, x, FloatLit(double.NegativeInfinity, t, pos), pos), IntLit(-1, pos), IntLit(0, pos), pos), pos);
-                else
-                {
-                    r = Binary(ExprKind.Le, Fabs(x, pos), Largest(t, pos), pos);
-                    if (n == "isnormal")
-                    {
-                        // Each use of the absolute value has a temporary of its own.
-                        r = Binary(ExprKind.LogAnd, Binary(ExprKind.Ge, Fabs(x, pos), Smallest(t, pos), pos), r, pos);
-                    }
-                }
-                return Then(set, r);
-            }
-            case "signbit" or "signbitf" or "signbitl":
-            {
-                Expr a = Args(1, pos)[0];
-                if (n == "signbitf") a = Cast(a, CType.Float);
-                if (n == "signbitl") a = Cast(a, CType.LDouble);
-                if (!a.Ty.IsFloat) a = Cast(a, CType.Double);
-                return SignBit(a, pos);
-            }
-            case "isgreater" or "isgreaterequal" or "isless" or "islessequal" or "islessgreater" or "isunordered":
-            {
-                List<Expr> a = Args(2, pos);
-                CType t = Common(a[0], a[1]);
-                if (!t.IsFloat) t = CType.Double;
-                var (s0, x) = Once(Cast(a[0], t));
-                var (s1, y) = Once(Cast(a[1], t));
-                Expr X() => VarRef(x, pos);
-                Expr Y() => VarRef(y, pos);
-                Expr r = n switch
-                {
-                    "isgreater" => Binary(ExprKind.Gt, X(), Y(), pos),
-                    "isgreaterequal" => Binary(ExprKind.Ge, X(), Y(), pos),
-                    "isless" => Binary(ExprKind.Lt, X(), Y(), pos),
-                    "islessequal" => Binary(ExprKind.Le, X(), Y(), pos),
-                    "islessgreater" => Binary(ExprKind.LogOr, Binary(ExprKind.Lt, X(), Y(), pos), Binary(ExprKind.Gt, X(), Y(), pos), pos),
-                    _ => Binary(ExprKind.LogOr, Binary(ExprKind.Ne, X(), X(), pos), Binary(ExprKind.Ne, Y(), Y(), pos), pos),
-                };
-                return Then(s0, Then(s1, r));
-            }
-            case "fpclassify":
-            {
-                List<Expr> a = Args(6, pos);
-                Expr v0 = a[5].Ty.IsFloat ? a[5] : Cast(a[5], CType.Double);
-                var (set, v) = Once(v0);
-                Expr X() => VarRef(v, pos);
-                CType t = v.Ty;
-                Expr r = MakeCond(Binary(ExprKind.Ne, X(), X(), pos), a[0],
-                    MakeCond(Binary(ExprKind.Eq, X(), FloatLit(0, t, pos), pos), a[4],
-                        MakeCond(Binary(ExprKind.Gt, Fabs(X(), pos), Largest(t, pos), pos), a[1],
-                            MakeCond(Binary(ExprKind.Lt, Fabs(X(), pos), Smallest(t, pos), pos), a[3], a[2], pos), pos), pos), pos);
-                return Then(set, r);
-            }
-            case "object_size" or "dynamic_object_size": return Then(Cast(Args(2, pos)[0], CType.Void), IntLit(-1, pos, CType.ULong));
-            case "alloca" or "alloca_with_align":
+            case "alloca":
             {
                 List<Expr> a = Args(1, pos, true);
                 if (_fn == null) throw Err(pos, "alloca outside a function");
                 _fn.UsesAlloca = true;
-                return Special("alloca", CType.Void.Ptr, pos, Cast(a[0], CType.ULong));
+                return new Expr(ExprKind.Builtin, CType.Void.Ptr, pos) { Name = "alloca", I = 16, Args = [Cast(a[0], CType.ULong)] };
             }
             case "frame_address" or "return_address":
             {
                 Expr a = Args(1, pos)[0];
-                if (n == "return_address" || a.Kind != ExprKind.Int) throw Unsupported(pos, $"__builtin_{n} yet (C# port)");
+                if (!TryConstInt(a, out long up) || up != 0) throw Err(pos, $"__builtin_{n}: only level 0 is supported");
+                if (n == "return_address")
+                {
+                    _fn!.NoInline = true;
+                    return Cast(Asm(AsmKind.ReturnAddr, 0, pos), CType.Void.Ptr);
+                }
                 _fn!.UsesAlloca = true;
                 return Special("frame_address", CType.Void.Ptr, pos);
             }
@@ -345,63 +272,33 @@ public sealed partial class Parser
         _ => Cast(p, CType.ULong),
     };
 
-    private Expr Fabs(Expr x, int pos)
-    {
-        if (!x.Ty.IsX87) return Special("fabs", x.Ty.Unq, pos, x);
-        var (set, v) = Once(x);
-        return Then(set, MakeCond(SignBitOf(v, pos), new Expr(ExprKind.Neg, CType.LDouble, pos) { A = VarRef(v, pos) }, VarRef(v, pos), pos));
-    }
-
-    private Expr SignBit(Expr a, int pos)
-    {
-        if (a.Ty.IsX87)
-        {
-            var (set, v) = Once(a);
-            return Then(set, SignBitOf(v, pos));
-        }
-        CType it = a.Ty.Kind == TypeKind.Float ? CType.Int : CType.Long;
-        return Binary(ExprKind.Lt, Special("bits", it, pos, a), IntLit(0, pos, it), pos);
-    }
-
-    private Expr SignBitOf(Var v, int pos)
-    {
-        Expr p = Cast(MakeAddr(VarRef(v, pos), pos), CType.Short.Ptr);
-        return Binary(ExprKind.Lt, MakeDeref(Binary(ExprKind.Add, p, IntLit(4, pos), pos), pos), IntLit(0, pos), pos);
-    }
-
-    private static Expr Largest(CType t, int pos) => t.Kind switch
-    {
-        TypeKind.Float => FloatLit(float.MaxValue, CType.Float, pos),
-        TypeKind.Double or TypeKind.LDouble when !t.IsX87 => FloatLit(double.MaxValue, t, pos),
-        _ => new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = new Ld80(ulong.MaxValue, 0x7FFE) },
-    };
-
-    private static Expr Smallest(CType t, int pos) => t.Kind switch
-    {
-        TypeKind.Float => FloatLit(1.17549435082228750797e-38, CType.Float, pos),
-        TypeKind.Double or TypeKind.LDouble when !t.IsX87 => FloatLit(2.2250738585072014e-308, t, pos),
-        _ => new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = new Ld80(1UL << 63, 1) },
-    };
-
     /// <summary>Stores the wrapped result, and is whether the exact one differs from it.</summary>
     private Expr Overflow(ExprKind op, Expr a, Expr b, Expr p, int pos)
     {
         if (!a.Ty.IsInteger || !b.Ty.IsInteger || !p.Ty.IsPtr || !p.Ty.Base!.IsInteger) throw Err(pos, "an overflow builtin needs integers");
-        CType r = p.Ty.Base.Unq, x = a.Ty.Unq, y = b.Ty.Unq;
-        if (r.Is128 || x.Is128 || y.Is128) throw Unsupported(pos, "overflow builtins on __int128 yet (C# port)");
+        if (p.Ty.Base.Kind == TypeKind.Bool || p.Ty.Base.Enum != null) throw Err(pos, "the result of an overflow builtin cannot be a Boolean or enumerated type");
+        if ((p.Ty.Base.Q & Quals.Const) != 0) throw Err(pos, "the result of an overflow builtin is const");
+        return Overflow(op, a, b, p.Ty.Base.Unq, p, pos);
+    }
+
+    /// <summary>Without a pointer the result is not stored.</summary>
+    private Expr Overflow(ExprKind op, Expr a, Expr b, CType r, Expr? p, int pos)
+    {
+        CType x = a.Ty.Unq, y = b.Ty.Unq;
+        if (r.Is128 || x.Is128 || y.Is128) return WideOverflow(op, a, b, r, p, pos);
         var (sa, va) = Once(a);
         var (sb, vb) = Once(b);
-        var (sp, vp) = Once(p);
+        var (sp, vp) = Once(p ?? IntLit(0, pos, r.Ptr));
         Expr A() => VarRef(va, pos);
         Expr B() => VarRef(vb, pos);
-        Expr Store(Expr v) => new(ExprKind.Assign, r, pos) { A = MakeDeref(VarRef(vp, pos), pos), B = Cast(v, r) };
+        Expr Store(Expr v) => p == null ? Cast(IntLit(0, pos), CType.Void) : new(ExprKind.Assign, r, pos) { A = MakeDeref(VarRef(vp, pos), pos), B = Cast(v, r) };
         Expr All(params Expr[] e)
         {
             Expr t = e[^1];
             for (int k = e.Length - 2; k >= 0; k--) t = Then(e[k], t);
             return Then(sa, Then(sb, Then(sp, t)));
         }
-        if (x.Size == 8 && y.Size == 8 && r.Size == 8 && x.IsUnsigned == y.IsUnsigned && x.IsUnsigned == r.IsUnsigned)
+        if ((x.Bits | y.Bits | r.Bits) == 0 && x.Size == 8 && y.Size == 8 && r.Size == 8 && x.IsUnsigned == y.IsUnsigned && x.IsUnsigned == r.IsUnsigned)
         {
             // One width, one signedness: from the wrapped result itself.
             CType u = CType.ULong, s = CType.Long;
@@ -439,29 +336,35 @@ public sealed partial class Parser
     {
         if (!p.Ty.IsPtr) throw Err(pos, "an atomic operation needs a pointer");
         CType t = p.Ty.Base!.Unq;
-        if (t.Size is not (1 or 2 or 4 or 8)) throw Unsupported(pos, $"atomic operations on '{t}' yet (C# port)");
+        if (!t.IsComplete || t.Kind is TypeKind.Array or TypeKind.Func) throw Err(pos, $"an atomic operation on '{t}'");
+        if (IsWide(t)) return (t, t);
         return (t, t.Size switch { 1 => CType.UChar, 2 => CType.UShort, 4 => CType.UInt, _ => CType.ULong });
     }
 
     private Expr FromBits(Expr v, CType t, int pos)
     {
         if (t.IsInteger || t.IsPtr) return Cast(v, t);
-        if (t.IsFloat) return Special("frombits", t, pos, Cast(v, t.Size == 4 ? CType.Int : CType.Long));
-        throw Unsupported(pos, "atomic operations on structs yet (C# port)");
+        if (t.IsFloat && !t.IsHalf) return Special("frombits", t, pos, Cast(v, t.Size == 4 ? CType.Int : CType.Long));
+        CType i = t.Size switch { 1 => CType.UChar, 2 => CType.UShort, 4 => CType.UInt, _ => CType.ULong };
+        var (set, b) = Once(Cast(v, i));
+        return Then(set, MakeDeref(Cast(MakeAddr(VarRef(b, pos), pos), t.Ptr, true), pos));
     }
 
     private Expr ToBits(Expr v, CType t, int pos)
     {
         v = ConvertAssign(v, t, pos);
         if (t.IsInteger || t.IsPtr) return Cast(v, CType.Long);
-        if (t.IsFloat) return Cast(Special("bits", t.Size == 4 ? CType.Int : CType.Long, pos, v), CType.Long);
-        throw Unsupported(pos, "atomic operations on structs yet (C# port)");
+        if (t.IsFloat && !t.IsHalf) return Cast(Special("bits", t.Size == 4 ? CType.Int : CType.Long, pos, v), CType.Long);
+        CType i = t.Size switch { 1 => CType.UChar, 2 => CType.UShort, 4 => CType.UInt, _ => CType.ULong };
+        var (set, b) = Once(v);
+        return Then(set, Cast(MakeDeref(Cast(MakeAddr(VarRef(b, pos), pos), i.Ptr, true), pos), CType.Long));
     }
 
     private Expr AtomicRmw(ExprKind op, bool nand, Expr p, Expr v, bool newValue, int pos)
     {
         var (t, _) = AtomicType(p, pos);
         if (!t.IsInteger && !t.IsPtr) throw Err(pos, "an atomic operation on what is no integer");
+        if (t.Is128) return RmwWide(op, nand, p, v, t, newValue, pos);
         // The builtins count bytes on pointers; _Atomic pointers and atomic_fetch_add count elements.
         Expr d = Cast(v, CType.Long);
         if (t.IsPtr && op is ExprKind.Add or ExprKind.Sub && (p.Ty.Base!.Q & Quals.Atomic) != 0) d = Scaled(v, t.Base!, pos);
@@ -497,7 +400,30 @@ public sealed partial class Parser
         ["add"] = ExprKind.Add, ["sub"] = ExprKind.Sub, ["and"] = ExprKind.BitAnd, ["or"] = ExprKind.BitOr, ["xor"] = ExprKind.BitXor, ["nand"] = ExprKind.BitAnd,
     };
 
-    private Expr Deref(Expr p, int pos) => MakeDeref(p, pos);
+    private Expr LoadValue(Expr p, CType t, int pos)
+    {
+        if (!IsWide(t)) return FromBits(Asm(AsmKind.AtomicLoad, t.Size, pos, null, p), t, pos);
+        Var v = NewTemp(t, pos);
+        return Then(LoadWide(p, v, pos), VarRef(v, pos));
+    }
+
+    private Expr ExchangeValue(Expr p, Expr v, CType t, int pos)
+    {
+        if (!IsWide(t)) return FromBits(Asm(AsmKind.Xchg, t.Size, pos, null, p, ToBits(v, t, pos)), t, pos);
+        var (set, from) = Once(ConvertAssign(v, t, pos));
+        Var old = NewTemp(t, pos);
+        return Then(set, Then(ExchangeWide(p, from, old, pos), VarRef(old, pos)));
+    }
+
+    private Expr StoreValue(Expr p, Expr v, CType t, int pos)
+    {
+        if (!IsWide(t)) return Cast(Asm(AsmKind.Xchg, t.Size, pos, null, p, ToBits(v, t, pos)), CType.Void);
+        var (set, from) = Once(ConvertAssign(v, t, pos));
+        return Then(set, ExchangeWide(p, from, null, pos));
+    }
+
+    /// <summary>A pointer to a value, seen as one to the type of the atomic object.</summary>
+    private Expr ValueAt(Expr p, CType t, int pos) => p.Ty.IsPtr ? MakeDeref(CType.Same(p.Ty.Base!, t) ? p : Cast(p, t.Ptr, true), pos) : throw Err(pos, "an atomic operation needs a pointer");
 
     private Expr? Atomic(string n, int pos)
     {
@@ -507,37 +433,40 @@ public sealed partial class Parser
             {
                 Expr p = Args(2, pos)[0];
                 var (t, _) = AtomicType(p, pos);
-                return FromBits(Asm(AsmKind.AtomicLoad, t.Size, pos, null, p), t, pos);
+                return LoadValue(p, t, pos);
             }
             case "load":
             {
                 List<Expr> a = Args(3, pos);
                 var (t, _) = AtomicType(a[0], pos);
-                return Cast(MakeAssign(Deref(a[1], pos), FromBits(Asm(AsmKind.AtomicLoad, t.Size, pos, null, a[0]), t, pos), pos), CType.Void);
+                return Cast(MakeAssign(ValueAt(a[1], t, pos), LoadValue(a[0], t, pos), pos), CType.Void);
             }
             case "store_n" or "store":
             {
                 List<Expr> a = Args(3, pos);
                 var (t, _) = AtomicType(a[0], pos);
-                return Cast(Asm(AsmKind.Xchg, t.Size, pos, null, a[0], ToBits(n == "store" ? Deref(a[1], pos) : a[1], t, pos)), CType.Void);
+                return StoreValue(a[0], n == "store" ? ValueAt(a[1], t, pos) : a[1], t, pos);
             }
             case "exchange_n":
             {
                 List<Expr> a = Args(3, pos);
                 var (t, _) = AtomicType(a[0], pos);
-                return FromBits(Asm(AsmKind.Xchg, t.Size, pos, null, a[0], ToBits(a[1], t, pos)), t, pos);
+                return ExchangeValue(a[0], a[1], t, pos);
             }
             case "exchange":
             {
                 List<Expr> a = Args(4, pos);
                 var (t, _) = AtomicType(a[0], pos);
-                return Cast(MakeAssign(Deref(a[2], pos), FromBits(Asm(AsmKind.Xchg, t.Size, pos, null, a[0], ToBits(Deref(a[1], pos), t, pos)), t, pos), pos), CType.Void);
+                return Cast(MakeAssign(ValueAt(a[2], t, pos), ExchangeValue(a[0], ValueAt(a[1], t, pos), t, pos), pos), CType.Void);
             }
             case "compare_exchange_n" or "compare_exchange":
             {
                 List<Expr> a = Args(6, pos);
                 var (t, _) = AtomicType(a[0], pos);
-                return CompareExchange(a[0], a[1], ToBits(n == "compare_exchange" ? Deref(a[2], pos) : a[2], t, pos), pos);
+                Expr desired = n == "compare_exchange" ? ValueAt(a[2], t, pos) : a[2];
+                if (!IsWide(t)) return CompareExchange(a[0], a[1], ToBits(desired, t, pos), pos);
+                var (set, v) = Once(ConvertAssign(desired, t, pos));
+                return Then(set, CompareExchangeWide(a[0], a[1], v, pos));
             }
             case "test_and_set":
                 return Cast(Asm(AsmKind.Xchg, 1, pos, null, Args(2, pos)[0], IntLit(1, pos, CType.Long)), CType.Bool);
@@ -568,6 +497,13 @@ public sealed partial class Parser
                 List<Expr> a = Args(3, pos, true);
                 var (t, i) = AtomicType(a[0], pos);
                 var (sp, vp) = Once(a[0]);
+                if (IsWide(t))
+                {
+                    var (sx, x) = Once(ConvertAssign(a[1], t, pos));
+                    var (sy, y) = Once(ConvertAssign(a[2], t, pos));
+                    var (sr, r1) = Once(CompareExchangeWide(VarRef(vp, pos), AddressOf(x, pos), y, pos));
+                    return Sequence([sp, sx, sy, sr], n[0] == 'b' ? VarRef(r1, pos) : VarRef(x, pos));
+                }
                 var (sw, want) = Once(Cast(ToBits(a[1], t, pos), i));
                 Expr old = Cast(Asm(AsmKind.Cas, t.Size, pos, VarRef(want, pos), VarRef(vp, pos), ToBits(a[2], t, pos)), i);
                 return Then(sp, Then(sw, n[0] == 'v' ? FromBits(old, t, pos) : Cast(Binary(ExprKind.Eq, old, VarRef(want, pos), pos), CType.Bool)));
@@ -576,13 +512,13 @@ public sealed partial class Parser
             {
                 List<Expr> a = Args(2, pos, true);
                 var (t, _) = AtomicType(a[0], pos);
-                return FromBits(Asm(AsmKind.Xchg, t.Size, pos, null, a[0], ToBits(a[1], t, pos)), t, pos);
+                return ExchangeValue(a[0], a[1], t, pos);
             }
             case "lock_release":
             {
                 Expr p = Args(1, pos, true)[0];
                 var (t, _) = AtomicType(p, pos);
-                return Cast(Asm(AsmKind.Xchg, t.Size, pos, null, p, IntLit(0, pos, CType.Long)), CType.Void);
+                return StoreValue(p, IntLit(0, pos), t, pos);
             }
         }
         bool first = n.StartsWith("fetch_and_", StringComparison.Ordinal);
@@ -644,7 +580,8 @@ public sealed partial class Parser
             case "written" or "threads_used": Args(0, pos, true); return IntLit(1, pos);
             case "x87_ld_used" or "avx2": Args(0, pos, true); return IntLit(Target.Current.X87 ? 1 : 0, pos);
             case "gfni": Args(0, pos, true); return IntLit(Target.Current.Arch == Arch.X64 && Isa.Has(33) ? 1 : 0, pos);
-            case "hardened" or "stack_protector": Args(0, pos, true); return IntLit(0, pos);
+            case "hardened": Args(0, pos, true); return IntLit(Hardened ? 1 : 0, pos);
+            case "stack_protector": Args(0, pos, true); return IntLit(StackProtector, pos);
             case "vprefetch": Args(0, pos, true); return Cast(IntLit(0, pos), CType.Void);
         }
         throw Unsupported(pos, $"__builtin_ftl_{n} (C# port)");

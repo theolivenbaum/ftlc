@@ -1,0 +1,100 @@
+$ ftlc a.c b.c -o p
+$ ./p
+10 7 1 8
+$ ftlc -c a.c b.c
+$ ftlc a.o b.o -o p
+$ ./p
+10 7 1 8
+$ ftlc a.c -o p
+s.h:5:10: error: 'origin' is declared but never defined
+  5 │ extern P origin;
+    │          ^^^^^^
+    note: used in 'main()'
+  4 │ int main(void) { P p = make(3, 4); printf("%d %d %d %d\n", sum(p), origin.x, hidden, twice(p.y)); return RED; }
+    │     ----
+
+1 error
+exit 1
+$ ftlc a.c b.c b.o -o p
+b.c:4:3: error: multiple definition of 'origin'
+  4 │ P origin = { 7, 8 };
+    │   ^^^^^^
+    note: first defined in b.c:4
+  4 │ P origin = { 7, 8 };
+    │   ------
+
+b.c:5:3: error: multiple definition of 'make(int, int)'
+  5 │ P make(int x, int y) { return (P){ x * hidden, y }; }
+    │   ^^^^
+    note: first defined in b.c:5
+  5 │ P make(int x, int y) { return (P){ x * hidden, y }; }
+    │   ----
+
+s.h:7:12: error: multiple definition of 'twice(int)'
+  7 │ inline int twice(int a) { return 2 * a; }
+    │            ^^^^^
+    note: first defined in s.h:7
+  7 │ inline int twice(int a) { return 2 * a; }
+    │            -----
+
+3 errors
+exit 1
+$ ftlc b.c -o p
+ftlc: error: no definition of 'main'
+
+1 error
+exit 1
+$ ftlc c1.c c2.c -o p
+c2.c:1:5: error: multiple definition of 'x'
+  1 │ int x = 3;
+    │     ^
+    note: first defined in c1.c:1
+  1 │ int x;
+    │     -
+
+c2.c:2:5: error: multiple definition of 'y'
+  2 │ int y[4];
+    │     ^
+    note: first defined in c1.c:2
+  2 │ int y[2];
+    │     -
+
+c2.c:3:5: error: multiple definition of 'f()'
+  3 │ int f(void) { return 10; }
+    │     ^
+    note: first defined in c1.c:3
+  3 │ extern inline int f(void) { return 1; }
+    │                   -
+
+3 errors
+exit 1
+$ ftlc -fcommon c1.c c2.c -o p
+c2.c:3:5: error: multiple definition of 'f()'
+  3 │ int f(void) { return 10; }
+    │     ^
+    note: first defined in c1.c:3
+  3 │ extern inline int f(void) { return 1; }
+    │                   -
+
+1 error
+exit 1
+$ ftlc -fgnu89-inline c1.c c2.c -o p
+c2.c:1:5: error: multiple definition of 'x'
+  1 │ int x = 3;
+    │     ^
+    note: first defined in c1.c:1
+  1 │ int x;
+    │     -
+
+c2.c:2:5: error: multiple definition of 'y'
+  2 │ int y[4];
+    │     ^
+    note: first defined in c1.c:2
+  2 │ int y[2];
+    │     -
+
+2 errors
+exit 1
+$ ftlc -fcommon -fgnu89-inline c1.c c2.c -o p
+$ ./p
+exit 109

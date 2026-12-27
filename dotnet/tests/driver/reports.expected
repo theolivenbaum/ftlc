@@ -1,0 +1,63 @@
+$ ftlc -Winclude -fsyntax-only inc/m.c
+inc/un.h:3:1: warning: unused include "deep.h" [-Winclude]
+  3 │ #include "deep.h"
+    │ ^^^^^^^^^^^^^^^^^ nothing it declares is used in this file
+    help: remove this line (3 fewer lines to compile)
+
+inc/m.c:4:1: warning: unused include "deep2.h" [-Winclude]
+  4 │ #include "deep2.h"
+    │ ^^^^^^^^^^^^^^^^^^ nothing it declares is used in this file
+    help: remove this line (2 fewer lines to compile)
+
+include report: 2 unused includes (project), 0 missing direct includes; removing the unused project headers saves 5 lines
+
+2 warnings
+$ ftlc -Winclude -Werror -c inc/m.c
+inc/un.h:3:1: error: unused include "deep.h" [-Werror=include]
+  3 │ #include "deep.h"
+    │ ^^^^^^^^^^^^^^^^^ nothing it declares is used in this file
+    help: remove this line (3 fewer lines to compile)
+
+inc/m.c:4:1: error: unused include "deep2.h" [-Werror=include]
+  4 │ #include "deep2.h"
+    │ ^^^^^^^^^^^^^^^^^^ nothing it declares is used in this file
+    help: remove this line (2 fewer lines to compile)
+
+include report: 2 unused includes (project), 0 missing direct includes; removing the unused project headers saves 5 lines
+
+2 errors
+ftlc: all warnings being treated as errors
+exit 1
+$ ftlc -O2 --facts=f.json f.c -o f
+$ ./f
+21648
+"ftlc_facts": 1
+"opt": 2
+"name": "fact"
+"at": "f.c:4"
+"runtime": false
+"inlined": [{"callee": "fact", "at": "f.c:4"}, {"callee": "fact", "at": "f.c:4"}, {"callee": "fact", "at": "f.c:4"}]
+"at": "f.c:4"
+"recursive (calls itself)"
+"loops": []
+"may_throw": null
+"allocates": null
+"syscall": null
+"name": "big"
+"at": "f.c:5"
+"runtime": false
+"inlined": [{"callee": "sq", "at": "f.c:5"}]
+"at": "f.c:5"
+"may_throw": null
+"allocates": null
+"syscall": null
+$ ftlc -funsigned-char -ftrapv -c c.c
+$ ftlc c.o -o c
+$ ./c
+c.c:2:111: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+exit 1
+$ ftlc c.o f.c -o c
+ftlc: error: 'c.c' was compiled with -funsigned-char, 'f.c' without: FTLC links all units with one char signedness
+
+1 error
+exit 1

@@ -1,0 +1,41 @@
+Breakpoint 1 at 0x?: file list.c, line 15.
+
+Breakpoint 1, leaf (a=0, b=3) at list.c:15
+15	    int sum = a + (int)b;
+#0  leaf (a=0, b=3) at list.c:15
+#1  0x? in walk (n=0x?, p=...) at list.c:25
+#2  0x? in main (argc=1, argv=0x?) at list.c:35
+a = 0
+b = 3
+16	    counter++;
+17	    return sum;
+sum = 3
+$1 = 42
+$2 = {x = 1, y = 2, f = 3, g = 4}
+#1  0x? in walk (n=0x?, p=...) at list.c:25
+25	        p.x += leaf(i, 3);
+t = 0
+i = 0
+$3 = {next = 0x?, val = 1.5, name = "ay\000\000\000\000\000", c = GREEN}
+$4 = {next = 0x?, val = 2.5, name = "bee\000\000\000\000", c = BLUE}
+$5 = {x = 1, y = 2, f = 3, g = 4}
+#2  0x? in main (argc=1, argv=0x?) at list.c:35
+35	    double r = walk(&a, origin);
+$6 = {next = 0x?, val = 1.5, name = "ay\000\000\000\000\000", c = GREEN}
+$7 = {i = 1065353216, f = 1}
+$8 = {7, 8, 9}
+type = struct node {
+    struct node *next;
+    double val;
+    char name[8];
+    enum color c;
+}
+type = union num {
+    int i;
+    float f;
+}
+#1  0x? in walk (n=0x?, p=...) at list.c:25
+25	        p.x += leaf(i, 3);
+0x? in main (argc=1, argv=0x?) at list.c:35
+35	    double r = walk(&a, origin);
+Value returned is $9 = 10.5

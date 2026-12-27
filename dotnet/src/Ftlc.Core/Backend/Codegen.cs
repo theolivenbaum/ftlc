@@ -16,6 +16,8 @@ public class FuncCode
     public int[][] Tables = [];         // jump tables: offsets into the code
     public int[] Labels = [];           // of blocks whose address is taken, by AddrId
     public long Address;
+    public int Frame, Spills;           // bytes; slots
+    public FuncDebug? Debug;
 }
 
 /// <summary>x86-64 code for one function, for a CPU with AVX2, BMI2 and FMA.</summary>
@@ -32,6 +34,17 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private readonly List<Block[]> _tables = [];
     private int _slotBase, _frame, _saveAt;
     private bool _realign;
+    /// <summary>-fstack-protector (1), -strong (2), -all (3), and what is called when a frame was overwritten.</summary>
+    public int StackProtector { get; init; }
+    public Func? StackCheckFailed { get; init; }
+    private long _canary;               // -1: this function has none
+    /// <summary>-fno-omit-frame-pointer</summary>
+    public bool FramePointer { get; init; }
+    /// <summary>-g</summary>
+    public bool Debug { get; init; }
+    private FuncDebug? _dbg;
+    private bool _marker;               // rbp is saved first, for a debugger
+    private readonly List<int> _dbgLines = [], _dbgFrame = [];    // jumps before each row
 
     public FuncCode Run(Function f, bool optimize)
     {
@@ -39,6 +52,9 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _a.Reset();
         _jumps.Clear();
         _tables.Clear();
+        _dbg = Debug ? new FuncDebug() : null;
+        _dbgLines.Clear();
+        _dbgFrame.Clear();
         _flagAt = _doneAt = -1;
         _bare = false;
         f.Rebuild();
@@ -46,7 +62,10 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         Block? main = optimize ? Split.EarlyExit(f) : null;
         Allocate(f, optimize, main != null);
         if (optimize && Split.Reload(f, _fold, _ra)) Allocate(f, optimize, true);
+        _marker = FramePointer || (Debug && !optimize && f.Debug);
+        if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
         Layout();
+        if (_dbg != null && f.Debug) Line(f.Source.Pos);
         _before = main != null ? Before(main) : null;
         if (_before == null) Prologue(); else Arguments();
         _blockAt = new int[f.Blocks.Count];
@@ -63,8 +82,10 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             _flagAt = _doneAt = -1;
             if (_before != null && b == main) Frame();
             _bare = _before != null && _before[k];
+            if (_dbg != null && _before != null && b != main) { if (_bare) Frame(7, 8, 0, 0); else FrameOfBody(); }
             foreach (Inst i in b.Insts)
             {
+                if (_dbg != null && i.Pos != _dbgPos && i.Pos != 0 && i.Op is not (Op.Phi or Op.Arg or Op.Alloca) && !_fold.IsFolded(i)) Line(i.Pos);
                 if (i.IsTerm) Terminator(b, i, next);
                 else if (!_fold.IsFolded(i) && i.Op is not (Op.Phi or Op.Arg) && (i.Uses > 0 || i.HasEffect)) Emit(i);
             }
@@ -75,8 +96,35 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private void Allocate(Function f, bool optimize, bool copies)
     {
         _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Copies = copies };
+        _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Copies = copies, Reserved = FramePointer ? 1u << R.Rbp : 0 };
         _ra.Run();
+    }
+
+    // ---- for debuggers ----
+
+    private int _dbgPos;
+
+    private void Line(int pos)
+    {
+        _dbg!.Lines.Add((_a.Pos, _dbgPos = pos));
+        _dbgLines.Add(_jumps.Count);
+    }
+
+    /// <summary>From here on the frame's address is reg + off; below 0: see <see cref="FuncDebug.Frame"/>.</summary>
+    private void Frame(int reg, int off, int extra, int saved)
+    {
+        if (_dbg == null) return;
+        _dbg.Frame.Add((_a.Pos, reg, off, extra, saved));
+        _dbgFrame.Add(_jumps.Count);
+    }
+
+    private static int DwarfReg(int r) => r < 8 ? ((ReadOnlySpan<int>)[0, 2, 1, 3, 7, 6, 4, 5])[r] : r;
+
+    /// <summary>The state between the prologue and the epilogue.</summary>
+    private void FrameOfBody()
+    {
+        int n = BitOperations.PopCount(_ra.UsedSaved);
+        if (_realign) Frame(7, -_saveAt - 1, 8 + 8 * n, n); else Frame(7, 8 + 8 * n + _frame, 0, n);
     }
 
     // ---- frame ----
@@ -111,6 +159,8 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private void Layout()
     {
         _allocaAt.Clear();
+        _canary = -1;
+        bool guarded = WantsCanary();
         int outgoing = 0, maxAlign = 16;
         long size = 0;
         foreach (Block b in _f.Blocks)
@@ -121,14 +171,29 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         if (_f.Blocks.Exists(b => b.Insts.Exists(i => i.Op is Op.VX86 or Op.VGather or Op.VStr))) { _parkAt = (int)size; size += 64; }
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Alloca && i.Uses > 0)
-                {
-                    int al = Math.Max(i.Align, 1);
-                    maxAlign = Math.Max(maxAlign, al);
-                    size = (size + al - 1) / al * al;
-                    _allocaAt[i] = size;
-                    size += i.Imm;
-                }
+                if (i.Op == Op.Alloca && i.Uses > 0 && (!guarded || !Array(i)))
+                    Place(i);
+        if (guarded)
+        {
+            // Arrays next to the canary: what runs over their end reaches it before anything else.
+            // Those of characters come last, as nearly all overruns are theirs.
+            var arrays = new List<Inst>();
+            foreach (Block b in _f.Blocks) arrays.AddRange(b.Insts.Where(i => i.Op == Op.Alloca && i.Uses > 0 && Array(i)));
+            foreach (Inst i in arrays) if (i.Align > 1) Place(i);
+            foreach (Inst i in arrays) if (i.Align <= 1) Place(i);
+            size = (size + 7) & ~7;
+            _canary = size;
+            size += 8;
+        }
+        static bool Array(Inst i) => i.Imm > 8 || (i.Align <= 1 && i.Imm > 1);
+        void Place(Inst i)
+        {
+            int al = Math.Max(i.Align, 1);
+            maxAlign = Math.Max(maxAlign, al);
+            size = (size + al - 1) / al * al;
+            _allocaAt[i] = size;
+            size += i.Imm;
+        }
         _realign = maxAlign > 16;
         if (_realign) { size = (size + 7) & ~7; _saveAt = checked((int)size); size += 8; }
         int pushes = BitOperations.PopCount(_ra.UsedSaved);
@@ -144,6 +209,12 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     private int _align;
     private int _parkAt;        // where the registers wait that an instruction with fixed ones takes
     private readonly Dictionary<Inst, long> _allocaAt = [];
+
+    // The canary of the thread on Windows is set below the last four.
+    private bool WantsCanary() => StackProtector != 0 && !(_f.Source.Runtime && _f.Name is "__ftl_ssp_init" or "__ftl_host_init" or "__ftl_win_set_tcb" or "__ftl_host_thread" or "__ftl_host_attach") && (StackProtector == 3
+        || _f.Blocks.Exists(b => b.Insts.Exists(i => i.Op == Op.Alloca && i.Uses > 0 && (StackProtector == 2 || i is { Imm: >= 8, Align: <= 1 }))));
+
+    private void Canary(int op) => _a.RM(op, S1, Windows.Win64.Canary, true);
 
     private static int StackArgs(Inst[] args)
     {
@@ -164,15 +235,26 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 
     private void Frame()
     {
-        for (int r = 0; r < 16; r++) if ((_ra.UsedSaved >> r & 1) != 0) _a.Push(r);
+        int pushed = 8 * BitOperations.PopCount(_ra.UsedSaved);
+        if (_marker) Save(R.Rbp);
+        // A debugger knows the end of the prologue by this.
+        if (_marker) _a.MovRR(R.Rbp, R.Rsp);
+        for (int r = 0; r < 16; r++) if ((_ra.UsedSaved >> r & 1) != 0 && !(_marker && r == R.Rbp)) Save(r);
         if (_realign)
         {
             _a.MovRR(S1, R.Rsp);
+            Frame(11, 8 + pushed, 0, pushed / 8);
             Windows.Win64.Grow(_a, _frame);
             _a.AluRI(4, R.Rsp, -_align, true);
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
         else if (_frame > 0) Windows.Win64.Grow(_a, _frame);
+        if (_frame > 0) FrameOfBody();
+        if (_canary >= 0)
+        {
+            Canary(0x8B);
+            _a.RM(0x89, S1, new MemRef(R.Rsp, _canary), true);
+        }
     }
 
     private void Arguments()
@@ -207,13 +289,33 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         }
     }
 
+    private void Save(int r)
+    {
+        _a.Push(r);
+        if (_dbg == null) return;
+        _dbg.Saves.Add(DwarfReg(r));
+        Frame(7, 8 + 8 * _dbg.Saves.Count, 0, _dbg.Saves.Count);
+    }
+
     private void Epilogue()
     {
         if (_bare) { _a.Byte(0xC3); return; }
+        if (_canary >= 0)
+        {
+            _a.RM(0x8B, S1, new MemRef(R.Rsp, _canary), true);
+            Canary(0x33);
+            _a.Bytes([0x74, 5]);
+            _a.Call(StackCheckFailed!);
+        }
+        int saved = BitOperations.PopCount(_ra.UsedSaved);
+        void Restore(int r) { _a.Pop(r); Frame(7, 8 * saved, 0, --saved); }
         if (_realign) _a.RM(0x8B, R.Rsp, new MemRef(R.Rsp, _saveAt), true);
         else if (_frame > 0) _a.AluRI(0, R.Rsp, _frame, true);
-        for (int r = 15; r >= 0; r--) if ((_ra.UsedSaved >> r & 1) != 0) _a.Pop(r);
+        if (_frame > 0) Frame(7, 8 + 8 * saved, 0, saved);
+        for (int r = 15; r >= 0; r--) if ((_ra.UsedSaved >> r & 1) != 0 && !(_marker && r == R.Rbp)) Restore(r);
+        if (_marker) Restore(R.Rbp);
         _a.Byte(0xC3);
+        if (_dbg != null) FrameOfBody();
     }
 
     // ---- where values are ----
@@ -1459,10 +1561,18 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         int Place(Block b) => b.Order < 0 || b.Order >= _f.Blocks.Count || _f.Blocks[b.Order] != b ? 0 : _blockAt[_final[b.Order].Order] + shift[_blockJump[_final[b.Order].Order]];
         var result = new FuncCode
         {
+            Frame = _frame, Spills = _ra.Slots,
             Name = _f.Name, Fn = _f.Source, Code = code, Relocs = relocs,
             Tables = [.. _tables.Select(t => t.Select(Place).ToArray())],
             Labels = [.. _f.LabelBlocks.Select(b => b == null ? 0 : Place(b))],
         };
+        if (_dbg != null)
+        {
+            for (int k = 0; k < _dbg.Lines.Count; k++) _dbg.Lines[k] = (_dbg.Lines[k].At + shift[_dbgLines[k]], _dbg.Lines[k].Pos);
+            for (int k = 0; k < _dbg.Frame.Count; k++) _dbg.Frame[k] = _dbg.Frame[k] with { At = _dbg.Frame[k].At + shift[_dbgFrame[k]] };
+            if (_f.DebugVars != null) foreach (var (v, slot, indirect) in _f.DebugVars) if (_allocaAt.TryGetValue(slot, out long off)) _dbg.Vars.Add((v, off, indirect));
+            result.Debug = _dbg;
+        }
         ArrayPool<int>.Shared.Return(shift);
         return result;
     }
