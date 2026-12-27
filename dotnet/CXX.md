@@ -93,7 +93,7 @@ sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
 | g++.old-deja | 862 | 795 | 771 |
-| g++.dg | 1452 | 1314 | 1169 |
+| g++.dg | 1452 | 1314 | 1171 |
 | of it g++.dg/coroutines, -O0 to -O3 with `FTLC_VERIFY=1` | 127 | 127 | 127 |
 
 The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`), of those that the original passes:
@@ -101,7 +101,7 @@ The library's execution tests of GCC 14 (`libstdc++-v3/testsuite`, `dg-do run`),
 | Directory | Port / original | Directory | Port / original |
 | --- | --- | --- | --- |
 | 17_intro, 18_support, 19_diagnostics | 70 / 71 | 26_numerics | 224 / 225 |
-| 20_util | 351 / 360 | 27_io | 169 / 170 |
+| 20_util | 352 / 360 | 27_io | 169 / 170 |
 | 21_strings, 22_locale | 178 / 182 | 28_regex, 29_atomics | 73 / 75 |
 | 23_containers | 384 / 387 | 30_threads | 212 / 212 |
 | 24_iterators, 25_algorithms | 176 / 180 | std, experimental, special_functions | 48 / 61 |
