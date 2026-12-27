@@ -276,6 +276,7 @@ public sealed partial class Generator(int seed)
         try
         {
             int k = _r.Next(100);
+            if (!_pure && Chance(_types ? 0.25 : 0.03)) return Extra(s);
             if (_depth > 4) k %= 40;
             if (k < 22) return Assign(s);
             if (k < 30) return Compound(s);
