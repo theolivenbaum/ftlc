@@ -8,6 +8,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
     private readonly Dictionary<Func, Function> _by = functions.ToDictionary(f => f.Source);
     private readonly Dictionary<Func, int> _refs = [];
     private readonly Dictionary<Func, int> _size = [];
+    private const int Taken = 1 << 24;                      // its address, as so many calls
     private readonly HashSet<Func> _recursive = [];         // those on a cycle of calls
     private readonly HashSet<Inst> _exposed = [];           // calls of such functions that came with the body of one
 
@@ -17,7 +18,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         foreach (Function f in functions)
             foreach (Block b in f.Blocks)
                 foreach (Inst i in b.Insts)
-                    if (i.Fn != null) _refs[i.Fn] = _refs.GetValueOrDefault(i.Fn) + (i.Op == Op.Call ? 1 : 1000);
+                    if (i.Fn != null) _refs[i.Fn] = _refs.GetValueOrDefault(i.Fn) + (i.Op == Op.Call ? 1 : Taken);
         // Post-order over calls; a function on the stack is part of a cycle and is not inlined into itself.
         var state = new Dictionary<Func, int>();
         // The cycles, by Tarjan: what a function reaches that is still open.
@@ -102,7 +103,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         if (g.NoPromote || g.HasLabels || g.Blocks.Count > 200 || _exposed.Contains(call)) return false;
         if (callee.AlwaysInline) return true;
         // The length of what the caller was given is often known where the caller goes.
-        if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < 1000) return false;
+        if (callee is { Runtime: true, Name: "strlen" } && call.Args![0].Op == Op.Arg && caller.Source is { Runtime: false, Inline: true } && _refs.GetValueOrDefault(caller.Source) is > 0 and < Taken) return false;
         int n = _size[callee];
         if (_refs.GetValueOrDefault(callee) == 1 && n <= 300) return true;
         if (_cold.Contains(call.Block) && call.Block.LoopDepth == 0) return n <= ColdLimit;

@@ -234,6 +234,8 @@ inline constexpr strong_ordering strong_ordering::greater{1};
 
 // ---- exceptions ----
 
+template <class E, class... A> [[noreturn]] [[gnu::noinline]] [[gnu::cold]] constexpr void __ftl_raise(A... a) { throw E(static_cast<A>(a)...); }
+
 struct __ftl_exc_head;
 struct __ftl_exc_node {
   __ftl_exc_node* next;

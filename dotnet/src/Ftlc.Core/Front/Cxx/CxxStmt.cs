@@ -1588,11 +1588,28 @@ public sealed partial class Parser
         return new Expr(ExprKind.Comma, CType.Void, pos) { A = r, B = new Expr(ExprKind.Unwind, CType.Void, pos), X = new ExprInfo { IsThrow = true } };
     }
 
+    /// <summary>The library's 'throw T()' and 'throw T("text")': a call of one function for each T, which is not inlined.</summary>
+    private Expr? PlainThrow()
+    {
+        int k = _i, pos = P;
+        while (_t[k].Kind == Tok.Ident && _t[k].Sym >= (int)Kw.CxxCount && _t[k + 1].Kind == Tok.ColonColon) k += 2;
+        if (_t[k].Kind != Tok.Ident || _t[k].Sym < (int)Kw.CxxCount || _t[k + 1].Kind != Tok.LParen) return null;
+        bool text = _t[k + 2].Kind == Tok.Str;
+        if (_t[k + (text ? 3 : 2)].Kind != Tok.RParen || _t[k + (text ? 4 : 3)].Kind is not (Tok.Semi or Tok.RParen)) return null;
+        int from = _i;
+        CType t = XSpecifiers(typeOnly: true).Ty;
+        if (!IsClass(t)) { _i = from; return null; }
+        List<Expr> args = ArgsOf();
+        Expr call = CallExprX(new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Tmpls = LibSym("__ftl_raise", pos).Tmpls, Targs = [TArg.Of(t)], NoAdl = true, Name = N("__ftl_raise") } }, args, pos);
+        return new Expr(ExprKind.Comma, CType.Void, pos) { A = ToVoid(call, pos), B = new Expr(ExprKind.Unwind, CType.Void, pos), X = new ExprInfo { IsThrow = true } };
+    }
+
     private Expr ThrowExpr()
     {
         int pos = P;
         Advance();
         if (K is Tok.Semi or Tok.RParen or Tok.Comma or Tok.Colon or Tok.RBrace) return Rethrow(pos);
+        if (_fn is { X.Lib: true } && PlainThrow() is { } raise) return raise;
         Expr e = XAssignment();
         if (e.Kind == ExprKind.Ovl) e = Single(e);
         CType t = Decayed(e.Ty);
