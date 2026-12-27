@@ -7,7 +7,7 @@ State: C and C++ on all targets, against GCC 13 and 14, Clang 18 and the origina
 | Source of programs | Size | Judge |
 | --- | --- | --- |
 | `tests/corpus` | 115 C and 132 C++ files, on every target that can run them, run by `dotnet test` | expected output on which GCC and Clang agree at `-O0` and `-O2` |
-| `tools/Ftlc.Fuzz` | random programs without undefined behaviour; `--loops`: loops to vectorize; `--types`: unions, linked structs, `goto`, `long double`, GNU vectors, `_BitInt` | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
+| `tools/Ftlc.Fuzz` | random programs without undefined behaviour; `--loops`: loops to vectorize; `--types`: unions, linked structs, loads and divisions that a test guards, `goto`, `long double`, GNU vectors, `_BitInt` | `gcc -O0` and `clang -O2` have to agree; else the program is skipped |
 | Csmith | several thousand programs | GCC |
 | GCC `gcc.c-torture/execute` | about 1,700 programs | the test's own `abort` |
 | GCC `gcc.dg` and `c-c++-common`, tests that run | 2,981 programs | the test's own `abort` |
