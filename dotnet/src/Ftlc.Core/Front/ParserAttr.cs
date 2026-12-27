@@ -269,7 +269,7 @@ public sealed partial class Parser
         JoinUnits();
         foreach (Func f in _prog.Funcs)
         {
-            if (f.AliasName is not { } n || f.HasBody) continue;
+            if (f.AliasName is not { } n || f.HasBody || f.AliasTo != null) continue;
             Func t = _prog.Funcs.Find(x => x != f && x.LinkName == n && !x.Runtime && (x.HasBody || x.AliasName != null) && (!x.Static || x.Unit == f.Unit))
                 ?? throw Err(f.Pos, $"'{f.Name}' aliased to undefined symbol '{n}'");
             for (Func? x = t; x != null; x = x.AliasTo) if (x == f) throw Err(f.Pos, $"'{f.Name}' is an alias of itself");
@@ -278,7 +278,7 @@ public sealed partial class Parser
         }
         foreach (Var v in _prog.Globals)
         {
-            if (v.AliasName is not { } n) continue;
+            if (v.AliasName is not { } n || v.AliasTo != null) continue;
             v.AliasTo = _prog.Globals.Find(x => x != v && x.LinkName == n && !x.Runtime && (x.Defined || x.AliasName != null) && (!x.Static || x.Unit == v.Unit))
                 ?? throw Err(v.Pos, $"'{v.Name}' aliased to undefined symbol '{n}'");
             if (v.Used) UseVar(v.AliasTo);
