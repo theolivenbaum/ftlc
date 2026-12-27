@@ -128,24 +128,30 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         at.Insts.RemoveRange(k, at.Insts.Count - k);
         foreach (Block s in cont.Succs)
             for (int n = 0; n < s.Preds.Count; n++) if (s.Preds[n] == at) s.Preds[n] = cont;
-        var blocks = new Dictionary<Block, Block>();
-        var map = new Dictionary<Inst, Inst>();
-        foreach (Block b in g.Blocks) blocks[b] = f.NewBlock();
+        // By number: its blocks, its instructions.
+        var blocks = new Block[g.Blocks.Count];
+        for (int n = 0; n < blocks.Length; n++) { g.Blocks[n].Order = n; blocks[n] = f.NewBlock(); }
+        int count = 0;
+        foreach (Block b in g.Blocks) foreach (Inst i in b.Insts) i.Num = count++;
+        var map = new Inst[count];
         var rets = new List<(Block B, Inst? V)>();
-        var copies = new List<Inst>();
+        List<Inst>? allocas = null;
+        var copies = new List<Inst>(count);
         foreach (Block b in g.Blocks)
         {
-            Block to = blocks[b];
-            to.Preds = [.. b.Preds.Select(p => blocks[p])];
+            Block to = blocks[b.Order];
+            to.Preds = new List<Block>(b.Preds.Count);
+            foreach (Block p in b.Preds) to.Preds.Add(blocks[p.Order]);
+            to.Insts = new List<Inst>(b.Insts.Count);
             foreach (Inst i in b.Insts)
             {
-                if (i.Op == Op.Arg) { map[i] = call.Args![(int)i.Imm]; continue; }
+                if (i.Op == Op.Arg) { map[i.Num] = call.Args![(int)i.Imm]; continue; }
                 Inst c = i.Clone();
-                map[i] = c;
+                map[i.Num] = c;
                 if (i.Op == Op.Alloca)
                 {
                     c.Block = f.Entry;
-                    f.Entry.Insts.Insert(0, c);
+                    (allocas ??= []).Add(c);
                     continue;
                 }
                 copies.Add(c);
@@ -154,19 +160,20 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                     rets.Add((to, i.A));
                     (c.Op, c.A, c.Targets) = (Op.Br, null, [cont]);
                 }
-                else if (c.Targets != null) for (int n = 0; n < c.Targets.Length; n++) c.Targets[n] = blocks[c.Targets[n]];
+                else if (c.Targets != null) for (int n = 0; n < c.Targets.Length; n++) c.Targets[n] = blocks[c.Targets[n].Order];
                 to.Add(c);
             }
         }
         foreach (Inst c in copies)
         {
-            if (c.A != null) c.A = map[c.A];
-            if (c.B != null) c.B = map[c.B];
-            if (c.C != null) c.C = map[c.C];
-            if (c.Args != null) for (int n = 0; n < c.Args.Length; n++) c.Args[n] = map[c.Args[n]];
+            if (c.A != null) c.A = map[c.A.Num];
+            if (c.B != null) c.B = map[c.B.Num];
+            if (c.C != null) c.C = map[c.C.Num];
+            if (c.Args != null) for (int n = 0; n < c.Args.Length; n++) c.Args[n] = map[c.Args[n].Num];
         }
-        at.Add(new Inst(Op.Br, Ty.None) { Targets = [blocks[g.Entry]] });
-        blocks[g.Entry].Preds = [at];
+        if (allocas != null) { allocas.Reverse(); f.Entry.Insts.InsertRange(0, allocas); }
+        at.Add(new Inst(Op.Br, Ty.None) { Targets = [blocks[g.Entry.Order]] });
+        blocks[g.Entry.Order].Preds = [at];
         cont.Preds = [.. rets.Select(r => r.B)];
         if (call.Ty != Ty.None)
         {
@@ -179,7 +186,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
             }
             else
             {
-                v = new Inst(Op.Phi, call.Ty) { Block = cont, Args = [.. rets.Select(r => map[r.V!])] };
+                v = new Inst(Op.Phi, call.Ty) { Block = cont, Args = [.. rets.Select(r => map[r.V!.Num])] };
                 cont.Insts.Insert(0, v);
             }
             call.Fwd = v;

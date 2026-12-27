@@ -8,7 +8,7 @@ namespace Ftlc.IR;
 public sealed class Simplify(Function f)
 {
     private readonly Function _f = f;
-    private List<Inst> _out = [];
+    private readonly List<Inst> _out = [];
     private Block _b = null!;
     private bool _changed;
 
@@ -49,7 +49,7 @@ public sealed class Simplify(Function f)
         foreach (Block b in _f.Blocks)
         {
             _b = b;
-            _out = new List<Inst>(b.Insts.Count + 4);
+            _out.Clear();
             foreach (Inst i in b.Insts)
             {
                 i.ResolveOps();
@@ -62,7 +62,8 @@ public sealed class Simplify(Function f)
                 if (r != i) { i.Fwd = r; _changed = true; }
                 else _out.Add(i);
             }
-            b.Insts = _out;
+            b.Insts.Clear();
+            b.Insts.AddRange(_out);
         }
         if (_changed)
         {

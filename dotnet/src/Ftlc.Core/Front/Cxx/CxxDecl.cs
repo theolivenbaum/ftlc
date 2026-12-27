@@ -1152,6 +1152,7 @@ public sealed partial class Parser
             e = new EnumDef { Name = name == 0 ? "<unnamed enum>" : _names.Name(name), Under = u, Scoped = scoped, Outer = home, Fixed = fixedTy != null || scoped };
             t = new CType(u.Kind, (int)u.Size, u.Align) { Enum = e };
             e.Members = new Scope(ScopeKind.Enum, home);
+            _prog.Enums.Add(e);
             if (name != 0) Name(home, name, t);
         }
         if (K != Tok.LBrace) { s.Defines = true; return t; }

@@ -104,7 +104,7 @@ public sealed partial class Compiler
     private readonly Interner _names;
     private readonly SourceMap _map;
     private readonly Front.Program _prog = new();
-    private readonly Parser _parser;
+    private Parser _parser;
     private readonly DiagnosticEngine? _engine;
     private readonly List<(string, bool)> _headers = [];
     private readonly List<Func> _order = [];
@@ -273,6 +273,7 @@ public sealed partial class Compiler
 
         Exceptions.Prune(functions);
         UndefinedVars(lower);
+        LetGo();
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);

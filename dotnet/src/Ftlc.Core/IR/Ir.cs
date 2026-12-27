@@ -240,8 +240,10 @@ public sealed class Function
     public void Rebuild()
     {
         foreach (Block b in Blocks) { b.Order = -1; b.Mark = false; }
-        var order = new List<Block>(Blocks.Count);
-        var stack = new Stack<(Block B, int Next)>();
+        // Most often little or nothing changes: what is as it was stays, and the rest is put together in lists that are kept.
+        Scratch x = Scratch.Mine;
+        List<Block> order = x.Order;
+        Stack<(Block B, int Next)> stack = x.Stack;
         Entry.Mark = true;
         stack.Push((Entry, 0));
         while (stack.Count > 0)
@@ -258,15 +260,16 @@ public sealed class Function
         }
         order.Reverse();
         for (int k = 0; k < order.Count; k++) order[k].Order = k;
-        var preds = new List<Block>[order.Count];
-        for (int k = 0; k < preds.Length; k++) preds[k] = [];
+        List<List<Block>> preds = x.Preds;
+        while (preds.Count < order.Count) preds.Add([]);
         foreach (Block b in order)
             foreach (Block s in b.Succs)
                 if (!preds[s.Order].Contains(b)) preds[s.Order].Add(b);
         foreach (Block b in order)
         {
             List<Block> now = preds[b.Order];
-            if (b.Insts.Count > 0 && b.Insts[0].Op == Op.Phi && !now.SequenceEqual(b.Preds))
+            if (Same(now, b.Preds)) { now.Clear(); continue; }
+            if (b.Insts.Count > 0 && b.Insts[0].Op == Op.Phi)
                 foreach (Inst i in b.Insts)
                 {
                     if (i.Op != Op.Phi) break;
@@ -274,14 +277,35 @@ public sealed class Function
                     for (int k = 0; k < a.Length; k++)
                     {
                         int at = b.Preds.IndexOf(now[k]);
+                        if (at < 0) Scratch.Drop();
                         if (at < 0) throw new InvalidOperationException($"{Name}: b{b.Id} has a new predecessor b{now[k].Id} without a phi operand");
                         a[k] = i.Args![at];
                     }
                     i.Args = a;
                 }
-            b.Preds = now;
+            b.Preds = [.. now];
+            now.Clear();
         }
-        Blocks = order;
+        if (!Same(order, Blocks)) Blocks = [.. order];
+        order.Clear();
+
+        static bool Same(List<Block> a, List<Block> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int k = 0; k < a.Count; k++) if (a[k] != b[k]) return false;
+            return true;
+        }
+    }
+
+    private sealed class Scratch
+    {
+        [ThreadStatic] private static Scratch? _mine;
+        public static Scratch Mine => _mine ??= new Scratch();
+        public static void Drop() => _mine = null;
+        public readonly Stack<Block> Work = new();
+        public readonly List<Block> Order = [];
+        public readonly Stack<(Block B, int Next)> Stack = new();
+        public readonly List<List<Block>> Preds = [];
     }
 
     /// <summary>Dominators (Cooper, Harvey, Kennedy) and natural loops. After <see cref="Rebuild"/>.</summary>
@@ -310,23 +334,33 @@ public sealed class Function
                 if (b.Idom != d) { b.Idom = d; changed = true; }
             }
         }
-        var kids = new List<Block>[Blocks.Count];
-        for (int k = 1; k < Blocks.Count; k++) (kids[Blocks[k].Idom!.Order] ??= []).Add(Blocks[k]);
-        int clock = 0;
-        var stack = new Stack<(Block, bool)>();
-        stack.Push((Entry, false));
+        // The tree: the first child of each, and the next of the same parent.
+        int[] links = System.Buffers.ArrayPool<int>.Shared.Rent(2 * Blocks.Count);
+        Span<int> child = links.AsSpan(0, Blocks.Count), next = links.AsSpan(Blocks.Count, Blocks.Count);
+        child.Clear();
+        for (int k = 1; k < Blocks.Count; k++) { int up = Blocks[k].Idom!.Order; next[k] = child[up]; child[up] = k; }
+        int clock = 0, at = 0;
         Entry.DomDepth = 0;
-        while (stack.Count > 0)
+        Entry.DomIn = clock++;
+        while (true)
         {
-            var (b, done) = stack.Pop();
-            if (done) { b.DomOut = clock++; continue; }
-            b.DomIn = clock++;
-            stack.Push((b, true));
-            if (kids[b.Order] is { } l) foreach (Block c in l) { c.DomDepth = b.DomDepth + 1; stack.Push((c, false)); }
+            Block b = Blocks[at];
+            if (child[at] is var c and > 0)
+            {
+                child[at] = next[c];
+                Blocks[c].DomDepth = b.DomDepth + 1;
+                Blocks[c].DomIn = clock++;
+                at = c;
+                continue;
+            }
+            b.DomOut = clock++;
+            if (at == 0) break;
+            at = b.Idom!.Order;
         }
+        System.Buffers.ArrayPool<int>.Shared.Return(links);
         // Loops, from the innermost header out: a header's order is greater than that of the loop around it.
         Loops.Clear();
-        var work = new Stack<Block>();
+        Stack<Block> work = Scratch.Mine.Work;
         for (int k = Blocks.Count - 1; k >= 0; k--)
         {
             Block h = Blocks[k];

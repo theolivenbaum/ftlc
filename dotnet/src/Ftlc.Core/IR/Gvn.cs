@@ -146,7 +146,7 @@ public sealed class Gvn
     private Inst _root = null!;                         // of the address
     private Mem _want;
     private readonly Dictionary<int, Inst> _in = [];    // the value at the start of a block; phis that may turn out trivial
-    private readonly List<Inst> _made = [];
+    private readonly List<Inst> _made = [], _spare = [];     // (Most searches find nothing: their phis are used again.)
 
     private bool Load(Block b, Inst i, int at)
     {
@@ -157,7 +157,7 @@ public sealed class Gvn
         _made.Clear();
         _root = Alias.Strip(i.A!).Base;
         Inst? v = Out(b, at);
-        if (v == null) return false;
+        if (v == null) { _spare.AddRange(_made); return false; }
         if (_made.Count > 0 && (v = Settle(v, i)) == null) return false;
         v = v.Resolve();
         if (v == i) return false;
@@ -206,7 +206,11 @@ public sealed class Gvn
         if (_in.TryGetValue(b.Order, out Inst? have)) return have;
         if (b.Preds.Count == 1) return Out(b.Preds[0], _mem[b.Preds[0].Order]?.Count ?? 0);
         if (b.Preds.Count > 16 || _made.Count > 12) return null;
-        var phi = new Inst(Op.Phi, Ty.None) { Args = new Inst[b.Preds.Count], Block = b };
+        Inst phi;
+        if (_spare.Count == 0) phi = new Inst(Op.Phi, Ty.None);
+        else { phi = _spare[^1]; _spare.RemoveAt(_spare.Count - 1); }
+        phi.Block = b;
+        if (phi.Args?.Length != b.Preds.Count) phi.Args = new Inst[b.Preds.Count];
         _in[b.Order] = phi;
         _made.Add(phi);
         for (int k = 0; k < phi.Args.Length; k++)

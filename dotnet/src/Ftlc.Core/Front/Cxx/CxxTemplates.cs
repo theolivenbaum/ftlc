@@ -1007,6 +1007,7 @@ public sealed partial class Parser
         var x = new ClassInfo { Ty = c, Name = name, Union = union, User = !_lib };
         x.Scope = new Scope(ScopeKind.Class, outer) { Cls = c };
         c.Struct.X = x;
+        _prog.Classes.Add(c.Struct);
         return c;
     }
 
