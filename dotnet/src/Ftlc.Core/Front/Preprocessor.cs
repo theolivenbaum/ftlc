@@ -57,9 +57,6 @@ public sealed class Preprocessor
         _warning, _pragma, _line, _defined, _vaArgs, _vaOpt, _onceName, _pack, _push, _pop, _includeNext;
     private static readonly byte[] Space = " "u8.ToArray();
 
-    /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
-    private static readonly Lazy<string[]> HeaderLines = new(() => [.. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")]);
-
     public Preprocessor(Interner names, SourceMap map, IFileProvider files, IReadOnlyList<string> includeDirs)
     {
         (_names, _map, _files, _includeDirs) = (names, map, files, includeDirs);
@@ -71,7 +68,7 @@ public sealed class Preprocessor
         _line = names.Intern("line"); _defined = names.Intern("defined"); _vaArgs = names.Intern("__VA_ARGS__");
         _vaOpt = names.Intern("__VA_OPT__"); _onceName = names.Intern("once"); _pack = names.Intern("pack");
         _push = names.Intern("push"); _pop = names.Intern("pop");
-        DefineAll(Resource.Lines("hdr/predefined"));
+        DefineAll(TargetMacros.Predefined);
         if (Target.Current.Arch == Arch.X64)
             foreach ((string name, bool on) in Isa.Macros())
                 if (on) DefineAll([name + " 1"]); else _macros.Remove(names.Intern(name));
@@ -91,7 +88,7 @@ public sealed class Preprocessor
     {
         if (_headerMacros) return;
         _headerMacros = true;
-        DefineAll(HeaderLines.Value, keep: true);
+        DefineAll(TargetMacros.Headers, keep: true);
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
 
@@ -342,6 +339,12 @@ public sealed class Preprocessor
             DefineAll(Resource.Lines("hdr/x86macros"), keep: true);
             return;
         }
+        if (name == "cpuid.h" && Target.Current.Arch == Arch.X64)
+        {
+            DefineHeaderMacros();
+            DefineAll(Resource.Lines("hdr/cpuid"));
+            return;
+        }
         if (IsBuiltinHeader(name))
         {
             DefineHeaderMacros();
@@ -358,7 +361,7 @@ public sealed class Preprocessor
         int ndebug = _names.Intern("NDEBUG");
         DefineAll([_macros.ContainsKey(ndebug)
             ? "assert(...) ((void)0)"
-            : HeaderLines.Value.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
+            : TargetMacros.Headers.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 
     private static readonly HashSet<string> Builtin =
@@ -684,7 +687,7 @@ public sealed class Preprocessor
         if (a.Length == 0) return false;
         bool angled = a[0].Kind == Tok.Lt;
         string name = angled ? Spell(a.AsSpan(1, a.Length - 2)).Replace(" ", "") : _names.Name(a[0].Sym).Trim('"');
-        return Resolve(name, angled, pos) != null || Builtin.Contains(name) || Intrinsics.Contains(name) && Target.Current.Arch == Arch.X64;
+        return Resolve(name, angled, pos) != null || Builtin.Contains(name) || (Intrinsics.Contains(name) || name == "cpuid.h") && Target.Current.Arch == Arch.X64;
     }
 
     // ---- #if ----

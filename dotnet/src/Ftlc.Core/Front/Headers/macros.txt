@@ -25,7 +25,7 @@ LDBL_EPSILON __LDBL_EPSILON__
 LDBL_TRUE_MIN __LDBL_DENORM_MIN__
 MB_CUR_MAX ((unsigned long)1)
 SIG_DFL ((__sighandler_t)0)
-SIG_IGN ((__sighandler_t)1)
+SIG_IGN ((__sighandler_t)-2)
 SIG_ERR ((__sighandler_t)-1)
 MAP_FAILED ((void*)-1)
 FP_NAN 0

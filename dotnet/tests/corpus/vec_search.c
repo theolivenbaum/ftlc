@@ -26,7 +26,11 @@ static NI long bit(const u32* s, u32 m) { long i = 0; while (!(s[i] & 64)) i++; 
 static NI int upto(const float* f, int n) { int i; for (i = 0; i < n; i++) if (!(f[i] < 3)) break; return i; }
 static NI u32 wraps(const u8* s, u32 from) { u32 i = from; while (s[(u8)i] != 9) i++; return i; }
 int main(void) {
+#ifdef __APPLE__   // larger pages
+  static char mem[4096]; char* page = mem;
+#else
   char* page = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); mprotect(page + 4096, 4096, PROT_NONE);
+#endif
   t_u8(page); t_i8(page); t_u16(page); t_i16(page); t_i32(page); t_u32(page); t_i64(page); t_u64(page); t_float(page); t_double(page);
   static char s[400]; static u32 u[400]; static float f[400];
   for (int o = 0; o < 40; o++) for (int d = 0; d < 200; d += 7) {

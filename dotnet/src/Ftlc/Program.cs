@@ -80,7 +80,7 @@ static async Task<int> Main(string[] args, CancellationToken ct)
     await runtime;
     byte[] image = Compiler.Compile(sources, new CompileOptions
     {
-        Level = level, IncludeDirs = include, Defines = defines, Symbols = symbols, Threads = threads, WholeRuntime = whole, OldC = oldC,
+        Level = level, IncludeDirs = include, Defines = defines, Symbols = symbols, Threads = threads, WholeRuntime = whole, OldC = oldC, OutputName = Path.GetFileName(output ?? "a.out"),
         Dump = emit == null ? null : f => { if (emit.Length == 0 || f.Name == emit) Console.WriteLine(f); },
     });
     if (time) await Console.Error.WriteLineAsync($"{Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {image.Length} bytes");

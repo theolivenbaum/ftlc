@@ -19,7 +19,7 @@ public sealed class FuncCode
 }
 
 /// <summary>x86-64 code for one function, for a CPU with AVX2, BMI2 and FMA.</summary>
-public sealed partial class Codegen(VectorPool vectors)
+public sealed partial class Codegen(VectorPool vectors) : ICodeGen
 {
     private const int S0 = R.R10, S1 = R.R11, F0 = 14, F1 = 15;     // never allocated
 
@@ -42,7 +42,7 @@ public sealed partial class Codegen(VectorPool vectors)
         f.Rebuild();
         f.Dominators();
         _fold = new Folding(f, optimize);
-        _ra = new RegAlloc(f, _fold);
+        _ra = new RegAlloc(f, _fold, X64Registers.Instance);
         _ra.Run();
         Layout();
         Prologue();
