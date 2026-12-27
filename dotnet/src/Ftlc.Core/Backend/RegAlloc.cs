@@ -8,7 +8,7 @@ namespace Ftlc.Backend;
 public sealed class Interval
 {
     public required Inst V;
-    public List<(int From, int To)> Ranges = [];    // sorted, disjoint; built back to front, then reversed
+    public List<(int From, int To)> Ranges = [];    // sorted, disjoint
     public double Weight;
     public int Reg = -1;
     public int Slot = -1;
@@ -22,17 +22,6 @@ public sealed class Interval
 
     public int Start => Ranges[0].From;
     public int End => Ranges[^1].To;
-
-    public void AddRange(int from, int to)
-    {
-        // Called with ever smaller positions.
-        if (Ranges.Count > 0 && Ranges[^1].From <= to)
-        {
-            var (f, t) = Ranges[^1];
-            Ranges[^1] = (Math.Min(f, from), Math.Max(t, to));
-        }
-        else Ranges.Add((from, to));
-    }
 
     public bool Covers(int p)
     {
@@ -95,88 +84,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             foreach (Inst i in b.Insts)
                 if (i.Ty != Ty.None && !fold.IsFolded(i)) values.Add(Of[i.Num] = new Interval { V = i, Float = IsFloat(i.Ty) });
 
-        // Which values live into each block.
-        int words = (n + 63) / 64, blocks = f.Blocks.Count;
-        var liveIn = new ulong[blocks][];
-        var liveOut = new ulong[blocks][];
-        var use = new ulong[blocks][];
-        var def = new ulong[blocks][];
-        for (int k = 0; k < blocks; k++)
-        {
-            (liveIn[k], liveOut[k], use[k], def[k]) = (new ulong[words], new ulong[words], new ulong[words], new ulong[words]);
-            Block b = f.Blocks[k];
-            for (int j = b.Insts.Count - 1; j >= 0; j--)
-            {
-                Inst i = b.Insts[j];
-                if (Of[i.Num] != null) { Set(def[k], i.Num); Clear(use[k], i.Num); }
-                if (i.Op == Op.Phi || fold.IsFolded(i)) continue;
-                fold.VisitUses(i, u => Set(use[k], u.Num));
-            }
-        }
-        var phiUse = new List<Inst>[blocks];
-        for (int k = 0; k < blocks; k++) phiUse[k] = [];
-        foreach (Block b in f.Blocks)
-            foreach (Inst i in b.Insts)
-            {
-                if (i.Op != Op.Phi) break;
-                for (int p = 0; p < i.Args!.Length; p++) fold.VisitValue(i.Args[p], phiUse[b.Preds[p].Order].Add);
-            }
-        for (bool changed = true; changed;)
-        {
-            changed = false;
-            for (int k = blocks - 1; k >= 0; k--)
-            {
-                ulong[] o = liveOut[k], i = liveIn[k];
-                foreach (Block s in f.Blocks[k].Succs)
-                {
-                    ulong[] si = liveIn[s.Order];
-                    for (int w = 0; w < words; w++) o[w] |= si[w];
-                }
-                foreach (Inst u in phiUse[k]) Set(o, u.Num);
-                for (int w = 0; w < words; w++)
-                {
-                    ulong v = use[k][w] | (o[w] & ~def[k][w]);
-                    if (v != i[w]) { i[w] = v; changed = true; }
-                }
-            }
-        }
-
-        // Ranges, from the end of the function to its start.
-        for (int k = blocks - 1; k >= 0; k--)
-        {
-            Block b = f.Blocks[k];
-            int from = 2 * first[k], to = 2 * last[k] + 2;
-            double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
-            for (int w = 0; w < words; w++)
-                for (ulong bits = liveOut[k][w]; bits != 0; bits &= bits - 1)
-                    Of[w * 64 + BitOperations.TrailingZeroCount(bits)]!.AddRange(from, to);
-            // An operand of a phi in the successor is read where the block jumps.
-            foreach (Inst u in phiUse[k])
-            {
-                Interval v = Of[u.Num]!;
-                if (!LiveInto(b, u)) Trim(v, from, 2 * last[k] + 1);
-                v.Weight += freq;
-            }
-            for (int j = b.Insts.Count - 1; j >= 0; j--)
-            {
-                Inst i = b.Insts[j];
-                if (Of[i.Num] is { } d)
-                {
-                    int at = i.Op is Op.Phi ? from : i.Op == Op.Arg ? 0 : 2 * i.Num + 1;
-                    if (d.Ranges.Count > 0 && d.Ranges[^1].From <= at) d.Ranges[^1] = (at, Math.Max(d.Ranges[^1].To, at + 1));
-                    else d.AddRange(at, at + 1);
-                    d.Weight += freq;
-                }
-                if (i.Op == Op.Phi || fold.IsFolded(i)) continue;
-                fold.VisitUses(i, u =>
-                {
-                    Interval v = Of[u.Num]!;
-                    v.AddRange(from, 2 * i.Num + 1);
-                    v.Weight += freq;
-                });
-            }
-        }
-        foreach (Interval v in values) v.Ranges.Reverse();
+        Live(values, first, last);
 
         // Registers that are destroyed while a value lives.
         var clobbers = new List<(int At, uint Int, uint Float)>();
@@ -192,21 +100,77 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         AddHints();
         List<Interval> webs = f.NoPromote ? values : Coalesce(values);
         Assign(webs);
+        if (Copies) Share(values);
         AssignSlots(webs);
         foreach (Interval v in values) if (v.Web is { } w) (v.Reg, v.Slot) = (w.Reg, w.Slot);
-
-        bool LiveInto(Block b, Inst u)
-        {
-            foreach (Block s in b.Succs) if (Has(liveIn[s.Order], u.Num)) return true;
-            return false;
-        }
     }
 
-    private static void Trim(Interval v, int from, int to)
+    /// <summary>Where values live. Each is followed from its uses back to where it is made (that is right in SSA form), so that the
+    /// cost is that of the ranges, not of blocks times values.</summary>
+    private void Live(List<Interval> values, int[] first, int[] last)
     {
-        // The range just added for the whole block ends at the jump, not after it.
-        var (f0, t0) = v.Ranges[^1];
-        if (f0 == from && t0 == to + 1) v.Ranges[^1] = (f0, to);
+        // The uses of all values, together by value: where they read, which is just before the end of a block for a phi's.
+        var start = new int[Count + 1];
+        var at = new List<(int V, int Pos, int Block)>();
+        foreach (Block b in f.Blocks)
+        {
+            double freq = Freq(b);
+            foreach (Inst i in b.Insts)
+            {
+                if (Of[i.Num] is { } d) d.Weight += freq;
+                if (i.Op == Op.Phi)
+                {
+                    for (int p = 0; p < i.Args!.Length; p++)
+                    {
+                        Block from = b.Preds[p];
+                        double w = Freq(from);
+                        fold.VisitValue(i.Args[p], u => Use(u, 2 * last[from.Order] + 1, from.Order, w));
+                    }
+                }
+                else if (!fold.IsFolded(i)) fold.VisitUses(i, u => Use(u, 2 * i.Num + 1, b.Order, freq));
+            }
+        }
+        void Use(Inst u, int pos, int block, double weight)
+        {
+            Of[u.Num]!.Weight += weight;
+            start[u.Num]++;
+            at.Add((u.Num, pos, block));
+        }
+        for (int k = 0, sum = 0; k <= Count; k++) (start[k], sum) = (sum, sum + start[k]);
+        var uses = new (int Pos, int Block)[at.Count];
+        var fill = start.AsSpan().ToArray();
+        foreach (var (v, pos, block) in at) uses[fill[v]++] = (pos, block);
+
+        // How far into each block the value lives; 0: not at all.
+        var end = new int[f.Blocks.Count];
+        var touched = new List<int>();
+        var work = new Stack<int>();
+        foreach (Interval v in values)
+        {
+            Inst i = v.V;
+            int home = i.Block.Order, made = i.Op == Op.Phi ? 2 * first[home] : i.Op == Op.Arg ? 0 : 2 * i.Num + 1;
+            touched.Clear();
+            void Reach(int block, int pos)
+            {
+                if (end[block] == 0)
+                {
+                    touched.Add(block);
+                    if (block != home) work.Push(block);
+                }
+                end[block] = Math.Max(end[block], pos);
+            }
+            for (int k = start[i.Num]; k < start[i.Num + 1]; k++) Reach(uses[k].Block, uses[k].Pos);
+            while (work.TryPop(out int b)) foreach (Block p in f.Blocks[b].Preds) Reach(p.Order, 2 * last[p.Order] + 2);
+            Reach(home, made + 1);
+            touched.Sort();
+            foreach (int b in touched)
+            {
+                int from = b == home ? made : 2 * first[b], to = end[b];
+                end[b] = 0;
+                if (v.Ranges.Count > 0 && v.Ranges[^1].To >= from) v.Ranges[^1] = (v.Ranges[^1].From, to); else v.Ranges.Add((from, to));
+            }
+        }
+        static double Freq(Block b) => Math.Pow(8, Math.Min(b.LoopDepth, 8));
     }
 
     private static int Lower(List<(int At, uint, uint)> l, int p)
@@ -220,23 +184,20 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         return lo;
     }
 
-    private static void Set(ulong[] s, int n) => s[n >> 6] |= 1UL << n;
-    private static void Clear(ulong[] s, int n) => s[n >> 6] &= ~(1UL << n);
-    private static bool Has(ulong[] s, int n) => (s[n >> 6] >> n & 1) != 0;
-
     public static readonly int[] IntArgs = [R.Rdi, R.Rsi, R.Rdx, R.Rcx, R.R8, R.R9];
 
     private void AddHints()
     {
         void Pair(Inst a, Inst b, double w)
         {
-            if (fold.IsFolded(a) || fold.IsFolded(b)) return;
+            (a, b) = (fold.Value(a), fold.Value(b));
+            if (a == b || fold.IsFolded(a) || fold.IsFolded(b)) return;
             Interval x = Of[a.Num]!, y = Of[b.Num]!;
             if (x.Float != y.Float) return;
             x.Hints.Add((y, -1, w));
             y.Hints.Add((x, -1, w));
         }
-        void Fixed(Inst a, int reg, double w) { if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
+        void Fixed(Inst a, int reg, double w) { a = fold.Value(a); if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
         foreach (Block b in f.Blocks)
         {
             double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
@@ -249,7 +210,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                         for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], Math.Pow(8, Math.Min(b.Preds[k].LoopDepth, 8)));
                         break;
                     case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor: Pair(i, i.A!, freq); Pair(i, i.B!, freq * 0.9); break;
-                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap: Pair(i, i.A!, freq); break;
+                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap or Op.Copy: Pair(i, i.A!, freq); break;
                     case Op.Select: Pair(i, i.C!, freq); Pair(i, i.B!, freq * 0.9); break;
                     case Op.Arg:
                     {
@@ -283,31 +244,85 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
                 if (i.Op != Op.Phi) break;
                 if (i.Uses == 0 || fold.IsFolded(i)) continue;
                 for (int k = 0; k < i.Args!.Length; k++)
-                    if (!fold.IsFolded(i.Args[k]) && i.Args[k] != i) pairs.Add((-b.Preds[k].LoopDepth, pairs.Count, Of[i.Num]!, Of[i.Args[k].Num]!));
+                    if (fold.Value(i.Args[k]) is var a && !fold.IsFolded(a) && a != i) pairs.Add((-b.Preds[k].LoopDepth, pairs.Count, Of[i.Num]!, Of[a.Num]!));
             }
         if (pairs.Count == 0) return values;
         pairs.Sort((x, y) => x.Freq != y.Freq ? x.Freq.CompareTo(y.Freq) : x.Order.CompareTo(y.Order));
         static Interval Root(Interval v) { while (v.Web != null) v = v.Web; return v; }
         var merged = new List<Interval>();
+        var webs = new HashSet<Interval>();
         foreach (var (_, _, a, b) in pairs)
         {
             // The members keep their own ranges: others ask them where they live.
             Interval x = Root(a), y = Root(b);
-            if (x == y || x.Float != y.Float || Overlap(x.Ranges, y.Ranges)) continue;
+            if (x == y || x.Float != y.Float || Meet(x.Ranges, y.Ranges)) continue;
             // What a call would push out of its register does not take others along.
             uint all = x.Float ? file.AllocatableFloat : file.Allocatable;
             if ((all & ~(x.Forbidden | y.Forbidden)) == 0 && ((all & ~x.Forbidden) != 0 || (all & ~y.Forbidden) != 0)) continue;
-            var w = new Interval { V = x.V, Float = x.Float, Weight = x.Weight + y.Weight, Forbidden = x.Forbidden | y.Forbidden, Ranges = Union(x.Ranges, y.Ranges), Hints = [.. x.Hints, .. y.Hints] };
-            x.Web = y.Web = w;
-            merged.Add(w);
+            // The longer one takes the other in, so that long chains cost no more than their length.
+            bool other = x.Ranges.Count < y.Ranges.Count;
+            Interval w = other ? y : x, less = other ? x : y;
+            if (!webs.Contains(w))
+            {
+                Interval of = w;
+                w = new Interval { V = of.V, Float = of.Float, Weight = of.Weight, Forbidden = of.Forbidden, Ranges = [.. of.Ranges], Hints = [.. of.Hints] };
+                of.Web = w;
+                webs.Add(w);
+                merged.Add(w);
+            }
+            w.V = x.V;
+            w.Weight += less.Weight;
+            w.Forbidden |= less.Forbidden;
+            w.Hints.AddRange(less.Hints);
+            Absorb(w.Ranges, less.Ranges);
+            less.Web = w;
         }
         if (merged.Count == 0) return values;
         foreach (Interval v in values) if (v.Web != null) v.Web = Root(v);
+        merged.RemoveAll(w => w.Web != null);
         foreach (Interval v in (IEnumerable<Interval>)[.. values, .. merged])
             for (int k = 0; k < v.Hints.Count; k++)
                 if (v.Hints[k].Other is { Web: not null } o) v.Hints[k] = (Root(o), -1, v.Hints[k].Weight);
         foreach (Interval w in merged) w.Hints.RemoveAll(h => h.Other == w);
-        return [.. values.Where(v => v.Web == null), .. merged.Where(w => w.Web == null)];
+        return [.. values.Where(v => v.Web == null), .. merged];
+    }
+
+    /// <summary>There are <see cref="Op.Copy"/>s in the function.</summary>
+    public bool Copies;
+
+    /// <summary>A copy without a register is the same value in the same slot as its source.</summary>
+    private void Share(List<Interval> values)
+    {
+        static Interval Root(Interval v) => v.Web ?? v;
+        foreach (Interval v in values)
+        {
+            if (v.V.Op != Op.Copy || v.Web != null || v.Reg >= 0 || v.V.Uses == 0) continue;
+            Interval s = Of[fold.Value(v.V.A!).Num]!, r = Root(s);
+            if (r.Reg >= 0 || r == v || r.V.Uses == 0 || (r != s && Overlap(v.Ranges, Others(r, s, values)))) continue;
+            v.Web = r;
+            v.Weight = 0;
+            r.Ranges = Merge(r.Ranges, v.Ranges);
+        }
+        // Whatever leads to one that moved in leads on.
+        foreach (Interval v in values) while (v.Web is { Web: { } w }) v.Web = w;
+    }
+
+    private static List<(int From, int To)> Others(Interval web, Interval but, List<Interval> values)
+    {
+        var l = new List<(int From, int To)>();
+        foreach (Interval v in values) if (v.Web == web && v != but) l = Merge(l, v.Ranges);
+        return l;
+    }
+
+    private static List<(int From, int To)> Merge(List<(int From, int To)> x, List<(int From, int To)> y)
+    {
+        var l = new List<(int From, int To)>(x.Count + y.Count);
+        for (int a = 0, b = 0; a < x.Count || b < y.Count;)
+        {
+            var r = b == y.Count || (a < x.Count && x[a].From < y[b].From) ? x[a++] : y[b++];
+            if (l.Count > 0 && l[^1].To >= r.From) l[^1] = (l[^1].From, Math.Max(l[^1].To, r.To)); else l.Add(r);
+        }
+        return l;
     }
 
     private static bool Overlap(List<(int From, int To)> x, List<(int From, int To)> y)
@@ -319,15 +334,39 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         return false;
     }
 
-    private static List<(int From, int To)> Union(List<(int From, int To)> x, List<(int From, int To)> y)
+    /// <summary>The same, by searching the longer one.</summary>
+    private static bool Meet(List<(int From, int To)> x, List<(int From, int To)> y)
     {
-        var l = new List<(int From, int To)>(x.Count + y.Count);
-        for (int a = 0, b = 0; a < x.Count || b < y.Count;)
+        if (x.Count > y.Count) (x, y) = (y, x);
+        if (x.Count * 8 > y.Count) return Overlap(x, y);
+        foreach (var (from, to) in x)
+            if (After(y, from) is var k && k < y.Count && y[k].From < to) return true;
+        return false;
+    }
+
+    /// <summary>The first range that ends after a position.</summary>
+    private static int After(List<(int From, int To)> t, int at)
+    {
+        int lo = 0, hi = t.Count;
+        while (lo < hi)
         {
-            var r = b == y.Count || (a < x.Count && x[a].From < y[b].From) ? x[a++] : y[b++];
-            if (l.Count > 0 && l[^1].To == r.From) l[^1] = (l[^1].From, r.To); else l.Add(r);
+            int m = (lo + hi) >> 1;
+            if (t[m].To <= at) lo = m + 1; else hi = m;
         }
-        return l;
+        return lo;
+    }
+
+    private static void Absorb(List<(int From, int To)> x, List<(int From, int To)> y)
+    {
+        foreach (var (from, to) in y)
+        {
+            int k = After(x, from);
+            bool left = k > 0 && x[k - 1].To == from, right = k < x.Count && x[k].From == to;
+            if (left && right) { x[k - 1] = (x[k - 1].From, x[k].To); x.RemoveAt(k); }
+            else if (left) x[k - 1] = (x[k - 1].From, to);
+            else if (right) x[k] = (from, x[k].To);
+            else x.Insert(k, (from, to));
+        }
     }
 
     /// <summary>The register that argument <paramref name="k"/> travels in; -1: the stack.</summary>
@@ -431,7 +470,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
             var slots = new List<List<(int, int)>>();
             foreach (Interval v in values)
             {
-                if (v.Reg >= 0 || (v.V.Uses == 0 && !v.V.HasEffect) || Vec.Bytes(v.V.Ty) != units * 8 && (units > 1 || v.V.IsVec)) continue;
+                if (v.Reg >= 0 || v.Web != null || (v.V.Uses == 0 && !v.V.HasEffect) || Vec.Bytes(v.V.Ty) != units * 8 && (units > 1 || v.V.IsVec)) continue;
                 int s = f.NoPromote || slots.Count > 400 ? -1 : slots.FindIndex(t => Fits(t, v));
                 if (s < 0) { s = slots.Count; slots.Add([]); }
                 Insert(slots[s], v);

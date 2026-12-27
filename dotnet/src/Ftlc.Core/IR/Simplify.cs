@@ -107,9 +107,9 @@ public sealed class Simplify(Function f)
         return i;
     }
 
-    private Inst Become(Inst i, Op op, Inst? a, Inst? b = null, long imm = 0)
+    private Inst Become(Inst i, Op op, Inst? a, Inst? b = null, long imm = 0, bool nsw = false)
     {
-        (i.Op, i.A, i.B, i.C, i.Imm) = (op, a, b, null, imm);
+        (i.Op, i.A, i.B, i.C, i.Imm, i.Nsw) = (op, a, b, null, imm, nsw);
         _changed = true;
         return Visit(i);
     }
@@ -118,7 +118,7 @@ public sealed class Simplify(Function f)
 
     private static bool Commutes(Op o) => o is Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.Eq or Op.Ne or Op.MulHS or Op.MulHU;
 
-    private static Op Mirror(Op o) => o switch
+    public static Op Mirror(Op o) => o switch
     {
         Op.Slt => Op.Sgt, Op.Sle => Op.Sge, Op.Sgt => Op.Slt, Op.Sge => Op.Sle, Op.Ult => Op.Ugt, Op.Ule => Op.Uge, Op.Ugt => Op.Ult, Op.Uge => Op.Ule, _ => o,
     };
@@ -130,7 +130,7 @@ public sealed class Simplify(Function f)
     };
 
     /// <summary>An upper bound of an I32 value read as unsigned, from how it was made.</summary>
-    private static uint Max(Inst i, int depth = 0) => i.Op switch
+    public static uint Max(Inst i, int depth = 0) => i.Op switch
     {
         Op.Const when i.Ty == Ty.I32 => (uint)i.Imm,
         Op.ZExt8 => 0xFF,
@@ -143,6 +143,38 @@ public sealed class Simplify(Function f)
         Op.Select when i.Ty == Ty.I32 && depth < 4 => Math.Max(Max(i.B!, depth + 1), Max(i.C!, depth + 1)),
         _ => uint.MaxValue,
     };
+
+    /// <summary>Bits that are zero for sure.</summary>
+    private static ulong Zeros(Inst i, int depth = 0) => i.Op switch
+    {
+        Op.Const => ~(ulong)i.Imm,
+        Op.And when depth < 4 => Zeros(i.A!, depth + 1) | Zeros(i.B!, depth + 1),
+        Op.Or or Op.Xor when depth < 4 => Zeros(i.A!, depth + 1) & Zeros(i.B!, depth + 1),
+        Op.Shl when i.B!.IsConst => (1ul << (int)(i.B.Imm & (i.Ty == Ty.I64 ? 63 : 31))) - 1,
+        _ => i.Ty == Ty.I32 ? ~(ulong)Max(i) : 0,
+    };
+
+    /// <summary>A value that agrees with this one in some bits, and takes less to compute.</summary>
+    private Inst Demand(Inst v, ulong bits, int depth = 0)
+    {
+        if (depth > 6) return v;
+        switch (v.Op)
+        {
+            case Op.Xor or Op.Or:
+                if ((bits & ~Zeros(v.B!)) == 0) return Demand(v.A!, bits, depth + 1);
+                if ((bits & ~Zeros(v.A!)) == 0) return Demand(v.B!, bits, depth + 1);
+                return v;
+            case Op.And when v.B!.IsConst && (bits & ~(ulong)v.B.Imm) == 0: return Demand(v.A!, bits, depth + 1);
+            case Op.Shr when v.B!.IsConst && v.B.Imm is > 0 and var n && n < (v.Ty == Ty.I64 ? 64 : 32):
+            {
+                ulong want = bits << (int)n;
+                if (v.Ty == Ty.I32) want &= uint.MaxValue;
+                Inst x = Demand(v.A!, want, depth + 1);
+                return x == v.A ? v : New(Op.Shr, v.Ty, x, v.B);
+            }
+            default: return v;
+        }
+    }
 
     private static uint Fill(uint v) => v == 0 ? 0 : uint.MaxValue >> BitOperations.LeadingZeroCount(v);
 
@@ -216,7 +248,7 @@ public sealed class Simplify(Function f)
         {
             case Op.Add: return Add(i, a!, b!);
             case Op.Sub:
-                if (b!.IsConst) return Become(i, Op.Add, a, C(t, unchecked(-b.Imm)));
+                if (b!.IsConst) return Become(i, Op.Add, a, C(t, unchecked(-b.Imm)), 0, i.Nsw && b.Imm != (t == Ty.I64 ? long.MinValue : int.MinValue));
                 if (a == b) return C(t, 0);
                 if (a is { IsConst: true, Imm: 0 }) return Become(i, Op.Neg, b);
                 if (a!.Op == Op.Add && a.A == b) return a.B!;
@@ -231,9 +263,9 @@ public sealed class Simplify(Function f)
                     if (b.Imm == 1) return a!;
                     if (b.Imm == -1) return Become(i, Op.Neg, a);
                     ulong m = t == Ty.I32 ? (uint)b.Imm : (ulong)b.Imm;
-                    if (BitOperations.IsPow2(m)) return Become(i, Op.Shl, a, C(Ty.I32, BitOperations.Log2(m)));
-                    if (a is { Op: Op.Mul, B.IsConst: true }) return Become(i, Op.Mul, a.A, C(t, a.B!.Imm * b.Imm));
-                    if (a is { Op: Op.Shl, B.IsConst: true } && a.B!.Imm is >= 0 and < 32) return Become(i, Op.Mul, a.A, C(t, b.Imm << (int)a.B.Imm));
+                    if (BitOperations.IsPow2(m)) return Become(i, Op.Shl, a, C(Ty.I32, BitOperations.Log2(m)), 0, i.Nsw && b.Imm > 0);
+                    if (a is { Op: Op.Mul, B.IsConst: true }) return Become(i, Op.Mul, a.A, C(t, a.B!.Imm * b.Imm), 0, i.Nsw && a.Nsw && In(t, (Int128)a.B.Imm * b.Imm));
+                    if (a is { Op: Op.Shl, B.IsConst: true } && a.B!.Imm is >= 0 and < 32) return Become(i, Op.Mul, a.A, C(t, b.Imm << (int)a.B.Imm), 0, i.Nsw && a.Nsw && In(t, (Int128)b.Imm << (int)a.B.Imm));
                 }
                 return i;
             case Op.And:
@@ -243,6 +275,7 @@ public sealed class Simplify(Function f)
                     if (b.Imm == 0) return b;
                     if (b.Imm == -1) return a!;
                     if (a is { Op: Op.And, B.IsConst: true }) return Become(i, Op.And, a.A, C(t, a.B!.Imm & b.Imm));
+                    if (Demand(a!, t == Ty.I32 ? (uint)b.Imm : (ulong)b.Imm) is var less && less != a) return Become(i, Op.And, less, b);
                     if (t == Ty.I32 && b.Imm >= 0 && Fill(Max(a!)) is var m && (m & ~(uint)b.Imm) == 0) return a!;
                     if (t == Ty.I32 && b.Imm == 0xFF) return Become(i, Op.ZExt8, a);
                     if (t == Ty.I32 && b.Imm == 0xFFFF) return Become(i, Op.ZExt16, a);
@@ -353,6 +386,8 @@ public sealed class Simplify(Function f)
                     double x = Fl(a), y = Fl(b);
                     return C(Ty.I32, i.Op switch { Op.FEq => x == y, Op.FNe => x != y, Op.FLt => x < y, _ => x <= y } ? 1 : 0);
                 }
+                // Never less than zero, whatever it is.
+                if (i.Op == Op.FLt && a.Op == Op.FAbs && b!.Op == Op.FConst && Fl(b) == 0) return C(Ty.I32, 0);
                 return i;
             case Op.FAdd or Op.FSub or Op.FMul or Op.FDiv:
                 if (b!.Op == Op.FConst)
@@ -424,6 +459,8 @@ public sealed class Simplify(Function f)
         return i;
     }
 
+    private static bool In(Ty t, Int128 v) => t == Ty.I32 ? v >= int.MinValue && v <= int.MaxValue : v >= long.MinValue && v <= long.MaxValue;
+
     private static bool Fits(long v) => v is >= int.MinValue / 2 and <= int.MaxValue / 2;
 
     private Inst Add(Inst i, Inst a, Inst b)
@@ -432,7 +469,7 @@ public sealed class Simplify(Function f)
         if (b.IsConst)
         {
             if (b.Imm == 0) return a;
-            if (a is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, a.A, C(t, a.B!.Imm + b.Imm));
+            if (a is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, a.A, C(t, a.B!.Imm + b.Imm), 0, i.Nsw && a.Nsw && In(t, (Int128)a.B.Imm + b.Imm));
             if (a.Op == Op.GlobalAddr && Fits(a.Imm + b.Imm) && a.Imm + b.Imm >= 0 && a.Imm + b.Imm <= a.Sym!.Ty.Size)
             {
                 (i.Op, i.A, i.B, i.Imm, i.Sym) = (Op.GlobalAddr, null, null, a.Imm + b.Imm, a.Sym);
@@ -442,8 +479,9 @@ public sealed class Simplify(Function f)
             return i;
         }
         // Constants move outward, where addresses take them.
-        if (a is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, New(Op.Add, t, a.A, b), a.B);
-        if (b is { Op: Op.Add, B.IsConst: true }) return Become(i, Op.Add, New(Op.Add, t, a, b.A), b.B);
+        // Not in signed int arithmetic, which would lose that it does not overflow.
+        if (a is { Op: Op.Add, B.IsConst: true } && !(t == Ty.I32 && i.Nsw && a.Nsw)) return Become(i, Op.Add, New(Op.Add, t, a.A, b), a.B);
+        if (b is { Op: Op.Add, B.IsConst: true } && !(t == Ty.I32 && i.Nsw && b.Nsw)) return Become(i, Op.Add, New(Op.Add, t, a, b.A), b.B);
         if (b.Op == Op.Neg) return Become(i, Op.Sub, a, b.A);
         if (a.Op == Op.Neg) return Become(i, Op.Sub, b, a.A);
         if (a.Op == Op.Sub && a.B == b) return a.A!;
@@ -496,6 +534,8 @@ public sealed class Simplify(Function f)
         if (eq && c == 0 && a.Op is Op.Sub or Op.Xor) return Become(i, i.Op, a.A, a.B);
         if (eq && a is { Op: Op.Xor, B.IsConst: true }) return Become(i, i.Op, a.A, C(a.Ty, c ^ a.B!.Imm));
         if (eq && c == 0 && a.Op is Op.Neg) return Become(i, i.Op, a.A, b);
+        if (a is { Op: Op.Add, Nsw: true, B.IsConst: true } && a.A!.Op != Op.Phi && i.Op is >= Op.Slt and <= Op.Sge && In(a.Ty, (Int128)c - a.B!.Imm))
+            return Become(i, i.Op, a.A, C(a.Ty, c - a.B.Imm));
         long min = a.Ty == Ty.I64 ? long.MinValue : int.MinValue, max = a.Ty == Ty.I64 ? long.MaxValue : int.MaxValue;
         switch (i.Op)
         {
@@ -561,7 +601,7 @@ public sealed class Simplify(Function f)
             {
                 // x - (x + bias & -m)
                 int k = BitOperations.Log2(m);
-                Inst bias = New(Op.Shr, t, New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
+                Inst bias = New(Op.Shr, t, k == 1 ? a : New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
                 return Become(i, Op.Sub, a, New(Op.And, t, New(Op.Add, t, a, bias), C(t, -(long)m)));
             }
             if (!multiply) return i;
@@ -571,7 +611,7 @@ public sealed class Simplify(Function f)
         if (BitOperations.IsPow2(mag))
         {
             int k = BitOperations.Log2(mag);
-            Inst bias = New(Op.Shr, t, New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
+            Inst bias = New(Op.Shr, t, k == 1 ? a : New(Op.Sar, t, a, C(Ty.I32, bits - 1)), C(Ty.I32, bits - k));
             Inst q = New(Op.Sar, t, New(Op.Add, t, a, bias), C(Ty.I32, k));
             return s < 0 ? Become(i, Op.Neg, q) : q;
         }
@@ -664,6 +704,12 @@ public sealed class Simplify(Function f)
             i.Imm += a.B.Imm;
             i.A = a.A;
             _changed = true;
+        }
+        if (i.A!.Op == Op.GlobalAddr && Summaries.Read(i) is { } v)
+        {
+            v.Block = _b;
+            _out.Add(v);
+            return v;
         }
         return i;
     }

@@ -3,7 +3,7 @@ using Ftlc.Front;
 
 namespace Ftlc.IR;
 
-public static class Passes
+public static partial class Passes
 {
     // ---- dead code ----
 
@@ -118,7 +118,7 @@ public static class Passes
         return false;
     }
 
-    private static bool Labelled(Function f, Block b) => f.HasLabels && Array.IndexOf(f.LabelBlocks, b) >= 0;
+    public static bool Labelled(Function f, Block b) => f.HasLabels && Array.IndexOf(f.LabelBlocks, b) >= 0;
 
     /// <summary>Small diamonds and triangles without effects become selects.</summary>
     public static bool IfConvert(Function f)
@@ -172,300 +172,11 @@ public static class Passes
         return true;
     }
 
-    /// <summary>Can run where the program would not have run it.</summary>
-    private static bool Speculable(Inst i) => i.IsPure && (i.Op is not (Op.SDiv or Op.UDiv or Op.SRem or Op.URem)
-        || (i.B is { IsConst: true, Imm: not (0 or -1) }));
-
-    // ---- common subexpressions, with loads ----
-
-    private readonly record struct Key(Op Op, Ty Ty, Inst? A, Inst? B, Inst? C, long Imm, object? Sym, Mem Mem, bool Signed);
-
-    private sealed class MemEntry { public Inst Base = null!; public long Off; public int Size; public Mem Mem; public Inst Value = null!; }
-
     public static int SizeOf(Mem m) => m switch { Mem.I8 => 1, Mem.I16 => 2, Mem.I32 or Mem.F32 => 4, Mem.V128 => 16, Mem.V256 => 32, _ => 8 };
 
-    public static (Inst Base, long Off) Root(Inst p, long off = 0)
-    {
-        while (p is { Op: Op.Add, B.IsConst: true }) { off += p.B.Imm; p = p.A!; }
-        if (p.Op == Op.GlobalAddr) return (p, off + p.Imm);
-        return (p, off);
-    }
-
-    private static bool Object(Inst p) => p.Op is Op.Alloca or Op.GlobalAddr;
-
-    /// <summary>Whether two accesses may touch the same bytes.</summary>
-    public static bool MayAlias(Inst a, long ao, long asz, Inst b, long bo, long bsz, HashSet<Inst> escaped)
-    {
-        bool same = a == b || (a.Op == Op.GlobalAddr && b.Op == Op.GlobalAddr && a.Sym == b.Sym);
-        if (same) return ao < bo + bsz && bo < ao + asz;
-        if (Object(a) && Object(b)) return false;
-        if (a.Op == Op.Alloca && !escaped.Contains(a)) return DerivesFrom(b);
-        if (b.Op == Op.Alloca && !escaped.Contains(b)) return DerivesFrom(a);
-        return true;
-
-        // An address computed with an index may still be inside the local.
-        static bool DerivesFrom(Inst p) => p.Op is not (Op.Load or Op.Call or Op.Arg or Op.GlobalAddr or Op.TlsAddr or Op.FuncAddr or Op.Const);
-    }
-
-    /// <summary>The locals whose address is stored, passed on, or compared: anything may point to them.</summary>
-    public static HashSet<Inst> Escaped(Function f)
-    {
-        var s = new HashSet<Inst>();
-        void E(Inst? p) { if (p != null && Root(p).Base is { Op: Op.Alloca } a) s.Add(a); }
-        foreach (Block b in f.Blocks)
-            foreach (Inst i in b.Insts)
-                switch (i.Op)
-                {
-                    case Op.Load: break;
-                    case Op.Store: E(i.B); break;
-                    case Op.MemCopy or Op.MemZero or Op.VMaskLoad or Op.VMaskStore: break;
-                    case Op.Add or Op.Sub or Op.Phi or Op.Select or >= Op.Eq and <= Op.Uge: break;
-                    default:
-                        E(i.A); E(i.B); E(i.C);
-                        if (i.Args != null) foreach (Inst a in i.Args) E(a);
-                        break;
-                }
-        // Through an index, a phi or a select an address can go further: a marked value is a derived pointer that leaks.
-        foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
-        bool changed = true;
-        while (changed)
-        {
-            changed = false;
-            foreach (Block b in f.Blocks)
-                foreach (Inst i in b.Insts)
-                {
-                    bool leaks = i.Op switch
-                    {
-                        Op.Load or Op.MemZero or Op.MemCopy or Op.VMaskLoad or Op.VMaskStore => false,
-                        Op.Store => false,
-                        Op.Add or Op.Sub or Op.Phi or Op.Select or Op.Trunc or Op.And or Op.Or or Op.Xor or Op.Mul or Op.Shl => i.Mark,
-                        >= Op.Eq and <= Op.Uge => false,
-                        _ => true,
-                    };
-                    void Leak(Inst? p)
-                    {
-                        if (p == null || p.Mark || p.Ty != Ty.I64) return;
-                        if (p.Op == Op.Alloca) { if (s.Add(p)) changed = true; return; }
-                        if (p.Op is Op.Add or Op.Sub or Op.Phi or Op.Select or Op.And or Op.Or or Op.Xor or Op.Mul or Op.Shl) { p.Mark = true; changed = true; }
-                    }
-                    if (i.Op == Op.Store) Leak(i.B);
-                    if (!leaks) continue;
-                    Leak(i.A); Leak(i.B); Leak(i.C);
-                    if (i.Args != null) foreach (Inst a in i.Args) Leak(a);
-                }
-        }
-        foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
-        return s;
-    }
-
-    /// <summary>The bytes an instruction may write: null base: anywhere.</summary>
-    private static bool Writes(Inst i, out Inst? at, out long off, out long size)
-    {
-        at = null; off = size = 0;
-        switch (i.Op)
-        {
-            case Op.Store: (at, off) = Root(i.A!, i.Imm); size = SizeOf(i.Mem); return true;
-            case Op.MemCopy or Op.MemZero: (at, off) = Root(i.A!); size = i.Imm; return true;
-            case Op.VMaskStore: (at, off) = Root(i.A!, i.Imm); size = SizeOf(i.B!.Ty == Ty.V256 ? Mem.V256 : Mem.V128); return true;
-            default: return i.WritesMemory;
-        }
-    }
-
-    private static bool Clobbers(Inst i, Inst b, long off, long size, HashSet<Inst> escaped)
-    {
-        if (!Writes(i, out Inst? at, out long wo, out long ws)) return false;
-        if (at == null) return !(b.Op == Op.Alloca && !escaped.Contains(b)) && !ReadOnly(b);
-        return MayAlias(at, wo, ws, b, off, size, escaped);
-    }
-
-    private static bool ReadOnly(Inst b) => b.Op == Op.GlobalAddr && b.Sym!.IsString;
-
-    public static bool Gvn(Function f)
-    {
-        f.Dominators();
-        HashSet<Inst> escaped = Escaped(f);
-        var table = new Dictionary<Key, List<Inst>>();
-        var avail = new List<MemEntry>?[f.Blocks.Count];
-        bool any = false;
-        foreach (Block b in f.Blocks)
-        {
-            // Memory facts flow along edges into blocks with a single predecessor.
-            List<MemEntry> mem = b.Preds.Count == 1 && avail[b.Preds[0].Order] is { } from && b != f.Entry && b.Preds[0].Order < b.Order ? [.. from] : [];
-            var o = new List<Inst>(b.Insts.Count);
-            foreach (Inst i in b.Insts)
-            {
-                i.ResolveOps();
-                if (i.Op == Op.Load && !i.Volatile)
-                {
-                    var (root, off) = Root(i.A!, i.Imm);
-                    int size = SizeOf(i.Mem);
-                    MemEntry? hit = null;
-                    foreach (MemEntry m in mem)
-                        if (m.Off == off && m.Mem == i.Mem && (m.Base == root || (root.Op == Op.GlobalAddr && m.Base.Op == Op.GlobalAddr && m.Base.Sym == root.Sym)) && m.Value.Ty == i.Ty) { hit = m; break; }
-                    if (hit != null)
-                    {
-                        any = true;
-                        if (i.Mem is Mem.I8 or Mem.I16 && !(hit.Value.Op == Op.Load && hit.Value.Signed == i.Signed && hit.Value.Mem == i.Mem))
-                        {
-                            (i.Op, i.A, i.Imm) = (i.Mem == Mem.I8 ? (i.Signed ? Op.SExt8 : Op.ZExt8) : i.Signed ? Op.SExt16 : Op.ZExt16, hit.Value, 0);
-                            o.Add(i);
-                        }
-                        else i.Fwd = hit.Value;
-                        continue;
-                    }
-                    mem.Add(new MemEntry { Base = root, Off = off, Size = size, Mem = i.Mem, Value = i });
-                    o.Add(i);
-                    continue;
-                }
-                if (i.WritesMemory)
-                {
-                    mem.RemoveAll(m => Clobbers(i, m.Base, m.Off, m.Size, escaped));
-                    if (i.Op == Op.Store && !i.Volatile && !(i.B!.IsVec && i.Mem < Mem.V128))
-                    {
-                        var (root, off) = Root(i.A!, i.Imm);
-                        mem.Add(new MemEntry { Base = root, Off = off, Size = SizeOf(i.Mem), Mem = i.Mem, Value = i.B! });
-                    }
-                    if (mem.Count > 64) mem.RemoveRange(0, 32);
-                    o.Add(i);
-                    continue;
-                }
-                if (i.IsPure)
-                {
-                    Inst? x = i.A, y = i.B;
-                    var key = new Key(i.Op, i.Ty, x, y, i.C, i.Imm, (object?)i.Sym ?? (object?)i.Fn ?? i.Bits, i.Mem, i.Signed);
-                    ref List<Inst>? l = ref CollectionsMarshal.GetValueRefOrAddDefault(table, key, out _);
-                    Inst? found = null;
-                    if (l != null) foreach (Inst c in l) if (c.Block == b || c.Block.Dominates(b)) { found = c; break; }
-                    if (found != null) { i.Fwd = found; any = true; continue; }
-                    (l ??= []).Add(i);
-                }
-                o.Add(i);
-            }
-            b.Insts = o;
-            avail[b.Order] = mem;
-        }
-        if (any) f.ResolveAll();
-        return any;
-    }
-
-    // ---- loops ----
-
-    /// <summary>Moves what does not change in a loop in front of it.</summary>
-    public static bool Licm(Function f)
-    {
-        Preheaders(f);
-        f.Dominators();
-        HashSet<Inst> escaped = Escaped(f);
-        bool any = false;
-        // Inner loops first: what leaves them can leave the outer ones next.
-        var loops = new Dictionary<Block, List<Block>>();
-        foreach (Block b in f.Blocks)
-            for (Block? h = b.LoopHead; h != null; h = Outer(h))
-                (CollectionsMarshal.GetValueRefOrAddDefault(loops, h, out _) ??= []).Add(b);
-        foreach (Block head in f.Blocks.Where(loops.ContainsKey).OrderByDescending(h => h.LoopDepth).ThenBy(h => h.Order).ToList())
-        {
-            List<Block> body = loops[head];
-            var inside = body.ToHashSet();
-            Block? pre = null;
-            foreach (Block p in head.Preds) if (!inside.Contains(p)) pre = pre == null ? p : head;
-            if (pre == null || pre == head || pre.Term.Op != Op.Br) continue;
-            var writes = new List<Inst>();
-            foreach (Block b in body) foreach (Inst i in b.Insts) if (i.WritesMemory) writes.Add(i);
-            var latches = head.Preds.Where(inside.Contains).ToList();
-            foreach (Block b in f.Blocks)
-            {
-                if (!inside.Contains(b)) continue;
-                bool always = latches.All(b.Dominates) && body.All(x => x == b || b.Dominates(x) || !Leaves(x, inside));
-                for (int k = 0; k < b.Insts.Count; k++)
-                {
-                    Inst i = b.Insts[k];
-                    bool ok = Speculable(i) && i.Op != Op.LabelAddr;
-                    if (!ok && i is { Op: Op.Load, Volatile: false })
-                    {
-                        var (root, off) = Root(i.A!, i.Imm);
-                        bool valid = always || (Object(root) && off >= 0 && off + SizeOf(i.Mem) <= (root.Op == Op.Alloca ? root.Imm : root.Sym!.Ty.Size));
-                        ok = valid && !writes.Exists(w => Clobbers(w, root, off, SizeOf(i.Mem), escaped));
-                    }
-                    if (!ok || !Out(i.A) || !Out(i.B) || !Out(i.C)) continue;
-                    b.Insts.RemoveAt(k--);
-                    i.Block = pre;
-                    pre.Insts.Insert(pre.Insts.Count - 1, i);
-                    any = true;
-                }
-            }
-            bool Out(Inst? x) => x == null || !inside.Contains(x.Block);
-        }
-        return any;
-
-        static bool Leaves(Block x, HashSet<Block> inside)
-        {
-            foreach (Block s in x.Succs) if (!inside.Contains(s)) return true;
-            return x.Succs.Length == 0;
-        }
-
-        Block? Outer(Block h)
-        {
-            // The loop around h: the one whose header is the nearest dominating header that h is inside of.
-            return OuterOf(f, h);
-        }
-    }
-
-    private static Block? OuterOf(Function f, Block h)
-    {
-        for (Block? d = h.Idom; d != null; d = d == f.Entry ? null : d.Idom)
-        {
-            // d heads a loop that contains h: some back edge of d is reachable from h, which the depth tells.
-            if (d.LoopHead == d && d.LoopDepth < h.LoopDepth && Contains(d, h)) return d;
-        }
-        return null;
-    }
-
-    private static bool Contains(Block head, Block b)
-    {
-        var seen = new HashSet<Block> { head };
-        var work = new Stack<Block>();
-        foreach (Block p in head.Preds) if (head.Dominates(p)) work.Push(p);
-        while (work.TryPop(out Block? x))
-        {
-            if (!seen.Add(x)) continue;
-            if (x == b) return true;
-            foreach (Block p in x.Preds) work.Push(p);
-        }
-        return b == head;
-    }
-
-    /// <summary>Gives every loop one entering edge, from a block of its own.</summary>
-    public static void Preheaders(Function f)
-    {
-        f.Rebuild();
-        f.Dominators();
-        bool any = false;
-        foreach (Block h in f.Blocks.ToArray())
-        {
-            if (!h.Preds.Exists(h.Dominates) || h == f.Entry) continue;
-            var outside = h.Preds.Where(p => !h.Dominates(p)).ToList();
-            if (outside.Count == 0 || outside.Exists(p => p.Term.Op == Op.IndirectBr) || (outside.Count == 1 && outside[0].Term.Op == Op.Br)) continue;
-            Block pre = f.NewBlock();
-            foreach (Inst p in h.Insts)
-            {
-                if (p.Op != Op.Phi) break;
-                Inst v;
-                if (outside.Count == 1) v = p.Args![h.Preds.IndexOf(outside[0])];
-                else v = pre.Add(new Inst(Op.Phi, p.Ty) { Args = [.. outside.Select(x => p.Args![h.Preds.IndexOf(x)])] });
-                p.Args = [.. p.Args!, v];
-            }
-            pre.Preds = [.. outside];
-            pre.Add(new Inst(Op.Br, Ty.None) { Targets = [h] });
-            foreach (Block o in outside)
-            {
-                Block[] t = o.Term.Targets!;
-                for (int k = 0; k < t.Length; k++) if (t[k] == h) t[k] = pre;
-            }
-            h.Preds = [.. h.Preds, pre];
-            any = true;
-        }
-        if (any) f.Rebuild();
-    }
+    /// <summary>Can run where the program would not have run it.</summary>
+    public static bool Speculable(Inst i) => i.IsPure && (i.Op is not (Op.SDiv or Op.UDiv or Op.SRem or Op.URem)
+        || (i.B is { IsConst: true, Imm: not (0 or -1) }));
 
     // ---- switches ----
 
@@ -558,6 +269,20 @@ public static class Passes
             }
         }
         f.Rebuild();
+    }
+
+    /// <summary>A comparison that several branches use happens at each: that takes no register, and no second test.</summary>
+    public static void Tests(Function f)
+    {
+        f.CountUses();
+        foreach (Block b in f.Blocks)
+            if (b.Term is { Op: Op.CondBr, A: { IsCmp: true } c } t && (c.Uses > 1 || c.Block != b) && (c.B!.IsConst || c.Block == b))
+            {
+                Inst x = c.Clone();
+                x.Block = b;
+                b.Insts.Insert(b.Insts.Count - 1, x);
+                t.A = x;
+            }
     }
 
     /// <summary>An indirect jump cannot do moves for the one target it takes: the phis there go through memory.</summary>

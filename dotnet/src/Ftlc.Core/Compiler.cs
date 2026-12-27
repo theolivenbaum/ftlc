@@ -110,6 +110,7 @@ public sealed partial class Compiler
     private readonly List<Func> _order = [];
     private readonly HashSet<Func> _seen = [];
     private readonly HashSet<Var> _vars = [];
+    private readonly Gates _gates;
 
     private Compiler(CompileOptions o, bool cxx)
     {
@@ -120,6 +121,7 @@ public sealed partial class Compiler
         _map = new SourceMap(lib?.Map ?? rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
+        _gates = new Gates(_prog, o.WholeRuntime, Refs);
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -238,16 +240,16 @@ public sealed partial class Compiler
         BackEnd back = BackEnd.Current;
         if (_o.Listing) foreach (Func f in _prog.Funcs) if (Listed(f)) _parser.Refer(f);
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
-        _parser.ParseReferenced(["__ftl_exit", .. back.Roots, .. Guard]);
+        foreach (string f in (IEnumerable<string>)["__ftl_exit", .. back.Roots, .. Guard]) if (_prog.Runtime.TryGetValue(f, out Func? root)) _parser.Refer(root);
         _parser.ResolveFallbacks();
-        _parser.ParseReferenced([]);
+        _parser.ReadReferenced();
 
         // Lowering finds what is reachable, in one order whatever happens later.
         Func exit = _prog.Runtime["__ftl_exit"], main = _prog.Main ?? exit;
         _listed = _o.Listing ? _prog.Funcs.FindAll(Listed) : [];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding };
+        var lower = new Lower(_map, RuntimeFunction, LibraryVariable, LibraryFunction) { MissingAborts = _o.WholeRuntime, Debug = _o.Debug || _o.Facts != null, DebugVars = _o.Debug && _o.Level == 0, Checks = _o.Checks, Rounding = _o.Rounding, Wrapv = _o.Wrapv, AnyAlias = _o.AnyAlias || _prog.AnyAlias, RuntimeVar = RuntimeVar };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -264,22 +266,27 @@ public sealed partial class Compiler
                 foreach (string c in back.Callees(f)) Reach(RuntimeFunction(c));
                 continue;
             }
+            Parse(f);
             if (!f.HasBody) continue;       // an error, if it is still used in the end
             Function ir = lower.Run(f);
             Verify(ir, "lowering");
             if (_o.Facts != null) ir.Facts = new FunctionFacts { Before = SizeOf(ir) };
             functions.Add(ir);
-            Refs(ir);
+            _gates.Follow(ir);
         }
+        _gates.Decide(functions, _vars);
 
         Lower.PruneChecks(functions);
         UndefinedVars(lower);
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
-            if (_o.Level > 1) new Inliner(functions, _o.Level).Run();
+            Summaries.Globals(functions, _vars);
+            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level).Run();
             functions = Live(functions, main, exit);
+            Summaries.Globals(functions, _vars);
             Each(functions, f => Optimizer.Late(f, _o.Level));
+            functions = Live(functions, main, exit);
         }
         UndefinedFuncs(lower);
         if (_engine is { Errors: > 0 }) return [];
@@ -330,9 +337,7 @@ public sealed partial class Compiler
     private Func RuntimeFunction(string name)
     {
         if (!_prog.Runtime.TryGetValue(name, out Func? f)) throw new CompileError($"error: the runtime has no '{name}'");
-        _parser.Refer(f);
-        _parser.ParseReferenced([]);
-        return f;
+        return _parser.Refer(f);
     }
 
     private Var LibraryVariable(string name) => _parser.LibraryVariable(name);
@@ -340,7 +345,7 @@ public sealed partial class Compiler
     private Func LibraryFunction(string name)
     {
         Func f = _parser.LibraryFunction(name);
-        _parser.ParseReferenced([]);
+        _parser.ReadReferenced();
         return f;
     }
 
@@ -349,10 +354,15 @@ public sealed partial class Compiler
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
             if (!f.HasBody || Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal)) continue;
-            // A system other than Linux lacks some of its calls.
-            try { Reach(RuntimeFunction(f.Name)); }
-            catch (CompileError e) when (Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
+            Reach(RuntimeFunction(f.Name));
         }
+    }
+
+    private void Parse(Func f)
+    {
+        try { _parser.Need(f); }
+        // Of all of the runtime: a system other than Linux lacks some of its calls.
+        catch (CompileError e) when (_o.WholeRuntime && Target.Current.Os != Os.Linux && (e.Message.Contains("'__FTL_NR_") || e.Message.Contains("f128'"))) { }
     }
 
     private void ReachRoots(Func main, Func exit)
@@ -369,13 +379,23 @@ public sealed partial class Compiler
     {
         f = f.Resolved;
         if (f.Weak && !f.HasBody) return;
-        if (_seen.Add(f)) _order.Add(f);
+        if (!_seen.Add(f)) return;
+        _order.Add(f);
+        if (f is { Runtime: true, Name: "__ftl_thread_create" }) _gates.Open("threads");
+    }
+
+    private readonly Dictionary<string, Var> _runtimeVars = [];
+
+    private Var RuntimeVar(string name)
+    {
+        if (!_runtimeVars.TryGetValue(name, out Var? v)) _runtimeVars[name] = v = _prog.Globals.Find(v => v.Runtime && v.Defined && v.Name == name) ?? throw new InvalidOperationException(name);
+        return v;
     }
 
     private void Reach(in CodeReloc r)
     {
         if (r.Fn != null) Reach(r.Fn);
-        if (r.Sym != null) ReachVar(r.Sym);
+        if (r.Sym != null) { _gates.Written(r.Sym.Resolved); r.Sym.Resolved.InAsm = true; ReachVar(r.Sym); }
     }
 
     private void ReachVar(string name)
@@ -389,22 +409,27 @@ public sealed partial class Compiler
         if (v is { Weak: true, Defined: false }) return;
         if (!_vars.Add(v)) return;
         if (v.Host != null) ReachVar(v.Host);
+        if (v.Runtime && (v.Relocs.Count > 0 || v.Data != null && v.Data.AsSpan().ContainsAnyExcept((byte)0))) _gates.Written(v);
         foreach (Reloc r in v.Relocs)
         {
             if (r.Fn != null) Reach(r.Fn);
             if (r.Label != null) Reach(r.Label.Owner!);
-            if (r.Target != null) ReachVar(r.Target);
+            if (r.Target != null) { _gates.Written(r.Target.Resolved); ReachVar(r.Target); }
         }
     }
 
     private void Refs(Function f)
     {
-        foreach (Block b in f.Blocks)
-            foreach (Inst i in b.Insts)
-            {
-                if (i.Fn != null) Reach(i.Fn);
-                if (i.Sym != null) ReachVar(i.Sym);
-            }
+        foreach (Block b in f.Blocks) Refs(b);
+    }
+
+    private void Refs(Block b)
+    {
+        foreach (Inst i in b.Insts)
+        {
+            if (i.Fn != null) Reach(i.Fn);
+            if (i.Sym is { Gate: null } v) ReachVar(v);
+        }
     }
 
     /// <summary>The functions that are still used after inlining.</summary>

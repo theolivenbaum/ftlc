@@ -11,7 +11,7 @@ namespace Ftlc.IR;
 public sealed partial class LoopVectorizer
 {
     private readonly Function _f;
-    private readonly Loop _l;
+    private readonly LoopShape _l;
     private readonly bool _outer;
     private readonly int _bytes = Target.Current.VectorBytes;   // of a register
 
@@ -21,7 +21,7 @@ public sealed partial class LoopVectorizer
         if (f.NoPromote || f.HasLabels || Target.Current.VectorBytes == 0) return false;
         bool any = false;
         foreach (Block b in f.Blocks) b.Mark = false;
-        Passes.Preheaders(f);
+        LoopPasses.Preheaders(f);
         f.Dominators();
         if (!f.Blocks.Exists(b => b.LoopDepth > 0)) return false;
         var done = new HashSet<Block>();
@@ -32,7 +32,7 @@ public sealed partial class LoopVectorizer
             foreach (Block h in f.Blocks.Where(b => b.LoopHead == b && !b.Vector && !done.Contains(b)).OrderByDescending(b => b.LoopDepth).ThenBy(b => b.Order).ToList())
             {
                 done.Add(h);
-                if (Loop.At(f, h) is not { } l) continue;
+                if (LoopShape.At(f, h) is not { } l) continue;
                 bool ok = false;
                 if (l.Innermost)
                 {
@@ -52,7 +52,7 @@ public sealed partial class LoopVectorizer
                 if (!ok) continue;
                 any = again = true;
                 f.Rebuild();
-                Passes.Preheaders(f);
+                LoopPasses.Preheaders(f);
                 f.Dominators();
                 break;
             }
@@ -60,14 +60,14 @@ public sealed partial class LoopVectorizer
         return any;
     }
 
-    private static Loop? Outer(Function f, Loop l)
+    private static LoopShape? Outer(Function f, LoopShape l)
     {
         for (Block? d = l.Head.Idom; d != null; d = d == f.Entry ? null : d.Idom)
-            if (d.LoopHead == d && d.LoopDepth == l.Head.LoopDepth - 1) return Loop.At(f, d) is { } o && o.In.Contains(l.Head) ? o : null;
+            if (d.LoopHead == d && d.LoopDepth == l.Head.LoopDepth - 1) return LoopShape.At(f, d) is { } o && o.In.Contains(l.Head) ? o : null;
         return null;
     }
 
-    private LoopVectorizer(Function f, Loop l, bool outer) { _f = f; _l = l; _outer = outer; }
+    private LoopVectorizer(Function f, LoopShape l, bool outer) { _f = f; _l = l; _outer = outer; }
 
     private bool Inside(Inst v) => _l.In.Contains(v.Block);
 

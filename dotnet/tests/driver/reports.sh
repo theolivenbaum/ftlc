@@ -13,7 +13,7 @@ cat > f.c <<'E'
 static inline int sq(int x) { return x * x; }
 int fact(int n) { return n < 2 ? 1 : n * fact(n - 1); }
 __attribute__((noinline)) int big(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += sq(a[i]) ^ s; return s; }
-int main(void) { int *p = malloc(40); for (int i = 0; i < 10; i++) p[i] = fact(i % 5); printf("%d\n", big(p, 10)); free(p); return 0; }
+int main(int c, char **v) { int *p = malloc(40); for (int i = 0; i < 10; i++) p[i] = fact(i % 5 + c); printf("%d\n", big(p, 10)); free(p); return 0; }
 E
 try -O2 --facts=f.json f.c -o f
 launch ./f

@@ -25,7 +25,7 @@ public sealed class VectorSearch
     public static bool Run(Function f)
     {
         if (f.NoPromote || f.HasLabels || Target.Current.VectorBytes == 0) return false;
-        Passes.Preheaders(f);
+        LoopPasses.Preheaders(f);
         f.Dominators();
         bool any = false;
         foreach (Block h in f.Blocks.Where(b => b.LoopHead == b && !b.Vector).ToList())

@@ -18,7 +18,7 @@ public sealed class Slp
     }
 
     private readonly Function _f;
-    private readonly HashSet<Inst> _escaped;
+    private Alias? _alias;                               // until the next change
     private readonly HashSet<Inst> _elsewhere;           // values that other blocks, or phis, use
     private Dictionary<Inst, List<Inst>> _users = [];    // in this block
     private Block _b = null!;
@@ -27,7 +27,7 @@ public sealed class Slp
     private Inst[] _stores = [];
     private readonly List<Node> _nodes = [];
 
-    private Slp(Function f) => (_f, _escaped, _elsewhere) = (f, Passes.Escaped(f), UsedElsewhere(f));
+    private Slp(Function f) => (_f, _elsewhere) = (f, UsedElsewhere(f));
 
     public static bool Run(Function f)
     {
@@ -49,7 +49,7 @@ public sealed class Slp
     }
 
     private static int Size(Mem m) => Passes.SizeOf(m);
-    private static (Inst Base, long Off) At(Inst i) => Passes.Root(i.A!, i.Imm);
+    private static (Inst Base, long Off) At(Inst i) => Alias.Strip(i.A!) is var (at, off) && at.Op == Op.GlobalAddr ? (at, off + at.Imm + i.Imm) : (at, off + i.Imm);
     private static bool SameBase(Inst a, Inst b) => a == b || a.Op == Op.GlobalAddr && b.Op == Op.GlobalAddr && a.Sym == b.Sym;
 
     private readonly HashSet<(Inst, int)> _tried = [];
@@ -92,9 +92,8 @@ public sealed class Slp
     private bool Overlap(Inst i, Inst at)
     {
         if (i.Op is not (Op.Load or Op.Store) || i.Volatile) return true;
-        var (a, ao) = At(i);
-        var (b, bo) = At(at);
-        return Passes.MayAlias(a, ao, Size(i.Mem), b, bo, Size(at.Mem), _escaped);
+        _alias ??= new Alias(_f);
+        return _alias.MayOverlap(Alias.Place.Of(i), Alias.Place.Of(at));
     }
 
     private bool StoresCanWait()
@@ -366,6 +365,7 @@ public sealed class Slp
         }
         _b.Insts = r;
         _f.Renumber();
+        _alias = null;
 
         Inst Lane(Inst v, int k)
         {
