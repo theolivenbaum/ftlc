@@ -661,6 +661,31 @@ public sealed partial class Parser
         AddAsm(a, null, [], pos);
     }
 
+    /// <summary>A naked function is its asm statements and nothing else: as if a file-scope asm defined it.</summary>
+    private void NakedBody(Func f)
+    {
+        int pos = P;
+        var text = new StringBuilder();
+        if (!f.Static) text.Append(".globl ").Append(f.LinkName).Append('\n');
+        if (f.Weak) text.Append(".weak ").Append(f.LinkName).Append('\n');
+        text.Append(f.LinkName).Append(":\n");
+        Expect(Tok.LBrace);
+        while (!Accept(Tok.RBrace))
+        {
+            if (!AcceptKw(Kw.Asm)) throw Err("the body of a naked function can contain only basic asm statements");
+            while (AcceptKw(Kw.Volatile) || AcceptKw(Kw.Inline)) { }
+            Expect(Tok.LParen);
+            text.Append(AsmString()).Append('\n');
+            if (K != Tok.RParen) throw Err("the asm of a naked function cannot have operands");
+            Advance();
+            Expect(Tok.Semi);
+        }
+        var a = new AttAssembler();
+        try { a.Run(text.ToString(), AsmFile); }
+        catch (AsmError e) { throw e.Invalid ? Err(pos, $"invalid inline assembly: {e.Message}") : Unsupported(pos, $"{e.Message} in inline assembly"); }
+        AddAsm(a, null, [], pos);
+    }
+
     /// <summary>Gives each section of an assembled text a place: code in a function, data in a variable.</summary>
     private void AddAsm(AttAssembler a, Func? code, Dictionary<string, Const> operands, int pos)
     {

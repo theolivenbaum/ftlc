@@ -7,7 +7,7 @@ public sealed partial class Parser
 {
     private struct Attrs
     {
-        public bool Packed, PackStruct, MsStruct, NoInline, AlwaysInline, NoReturn, Weak, Transparent, GnuInline;
+        public bool Packed, PackStruct, MsStruct, NoInline, AlwaysInline, NoReturn, Weak, Naked, Transparent, GnuInline;
         public int Align;
         public long VectorSize;
         public string? Mode, Alias, Section;
@@ -118,7 +118,8 @@ public sealed partial class Parser
             case "noreturn": a.NoReturn = true; break;
             case "weak": a.Weak = true; break;
             case "transparent_union": a.Transparent = true; break;
-            case "naked" or "ifunc" or "weakref" or "scalar_storage_order" or "ms_abi" or "hardbool" or "strub" or "target_clones" or "interrupt":
+            case "naked": a.Naked = true; break;
+            case "ifunc" or "weakref" or "scalar_storage_order" or "ms_abi" or "hardbool" or "strub" or "target_clones" or "interrupt":
                 throw Unsupported(pos, $"attribute '{n}'");
         }
     }

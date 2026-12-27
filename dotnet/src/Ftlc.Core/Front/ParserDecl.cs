@@ -637,6 +637,7 @@ public sealed partial class Parser
                 Func f = DeclareFunction(d, s, t);
                 if (K == Tok.LBrace)
                 {
+                    if (d.A.Naked) { NakedBody(f); return; }
                     if (f.HasBody && f.Unit != _unit && (s.Inline || f.Inline)) f = InlineAgain(d, s, t, f);
                     if (f.HasBody && !f.Weak) throw Err(d.Pos, $"redefinition of '{f.Name}'");
                     if (f.HasBody && d.A.Weak)
