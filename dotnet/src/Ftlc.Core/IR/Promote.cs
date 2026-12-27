@@ -38,29 +38,100 @@ public static class Promote
 
     private static bool AddSlot(Info i, long off, int size)
     {
-        // False when it changes nothing; sets Ok to false on a partial overlap.
-        if (i.Slots.TryGetValue(off, out int have))
-        {
-            if (have != size) i.Ok = false;
-            return false;
-        }
+        // False when it changes nothing; sets Ok to false on a partial overlap. Of an integer and its parts, the parts are the slots.
+        if (i.Slots.TryGetValue(off, out int have) && have == size) return false;
+        long from = off, to = off + size;
+        int inside = 0;
         foreach (var (o, s) in i.Slots)
-            if (o < off + size && off < o + s) { i.Ok = false; return false; }
-        if (i.Slots.Count >= 48) { i.Ok = false; return false; }
-        i.Slots.Add(off, size);
-        return true;
+        {
+            if (o >= off + size || off >= o + s) continue;
+            if (s > 8 || size > 8) { i.Ok = false; return false; }
+            if (o <= off && off + size <= o + s) (from, to) = (o, o + s);
+            else if (o < off || o + s > off + size) { i.Ok = false; return false; }
+            else inside++;
+        }
+        if (inside == 0 && from == off && to == off + size)
+        {
+            if (i.Slots.Count >= 48) { i.Ok = false; return false; }
+            i.Slots.Add(off, size);
+            return true;
+        }
+        bool more = false;
+        if (inside == 0) { i.Slots.Remove(from); i.Slots.Add(off, size); more = true; }
+        int parts = 0;
+        for (long at = from; at < to; parts++)
+        {
+            if (i.Slots.TryGetValue(at, out int s)) { at += s; continue; }
+            long limit = to;
+            foreach (long so in i.Slots.Keys) if (so > at) { limit = Math.Min(limit, so); break; }
+            int n = 4;
+            while (n > limit - at || at % n != 0) n /= 2;
+            i.Slots.Add(at, n);
+            more = true;
+            at += n;
+        }
+        i.Whole = false;
+        if (parts > 4 || i.Slots.Count > 48) i.Ok = false;
+        return more && i.Ok;
+    }
+
+    private static Ty IntTy(Ty t) => t switch { Ty.F64 => Ty.I64, Ty.F32 => Ty.I32, _ => t };
+
+    /// <summary>A load of several slots: puts their values together. The instruction itself makes the result.</summary>
+    private static void Together(Inst i, Info n, long off, Func<Inst, Inst> put)
+    {
+        Ty t = IntTy(i.Ty);
+        int size = SizeOf(i.Mem), full = t == Ty.I64 ? 8 : 4;
+        Inst? all = null;
+        for (int at = 0; at < size;)
+        {
+            int s = n.Slots[off + at];
+            bool signed = i.Signed && at + s == size && size < full;
+            Inst v = put(new Inst(Op.Load, Ty.I32) { A = n.Parts![off + at], Mem = IntMem(s), Signed = signed });
+            if (t == Ty.I64) v = put(new Inst(signed ? Op.SExt : Op.ZExt, t) { A = v });
+            if (at > 0) v = put(new Inst(Op.Shl, t) { A = v, B = put(new Inst(Op.Const, Ty.I32) { Imm = at * 8 }) });
+            at += s;
+            if (all == null) { all = v; continue; }
+            if (at < size || t != i.Ty) { all = put(new Inst(Op.Or, t) { A = all, B = v }); continue; }
+            (i.Op, i.A, i.B) = (Op.Or, all, v);
+        }
+        if (i.Op == Op.Load) (i.Op, i.A) = (Op.BitsF, all);
+        (i.Mem, i.Imm, i.Signed, i.Tag) = (default, 0, false, 0);
+        put(i);
+    }
+
+    /// <summary>A store to several slots.</summary>
+    private static void Apart(Inst i, Info n, long off, Func<Inst, Inst> put)
+    {
+        Inst v = i.B!;
+        Ty t = IntTy(v.Ty);
+        if (t != v.Ty) v = put(new Inst(Op.FBits, t) { A = v });
+        int size = SizeOf(i.Mem);
+        for (int at = 0; at < size;)
+        {
+            int s = n.Slots[off + at];
+            Inst x = at == 0 ? v : put(new Inst(Op.Shr, t) { A = v, B = put(new Inst(Op.Const, Ty.I32) { Imm = at * 8 }) });
+            if (t == Ty.I64) x = put(new Inst(Op.Trunc, Ty.I32) { A = x });
+            put(new Inst(Op.Store, Ty.None) { A = n.Parts![off + at], B = x, Mem = IntMem(s) });
+            at += s;
+        }
     }
 
     /// <summary>Marks the locals that are not only read and written as a whole.</summary>
     private static bool Pieces(Function f)
     {
-        foreach (Inst i in f.Entry.Insts) if (i.Op == Op.Alloca) i.Mark = false;
+        foreach (Inst i in f.Entry.Insts) if (i.Op == Op.Alloca) (i.Mark, i.Num) = (false, 0);
         bool any = false;
         void Other(Inst? x) { if (x is { Op: Op.Alloca }) any = x.Mark = true; }
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
             {
                 if (i.Op is not (Op.Load or Op.Store) || i.Imm != 0) Other(i.A);
+                else if (i.A is { Op: Op.Alloca } a0)
+                {
+                    int size = SizeOf(i.Mem);
+                    if (a0.Num == 0) a0.Num = size; else if (a0.Num != size) Other(a0);
+                }
                 Other(i.B); Other(i.C);
                 if (i.Args != null) foreach (Inst a in i.Args) Other(a);
             }
@@ -203,7 +274,12 @@ public static class Promote
             {
                 switch (i.Op)
                 {
-                    case Op.Load or Op.Store when Of(i.A, out long off) is { Parts: { } parts }:
+                    case Op.Load or Op.Store when Of(i.A, out long off) is { Parts: { } parts } n:
+                        if (n.Slots[off + i.Imm] != SizeOf(i.Mem))
+                        {
+                            if (i.Op == Op.Load) Together(i, n, off + i.Imm, Put); else Apart(i, n, off + i.Imm, Put);
+                            break;
+                        }
                         i.A = parts[off + i.Imm];
                         i.Imm = 0;
                         o.Add(i);
