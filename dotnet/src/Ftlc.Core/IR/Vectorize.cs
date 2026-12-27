@@ -213,7 +213,10 @@ public sealed partial class LoopVectorizer
         public HashSet<Inst> Nodes = [];    // from the phi (not in it) to the value for the next iteration
         public bool Ordered;                // floating point: one addition after another
         public List<(Inst I, Inst X)> Chain = [];   // the ordered ones, first to last
-        public Op Ext;                      // the cycle ends in this extension of the low bits
+        public int Bits;                    // of a lane
+        public List<Inst> Exts = [];        // extensions of the low bits, on the way
+        public bool Low;                    // only the low bits of the phi are right, and nothing looks at the others
+        public Range Values;                // minimum, maximum: of all that is compared
         public Dictionary<Inst, Special> Specials = [];
     }
 
@@ -268,11 +271,34 @@ public sealed partial class LoopVectorizer
             r.Ordered = true;
             return Closed(r, next) && r.Chain.TrueForAll(c => c.I.Block.LoopHead == _l.Head || !_outer);
         }
-        if (next.Op is Op.ZExt8 or Op.SExt8 or Op.ZExt16 or Op.SExt16) { r.Ext = next.Op; r.Nodes.Add(next); next = next.A!; }
-        if (!Member(r, next) || r.Nodes.Count == 0 || r.Op == default) return false;
-        if (r.Ext != default && r.Op is not (Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor)) return false;
-        return Closed(r, Next(phi));
+        r.Bits = TypeBits(phi.Ty);
+        r.Values = RangeOf(First(phi));
+        if (!Member(r, next) || r.Op == default) return false;
+        if (r.Op is Op.Slt or Op.Sgt or Op.Ult or Op.Ugt)
+        {
+            // Only numbers from the start and from outside go round: where they all fit, extensions do nothing.
+            if (r.Exts.Exists(e => Extended(e.Op) is var x && (r.Values.Lo < x.Lo || r.Values.Hi > x.Hi))) return false;
+            if (r.Op is Op.Slt or Op.Sgt || r.Values.Lo >= 0) r.Bits = Math.Min(r.Bits, r.Values.Fit);
+            if (r.Bits == 64 && phi.Ty == Ty.I32) return false;
+            foreach (Inst n in r.Nodes) if (!n.IsCmp) _ranges[n] = r.Values;
+            _ranges[phi] = r.Values;
+        }
+        else if (r.Exts.Count > 0)
+        {
+            if (r.Exts.Exists(e => e.Op != r.Exts[0].Op)) return false;
+            int low = r.Exts[0].Op is Op.SExt8 or Op.ZExt8 ? 8 : 16;
+            r.Bits = r.Op == Op.Mul ? 16 : low;
+            if (r.Exts.Count > 1 || r.Exts[0] != next)
+            {
+                if (_outer || !Users(phi).TrueForAll(r.Exts.Contains)) return false;
+                r.Low = true;
+            }
+        }
+        return Closed(r, next);
     }
+
+    private static Range Extended(Op o) => o switch { Op.SExt8 => new(-128, 127), Op.ZExt8 => new(0, 255), Op.SExt16 => new(-32768, 32767), _ => new(0, 65535) };
+    private static bool IsLowExt(Inst v) => v.Op is Op.SExt8 or Op.ZExt8 or Op.SExt16 or Op.ZExt16;
 
     /// <summary>if (c) s += x; as s += c ? x : -0.0.</summary>
     private bool ConditionalSum(Reduction r, Inst next)
@@ -327,6 +353,10 @@ public sealed partial class LoopVectorizer
                 if (!Kind(v.Op)) return false;
                 r.Nodes.Add(v);
                 return Member(r, Depends(v.A!, r.Phi) ? v.A! : v.B!, depth + 1);
+            case Op.SExt8 or Op.ZExt8 or Op.SExt16 or Op.ZExt16:
+                r.Nodes.Add(v);
+                r.Exts.Add(v);
+                return Member(r, v.A!, depth + 1);
             case Op.Sub:
                 if (Depends(v.B!, r.Phi) || !Kind(Op.Add)) return false;
                 r.Nodes.Add(v);
@@ -350,15 +380,22 @@ public sealed partial class LoopVectorizer
                     // x < m ? x : m
                     if (!c!.IsCmp || c.A == c.B || c.Op is Op.Eq or Op.Ne) return false;
                     Inst m = Depends(c.A!, r.Phi) ? c.A! : c.B!, x = m == c.A ? c.B! : c.A!;
-                    if (Depends(x, r.Phi) || !(a == m && b == x || a == x && b == m)) return false;
+                    if (Depends(x, r.Phi)) return false;
+                    // The comparison may see an extension of what is selected.
+                    bool ext = IsLowExt(m) && (a == m.A || b == m.A);
+                    if (ext) { r.Nodes.Add(m); r.Exts.Add(m); }
+                    Inst old = ext ? m.A! : m;
+                    if (!(a == old && b == x || a == x && b == old)) return false;
                     Op o = c.Op switch { Op.Sle => Op.Slt, Op.Sge => Op.Sgt, Op.Ule => Op.Ult, Op.Uge => Op.Ugt, var y => y };
                     // Selects the smaller one: "first < second ? first : second".
-                    if (a != c.A) o = o switch { Op.Slt => Op.Sgt, Op.Sgt => Op.Slt, Op.Ult => Op.Ugt, _ => Op.Ult };
+                    if (a != (ext && m == c.A ? old : c.A)) o = o switch { Op.Slt => Op.Sgt, Op.Sgt => Op.Slt, Op.Ult => Op.Ugt, _ => Op.Ult };
                     if (!Kind(o)) return false;
                     r.Nodes.Add(v);
                     r.Nodes.Add(c);
-                    _minmax[v] = (o, x, m);
-                    return Member(r, m, depth + 1);
+                    _minmax[v] = (o, x, old);
+                    Range g = RangeOf(x);
+                    r.Values = new(Math.Min(r.Values.Lo, g.Lo), Math.Max(r.Values.Hi, g.Hi));
+                    return Member(r, old, depth + 1);
                 }
                 r.Nodes.Add(v);
                 return Member(r, a!, depth + 1) && Member(r, b!, depth + 1);
@@ -470,7 +507,8 @@ public sealed partial class LoopVectorizer
         foreach (Reduction r in _reductions.Values)
         {
             if (r.Ordered) foreach (var (i, x) in r.Chain) Need(x, TypeBits(x.Ty));
-            else Need(Next(r.Phi), TypeBits(r.Phi.Ty));
+            else Need(Next(r.Phi), r.Bits);
+            if (r.Low) _direct = false;
         }
         if (_direct) foreach (Inst v in _liveOut) if (Lin(v) == null && !_inReduction.ContainsKey(v)) Need(v, TypeBits(v.Ty));
         foreach (Block b in _l.Body)
@@ -542,7 +580,7 @@ public sealed partial class LoopVectorizer
         Range r = RangeOf(i);
         int w = Math.Min(Math.Min(d, r.Fit), type);
         // A reduction's own values keep the width of the phi.
-        if (_inReduction.TryGetValue(i, out Reduction? red)) w = type;
+        if (_inReduction.TryGetValue(i, out Reduction? red)) w = red.Bits;
         switch (i.Op)
         {
             case Op.Load:
@@ -552,8 +590,8 @@ public sealed partial class LoopVectorizer
                 _width[i] = w;
                 return true;
             case Op.Phi:
-                if (i.Block == _l.Head) { _width[i] = _reductions.ContainsKey(i) ? type : w; return true; }
-                if (_outer) w = type;
+                if (i.Block == _l.Head) { _width[i] = _reductions.TryGetValue(i, out Reduction? own) ? own.Bits : w; return true; }
+                if (_outer && red == null) w = type;
                 _width[i] = w;
                 foreach (Inst x in i.Args!) Need(x, w);
                 return Phi(i);
@@ -682,7 +720,7 @@ public sealed partial class LoopVectorizer
     {
         Inst m = Members(r, add), x = m == add.A ? add.B! : add.A!;
         // Only where it always counts: not between the arms of a select.
-        if (_outer || !Always(add.Block) || Uniform(x) || !Unconditional(r, add)) return false;
+        if (_outer || r.Bits < 32 || !Always(add.Block) || Uniform(x) || !Unconditional(r, add)) return false;
         while (x.Op is Op.SExt or Op.ZExt && Inside(x)) x = x.A!;
         if (Lin(x) != null) return false;
         var s = new Special { Minus = add.Op == Op.Sub };

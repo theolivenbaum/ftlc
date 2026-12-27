@@ -18,7 +18,6 @@ public sealed partial class LoopVectorizer
     private readonly Dictionary<Inst, Inst[]> _laneVals = [];
     private readonly Dictionary<Inst, Inst> _sums = [];             // ordered reductions: the phi, then the sum
     private readonly Dictionary<Inst, Inst> _final = [];            // values after the vector loop
-    private readonly List<(Inst Phi, Inst Next)> _loopPhis = [];
     private readonly Dictionary<Block, Block> _copies = [];
 
     // ---- parts ----
@@ -351,8 +350,10 @@ public sealed partial class LoopVectorizer
                 if (a.Write)
                 {
                     if (_ways.TryGetValue(a, out _)) continue;
-                    Access? b = _accesses.Find(x => x.Order == a.Order + 1);
-                    if (b is { Write: true, Masked: false } && b.Size == a.Size && b.Step == s && Gap(a, b) is { } g && Math.Abs(g) == a.Size) (_ways[a], _ways[b]) = (Way.PairFirst, Way.PairSecond);
+                    Access? b = _accesses.Find(x => x.Order > a.Order && x.Write);
+                    // The first store waits for the second: what is between them has to be somewhere else altogether.
+                    if (b is { Masked: false } && b.Size == a.Size && b.Step == s && Gap(a, b) is { } g && Math.Abs(g) == a.Size
+                        && !_conflicts.Exists(c => c.A == a && c.B.Order < b.Order && c.B.Step == s)) (_ways[a], _ways[b]) = (Way.PairFirst, Way.PairSecond);
                     else _ways[a] = Way.Lanes;
                 }
                 else if (Partner(a, a.Size) != null) _ways[a] = Way.Even;
@@ -473,7 +474,7 @@ public sealed partial class LoopVectorizer
         Way way = _ways[a];
         Mem m = LaneOf(i);
         int w = 8 * a.Size, total = _vf * a.Size;
-        if (way == Way.PairFirst) { _first = a; return; }
+        if (way == Way.PairFirst) { _first = a; Vector(i.B!, w); return; }
         Inst[] v = Vector(i.B!, w);
         Inst p = Lane0(a.Addr);
         Ty t = PartTy(total);
@@ -547,7 +548,7 @@ public sealed partial class LoopVectorizer
         if (_minmax.TryGetValue(i, out var mm))
         {
             Inst[] x = Vector(mm.X, w), y = Vector(mm.M, w);
-            bool sg = mm.Op is Op.Slt or Op.Sgt, less = mm.Op is Op.Slt or Op.Ult;
+            bool sg = red != null ? MinSigned(red) : mm.Op is Op.Slt or Op.Sgt, less = mm.Op is Op.Slt or Op.Ult;
             _vals[i] = MinMax(x, y, m, sg, less);
             return;
         }
@@ -701,7 +702,7 @@ public sealed partial class LoopVectorizer
         int vf = reg / narrow;
         while (vf * wide > 4 * reg) vf /= 2;
         bool lanes = _ways.ContainsValue(Way.Lanes), ordered = _reductions.Values.Any(r => r.Ordered);
-        int regs = _outer || lanes || ordered || _width.Count > 24 ? 1 : plain ? 4 : _width.Count <= 8 ? 2 : 1;
+        int regs = _outer && _width.Count <= 8 && !lanes ? Iterations().IsConst ? 4 : 2 : _outer || lanes || ordered || _width.Count > 24 ? 1 : plain ? 4 : _width.Count <= 8 ? 2 : 1;
         while (vf * 2 * wide <= regs * reg) vf *= 2;
         if (Iterations() is { IsConst: true, Imm: var n }) while (vf > n) vf /= 2;
         return vf >= 2 && vf * narrow >= 32 ? vf : 0;
@@ -733,6 +734,9 @@ public sealed partial class LoopVectorizer
         if (_fail) return false;
         _at = _vlatch;
         foreach (Reduction r in _reductions.Values) Leave(r);
+        if (_direct && !_outer)
+            foreach (Inst v in _liveOut) if (Lin(v) == null && !_inReduction.ContainsKey(v) && !(v.IsCmp || v.IsFCmp)) _last[v] = Vector(v, TypeBits(v.Ty));
+        if (_fail) return false;
         Inst next = Do(Op.Add, Ty.I64, _index, K(Ty.I64, _vf));
         _index.Args![1] = next;
         Inst more = Put(new Inst(Op.Ne, Ty.I32) { A = next, B = _rounds });
@@ -755,12 +759,12 @@ public sealed partial class LoopVectorizer
             _sums[r.Phi] = Put(new Inst(Op.Phi, r.Phi.Ty) { Args = [First(r.Phi), First(r.Phi)] });
             return;
         }
-        int w = TypeBits(r.Phi.Ty);
+        int w = r.Bits;
         _width[r.Phi] = w;
         Inst[] init = r.Op switch
         {
             Op.Mul => Splat(w, 1), Op.And => Splat(w, -1), Op.Add or Op.Or or Op.Xor => Splat(w, 0),
-            _ => [.. Enumerable.Repeat(InPre(() => V(Op.VSplat, PartTy(Total(w)), IntLane(w), First(r.Phi))), PartCount(Total(w)))],
+            _ => [.. Enumerable.Repeat(InPre(() => V(Op.VSplat, PartTy(Total(w)), IntLane(w), First(r.Phi) is var f && f.Ty == Ty.I64 && w < 64 ? Do(Op.Trunc, Ty.I32, f) : f)), PartCount(Total(w)))],
         };
         _vals[r.Phi] = Plain(r) ? [.. init.Select(x => Put(new Inst(Op.Phi, x.Ty) { Args = [x, x] }))] : init;
         foreach (Special s in r.Specials.Values)
@@ -799,7 +803,7 @@ public sealed partial class LoopVectorizer
         }
         if (Plain(r))
         {
-            Inst[] v = Vector(Next(r.Phi), TypeBits(r.Phi.Ty));
+            Inst[] v = Vector(Next(r.Phi), r.Bits);
             if (_fail) return;
             for (int k = 0; k < v.Length; k++) _vals[r.Phi][k].Args![1] = v[k];
         }
@@ -808,7 +812,9 @@ public sealed partial class LoopVectorizer
     }
 
     /// <summary>One number from all lanes.</summary>
-    private Inst Combine(Inst[] v, Mem m, Func<Inst[], Inst[], Inst[]> op)
+    private static bool MinSigned(Reduction r) => r.Bits < TypeBits(r.Phi.Ty) ? r.Values.Lo < 0 : r.Op is Op.Slt or Op.Sgt;
+
+    private Inst Combine(Inst[] v, Mem m, Func<Inst[], Inst[], Inst[]> op, bool signed = false)
     {
         while (v.Length > 1) v = op(v[..(v.Length / 2)], v[(v.Length / 2)..]);
         Inst x = v[0];
@@ -819,7 +825,7 @@ public sealed partial class LoopVectorizer
             lanes = 16 / size;
         }
         for (int n = lanes / 2; n >= 1; n /= 2) x = op([x], [V(Op.VSplice, Ty.V128, m, x, x, imm: n)])[0];
-        return V(Op.VExtract, Vec.ScalarOf(m), m, x);
+        return V(Op.VExtract, Vec.ScalarOf(m), m, x, signed: signed);
     }
 
     /// <summary>What the vector loop leaves behind: for the rest of the iterations, and for the code after the loop.</summary>
@@ -829,15 +835,19 @@ public sealed partial class LoopVectorizer
         foreach (Reduction r in _reductions.Values)
         {
             if (r.Ordered) continue;
-            Mem m = IntLane(TypeBits(r.Phi.Ty));
+            Mem m = IntLane(r.Bits);
             Ty t = r.Phi.Ty;
             Inst init = First(r.Phi), sum = init;
             if (r.Op is Op.Slt or Op.Sgt or Op.Ult or Op.Ugt)
-                sum = Combine(Vector(Next(r.Phi), 8 * Passes.SizeOf(m)), m, (a, b) => MinMax(a, b, m, r.Op is Op.Slt or Op.Sgt, r.Op is Op.Slt or Op.Ult));
+                {
+                bool sg = MinSigned(r);
+                sum = Combine(Vector(Next(r.Phi), r.Bits), m, (a, b) => MinMax(a, b, m, sg, r.Op is Op.Slt or Op.Ult), sg);
+                if (t == Ty.I64 && r.Bits < 64) sum = Do(sg ? Op.SExt : Op.ZExt, t, sum);
+            }
             else
             {
                 Op op = r.Op switch { Op.Add => Op.VAdd, Op.Mul => Op.VMul, Op.And => Op.VAnd, Op.Or => Op.VOr, _ => Op.VXor };
-                if (Plain(r)) sum = Do(r.Op, t, init, Combine(Vector(Next(r.Phi), 8 * Passes.SizeOf(m)), m, (a, b) => Map(op, m, a, b)));
+                if (Plain(r)) sum = Do(r.Op, t, init, Combine(Vector(Next(r.Phi), r.Bits), m, (a, b) => Map(op, m, a, b)));
                 foreach (Special s in r.Specials.Values)
                 {
                     Mem sm = s.Sad ? Mem.I64 : Mem.I32;
@@ -845,7 +855,7 @@ public sealed partial class LoopVectorizer
                     if (s.Sad && t == Ty.I32) x = Do(Op.Trunc, t, x);
                     sum = Do(Op.Add, t, sum, x);
                 }
-                if (r.Ext != default) sum = Do(r.Ext, t, sum);
+                if (r.Exts.Count > 0) sum = Do(r.Exts[0].Op, t, sum);
             }
             _final[Next(r.Phi)] = sum;
         }
@@ -866,11 +876,7 @@ public sealed partial class LoopVectorizer
                     _final[v] = Do(Op.Add, v.Ty, Start(v), Times(s, v.Ty, Do(Op.Add, Ty.I64, _rounds, K(Ty.I64, -1))));
                     continue;
                 }
-                if (_outer || v.IsCmp || v.IsFCmp) { _fail = true; return; }
-                _at = _vhead;
-                Inst[] all = Vector(v, TypeBits(v.Ty));
-                _at = _mid;
-                if (_fail) return;
+                if (!_last.TryGetValue(v, out Inst[]? all)) { _fail = true; return; }
                 _final[v] = Extract(all, Vec.MemOf(v.Ty), _vf - 1);
             }
         // After every one of them, or in the middle of a round.
@@ -878,6 +884,7 @@ public sealed partial class LoopVectorizer
         else Put(new Inst(Op.Br, Ty.None) { Targets = [_resume] });
     }
 
+    private readonly Dictionary<Inst, Inst[]> _last = [];
     private readonly List<(Inst Phi, Inst Value)> _resumed = [];
 
     private Inst Times(long s, Ty t, Inst n) => Do(Op.Mul, t, t == Ty.I32 ? Do(Op.Trunc, t, n) : n, K(t, s));
@@ -957,6 +964,7 @@ public sealed partial class LoopVectorizer
         var blocks = _copies.Values.Distinct().ToList();
         foreach (Block b in blocks) foreach (Inst i in b.Insts) if (i.HasEffect) work.Push(i);
         foreach (Inst i in _mid.Insts) work.Push(i);
+        foreach (Inst i in _final.Values) work.Push(i);
         while (work.TryPop(out Inst? i))
         {
             if (!used.Add(i)) continue;
@@ -969,7 +977,8 @@ public sealed partial class LoopVectorizer
         {
             if (!_outer && o != _l.Head) continue;
             double times = _outer && o.LoopHead != _l.Head ? 10 : 1;
-            foreach (Inst i in c.Insts) if (used.Contains(i)) vector += times * Cost(i);
+            // Copied scalars are in the other sum neither.
+            foreach (Inst i in c.Insts) if (used.Contains(i) && !(_outer && i.Ty is Ty.I32 or Ty.I64 && i.Op != Op.Load)) vector += times * Cost(i);
         }
         _gain = scalar * _vf / vector;
         return _gain > 1.25;
