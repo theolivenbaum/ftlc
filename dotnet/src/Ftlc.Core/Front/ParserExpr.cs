@@ -427,6 +427,7 @@ public sealed partial class Parser
             {
                 Advance();
                 if (Literals.ParseNumber(_names.Bytes(t.Sym)) is not { } n) throw Err(pos, "invalid suffix on numeric literal");
+                _prog.LongDoubles |= !_runtime && n.Real?.Kind == TypeKind.LDouble;
                 return Number(n, pos);
             }
             case Tok.Char:

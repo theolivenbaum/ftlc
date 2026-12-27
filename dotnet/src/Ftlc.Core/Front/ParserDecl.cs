@@ -189,6 +189,7 @@ public sealed partial class Parser
             else if (OldC && !_runtime) ty = CType.Int;
             else throw UnknownType();
         }
+        _prog.LongDoubles |= !_runtime && ty.Kind == TypeKind.LDouble;
         if (cplx)
         {
             if (!ty.IsArith || ty.Kind == TypeKind.Bool) throw Err(pos, $"_Complex with '{ty}'");

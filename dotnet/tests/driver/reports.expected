@@ -30,7 +30,7 @@ ftlc: all warnings being treated as errors
 exit 1
 $ ftlc -O2 --facts=f.json f.c -o f
 $ ./f
-21648
+508256
 "ftlc_facts": 1
 "opt": 2
 "name": "fact"

@@ -13,6 +13,17 @@ public sealed class Program
     public List<Func> Constructors = [], Destructors = [];
     /// <summary>The runtime's functions by name, for calls that lowering makes itself.</summary>
     public Dictionary<string, Func> Runtime = [];
+    /// <summary>The program itself has long double values.</summary>
+    public bool LongDoubles;
+    /// <summary>What the runtime asks about the whole program: whether a variable is ever written, whether there are threads, or
+    /// long doubles. The answer is a variable of its own until everything that is reachable is known.</summary>
+    public Dictionary<object, Var> Gates = [];
+
+    public Var Gate(object of)
+    {
+        if (!Gates.TryGetValue(of, out Var? v)) Gates[of] = v = new Var { Name = ".gate", Ty = CType.Int, Global = true, Static = true, Defined = true, Runtime = true, Gate = of };
+        return v;
+    }
 }
 
 /// <summary>Tokens to typed trees, in one pass. Bodies of the runtime's functions are parsed only when something that
@@ -48,7 +59,6 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     private readonly Dictionary<string, Var> _externVars = [];
     private readonly Dictionary<string, Func> _externFuncs = [];
     private Token[] _runtimeTokens = [];
-    private readonly Queue<Func> _lazy = new();
     private int _pack;
     private readonly Stack<int> _packStack = new();
     private int _anon;
@@ -205,20 +215,16 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         _poison.Clear();
     }
 
-    /// <summary>Parses the bodies of the runtime functions that are referred to, and of those that they refer to.</summary>
-    public void ParseReferenced(ReadOnlySpan<string> roots)
+    /// <summary>Parses the body of a runtime function that turned out to be reachable.</summary>
+    public void Need(Func f)
     {
-        foreach (string r in roots) if (_prog.Runtime.TryGetValue(r, out Func? f)) Refer(f);
+        if (f.LazyStart < 0) return;
         _runtime = true;
-        while (_lazy.TryDequeue(out Func? f))
-        {
-            if (f.LazyStart < 0) continue;
-            _t = _runtimeTokens;
-            _i = f.LazyStart;
-            f.LazyStart = -1;
-            FunctionBody(f);
-        }
-        _runtime = false;
+        _t = _runtimeTokens;
+        _i = f.LazyStart;
+        f.LazyStart = -1;
+        try { FunctionBody(f); }
+        finally { _runtime = false; }
     }
 
     /// <summary>The function a use means: the definition, else the runtime's function of that name.</summary>
@@ -227,7 +233,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         if (f.Referenced) return f;
         f.Referenced = true;
         if (f.AliasTo is { } to) Refer(to);
-        else if (f.LazyStart >= 0) _lazy.Enqueue(f);
+        if (!_runtime) foreach (CType p in (ReadOnlySpan<CType>)[f.Ty.Base!, .. f.Ty.Params]) _prog.LongDoubles |= p.Kind == TypeKind.LDouble;
         return f;
     }
 

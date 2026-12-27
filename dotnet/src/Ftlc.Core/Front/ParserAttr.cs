@@ -207,6 +207,7 @@ public sealed partial class Parser
         };
         if (r != null)
         {
+            _prog.LongDoubles |= !_runtime && r.Kind == TypeKind.LDouble;
             if (!t.IsFloat && !t.IsComplex) throw Err(pos, $"mode '{m}' on a '{t}'");
             return (cplx || t.IsComplex ? r.Complex : r).With(t.Q);
         }

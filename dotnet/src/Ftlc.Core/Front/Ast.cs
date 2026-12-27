@@ -233,6 +233,8 @@ public sealed class Var
     public bool Hidden;             // no pointer to it exists: all accesses name it (found by the optimizer)
     public bool ReadOnly;           // never written
     public Var? Fallback;           // the runtime's variable that a declaration without a definition means
+    public bool Written;           // something else than a load uses its address
+    public object? Gate;           // what a question of the runtime about the program is about, see Gates; not a variable then
     public bool Weak;
     public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
     public string LinkName => Label ?? Name;
