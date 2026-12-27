@@ -91,13 +91,8 @@ public static class Threading
             }
             if (found == null) break;
             any = true;
-            Block? last = null;
-            foreach (var (b, p, to) in found)
-            {
-                if (last != b) Unroll.Close(f, x => x == b);
-                last = b;
-                Copy(f, b, p, to);
-            }
+            Unroll.Close(f, [.. found.Select(x => x.B)]);
+            foreach (var (b, p, to) in found) Copy(f, b, p, to);
             f.Rebuild();
             f.ResolveAll();
             Promote.Run(f);
@@ -176,7 +171,7 @@ public static class Threading
     }
 
     /// <summary>Gives <paramref name="p"/> a copy of a block, which goes to <paramref name="to"/>, or wherever the block goes. Values of
-    /// the block are not used elsewhere (<see cref="Unroll.Close(Function, Func{Block, bool})"/>).</summary>
+    /// the block are not used elsewhere (<see cref="Unroll.Close(Function, HashSet{Block})"/>).</summary>
     private static void Copy(Function f, Block b, Block p, Block? to)
     {
         int at = b.Preds.IndexOf(p);
@@ -235,7 +230,7 @@ public static class Threading
         void Spread(Block b)
         {
             Loop? l = b.Loop;
-            Unroll.Close(f, x => x == b);
+            Unroll.Close(f, [b]);
             foreach (Block p in b.Preds.ToArray())
                 if (p != b && p.Term.Op == Op.Br && (b != l!.Head || p.Loop != null || p.Order < 0) && (p.Order < 0 || l.Has(p))) Copy(f, b, p, null);
         }

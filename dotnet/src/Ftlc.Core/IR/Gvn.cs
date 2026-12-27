@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Ftlc.IR;
@@ -20,6 +21,7 @@ public sealed class Gvn
     {
         _f = f;
         f.Dominators();
+        f.Renumber();       // (Hashes use the numbers: those of new instructions are all the same.)
         _alias = new Alias(f);
         int blocks = f.Blocks.Count;
         _mem = new List<Inst>?[blocks];
@@ -95,6 +97,8 @@ public sealed class Gvn
         h = (h ^ (h >> 15) ^ (uint)b) * 0x85EBCA77;
         h = (h ^ (h >> 13) ^ (uint)(i.C?.Id ?? 0)) * 0xC2B2AE3D;
         h = (h ^ (h >> 16) ^ (uint)i.Imm ^ (uint)(i.Imm >> 32) ^ (uint)(i.Bits?.GetHashCode() ?? 0)) * 0x9E3779B1;
+        // (By reference; no result depends on the order within a bucket but for equal values, which share it always.)
+        if (((object?)i.Sym ?? i.Fn) is { } o) h = (h ^ (h >> 15) ^ (uint)RuntimeHelpers.GetHashCode(o)) * 0x9E3779B1;
         if (i.Args != null) foreach (Inst x in i.Args) h = (h ^ (h >> 15) ^ (uint)x.Id) * 0x9E3779B1;
         return (int)(h ^ (h >> 16));
     }
@@ -107,10 +111,13 @@ public sealed class Gvn
         // An instruction made here has no number of its own yet: it is compared all the same.
         int h = Hash(i) & (_heads.Length - 1);
         bool floats = Floats(i);
+        int tries = 100;            // among equal ones in blocks that do not lead here
         for (int k = _heads[h]; k != 0; k = _next[k])
         {
             Inst c = _items[k];
-            if (Equal(c, i) && (floats || c.Block == b || c.Block.Dominates(b))) return c;
+            if (!Equal(c, i)) continue;
+            if (floats || c.Block == b || c.Block.Dominates(b)) return c;
+            if (--tries == 0) break;
         }
         if (++_count == _items.Length) { Array.Resize(ref _items, 2 * _count); Array.Resize(ref _next, 2 * _count); }
         if (_count > 2 * _heads.Length) { Grow(); h = Hash(i) & (_heads.Length - 1); }

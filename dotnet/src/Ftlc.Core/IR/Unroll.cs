@@ -67,36 +67,32 @@ public sealed class Unroll
 
     /// <summary>What a loop computes and others use goes through memory, so that the loop can be copied;
     /// <see cref="Promote"/> undoes it.</summary>
-    public static void Close(Function f, Loop l) => Close(f, l.Has);
+    public static void Close(Function f, Loop l) => Close(f, (def, use) => l.Has(def) && !l.Has(use));
 
-    /// <summary>The same for any set of blocks.</summary>
-    public static void Close(Function f, Func<Block, bool> has)
+    /// <summary>The same for each block of a set.</summary>
+    public static void Close(Function f, HashSet<Block> each) => Close(f, (def, use) => def != use && each.Contains(def));
+
+    /// <summary>The same for uses that are outside in the sense of <paramref name="leaves"/>, given both blocks.</summary>
+    private static void Close(Function f, Func<Block, Block, bool> leaves)
     {
         var slots = new Dictionary<Inst, Inst>();
         foreach (Block b in f.Blocks)
         {
-            // (Inside, only what comes back from outside is of interest.)
-            bool inside = has(b);
             for (int k = 0; k < b.Insts.Count; k++)
             {
                 Inst i = b.Insts[k];
                 if (i.Op == Op.Phi)
                 {
                     for (int n = 0; n < i.Args!.Length; n++)
-                    {
-                        Block p = b.Preds[n];
-                        if (!has(i.Args[n].Block) || has(p)) continue;
-                        i.Args[n] = Get(i.Args[n], p, p.Insts.Count - 1);
-                    }
+                        if (leaves(i.Args[n].Block, b.Preds[n])) i.Args[n] = Get(i.Args[n], b.Preds[n], b.Preds[n].Insts.Count - 1);
                     continue;
                 }
-                if (inside) break;
                 int at = k;
-                if (i.A != null && has(i.A.Block)) { i.A = Get(i.A, b, at); k++; }
-                if (i.B != null && has(i.B.Block)) { i.B = Get(i.B, b, at); k++; }
-                if (i.C != null && has(i.C.Block)) { i.C = Get(i.C, b, at); k++; }
+                if (i.A != null && leaves(i.A.Block, b)) { i.A = Get(i.A, b, at); k++; }
+                if (i.B != null && leaves(i.B.Block, b)) { i.B = Get(i.B, b, at); k++; }
+                if (i.C != null && leaves(i.C.Block, b)) { i.C = Get(i.C, b, at); k++; }
                 if (i.Args != null)
-                    for (int n = 0; n < i.Args.Length; n++) if (has(i.Args[n].Block)) { i.Args[n] = Get(i.Args[n], b, at); k++; }
+                    for (int n = 0; n < i.Args.Length; n++) if (leaves(i.Args[n].Block, b)) { i.Args[n] = Get(i.Args[n], b, at); k++; }
             }
         }
 
