@@ -48,6 +48,10 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 - **`-g`** (`CxxDebug.cs`): names with scopes and template arguments, bases, references; variables of a coroutine in its frame.
 - **Warnings** (`CxxWarnings.cs`): C's (`Warnings*.cs`) asked at the same places of the C++ grammar, plus those of C++ only.
   Silent in the library and in instances of templates. A body read inside another keeps the outer one's notes (`WarnState`).
+  Members that nothing uses are not read, so nothing is said about them, as in the original. In instances of templates only what
+  the tokens say is told (`_warnInst`), once for each place. `CxxWarnLife.cs`: moves, views, iterators, guards, resources;
+  `CxxWarnClass.cs`: padding, unused fields; `CxxWarnContainer.cs`: `size() == 0`, `contains`, comparators; `CxxWarnPerf.cs`: copies;
+  `CxxWarnUnused.cs`: functions that a linked program never calls, deprecated classes.
 - **Constant evaluation** (`CxxConst.cs`): an interpreter of the typed tree over byte-addressed objects.
 
 ## Files
@@ -63,7 +67,7 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxTemplates, CxxDeduce | declaring and instantiating; deduction, constraints, ordering, CTAD |
 | CxxConst, CxxLibrary | constant evaluation; the library |
 | CxxContract, CxxModule | contracts; `import std;` |
-| CxxRecover, CxxDebug, CxxWarnings | going on after an error; names for `-g`; warnings |
+| CxxRecover, CxxDebug, CxxWarnings, CxxWarn* | going on after an error; names for `-g`; warnings |
 | IR/Coroutines, IR/LowerCoroutine | the split into states and a frame; lowering of suspensions |
 
 ## Working on it
@@ -110,17 +114,14 @@ fault found there goes into the list below with a small program. Nor `src/`, nor
 
 - Modules other than `import std;` and `import std.compat;`. Contracts: GCC 13's syntax (`[[pre: x]]`) is an error; that two
   source files give one function different contracts is not noticed.
-- Coroutines: a variable-length array across a suspension; `g++.dg/coroutines` that only compile: pr100772-b (`<cxxabi.h>` has
+- Coroutines: `alloca` in one (an error; the original accepts it); `g++.dg/coroutines` that only compile: pr100772-b (`<cxxabi.h>` has
   no `abi`), pr103868, three with a lambda that deduces its result, pr101765.
-- Warnings of the original that the port lacks: `-Wuse-after-move`, `-Witerator-invalidation`, `-Wdangling`, `-Wresource-copy`,
-  `-Wpadding`, `-Wunused-private-field`, `-Wunused-field`, `-Wunused-function`, `-Wunused-raii`, `-Wbad-comparator`,
-  `-Wnoexcept-move`, `-Wrange-loop-copy`, `-Wcontainer-size-empty`, `-Wuse-contains`, `-Wperf`; unused variables in templates;
-  a deprecated class.
-- `char* p = "abc";` is an error (the original: `-Wwrite-strings`).
+- Warnings of the original that the port lacks: `-Wperf`'s notes on calls that were not inlined (they need what the inliner
+  decided), and those that only soften an error or name a deprecated conversion: `-Wnarrowing`, `-Wdeprecated-enum-enum-conversion`,
+  `-Wdeprecated-enum-float-conversion` and rarer ones.
+- `c ? "abc" : "def"` to `char*` is an error, as in GCC and Clang (the original accepts it).
 - `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
 - The library's containers do not call a program's own global `operator new` (nor do the original's).
-- Bodies of members and of functions declared in the class are read even when unused, where the original waits: more errors and
-  warnings than the original gives for unused code.
 - Constant evaluation: reads of uninitialized objects, the active member of a union, constants that own memory at run time.
 - Destructors of the main thread's thread-local objects run through `atexit`; their order among statics is approximate.
 - A variadic virtual function of a second base; bit-fields wider than their type; VLAs of class type.

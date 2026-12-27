@@ -1,0 +1,561 @@
+$ ftlc -Wall -c life.cpp -o life.o
+life.cpp:18:78: warning: 's' is used after it was moved from [-Wuse-after-move]
+ 18 │ std::string a1() { std::string s = "a"; std::string t = std::move(s); return s + t; }
+    │                                                         ------------         ^ used here after the move
+    │                                                         moved from here: its value is now unspecified
+    help: give 's' a new value before using it again, or pass a copy instead of std::move
+
+life.cpp:21:78: warning: 's' is used after it was moved from [-Wuse-after-move]
+ 21 │ std::string a4() { std::string s = "a"; val(std::move(s)); std::printf("%s", s.c_str()); return "x"; }
+    │                                             ------------                     ^ used here after the move
+    │                                             moved from here: its value is now unspecified
+    help: give 's' a new value before using it again, or pass a copy instead of std::move
+
+life.cpp:25:100: warning: 'p' is used after it was moved from [-Wuse-after-move]
+ 25 │ std::string a8(std::string p) { std::vector<std::string> v; v.push_back(std::move(p)); v.push_back(p); return p; }
+    │                                                                         ------------               ^ used here after the move
+    │                                                                         moved from here: its value is now unspecified
+    help: give 'p' a new value before using it again, or pass a copy instead of std::move
+
+life.cpp:37:60: warning: 'v.push_back' inside a range-for over 'v' [-Witerator-invalidation]
+ 37 │ int i4() { std::vector<int> v{1,2}; for (int x : v) if (x) v.push_back(x); return 0; }
+    │                                                  -         ^^^^^^^^^^^ may reallocate 'v' while the loop iterates over it
+    │                                                  the range-for holds iterators into 'v' for the whole loop
+    help: loop over indices instead ('for (size_t i = 0; i < v.size(); ++i)'), or append after the loop
+
+life.cpp:38:84: warning: 'v.push_back' inside a loop iterating over 'v' [-Witerator-invalidation]
+ 38 │ int i5() { std::vector<int> v{1,2}; for (auto it = v.begin(); it != v.end(); ++it) v.push_back(*it); return 0; }
+    │                                                    ---------                       ^^^^^^^^^^^ may reallocate 'v' and invalidate 'it'
+    │                                                    the loop walks 'v' with the iterator 'it'
+    help: loop over indices instead, or append after the loop
+
+life.cpp:42:33: warning: 'v' views a temporary that is destroyed right away [-Wdangling]
+ 42 │ int d1() { std::string_view v = std::string("x"); return v.size(); }
+    │                                 ^^^^^^^^^^^^^^^^ this temporary string is destroyed at the end of the declaration
+    help: keep the string alive in a named variable and view that, or make 'v' a std::string
+    note: every later use of 'v' reads freed memory
+
+life.cpp:43:48: warning: 'v' views a temporary that is destroyed right away [-Wdangling]
+ 43 │ int d2() { std::string s; std::string_view v = s + "x"; std::string_view w(s + "y"); return v.size() + w.size(); }
+    │                                                ^^^^^^^ this temporary string is destroyed at the end of the declaration
+    help: keep the string alive in a named variable and view that, or make 'v' a std::string
+    note: every later use of 'v' reads freed memory
+
+life.cpp:43:76: warning: 'w' views a temporary that is destroyed right away [-Wdangling]
+ 43 │ int d2() { std::string s; std::string_view v = s + "x"; std::string_view w(s + "y"); return v.size() + w.size(); }
+    │                                                                            ^^^^^^^ this temporary string is destroyed at the end of the declaration
+    help: keep the string alive in a named variable and view that, or make 'w' a std::string
+    note: every later use of 'w' reads freed memory
+
+life.cpp:52:13: warning: the std::optional returned by 'o' is discarded [-Wunused-result]
+ 52 │ void u1() { o(); ex(); ec(); (void)o(); Mem m; m.f(); }
+    │             ^^^ a missing value here would go unnoticed
+    help: check it: 'if (auto r = o(); !r) ...', or discard it explicitly: '(void)o();'
+
+life.cpp:52:18: warning: the std::expected returned by 'ex' is discarded [-Wunused-result]
+ 52 │ void u1() { o(); ex(); ec(); (void)o(); Mem m; m.f(); }
+    │                  ^^^^ an error here would go unnoticed
+    help: check it: 'if (auto r = ex(); !r) ...', or discard it explicitly: '(void)ex();'
+
+life.cpp:52:24: warning: the std::error_code returned by 'ec' is discarded [-Wunused-result]
+ 52 │ void u1() { o(); ex(); ec(); (void)o(); Mem m; m.f(); }
+    │                        ^^^^ an error here would go unnoticed
+    help: check it: 'if (auto ec = ec()) ...', or discard it explicitly: '(void)ec();'
+
+life.cpp:54:13: warning: temporary 'std::lock_guard<std::mutex>' is destroyed at the end of the statement: it guards nothing [-Wunused-raii]
+ 54 │ void g1() { std::lock_guard<std::mutex>{mx}; std::lock_guard{mx}; }
+    │             ^^^
+    help: name the object so that it lives to the end of the scope
+ 54 │ void g1() { std::lock_guard<std::mutex> guard{mx}; std::lock_guard{mx}; }
+    │                                        ++++++
+
+life.cpp:54:46: warning: temporary 'std::lock_guard<std::mutex>' is destroyed at the end of the statement: it guards nothing [-Wunused-raii]
+ 54 │ void g1() { std::lock_guard<std::mutex>{mx}; std::lock_guard{mx}; }
+    │                                              ^^^
+    help: name the object so that it lives to the end of the scope
+ 54 │ void g1() { std::lock_guard<std::mutex>{mx}; std::lock_guard guard2{mx}; }
+    │                                                             +++++++
+
+life.cpp:55:13: warning: this declares a new variable 'mx', not a lock on the mutex 'mx' [-Wunused-raii]
+ 55 │ void g2() { std::unique_lock<std::mutex> (mx); }
+    │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ declares 'std::unique_lock<std::mutex> mx'
+    help: name the guard so it locks 'mx' until the end of the scope
+ 55 │ void g2() { std::unique_lock<std::mutex> guard (mx); }
+    │                                         ++++++
+
+life.cpp:62:28: warning: copying 'Own' would delete 'p' twice [-Wresource-copy]
+ 58 │ struct Own { int* p; Own() : p(new int) { } ~Own() { delete p; } };
+    │                                                      ------ '~Own' deletes 'p': the copy and the original would both do it
+    ⋮
+ 62 │ void r1() { Own a; Own b = a; own(a); Own c; c = a; Fd f{1}; Fd g = f; }
+    │                            ^ this copies 'Own' with the implicit copy constructor
+    help: make 'Own' move-only: 'Own(const Own&) = delete;' and a move constructor that empties the source
+
+life.cpp:62:35: warning: copying 'Own' would delete 'p' twice [-Wresource-copy]
+ 58 │ struct Own { int* p; Own() : p(new int) { } ~Own() { delete p; } };
+    │                                                      ------ '~Own' deletes 'p': the copy and the original would both do it
+    ⋮
+ 62 │ void r1() { Own a; Own b = a; own(a); Own c; c = a; Fd f{1}; Fd g = f; }
+    │                                   ^ this copies 'Own' with the implicit copy constructor
+    help: make 'Own' move-only: 'Own(const Own&) = delete;' and a move constructor that empties the source
+
+life.cpp:62:50: warning: copying 'Own' would delete 'p' twice [-Wresource-copy]
+ 58 │ struct Own { int* p; Own() : p(new int) { } ~Own() { delete p; } };
+    │                                                      ------ '~Own' deletes 'p': the copy and the original would both do it
+    ⋮
+ 62 │ void r1() { Own a; Own b = a; own(a); Own c; c = a; Fd f{1}; Fd g = f; }
+    │                                                  ^ this assigns 'Own' with the implicit copy assignment
+    help: make 'Own' move-only: 'Own(const Own&) = delete;' and a move constructor that empties the source
+
+life.cpp:33:58: warning: unused variable 'unused' [-Wunused-variable]
+ 33 │ template<class T> int a14(T t) { T u = std::move(t); int unused; return t.size() + u[0] + t[0]; }
+    │                                                          ^^^^^^
+
+warning summary: 26 warnings, 8 not shown (only 3 of each kind; --all-warnings shows all)
+  -Wunused-variable          1
+  -Wdangling                 6  also lines 45, 46, 47
+  -Witerator-invalidation    2
+  -Wuse-after-move           5  also lines 28, 31
+  -Wunused-result            4  also line 52
+  -Wresource-copy            4  also line 62
+  -Wunused-raii              4  also line 57
+  (-Wno-<name> turns one off, e.g. -Wno-unused-variable)
+
+26 warnings
+$ ftlc -Wall -c classes.cpp -o classes.o
+classes.cpp:21:16: warning: private field 'zz' is never used [-Wunused-private-field]
+ 21 │ class F2 { int zz; public: int k; };
+    │                ^^
+    help: remove it, or use it
+
+classes.cpp:23:16: warning: private field 'only' is never used [-Wunused-private-field]
+ 23 │ class F4 { int only; };
+    │                ^^^^
+    help: remove it, or use it
+
+classes.cpp:24:49: warning: private field 'ptr' is never used [-Wunused-private-field]
+ 24 │ class F5 { static int st; std::string str; int* ptr; bool flag = false; int arr[4]; };
+    │                                                 ^^^
+    help: remove it, or use it
+
+classes.cpp:24:59: warning: private field 'flag' is never used [-Wunused-private-field]
+ 24 │ class F5 { static int st; std::string str; int* ptr; bool flag = false; int arr[4]; };
+    │                                                           ^^^^
+    help: remove it, or use it
+
+classes.cpp:24:77: warning: private field 'arr' is never used [-Wunused-private-field]
+ 24 │ class F5 { static int st; std::string str; int* ptr; bool flag = false; int arr[4]; };
+    │                                                                             ^^^
+    help: remove it, or use it
+
+classes.cpp:4:8: warning: 'P1' has 14 bytes of padding; reordering its members saves 8 bytes (24 -> 16) [-Wpadding]
+  4 │ struct P1 { char a; long b; char c; };
+    │        ^^ 24 bytes, 14 of them padding
+    help: order the members b, a, c (no fix-it: its members are not one declaration per line)
+
+classes.cpp:6:8: warning: 'P3' has 8 bytes of padding; reordering its members saves 8 bytes (32 -> 24) [-Wpadding]
+  6 │ struct P3 { char a; void* p; int i; char x[3]; double d; };
+    │        ^^ 32 bytes, 8 of them padding
+    help: order the members p, d, i, a, x (no fix-it: its members are not one declaration per line)
+
+classes.cpp:7:7: warning: 'PV' has 10 bytes of padding; reordering its members saves 8 bytes (24 -> 16) [-Wpadding]
+  7 │ class PV { public: int a; private: char q; long l; char z; public: int s() { return a + q + l + z; } };
+    │       ^^ 24 bytes, 10 of them padding
+    help: order the members l, a, q, z (no fix-it: its members are not one declaration per line)
+
+classes.cpp:8:16: warning: 'PT' has 14 bytes of padding; reordering its members saves 8 bytes (24 -> 16) [-Wpadding]
+  8 │ typedef struct { char a; long b; char c; } PT;
+    │                ^ 24 bytes, 14 of them padding
+    help: order the members b, a, c (no fix-it: its members are not one declaration per line)
+
+classes.cpp:10:23: warning: 'In' has 14 bytes of padding; reordering its members saves 8 bytes (24 -> 16) [-Wpadding]
+ 10 │ struct Outer { struct In { char a; long b; char c; }; };
+    │                       ^^ 24 bytes, 14 of them padding
+    help: order the members b, a, c (no fix-it: its members are not one declaration per line)
+
+classes.cpp:15:76: warning: 'N1(N1&&)' is not noexcept, so std::vector<N1> copies instead of moving when it grows [-Wnoexcept-move]
+ 15 │ struct N1 { int* p; N1() : p(0) { } N1(const N1& o) : p(new int(*o.p)) { } N1(N1&& o) : p(o.p) { o.p = nullptr; } };
+    │                                                                            ^^^^^^^^^^ throws nothing
+    help: mark it 'noexcept' (ftlc --fix)
+ 15 │ struct N1 { int* p; N1() : p(0) { } N1(const N1& o) : p(new int(*o.p)) { } N1(N1&& o) noexcept : p(o.p) { o.p = nullptr; } };
+    │                                                                                      +++++++++
+
+classes.cpp:16:66: warning: 'N2(N2&&)' is not noexcept, so std::vector<N2> copies instead of moving when it grows [-Wnoexcept-move]
+ 16 │ struct N2 { std::string s; N2() { } N2(const N2& o) : s(o.s) { } N2(N2&& o) : s(std::move(o.s)) { } };
+    │                                                                  ^^^^^^^^^^ throws nothing
+    help: mark it 'noexcept' (ftlc --fix)
+ 16 │ struct N2 { std::string s; N2() { } N2(const N2& o) : s(o.s) { } N2(N2&& o) noexcept : s(std::move(o.s)) { } };
+    │                                                                            +++++++++
+
+12 warnings; ftlc --fix fixes 2
+$ ftlc -std=c++23 -Wall -Wextra -Wperf -c uses.cpp -o uses.o
+uses.cpp:11:55: warning: the loop variable 's' is a copy of each 'std::string' [-Wperf]
+ 11 │ int c1(std::vector<std::string>& v) { int n = 0; for (auto s : v) n += s.size(); return n; }
+    │                                                       ^^^^^^ copies each element
+    help: use 'const auto& s'
+
+uses.cpp:13:63: warning: each element of 'm' is copied: its elements are 'std::pair<const std::string, int>' [-Wrange-loop-copy]
+ 13 │ int c3(std::map<std::string, int>& m) { int n = 0; for (const std::pair<std::string, int>& p : m) n += p.second; for (const auto& p : m) n += p.second; return n; }
+    │                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^ binds a converted temporary
+    help: use 'const auto& p', or 'const auto& [key, value]'
+
+uses.cpp:15:58: warning: 'std::move' of a local in a return statement prevents copy elision [-Wperf]
+ 15 │ std::string r1() { std::string s = "a"; s += "b"; return std::move(s); }
+    │                                                          ^^^^^^^^^^^^ this disables the return value optimization
+    help: write 'return s;'
+
+uses.cpp:16:50: warning: redundant 'std::move' in a return statement [-Wperf]
+ 16 │ std::string r2(std::string s) { s += "b"; return std::move(s); }
+    │                                                  ^^^^^^^^^^^^ a parameter is moved from on return anyway
+    help: write 'return s;'
+
+uses.cpp:22:82: warning: 's = s + ...' builds a new string each iteration [-Wstring-concat-loop]
+ 22 │ std::string k1(std::vector<std::string>& v) { std::string s; for (auto& x : v) s = s + x; for (auto& x : v) { s = s + x + ","; } return s; }
+    │                                                                                  ^^^^^^^
+    help: append in place: 's += x;' (ftlc --fix)
+ 22 │ std::string k1(std::vector<std::string>& v) { std::string s; for (auto& x : v) s += x; for (auto& x : v) { s = s + x + ","; } return s; }
+    │                                                                                ~~~~~~
+
+uses.cpp:22:113: warning: 's = s + ...' builds a new string each iteration [-Wstring-concat-loop]
+ 22 │ std::string k1(std::vector<std::string>& v) { std::string s; for (auto& x : v) s = s + x; for (auto& x : v) { s = s + x + ","; } return s; }
+    │                                                                                                                 ^^^^^^^^^^^^^
+    help: append in place: 's += x; s += ",";'
+
+uses.cpp:23:84: warning: 's = s + ...' builds a new string each iteration [-Wstring-concat-loop]
+ 23 │ std::string k2(std::vector<std::string>& v) { std::string s; for (auto& x : v) { s = s + x + s; } s = s + "a"; return s; }
+    │                                                                                    ^^^^^^^^^^^
+    help: append in place with '+='
+
+uses.cpp:24:34: warning: 'push_back(Pt(1, 2))' builds a temporary and moves it [-Wpointless-move]
+ 24 │ void q1() { std::vector<Pt> v; v.push_back(Pt(1, 2)); v.emplace_back(Pt(1, 2)); v.push_back(Pt{1, 2}); v.push_back({1, 2}); std::vector<std::string> w; w.push_back(std::string("a")); }
+    │                                  ^^^^^^^^^^^^^^^^^^^
+    help: 'v.emplace_back(1, 2);' (ftlc --fix)
+ 24 │ void q1() { std::vector<Pt> v; v.emplace_back(1, 2); v.emplace_back(Pt(1, 2)); v.push_back(Pt{1, 2}); v.push_back({1, 2}); std::vector<std::string> w; w.push_back(std::string("a")); }
+    │                                  ~~~~~~~~~~~~~~~~~~
+
+uses.cpp:24:57: warning: 'emplace_back(Pt(1, 2))' builds a temporary and moves it: emplace_back gains nothing [-Wpointless-move]
+ 24 │ void q1() { std::vector<Pt> v; v.push_back(Pt(1, 2)); v.emplace_back(Pt(1, 2)); v.push_back(Pt{1, 2}); v.push_back({1, 2}); std::vector<std::string> w; w.push_back(std::string("a")); }
+    │                                                         ^^^^^^^^^^^^^^^^^^^^^^
+    help: 'v.emplace_back(1, 2);' (ftlc --fix)
+ 24 │ void q1() { std::vector<Pt> v; v.push_back(Pt(1, 2)); v.emplace_back(1, 2); v.push_back(Pt{1, 2}); v.push_back({1, 2}); std::vector<std::string> w; w.push_back(std::string("a")); }
+    │                                                         ~~~~~~~~~~~~~~~~~~
+
+uses.cpp:24:83: warning: 'push_back(Pt{1, 2})' builds a temporary and moves it [-Wpointless-move]
+ 24 │ void q1() { std::vector<Pt> v; v.push_back(Pt(1, 2)); v.emplace_back(Pt(1, 2)); v.push_back(Pt{1, 2}); v.push_back({1, 2}); std::vector<std::string> w; w.push_back(std::string("a")); }
+    │                                                                                   ^^^^^^^^^^^^^^^^^^^
+    help: 'v.emplace_back(1, 2);' (ftlc --fix)
+ 24 │ void q1() { std::vector<Pt> v; v.push_back(Pt(1, 2)); v.emplace_back(Pt(1, 2)); v.emplace_back(1, 2); v.push_back({1, 2}); std::vector<std::string> w; w.push_back(std::string("a")); }
+    │                                                                                   ~~~~~~~~~~~~~~~~~~
+
+uses.cpp:25:63: warning: 'm' is searched twice for 'k' [-Wdouble-lookup]
+ 25 │ int l1(std::map<int, int>& m, int k) { if (m.count(k)) return m[k]; return 0; }
+    │                                            ----------         ^^^^ second lookup
+    │                                            first lookup
+    help: 'if (auto it = m.find(k); it != m.end()) return it->second;'
+
+uses.cpp:26:75: warning: 'm' is searched twice for 'k' [-Wdouble-lookup]
+ 26 │ int l2(std::map<int, int>& m, int k) { if (m.find(k) != m.end()) { return m.at(k); } if (m.contains(k)) { m[k]++; } return 0; }
+    │                                            --------------------           ^^^^^^^ second lookup
+    │                                            first lookup
+    help: 'if (auto it = m.find(k); it != m.end())', then use 'it->second'
+
+uses.cpp:26:107: warning: 'm' is searched twice for 'k' [-Wdouble-lookup]
+ 26 │ int l2(std::map<int, int>& m, int k) { if (m.find(k) != m.end()) { return m.at(k); } if (m.contains(k)) { m[k]++; } return 0; }
+    │                                                                                          -------------    ^^^^ second lookup
+    │                                                                                          first lookup
+    help: 'if (auto it = m.find(k); it != m.end())', then use 'it->second'
+
+uses.cpp:33:65: warning: this 'operator<' returns true for equal elements, so std::sort, std::set and std::map using it have undefined behavior [-Wbad-comparator]
+ 33 │ struct Bc { int x; bool operator<(const Bc& o) const { return x <= o.x; } };
+    │                                                                 ^^ use '<'
+    help: 'return x < o.x;'
+
+uses.cpp:34:55: warning: this 'operator>' returns true for equal elements, so std::greater, and std::sort, std::set and std::map ordered by it, have undefined behavior [-Wbad-comparator]
+ 34 │ bool operator>(const Pt& a, const Pt& b) { return a.x >= b.x; }
+    │                                                       ^^ use '>'
+    help: 'return a.x > b.x;'
+
+uses.cpp:35:90: warning: this comparator returns true for equal elements, so 'std::sort' has undefined behavior [-Wbad-comparator]
+ 35 │ ...td::vector<int>& v) { std::sort(v.begin(), v.end(), [](int a, int b) { return a <= b; }); auto lt = [](int a, int b) { return !(a < b); }; std::stable_sort(v.be...
+    │                                                                                    ^^ use '<'
+    help: 'return a < b;' (ftlc --fix)
+
+uses.cpp:29:70: warning: 'v.size() == 0' tests emptiness [-Wcontainer-size-empty]
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size...
+    │                                                                      ^^^^^^^^^^^^^
+    help: use 'v.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.empty()) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                      ~~~~~~~~~
+
+uses.cpp:29:99: warning: 's.length() > 0' tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (...
+    │                                                                                    ^^^^^^^^^^^^^^
+    help: use '!s.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (!s.empty()) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                   ~~~~~~~~~~
+
+uses.cpp:29:129: warning: '!l->size()' tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...:list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v....
+    │                                                                                    ^^^^^^^^^^
+    help: use 'l->empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (l->empty()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                                                 ~~~~~~~~~~
+
+uses.cpp:30:71: warning: 's.find(3) != s.end()' tests whether 's' contains '3' [-Wuse-contains]
+ 30 │ int uc(std::set<int>& s, std::string& t, std::map<int, int>& m) { if (s.find(3) != s.end()) return 1; if (s.count(3)) return 2; if (t.find("ab") == std::string::npos) return 3; if (m.end() == m.find(2)) return 4; return s.count(1) == 0; }
+    │                                                                       ^^^^^^^^^^^^^^^^^^^^
+    help: use 's.contains(3)' (ftlc --fix)
+ 30 │ int uc(std::set<int>& s, std::string& t, std::map<int, int>& m) { if (s.contains(3)) return 1; if (s.count(3)) return 2; if (t.find("ab") == std::string::npos) return 3; if (m.end() == m.find(2)) return 4; return s.count(1) == 0; }
+    │                                                                       ~~~~~~~~~~~~~
+
+uses.cpp:30:107: warning: 's.count(3)' used as a condition tests membership [-Wuse-contains]
+ 30 │ int uc(std::set<int>& s, std::string& t, std::map<int, int>& m) { if (s.find(3) != s.end()) return 1; if (s.count(3)) return 2; if (t.find("ab") == std::string::npos) return 3; if (m.end() == m.find(2)) return 4; return s.count(1) == 0; }
+    │                                                                                                           ^^^^^^^^^^
+    help: use 's.contains(3)' (ftlc --fix)
+ 30 │ int uc(std::set<int>& s, std::string& t, std::map<int, int>& m) { if (s.find(3) != s.end()) return 1; if (s.contains(3)) return 2; if (t.find("ab") == std::string::npos) return 3; if (m.end() == m.find(2)) return 4; return s.count(1) == 0; }
+    │                                                                                                           ~~~~~~~~~~~~~
+
+uses.cpp:30:133: warning: 't.find("ab") == std::string::npos' tests whether 't' contains "ab" [-Wuse-contains]
+ 30 │ int uc(std::set<int>& s, std::string& t, std::map<int, int>& m) { if (s.find(3) != s.end()) return 1; if (s.count(3)) return 2; if (t.find("ab") == std::string::npos) return 3; if (m.end() == m.find(2)) return 4; return s.count(1) == 0; }
+    │                                                                                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    help: use '!t.contains("ab")' (ftlc --fix)
+ 30 │ int uc(std::set<int>& s, std::string& t, std::map<int, int>& m) { if (s.find(3) != s.end()) return 1; if (s.count(3)) return 2; if (!t.contains("ab")) return 3; if (m.end() == m.find(2)) return 4; return s.count(1) == 0; }
+    │                                                                                                                                     ~~~~~~~~~~~~~~~~~
+
+warning summary: 37 warnings, 15 not shown (only 3 of each kind; --all-warnings shows all)
+  -Wperf                    7  also lines 17, 18, 20, 21
+  -Wbad-comparator          4  also line 35
+  -Wrange-loop-copy         1
+  -Wdouble-lookup           3
+  -Wstring-concat-loop      3
+  -Wpointless-move          6  also lines 28, 28, 28
+  -Wcontainer-size-empty    8  also lines 29, 29, 29, 32, ...
+  -Wuse-contains            5  also lines 30, 30
+  (-Wno-<name> turns one off, e.g. -Wno-perf)
+
+37 warnings; ftlc --fix fixes 17
+$ ftlc -std=c++17 -Wall -c uses.cpp -o uses.o
+uses.cpp:13:63: warning: each element of 'm' is copied: its elements are 'std::pair<const std::string, int>' [-Wrange-loop-copy]
+ 13 │ int c3(std::map<std::string, int>& m) { int n = 0; for (const std::pair<std::string, int>& p : m) n += p.second; for (const auto& p : m) n += p.second; return n; }
+    │                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^ binds a converted temporary
+    help: use 'const auto& p', or 'const auto& [key, value]'
+
+uses.cpp:33:65: warning: this 'operator<' returns true for equal elements, so std::sort, std::set and std::map using it have undefined behavior [-Wbad-comparator]
+ 33 │ struct Bc { int x; bool operator<(const Bc& o) const { return x <= o.x; } };
+    │                                                                 ^^ use '<'
+    help: 'return x < o.x;'
+
+uses.cpp:34:55: warning: this 'operator>' returns true for equal elements, so std::greater, and std::sort, std::set and std::map ordered by it, have undefined behavior [-Wbad-comparator]
+ 34 │ bool operator>(const Pt& a, const Pt& b) { return a.x >= b.x; }
+    │                                                       ^^ use '>'
+    help: 'return a.x > b.x;'
+
+uses.cpp:35:90: warning: this comparator returns true for equal elements, so 'std::sort' has undefined behavior [-Wbad-comparator]
+ 35 │ ...td::vector<int>& v) { std::sort(v.begin(), v.end(), [](int a, int b) { return a <= b; }); auto lt = [](int a, int b) { return !(a < b); }; std::stable_sort(v.be...
+    │                                                                                    ^^ use '<'
+    help: 'return a < b;' (ftlc --fix)
+
+uses.cpp:35:136: warning: this comparator returns true for equal elements, so 'std::stable_sort' has undefined behavior [-Wbad-comparator]
+ 35 │ ...nd(), [](int a, int b) { return a <= b; }); auto lt = [](int a, int b) { return !(a < b); }; std::stable_sort(v.begin(), v.end(), lt); std::sort(v.begin(), v.en...
+    │                                                                                    ^^^^^^^^ true when the elements are equal
+    note: passed to 'std::stable_sort' here
+ 35 │ ... auto lt = [](int a, int b) { return !(a < b); }; std::stable_sort(v.begin(), v.end(), lt); std::sort(v.begin(), v.end(), [](int a, int b) { return a < b; }); }
+    │                                                                                           --
+
+uses.cpp:29:70: warning: 'v.size() == 0' tests emptiness [-Wcontainer-size-empty]
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size...
+    │                                                                      ^^^^^^^^^^^^^
+    help: use 'v.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.empty()) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                      ~~~~~~~~~
+
+uses.cpp:29:99: warning: 's.length() > 0' tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (...
+    │                                                                                    ^^^^^^^^^^^^^^
+    help: use '!s.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (!s.empty()) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                   ~~~~~~~~~~
+
+uses.cpp:29:129: warning: '!l->size()' tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...:list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v....
+    │                                                                                    ^^^^^^^^^^
+    help: use 'l->empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (l->empty()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                                                 ~~~~~~~~~~
+
+uses.cpp:29:155: warning: 'v.size()' used as a condition tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...e() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; ret...
+    │                                                                                    ^^^^^^^^
+    help: use '!v.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (!v.empty()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                                                                           ~~~~~~~~~~
+
+uses.cpp:29:179: warning: '0 < v.size()' tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                        ^^^^^^^^^^^^
+    help: use '!v.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (!v.empty()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                                                                                                   ~~~~~~~~~~
+
+uses.cpp:29:207: warning: 'v.size() >= 1' tests emptiness [-Wcontainer-size-empty]
+ 29 │ ...if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (v.size() >= 1) return 7; return v.size() == 1; }
+    │                                                                                                                    ^^^^^^^^^^^^^
+    help: use '!v.empty()' (ftlc --fix)
+ 29 │ int cs(std::vector<int>& v, std::string& s, std::list<int>* l) { if (v.size() == 0) return 1; if (s.length() > 0) return 2; if (!l->size()) return 3; if (v.size()) return 4; if (0 < v.size()) return 5; if (!v.empty()) return 7; return v.size() == 1; }
+    │                                                                                                                                                                                                               ~~~~~~~~~~
+
+uses.cpp:32:21: warning: 'c.size() == 0' tests emptiness [-Wcontainer-size-empty]
+ 32 │ int cz(Cz& c) { if (c.size() == 0) return 1; auto f = [&](std::vector<int>& z) { return z.size() == 0; }; std::vector<int> z; return f(z); }
+    │                     ^^^^^^^^^^^^^
+    help: use 'c.empty()'
+ 32 │ int cz(Cz& c) { if (c.empty()) return 1; auto f = [&](std::vector<int>& z) { return z.size() == 0; }; std::vector<int> z; return f(z); }
+    │                     ~~~~~~~~~
+
+uses.cpp:32:89: warning: 'z.size() == 0' tests emptiness [-Wcontainer-size-empty]
+ 32 │ int cz(Cz& c) { if (c.size() == 0) return 1; auto f = [&](std::vector<int>& z) { return z.size() == 0; }; std::vector<int> z; return f(z); }
+    │                                                                                         ^^^^^^^^^^^^^
+    help: use 'z.empty()' (ftlc --fix)
+ 32 │ int cz(Cz& c) { if (c.size() == 0) return 1; auto f = [&](std::vector<int>& z) { return z.empty(); }; std::vector<int> z; return f(z); }
+    │                                                                                         ~~~~~~~~~
+
+13 warnings; ftlc --fix fixes 8
+$ ftlc -Wall unused.cpp -o unused
+unused.cpp:19:1: warning: 'Old' is deprecated [-Wdeprecated-declarations]
+ 19 │ Old glob;
+    │ ^^^
+
+unused.cpp:20:8: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 20 │ void g(Old2 o, Old2* p) { }
+    │        ^^^^
+
+unused.cpp:20:16: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 20 │ void g(Old2 o, Old2* p) { }
+    │                ^^^^
+
+unused.cpp:22:12: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 22 │ struct H { Old2 m; };
+    │            ^^^^
+
+unused.cpp:24:13: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 24 │ std::vector<Old2> vo;
+    │             ^^^^
+
+unused.cpp:25:11: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 25 │ using A = Old2; typedef Old2 B;
+    │           ^^^^
+
+unused.cpp:25:25: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 25 │ using A = Old2; typedef Old2 B;
+    │                         ^^^^
+
+unused.cpp:26:72: warning: 'Old' is deprecated [-Wdeprecated-declarations]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                        ^^^
+
+unused.cpp:26:91: warning: 'Old' is deprecated [-Wdeprecated-declarations]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                                           ^^^
+
+unused.cpp:26:99: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                                                   ^^^^
+
+unused.cpp:26:138: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                                                                                          ^^^^
+
+unused.cpp:26:153: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                                                                                                         ^^^^
+
+unused.cpp:26:196: warning: 'Old2' is deprecated: use New [-Wdeprecated-declarations]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                                                                                                                                                    ^^^^
+
+unused.cpp:26:144: warning: unused variable 'np' [-Wunused-variable]
+ 26 │ int main() { S s; s.used(); if (0) cnd(); (void)sizeof(un()); over(1); Old o(1); auto q = Old(2); Old2 r{1}; auto r2 = Old2{1}; s.b = 1; Old2 *np = new Old2; A aa; TT<int> tt; return (int)sizeof(Old2); }
+    │                                                                                                                                                ^^
+
+unused.cpp:6:99: warning: field 'b' of 'S' is written but never read in the program [-Wunused-field]
+  6 │ struct S { int m() { return 1; } int n() { return m(); } void used() { } virtual void v() { } int b, c; char d; static void st() { } };
+    │                                                                                                   ^ written in 1 place (unused.cpp:26)
+    help: remove it, or use it
+
+unused.cpp:6:102: warning: field 'c' of 'S' is never used in the program [-Wunused-field]
+  6 │ struct S { int m() { return 1; } int n() { return m(); } void used() { } virtual void v() { } int b, c; char d; static void st() { } };
+    │                                                                                                      ^
+    help: remove it, or use it
+
+unused.cpp:6:110: warning: field 'd' of 'S' is never used in the program [-Wunused-field]
+  6 │ struct S { int m() { return 1; } int n() { return m(); } void used() { } virtual void v() { } int b, c; char d; static void st() { } };
+    │                                                                                                              ^
+    help: remove it, or use it
+
+unused.cpp:16:41: warning: field 'next' of 'Old' is never used in the program [-Wunused-field]
+ 16 │ struct [[deprecated]] Old { int x; Old* next; Old() { } Old(int) { } Old f(Old); };
+    │                                         ^^^^
+    help: remove it, or use it
+
+unused.cpp:3:5: warning: 8 functions are never called in the program [-Wunused-function]
+  3 │ int a1() { return 1; }
+    │     ^^
+  4 │ static int a2() { return a1(); }
+    │            -- 'a2' is never called either
+  5 │ inline int a3() { return a2(); }
+    │            -- 'a3' is never called either
+  6 │ struct S { int m() { return 1; } int n() { return m(); } void used() { } virtual void v() { } int b, c; char d; static void st() { } };
+  7 │ namespace N { int f() { return 2; } namespace { int g() { return 2; } } }
+    │                   -                                 - 'N::g' is never called either
+    │                   'N::f' is never called either
+    help: remove them, or call them (1 more not shown)
+    note: 'rec' is never called either
+ 11 │ int rec(int n) { return n ? rec(n - 1) : 0; }
+    │     ---
+    note: 'over' is never called either
+ 15 │ int over(long) { return 1; }
+    │     ----
+
+19 warnings
+$ ftlc -Wall -c instances.cpp -o instances.o
+instances.cpp:5:40: warning: unused variable 'vv' [-Wunused-variable]
+  5 │ int main() { auto l = [](auto x) { int vv = 1; return x; }; l(1); l(2l); f(1); f(2l); S<int>().g(); S<long>().g(); auto m = [] { int ww = 1; std::vector<int> v; if (v.size() == 0) return 1; return 2; }; m(); }
+    │                                        ^^
+
+instances.cpp:5:134: warning: unused variable 'ww' [-Wunused-variable]
+  5 │ int main() { auto l = [](auto x) { int vv = 1; return x; }; l(1); l(2l); f(1); f(2l); S<int>().g(); S<long>().g(); auto m = [] { int ww = 1; std::vector<int> v; if (v.size() == 0) return 1; return 2; }; m(); }
+    │                                                                                                                                      ^^
+
+instances.cpp:3:36: warning: unused variable 'unused' [-Wunused-variable]
+  3 │ template<class T> int f(T t) { int unused = 1; T c; std::vector<int> v{1}; int& r = v[0]; v.push_back(1); return r + t; }
+    │                                    ^^^^^^
+
+instances.cpp:3:50: warning: unused variable 'c' [-Wunused-variable]
+  3 │ template<class T> int f(T t) { int unused = 1; T c; std::vector<int> v{1}; int& r = v[0]; v.push_back(1); return r + t; }
+    │                                                  ^
+
+instances.cpp:4:44: warning: unused variable 'un2' [-Wunused-variable]
+  4 │ template<class T> struct S { int g() { int un2 = 0; std::string s = "a"; std::string t = std::move(s); return s.size() + s[0]; } T x; };
+    │                                            ^^^
+
+instances.cpp:5:166: warning: 'v.size() == 0' tests emptiness [-Wcontainer-size-empty]
+  5 │ int main() { auto l = [](auto x) { int vv = 1; return x; }; l(1); l(2l); f(1); f(2l); S<int>().g(); S<long>().g(); auto m = [] { int ww = 1; std::vector<int> v; if (v.size() == 0) return 1; return 2; }; m(); }
+    │                                                                                                                                                                      ^^^^^^^^^^^^^
+    help: use 'v.empty()' (ftlc --fix)
+  5 │ int main() { auto l = [](auto x) { int vv = 1; return x; }; l(1); l(2l); f(1); f(2l); S<int>().g(); S<long>().g(); auto m = [] { int ww = 1; std::vector<int> v; if (v.empty()) return 1; return 2; }; m(); }
+    │                                                                                                                                                                      ~~~~~~~~~
+
+6 warnings; ftlc --fix fixes 1
+$ ftlc -c strings.cpp -o strings.o
+strings.cpp:4:11: warning: ISO C++ forbids converting a string constant to 'char*' [-Wwrite-strings]
+  4 │ char* a = "abc";
+    │           ^^^^^
+
+strings.cpp:5:24: warning: ISO C++ forbids converting a string constant to 'char*' [-Wwrite-strings]
+  5 │ int main() { char* p = "abc"; const char* q = "abc"; char b[] = "abc"; take("x"); return pick("abc") + p[0] + q[0] + b[0]; }
+    │                        ^^^^^
+
+strings.cpp:5:77: warning: ISO C++ forbids converting a string constant to 'char*' [-Wwrite-strings]
+  5 │ int main() { char* p = "abc"; const char* q = "abc"; char b[] = "abc"; take("x"); return pick("abc") + p[0] + q[0] + b[0]; }
+    │                                                                             ^^^
+
+3 warnings

@@ -128,13 +128,13 @@ public sealed partial class Preprocessor
         {
             o.AddRange(parts.Prefix ?? []);
             // The bytes between the first and the last of many are one token, which the parser takes whole for an array.
-            const int Few = 64;
+            int few = Cxx ? 1 << 16 : 64;
             Token Number(byte b) => new() { Kind = Tok.Num, Flags = TokFlags.Space, Pos = pos, Sym = _names.Intern(b.ToString(CultureInfo.InvariantCulture)) };
             var comma = new Token { Kind = Tok.Comma, Pos = pos };
             for (int k = 0; k < data.Length; k++)
             {
                 if (k > 0) o.Add(comma);
-                if (k == 1 && data.Length > Few)
+                if (k == 1 && data.Length > few)
                 {
                     o.Add(new Token { Kind = Tok.EmbedData, Flags = TokFlags.Space, Pos = pos, Sym = _names.Intern(data[1..^1]) });
                     k = data.Length - 2;
