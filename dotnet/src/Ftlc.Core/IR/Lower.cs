@@ -232,9 +232,11 @@ public sealed class Lower
                 if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
                 {
                     // Both arms may hold labels: the one not taken is reached only through them.
-                    Block after = NewBlock(), dead = NewBlock();
                     Stmt? live = s.E.I != 0 ? s.Body : s.Else, other = s.E.I != 0 ? s.Else : s.Body;
                     if (live != null) Statement(live);
+                    // The runtime calls functions there that only other targets have.
+                    if (!HasLabel(other)) return;
+                    Block after = NewBlock(), dead = NewBlock();
                     Go(after);
                     Start(dead);
                     if (other != null) Statement(other);
@@ -528,12 +530,18 @@ public sealed class Lower
         Value(e);
     }
 
+    private static bool HasLabel(Stmt? s) => s != null && (s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default
+        || HasLabel(s.Body) || HasLabel(s.Else) || HasLabel(s.Init) || (s.Items?.Exists(HasLabel) ?? false));
+
     private void Branch(Expr c, Block t, Block f)
     {
         switch (c.Kind)
         {
             case ExprKind.Int: Go(c.I != 0 ? t : f); return;
             case ExprKind.LogNot: Branch(c.A!, f, t); return;
+            case ExprKind.LogAnd or ExprKind.LogOr when c.A!.Kind == ExprKind.Int:
+                if (c.A.I != 0 == (c.Kind == ExprKind.LogAnd)) Branch(c.B!, t, f); else Go(c.A.I != 0 ? t : f);
+                return;
             case ExprKind.LogAnd:
             {
                 Block m = NewBlock();
@@ -1107,10 +1115,13 @@ public sealed class Lower
 
     // ---- calls ----
 
+    /// <summary>For --whole-runtime: a call of what this system does not have ends the program.</summary>
+    public bool MissingAborts;
+
     private Func Target(Func f, int pos)
     {
         if (!f.HasBody && f.Fallback != null) f = f.Fallback;
-        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) return MissingAborts ? _runtime("abort") : throw _map.Error(pos, AbsentFunctions.Message(f.Name));
         return f;
     }
 

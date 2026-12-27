@@ -301,12 +301,12 @@ public sealed partial class WasmCodegen
     }
 
     /// <summary>An address that is used several times: where it is, and what to add.</summary>
-    private (int Local, long Offset, bool Temp) Keep(Inst a)
+    private (int Local, long Offset) Keep(Inst a)
     {
         long off = Address(a, 0);
         int l = Scratch(Adr);
         Set(l);
-        return (l, off, true);
+        return (l, off);
     }
 
     private static readonly (int Size, byte Load, byte Store)[] Pieces = [(8, Wop.I64Load, Wop.I64Store), (4, Wop.I32Load, Wop.I32Store), (2, 0x2F, 0x3B), (1, 0x2D, 0x3A)];
@@ -493,6 +493,31 @@ public sealed partial class WasmCodegen
             Memory(Wop.I32Load, JbValue);
             if (!used) _c.Byte(Wop.Drop);
             return;
+        }
+        if (kind == AsmKind.Cas16)
+        {
+            // Two words: the operands are nothing, the address, where the expected value is, where the new one is.
+            var p2 = Keep(i.Args![1]);
+            var e = Keep(i.Args[2]);
+            int same = Scratch('i');
+            for (int k = 0; k < 16; k += 8) { Get(p2.Local); Memory(Wop.I64Load, p2.Offset + k); Get(e.Local); Memory(Wop.I64Load, e.Offset + k); _c.Byte(Wop.I64Eq); }
+            _c.Byte(Wop.I32And);
+            _c.Byte(Wop.LocalTee); _c.Uleb(same);
+            _c.Byte(Wop.If); _c.Byte(Wop.Empty);
+            Copy16(p2, Keep(i.Args[3]));
+            _c.Byte(Wop.Else);
+            Copy16(e, p2);
+            _c.Byte(Wop.End);
+            if (used) { Get(same); _c.Byte(Wop.I64ExtendU); }
+            Release('i', same);
+            Release(Adr, e.Local);
+            Release(Adr, p2.Local);
+            return;
+
+            void Copy16((int Local, long Offset) to, (int Local, long Offset) from)
+            {
+                for (int k = 0; k < 16; k += 8) { Get(to.Local); Get(from.Local); Memory(Wop.I64Load, from.Offset + k); Memory(Wop.I64Store, to.Offset + k); }
+            }
         }
         if (i.Args != null && kind is not (AsmKind.Pause or AsmKind.Mfence or AsmKind.Barrier)) throw Unsupported();
         switch (kind)

@@ -77,7 +77,7 @@ public sealed class Compiler
         Func exit = _prog.Runtime["__ftl_exit"];
         ReachRoots(main, exit);
         if (_o.WholeRuntime) WholeRuntime();
-        var lower = new Lower(_map, RuntimeFunction);
+        var lower = new Lower(_map, RuntimeFunction) { MissingAborts = _o.WholeRuntime };
         var functions = new List<Function>();
         for (int k = 0; k < _order.Count; k++)
         {
@@ -137,7 +137,8 @@ public sealed class Compiler
     {
         foreach (Func f in _prog.Runtime.Values.ToArray())
         {
-            if (!f.HasBody) continue;
+            // Functions that are instructions of the x86-64.
+            if (!f.HasBody || (Target.Current.Arch != Arch.X64 && f.Name.StartsWith("__builtin_ia32_", StringComparison.Ordinal))) continue;
             // Quad precision is outside the port.
             try { Reach(RuntimeFunction(f.Name)); }
             catch (CompileError e) when (e.Message.Contains("_Float128")) { }
