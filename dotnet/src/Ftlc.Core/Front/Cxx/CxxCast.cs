@@ -254,6 +254,9 @@ public sealed partial class Parser
         bool lib = _lib;
         _lib = true;
         Sym? s = InSpace(_global, N(name));
+        // The program's own replace the library's of the same type.
+        if (s is { User: true } && InSpace(_root, N(name)) is { Fns: { } lf })
+            s = new Sym { Kind = SK.Func, Name = s.Name, Owner = s.Owner, User = true, Tmpls = s.Tmpls, Fns = [.. s.Fns ?? [], .. lf.Where(f => s.Fns?.Exists(g => SameSig(f.Ty, g.Ty, false)) != true)] };
         _lib = lib;
         return s ?? throw Err(pos, $"the library has no '{name}'");
     }

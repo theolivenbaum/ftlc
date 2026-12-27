@@ -15,6 +15,7 @@ public sealed partial class Parser
         public bool ByCtor;
         public Ics? Second;
         public long Elems;
+        public bool Object;                 // of the implicit object parameter
     }
 
     private static readonly Ics Ellipsis = new() { Rank = 4 };

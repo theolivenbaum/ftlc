@@ -197,6 +197,7 @@ public sealed class ClassInfo
     public int Order;
     public List<(int Name, Field F, CType Of)>? AnonNames;
     public bool Explicit, PrivateFirst, HasVptr, HasRef, FromC;
+    internal Parser.Attrs? LazyAttrs;        // of a class of the library whose definition is still to be read
     public BaseInfo? Primary;           // shares its table pointer
     public long EmptyTail;
     public Support.CompileError? Broken;

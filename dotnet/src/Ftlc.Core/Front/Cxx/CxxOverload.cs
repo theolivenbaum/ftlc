@@ -138,7 +138,7 @@ public sealed partial class Parser
         if (r == 2 && lv) return null;
         bool same = ot.Struct == cls.Struct;
         if (!same && !DerivedFrom(ot, cls)) return null;
-        return new Ics { Rank = same ? 0 : 2, From = ot, To = cls.Unq.With(q), Ref = true, RRef = r == 2, FromRvalue = !lv, ObjNoRef = r == 0 };
+        return new Ics { Rank = same ? 0 : 2, From = ot, To = cls.Unq.With(q), Ref = true, RRef = r == 2, FromRvalue = !lv, ObjNoRef = r == 0, Object = true };
     }
 
     private Cand? BestOf(List<Cand> l, out bool ambiguous)
@@ -159,6 +159,12 @@ public sealed partial class Parser
         {
             Ics x = a.Convs[k]!, y = b.Convs[k]!;
             if (x == AnyObj || y == AnyObj) continue;
+            if (k == 0 && x.Object && y.Object && a.F.X!.Cls!.Struct != b.F.X!.Cls!.Struct)
+            {
+                // One of them came by a using-declaration: as if it were a member of the same class.
+                x = new Ics { From = x.From, To = x.From.Unq.With(x.To.Q), Ref = true, RRef = x.RRef, FromRvalue = x.FromRvalue, ObjNoRef = x.ObjNoRef };
+                y = new Ics { From = x.From, To = x.From.Unq.With(y.To.Q), Ref = true, RRef = y.RRef, FromRvalue = y.FromRvalue, ObjNoRef = y.ObjNoRef };
+            }
             int c = CompareIcs(x, y);
             if (c == 0) continue;
             if (r != 0 && (r > 0) != (c < 0)) return 0;

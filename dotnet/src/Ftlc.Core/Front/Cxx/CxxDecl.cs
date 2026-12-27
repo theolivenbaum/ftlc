@@ -68,6 +68,7 @@ public sealed partial class Parser
             return declaration && k is Kw.Static or Kw.Extern or Kw.Inline or Kw.Constexpr or Kw.Consteval or Kw.Constinit or Kw.Typedef or Kw.Register or Kw.ThreadLocal
                 or Kw.Mutable or Kw.Virtual or Kw.Explicit or Kw.Friend or Kw.Alignas or Kw.Attribute;
         }
+        if (t.Kind == Tok.ColonColon && KwAt(_i + at + 1) is Kw.New or Kw.Delete) return false;
         int save = _i;
         _i += at;
         try { return PeekName().IsType; }
@@ -413,7 +414,7 @@ public sealed partial class Parser
             }
             else break;
         }
-        if (Accept(Tok.Ellipsis)) d.Pack = true;
+        if (!d.Abstract && Accept(Tok.Ellipsis)) d.Pack = true;
         if (K == Tok.LParen && ParenDeclarator(d))
         {
             int inside = _i + 1;
@@ -856,7 +857,7 @@ public sealed partial class Parser
 
     private static bool IsFoldOp(Tok k) => k is Tok.Plus or Tok.Minus or Tok.Star or Tok.Slash or Tok.Percent or Tok.Caret or Tok.Amp or Tok.Pipe or Tok.Assign or Tok.Lt or Tok.Gt
         or Tok.Shl or Tok.PlusEq or Tok.MinusEq or Tok.StarEq or Tok.SlashEq or Tok.PercentEq or Tok.CaretEq or Tok.AmpEq or Tok.PipeEq or Tok.ShlEq or Tok.ShrEq or Tok.EqEq or Tok.Ne
-        or Tok.Le or Tok.Ge or Tok.AndAnd or Tok.OrOr or Tok.Comma or Tok.Dot or Tok.Arrow;
+        or Tok.Le or Tok.Ge or Tok.Spaceship or Tok.AndAnd or Tok.OrOr or Tok.Comma or Tok.Dot or Tok.Arrow;
 
     /// <summary>A comma-separated list up to <paramref name="close"/>, which is read too; expansions give an element each.</summary>
     private List<T> ListOf<T>(Tok close, Func<T> one)
@@ -881,12 +882,20 @@ public sealed partial class Parser
     private void Element<T>(List<T> to, Func<T> one)
     {
         int start = _i;
-        if (!_pat && PacksAround())
+        if (PacksAround())
         {
             int end = ElementEnd(start, true);
             if (end > start && _t[end - 1].Kind == Tok.Ellipsis && _t[end - 2].Kind != Tok.Comma && PacksIn(start, end - 1) is { } packs)
             {
-                Expand(packs, () => { _i = start; to.Add(one()); if (_i != end - 1) throw Err("expected '...' after the pattern"); });
+                Expand(packs, () =>
+                {
+                    _i = start;
+                    var had = _pat ? Unexpanded(packs) : null;
+                    T e = one();
+                    if (had != null) { for (int k = 0; k < had.Length; k++) packs[k].Elems = had[k]; e = Expanded(e); }
+                    to.Add(e);
+                    if (_i != end - 1) throw Err("expected '...' after the pattern");
+                });
                 _i = end - 1;
                 Advance();
                 return;
@@ -895,6 +904,25 @@ public sealed partial class Parser
         T x = one();
         if (_pat && K == Tok.Ellipsis) { Advance(); x = Expanded(x); }
         to.Add(x);
+    }
+
+    /// <summary>In a pattern an element of a pack can itself be an expansion, Ts...: the pattern goes inside it. Gives the
+    /// packs as they were when there is such an element.</summary>
+    private static TArg[]?[]? Unexpanded(List<Sym> packs)
+    {
+        static bool Is(TArg a) => a.Ty is { Kind: TypeKind.Expand } || a.Pat is { Kind: TypeKind.Expand };
+        if (!packs.Exists(y => y.Elems != null && Is(y.Elems[y.Cur]))) return null;
+        var had = new TArg[]?[packs.Count];
+        for (int k = 0; k < had.Length; k++)
+        {
+            Sym y = packs[k];
+            had[k] = y.Elems;
+            if (y.Elems == null || !Is(y.Elems[y.Cur])) continue;
+            y.Elems = (TArg[])y.Elems.Clone();
+            TArg a = y.Elems[y.Cur];
+            y.Elems[y.Cur] = a.Ty != null ? TArg.Of(a.Ty.Base!) : new TArg { Pat = a.Pat!.Base, VTy = a.VTy };
+        }
+        return had;
     }
 
     private static T Expanded<T>(T x) => x switch
@@ -1530,6 +1558,22 @@ public sealed partial class Parser
                     Redeclare(o, s, d);
                     return o;
                 }
+        foreach (Func o in _hiddenFriends.GetValueOrDefault((to, d.Name)) ?? [])
+            if (SameSig(o.Ty, t, false) && SameReq(o, d) && !o.HasBody && !o.X!.Body.Has)
+            {
+                // The friend of a class is declared at last.
+                y ??= to.Put(d.Name, new Sym { Kind = SK.Func, Fns = [], User = !_lib });
+                (y.Fns ??= []).Add(o);
+                if (!_lib) { y.User = true; y.Hidden = false; }
+                visible?.Put(d.Name, y);
+                o.X.Friend = false;
+                o.X.Scope = _scope;
+                o.Inline = s.Inline || s.Constexpr;
+                o.Static = s.Static;
+                Redeclare(o, s, d);
+                if (!s.Static && !InAnonymous(to)) o.X.Pretty = LinkName(o, to, c);
+                return o;
+            }
         Func f = NewFn(d.Name, t, d.Pos, s, _scope, null);
         FuncInfo x = f.X!;
         x.CLinkage = c;
@@ -1664,6 +1708,17 @@ public sealed partial class Parser
         Scope home = d.Id?.In ?? _scope;
         bool isExtern = s.Extern && !(K == Tok.Assign);
         if (t.Kind == TypeKind.Void) throw Err(pos, $"'{name}' declared void");
+        if (d.Id is { Args: { } sa, T: { Kind: TK.Var } vt })
+        {
+            // template <> int v<int> = 1;
+            TArg[] args = FixArgs(vt, sa, pos);
+            if (vt.Insts.ContainsKey(args)) throw Err(pos, $"specialization of '{name}' after instantiation");
+            v = new Var { Name = name, Ty = s.Constexpr && t.Kind != TypeKind.Auto ? AddQ(t, Quals.Const) : t, Pos = pos, Global = true, Static = true, Defined = true, X = new VarInfo { Inline = true, Constexpr = s.Constexpr, Tmpl = vt, Args = args, Cls = vt.Owner } };
+            _prog.Globals.Add(v);
+            vt.Insts[args] = v;
+            GlobalInit(v, s, d, null, at);
+            return;
+        }
         if (into == null || s.Extern)
         {
             Scope where = into != null ? at.Space : home;
@@ -1673,6 +1728,7 @@ public sealed partial class Parser
             if (d.Id?.In is { Kind: ScopeKind.Class } && v == null) throw Err(pos, $"'{ScopeText(home)}{name}' is not a static data member");
             if (v != null)
             {
+                if (s.Constexpr && t.Kind != TypeKind.Auto) t = AddQ(t, Quals.Const);
                 if (v.X!.Cls == null && v.Defined && !isExtern && !v.X.Inline) throw Err(pos, $"redefinition of '{name}'");
                 if (!SameType(v.Ty, t) && !(v.Ty.Kind == TypeKind.Array && t.Kind == TypeKind.Array && SameType(v.Ty.Base!, t.Base!)) && t.Kind != TypeKind.Auto) throw Err(pos, $"conflicting declaration '{TypeText(t)} {name}' after '{TypeText(v.Ty)}'");
                 if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = t;

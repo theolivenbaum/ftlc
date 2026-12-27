@@ -60,6 +60,8 @@ public sealed class SourceMap
         return $"{f.Path}:{line}:{col}";
     }
 
+    private static readonly bool Trace = Environment.GetEnvironmentVariable("FTLC_STACK") == "1";
+
     public CompileError Error(int pos, string message)
     {
         var sb = new StringBuilder($"{Describe(pos)}: error: {message}");
@@ -72,6 +74,8 @@ public sealed class SourceMap
             string text = Encoding.UTF8.GetString(end < 0 ? rest : rest[..end]);
             if (text.Length < 400) sb.Append($"\n{line,5} | {text}\n      | {new string(' ', col - 1)}^");
         }
+        // For work on the compiler itself: where the error comes from.
+        if (Trace) sb.Append('\n').Append(Environment.StackTrace);
         return new CompileError(sb.ToString());
     }
 }

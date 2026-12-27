@@ -746,7 +746,7 @@ public sealed partial class Parser
         if (K is Tok.Ident or Tok.ColonColon && XKw != Kw.This)
         {
             // A template's name alone.
-            if (IsName || K == Tok.ColonColon || IsX(Kw.Template) || IsX(Kw.Typename))
+            if (IsName || K == Tok.ColonColon || IsX(Kw.Template))
             {
                 int save = _i;
                 if (_pat && IsName && Peek() is Tok.Comma or Tok.Gt or Tok.Ellipsis && Find(_t[_i].Sym) is { Kind: SK.Value, Val: null } v) { Advance(); return new TArg { Pat = v.Ty, VTy = CType.Int }; }

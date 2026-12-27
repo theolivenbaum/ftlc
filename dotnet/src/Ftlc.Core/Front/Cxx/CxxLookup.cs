@@ -76,6 +76,7 @@ public sealed partial class Parser
     {
         ns.Lazy?.Load(this, ns, name);
         Sym? s = ns.Find(name);
+        if (s == null && ns.Lazy != null && ns.Lazy.LoadAll(this, ns, name, true)) s = ns.Find(name);
         if (s != null && !Seen(s)) s = null;
         if (s is { Kind: not SK.Func }) return s;
         if (ns.InlineKids != null)
@@ -174,7 +175,7 @@ public sealed partial class Parser
     private void Associated(CType t, HashSet<Scope> spaces, HashSet<object> seen)
     {
         while (t.Kind is TypeKind.Ptr or TypeKind.Array or TypeKind.Ref or TypeKind.RRef) t = t.Base!;
-        if (t.Enum is { Outer: { } o }) { Add(o.Space); if (o.Kind == ScopeKind.Class) Associated(o.Cls!, spaces, seen); return; }
+        if (t.Enum is { } en) { if (en.Outer is not { } o) return; Add(o.Space); if (o.Kind == ScopeKind.Class) Associated(o.Cls!, spaces, seen); return; }
         switch (t.Kind)
         {
             case TypeKind.Func:
@@ -187,6 +188,7 @@ public sealed partial class Parser
                 if (!seen.Add(t.Struct!)) return;
                 ClassInfo c = Info(t);
                 if (c.Scope == null!) return;
+                if (c.FromC) { spaces.Add(_global); return; }
                 Add(c.Scope.Space);
                 if (c.Body.Has && !c.Completing) Complete(t, soft: true);
                 foreach (BaseInfo b in c.Bases) Associated(b.Ty, spaces, seen);

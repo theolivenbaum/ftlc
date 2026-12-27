@@ -46,10 +46,16 @@ public sealed class Library
         Map = new SourceMap(rt.Map);
         var text = new StringBuilder();
         var dropped = new HashSet<string>();
-        string overlay = Encoding.UTF8.GetString(Resource.Bytes("cxx/overlay.hpp"));
-        foreach (string l in overlay.Split('\n'))
-            if (l.StartsWith("//@replace ", StringComparison.Ordinal)) foreach (string w in l[11..].Split(' ', StringSplitOptions.RemoveEmptyEntries)) dropped.Add(w);
-        var parts = new List<(string Name, string Text)> { ("overlay.hpp", overlay) };
+        var parts = new List<(string Name, string Text)>();
+        void Own(string f)
+        {
+            string own = Encoding.UTF8.GetString(Resource.Bytes("cxx/" + f));
+            foreach (string l in own.Split('\n'))
+                if (l.StartsWith("//@replace ", StringComparison.Ordinal)) foreach (string w in l[11..].Split(' ', StringSplitOptions.RemoveEmptyEntries)) dropped.Add(w);
+            parts.Add(("port/" + f, own));
+        }
+        Own("overlay.hpp");
+        Own("traits.hpp");
         foreach (string f in Resource.Lines("prelude/order.txt"))
         {
             string[] w = f.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -57,6 +63,8 @@ public sealed class Library
             if (w[0] == "intrinsics.hpp") continue;
             parts.Add((w[0], Encoding.UTF8.GetString(Resource.Bytes("prelude/" + w[0]))));
         }
+        Own("vector.hpp");
+        Own("string.hpp");
         var pp = new Preprocessor(Names, Map, new Embedded(), []) { Cxx = true };
         pp.DefineHeaderMacros(generic: false);
         var files = new List<SourceFile>();
@@ -86,7 +94,7 @@ public sealed class Library
         foreach (string d in dropped)
         {
             int id = Names.Intern(d);
-            if (Std.Names.TryGetValue(id, out var l)) l.RemoveAll(x => Map.Find(Tokens[x.Start].Pos)!.Path != "<library>/overlay.hpp");
+            if (Std.Names.TryGetValue(id, out var l)) l.RemoveAll(x => Map.Find(Tokens[x.Start].Pos)!.Path.StartsWith("<library>/port/", StringComparison.Ordinal));
         }
     }
 
@@ -383,9 +391,9 @@ public sealed class Library
         {
             s = Encoding.UTF8.GetString(Lexer.Spelling(t.Kind));
             i++;
-            if (t.Kind == Tok.Gt && Tokens[i].Kind is Tok.Gt or Tok.Ge && Tokens[i].Pos == t.Pos + 1) { s += Encoding.UTF8.GetString(Lexer.Spelling(Tokens[i].Kind)); i++; }
+            if (t.Kind == Tok.Gt && Tokens[i].Kind is Tok.Gt or Tok.Ge && (Tokens[i].Flags & TokFlags.Glued) != 0) { s += Encoding.UTF8.GetString(Lexer.Spelling(Tokens[i].Kind)); i++; }
         }
-        return Names.Intern("operator" + s);
+        return Names.Intern(s is "new" or "delete" or "new[]" or "delete[]" ? "operator " + s : "operator" + s);
     }
 }
 
@@ -397,7 +405,26 @@ public sealed class LibraryNames(LibSpace index)
 
     public void Load(Parser p, Scope ns, int name)
     {
-        if (Index.Names.TryGetValue(name, out var l) && _done.Add(name)) p.LoadLibrary(ns, name, l);
+        if (Index.Names.TryGetValue(name, out var l) && _done.Add(name)) Run(p, ns, name, l, false);
+    }
+
+    /// <summary>The same, also when the name is being loaded already: those of its declarations that are not begun.</summary>
+    public bool LoadAll(Parser p, Scope ns, int name, bool types = false)
+    {
+        if (!Index.Names.TryGetValue(name, out var l)) return false;
+        if (_done.Add(name)) Run(p, ns, name, l, false);
+        else if (_busy.Contains(name)) Run(p, ns, name, l, types);
+        else return false;
+        return true;
+    }
+
+    private readonly HashSet<int> _busy = [];
+
+    private void Run(Parser p, Scope ns, int name, List<LibDecl> l, bool again)
+    {
+        bool first = _busy.Add(name);
+        try { p.LoadLibrary(ns, name, l, again); }
+        finally { if (first) _busy.Remove(name); }
     }
 }
 
@@ -405,7 +432,7 @@ public sealed partial class Parser
 {
     private Token[]? _libTokens;
     private bool[] _shown = [], _gated = [];    // by section
-    private readonly HashSet<LibDecl> _loadedDecls = [];
+    private readonly HashSet<LibDecl> _loadedDecls = [], _again = [];
 
     /// <summary>What C++ wants of the tokens: '>>' as two, and the operators that are words.</summary>
     public static Token[] ForCxx(Token[] t, Support.Interner names)
@@ -428,7 +455,7 @@ public sealed partial class Parser
                 y.Kind = Tok.Gt;
                 o[n++] = y;
                 y.Kind = x.Kind == Tok.Shr ? Tok.Gt : Tok.Ge;
-                y.Flags = TokFlags.None;
+                y.Flags = TokFlags.Glued;
                 y.Pos++;
             }
             else if (x.Kind == Tok.Ident && words.TryGetValue(x.Sym, out Tok w)) y.Kind = w;
@@ -481,7 +508,7 @@ public sealed partial class Parser
     }
 
     /// <summary>Parses the declarations of a name of the library, in their order.</summary>
-    internal void LoadLibrary(Scope ns, int name, List<LibDecl> decls)
+    internal void LoadLibrary(Scope ns, int name, List<LibDecl> decls, bool again)
     {
         bool shown = false, any = false;
         Place p = Save();
@@ -497,9 +524,12 @@ public sealed partial class Parser
             foreach (LibDecl d in decls)
             {
                 if (_gated[d.Section]) continue;
+                // hash<path> matters to who has path.
+                if (!_shown[d.Section] && _libTokens![d.Start].Sym == (int)Kw.Template && _libTokens[d.Start + 2].Kind == Tok.Gt) continue;
                 shown |= _shown[d.Section];
                 any = true;
-                if (!_loadedDecls.Add(d)) continue;
+                // A type's name that its own declaration leads to is declared twice; that does no harm.
+                if (!_loadedDecls.Add(d) && !(again && ns.Find(name) == null && _again.Add(d) && _libTokens![d.Start].Sym is (int)Kw.Typedef or (int)Kw.Using)) continue;
                 GoTo(new Src(_libTokens, d.Start), ns);
                 _lib = true;
                 while (_i < d.End && !(K == Tok.Semi && _i == d.End - 1)) TopDecl();

@@ -275,11 +275,11 @@ public sealed partial class Parser
         {
             Advance();
             s = ">";
-            if (K is Tok.Gt or Tok.Ge && P == t.Pos + 1) { s += K == Tok.Gt ? ">" : ">="; Advance(); }
+            if (K is Tok.Gt or Tok.Ge && (_t[_i].Flags & TokFlags.Glued) != 0) { s += K == Tok.Gt ? ">" : ">="; Advance(); }
         }
         else if (XKw is Kw.New or Kw.Delete)
         {
-            s = _names.Name(t.Sym);
+            s = " " + _names.Name(t.Sym);
             Advance();
             if (K == Tok.LBracket) { Advance(); Expect(Tok.RBracket); s += "[]"; }
         }
@@ -302,7 +302,6 @@ public sealed partial class Parser
             r.ConvTy = c;
             return N("operator conversion");
         }
-        else if (t.Kind == Tok.Le && Peek() == Tok.Gt && _t[_i + 1].Pos == t.Pos + 2) { Advance(); Advance(); s = "<=>"; }
         else { s = System.Text.Encoding.UTF8.GetString(Lexer.Spelling(t.Kind)); Advance(); }
         return N("operator" + s);
     }

@@ -29,7 +29,6 @@ inline constexpr void operator delete[](void*, void*) noexcept {}
 using size_t = unsigned long;
 using ptrdiff_t = long;
 using nullptr_t = decltype(nullptr);
-enum class align_val_t : unsigned long {};
 inline void* __ftl_op_new(unsigned long n) { return ::operator new(n); }
 inline void* __ftl_op_new_array(unsigned long n) { return ::operator new[](n); }
 
@@ -89,6 +88,83 @@ void* __ftl_dyncast_ref(void* p, const void* from, const void* to) {
   if (!r) throw bad_cast();
   return r;
 }
+
+// ---- the comparison categories ----
+
+struct __ftl_zero_lit { consteval __ftl_zero_lit(__ftl_zero_lit*) noexcept {} };
+class partial_ordering {
+ public:
+  signed char __v;
+  static const partial_ordering less;
+  static const partial_ordering equivalent;
+  static const partial_ordering greater;
+  static const partial_ordering unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) noexcept { return a.__v == b.__v; }
+  friend constexpr bool operator==(partial_ordering a, __ftl_zero_lit) noexcept { return a.__v == 0; }
+  friend constexpr bool operator<(partial_ordering a, __ftl_zero_lit) noexcept { return a.__v < 0; }
+  friend constexpr bool operator<(__ftl_zero_lit, partial_ordering b) noexcept { return 0 < b.__v && b.__v != 2; }
+  friend constexpr bool operator>(partial_ordering a, __ftl_zero_lit) noexcept { return a.__v > 0 && a.__v != 2; }
+  friend constexpr bool operator>(__ftl_zero_lit, partial_ordering b) noexcept { return 0 > b.__v; }
+  friend constexpr bool operator<=(partial_ordering a, __ftl_zero_lit) noexcept { return a.__v <= 0; }
+  friend constexpr bool operator<=(__ftl_zero_lit, partial_ordering b) noexcept { return 0 <= b.__v && b.__v != 2; }
+  friend constexpr bool operator>=(partial_ordering a, __ftl_zero_lit) noexcept { return a.__v >= 0 && a.__v != 2; }
+  friend constexpr bool operator>=(__ftl_zero_lit, partial_ordering b) noexcept { return 0 >= b.__v; }
+  friend constexpr partial_ordering operator<=>(partial_ordering a, __ftl_zero_lit) noexcept { return a; }
+  friend constexpr partial_ordering operator<=>(__ftl_zero_lit, partial_ordering a) noexcept { return partial_ordering{(signed char)(a.__v == 2 ? 2 : -a.__v)}; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1};
+inline constexpr partial_ordering partial_ordering::equivalent{0};
+inline constexpr partial_ordering partial_ordering::greater{1};
+inline constexpr partial_ordering partial_ordering::unordered{2};
+class weak_ordering {
+ public:
+  signed char __v;
+  static const weak_ordering less;
+  static const weak_ordering equivalent;
+  static const weak_ordering greater;
+  constexpr operator partial_ordering() const noexcept { return partial_ordering{__v}; }
+  friend constexpr bool operator==(weak_ordering a, weak_ordering b) noexcept { return a.__v == b.__v; }
+  friend constexpr bool operator==(weak_ordering a, __ftl_zero_lit) noexcept { return a.__v == 0; }
+  friend constexpr bool operator<(weak_ordering a, __ftl_zero_lit) noexcept { return a.__v < 0; }
+  friend constexpr bool operator<(__ftl_zero_lit, weak_ordering b) noexcept { return 0 < b.__v; }
+  friend constexpr bool operator>(weak_ordering a, __ftl_zero_lit) noexcept { return a.__v > 0; }
+  friend constexpr bool operator>(__ftl_zero_lit, weak_ordering b) noexcept { return 0 > b.__v; }
+  friend constexpr bool operator<=(weak_ordering a, __ftl_zero_lit) noexcept { return a.__v <= 0; }
+  friend constexpr bool operator<=(__ftl_zero_lit, weak_ordering b) noexcept { return 0 <= b.__v; }
+  friend constexpr bool operator>=(weak_ordering a, __ftl_zero_lit) noexcept { return a.__v >= 0; }
+  friend constexpr bool operator>=(__ftl_zero_lit, weak_ordering b) noexcept { return 0 >= b.__v; }
+  friend constexpr weak_ordering operator<=>(weak_ordering a, __ftl_zero_lit) noexcept { return a; }
+  friend constexpr weak_ordering operator<=>(__ftl_zero_lit, weak_ordering a) noexcept { return weak_ordering{(signed char)(-a.__v)}; }
+};
+inline constexpr weak_ordering weak_ordering::less{-1};
+inline constexpr weak_ordering weak_ordering::equivalent{0};
+inline constexpr weak_ordering weak_ordering::greater{1};
+class strong_ordering {
+ public:
+  signed char __v;
+  static const strong_ordering less;
+  static const strong_ordering equal;
+  static const strong_ordering equivalent;
+  static const strong_ordering greater;
+  constexpr operator weak_ordering() const noexcept { return weak_ordering{__v}; }
+  constexpr operator partial_ordering() const noexcept { return partial_ordering{__v}; }
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) noexcept { return a.__v == b.__v; }
+  friend constexpr bool operator==(strong_ordering a, __ftl_zero_lit) noexcept { return a.__v == 0; }
+  friend constexpr bool operator<(strong_ordering a, __ftl_zero_lit) noexcept { return a.__v < 0; }
+  friend constexpr bool operator<(__ftl_zero_lit, strong_ordering b) noexcept { return 0 < b.__v; }
+  friend constexpr bool operator>(strong_ordering a, __ftl_zero_lit) noexcept { return a.__v > 0; }
+  friend constexpr bool operator>(__ftl_zero_lit, strong_ordering b) noexcept { return 0 > b.__v; }
+  friend constexpr bool operator<=(strong_ordering a, __ftl_zero_lit) noexcept { return a.__v <= 0; }
+  friend constexpr bool operator<=(__ftl_zero_lit, strong_ordering b) noexcept { return 0 <= b.__v; }
+  friend constexpr bool operator>=(strong_ordering a, __ftl_zero_lit) noexcept { return a.__v >= 0; }
+  friend constexpr bool operator>=(__ftl_zero_lit, strong_ordering b) noexcept { return 0 >= b.__v; }
+  friend constexpr strong_ordering operator<=>(strong_ordering a, __ftl_zero_lit) noexcept { return a; }
+  friend constexpr strong_ordering operator<=>(__ftl_zero_lit, strong_ordering a) noexcept { return strong_ordering{(signed char)(-a.__v)}; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::equivalent{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
 
 // ---- exceptions ----
 

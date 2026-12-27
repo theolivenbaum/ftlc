@@ -12,7 +12,7 @@ public sealed partial class Parser
         private readonly Template _t = t;
         private readonly TArg?[] _r = new TArg?[t.Params.Length];
         private TArg[]? _prefix;        // the explicit part of a pack
-        private int _prefixOf = -1;
+        private int _prefixOf = -1, _given;
         private bool _loose;            // of a call: qualifiers may be added, a class may be a derived one
         public bool Ordering;
         public int NoForward = -1;      // the parameters before this one are a class's: T&& is no forwarding reference
@@ -277,6 +277,7 @@ public sealed partial class Parser
                         break;
                     }
                     _r[k] = _p.Fix(_t, k, given[at++], _p.P, ref bound, _r!, false);
+                    _given = k + 1;
                 }
                 catch (CompileError e) when (!e.Fatal) { return false; }
                 finally { _p._sfinae--; }
@@ -305,10 +306,26 @@ public sealed partial class Parser
                     if (args[k].Kind is not ExprKind.List && _p.Implicit(args[k], ps[k], !noUser) == null) return false;
                     continue;
                 }
+                if (_given > 0 && Known(ps[k])) continue;
                 if (!FromArg(ps[k], args[k])) return false;
             }
             return true;
         }
+
+        /// <summary>Whether the explicit arguments say all there is to say about a type: then the argument may convert to it.</summary>
+        private bool Known(CType t) => t.Kind switch
+        {
+            TypeKind.TParam => t.X!.Index < _given && !t.X.Pack && t.X.Tmpl == null,
+            TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef => Known(t.Base!),
+            TypeKind.Array => Known(t.Base!) && (t.X?.Class == null || Known(t.X.Class)),
+            TypeKind.MemPtr => Known(t.Base!) && Known(t.X!.Class!),
+            TypeKind.Func => Known(t.Base!) && Array.TrueForAll(t.Params, Known),
+            TypeKind.TInst => t.X!.Tmpl!.Kind != TK.Param && Array.TrueForAll(t.X.Args, Known),
+            TypeKind.Dep or TypeKind.Expand or TypeKind.Auto => false,
+            _ => true,
+        };
+
+        private bool Known(TArg a) => a.Pack != null ? Array.TrueForAll(a.Pack, Known) : a.Ty != null ? Known(a.Ty) : a.Pat != null ? Known(a.Pat) : a.T is not { Kind: TK.Param };
 
         public bool FromArg(CType p, Expr e)
         {

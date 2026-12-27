@@ -225,6 +225,7 @@ public sealed partial class Lower
                 return;
             }
             case StmtKind.Try or StmtKind.Cleanup: CxxStatement(s); return;
+            case StmtKind.If when s.E is { Kind: ExprKind.Builtin, Name: "is_consteval" }: if (s.Else != null) Statement(s.Else); return;
             case StmtKind.If:
             {
                 if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
@@ -1267,6 +1268,7 @@ public sealed partial class Lower
             case "round": return Emit(Op.FRound, ty, Value(x[0]), imm: e.I);
             case "fma": { Inst a = Value(x[0]), b = Value(x[1]); return Emit(Op.Fma, ty, a, b, Value(x[2])); }
             case "bits": return Emit(Op.FBits, ty, Value(x[0]));
+            case "is_consteval": return Emit(Op.Const, Ty.I32, imm: 0);
             case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));
             case "alloca": return CallRuntime("__ftl_alloca", Value(x[0]), I64(16))!;
             case "frame_address": return Alloca(16, 16);

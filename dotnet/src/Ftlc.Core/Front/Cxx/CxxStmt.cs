@@ -296,6 +296,7 @@ public sealed partial class Parser
             if (K != Tok.LParen) return true;
             // T(x) declares x when that is all there is in the parentheses, or a pointer or reference to it.
             int i = _i + 1, e = Matching(_i);
+            if (IsMemberPointerAt(i)) return true;
             bool star = false;
             while (_t[i].Kind is Tok.Star or Tok.Amp or Tok.AndAnd || KwAt(i) is Kw.Const) { star = true; i++; }
             if (i >= e) return false;
@@ -560,7 +561,6 @@ public sealed partial class Parser
     private Stmt IfConsteval(bool not, int pos)
     {
         var s = new Stmt(StmtKind.If, pos) { E = new Expr(ExprKind.Builtin, CType.Int, pos) { Name = "is_consteval" } };
-        if (not) s.E = Not(s.E);
         if (!not) _state!.Consteval++;
         s.Body = Scoped();
         if (!not) _state!.Consteval--;
@@ -570,6 +570,7 @@ public sealed partial class Parser
             s.Else = Scoped();
             if (not) _state!.Consteval--;
         }
+        if (not) (s.Body, s.Else) = (s.Else ?? new Stmt(StmtKind.Block, pos) { Items = [] }, s.Body);
         return s;
     }
 
@@ -1468,7 +1469,7 @@ public sealed partial class Parser
                 var v = new Var { Name = d.Name == 0 ? "" : _names.Name(d.Name), Ty = ct, Pos = at, X = new VarInfo { Owner = _fn } };
                 if (d.Name != 0 || IsClass(ct))
                 {
-                    Expr obj = new(ExprKind.Deref, vt, at) { A = new Expr(ExprKind.Cast, vt.Ptr, at) { A = VarRef(p, at) } };
+                    Expr obj = new(ExprKind.Deref, vt, at) { A = new Expr(ExprKind.Cast, vt.Ptr, at) { A = vt.IsPtr || vt.Kind is TypeKind.NullPtr or TypeKind.MemPtr && false ? AddrOfVar(p, at) : VarRef(p, at) } };
                     AddLocal(v, new Given { Form = Tok.Assign, E = obj }, b, at, _lives, false);
                     if (d.Name != 0) _scope.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = true });
                 }

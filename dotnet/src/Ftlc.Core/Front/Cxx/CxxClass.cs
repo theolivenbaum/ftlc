@@ -74,6 +74,19 @@ public sealed partial class Parser
         t.Struct!.IsUnion = ci.Union = union;
         ci.Final = a.Final;
         defines = true;
+        if (_lib && !_pat && name != 0 && _fn == null && _scope.Kind == ScopeKind.Namespace && !s.Typedef)
+        {
+            // The library's classes are read when something needs more than their name.
+            int k = _i;
+            while (_t[k].Kind != Tok.LBrace) k = _t[k].Kind == Tok.Lt ? SkipAngles(k) : _t[k].Kind == Tok.LParen ? Matching(k) + 1 : k + 1;
+            k = Matching(k) + 1;
+            if (_t[k].Kind == Tok.Semi)
+            {
+                (ci.Body, ci.ArgScope, ci.PrivateFirst, ci.LazyAttrs) = (Here, _scope, isClass, a);
+                _i = k;
+                return t;
+            }
+        }
         DefineClass(t, isClass, a);
         return t;
     }
@@ -91,7 +104,10 @@ public sealed partial class Parser
         t = x.Ty;
         if (x.Tmpl != null && !x.Explicit)
         {
-            if (x.Spec == null) { if (x.Tmpl.Lib) x.Tmpl.Scope.Space.Lazy?.Load(this, x.Tmpl.Scope.Space, x.Tmpl.Name); SelectSpec(t); }
+            if (x.Spec == null) { if (x.Tmpl.Lib) x.Tmpl.Scope.Space.Lazy?.LoadAll(this, x.Tmpl.Scope.Space, x.Tmpl.Name);
+                if (x.Laid || x.Completing) return;
+                if (x.Explicit) { Complete(t, soft); return; }
+                 SelectSpec(t); }
             if (!x.Body.Has) { x.Spec = null; if (soft) return; throw Err(P, $"invalid use of incomplete type '{TypeText(t)}'"); }
             Place p = Save();
             byte access = _access;
@@ -108,6 +124,24 @@ public sealed partial class Parser
             finally { Restore(p); _access = access; _nest--; _sfinae = sf; }
             return;
         }
+        if (x is { Body.Has: true, LazyAttrs: { } la })
+        {
+            Place p = Save();
+            byte access = _access;
+            int sf = _sfinae;
+            if (++_nest > 900) throw Err("templates nested too deeply");
+            try
+            {
+                GoTo(x.Body, x.ArgScope!);
+                _pat = false; _noGt = false; _fn = null; _state = null; _this = null; _autoAt = -1; _unevaluated = 0; _cLinkage = false; _runtime = false;
+                x.LazyAttrs = null;
+                DefineClass(t, x.PrivateFirst, la);
+            }
+            catch (CompileError e) { x.Broken = e; x.Completing = false; throw; }
+            finally { Restore(p); _access = access; _nest--; _sfinae = sf; }
+            return;
+        }
+        if (_lib && x.Scope?.Space is { Lazy: { } lazy } home && lazy.LoadAll(this, home, N(t.Struct!.Name)) && (x.Laid || x.Completing)) return;
         if (!soft) throw Err(P, $"invalid use of incomplete type '{TypeText(t)}'");
     }
 
@@ -477,7 +511,8 @@ public sealed partial class Parser
             foreach (Template q in ns.Find(d.Name)?.Tmpls ?? []) (x.Friends ??= []).Add(q);
             return new Func { Name = _names.Name(d.Name), Ty = t, X = new FuncInfo { Scope = _scope, Name = d.Name } };
         }
-        ns.Lazy?.Load(this, ns, d.Name);
+        // One defined here is nobody else's; others can be declared around the class.
+        if (K is not (Tok.LBrace or Tok.Assign)) ns.Lazy?.Load(this, ns, d.Name);
         if (ns.Find(d.Name)?.Fns is { } fns)
             foreach (Func o in fns) if (SameSig(o.Ty, t, false) && SameReq(o, d)) { MoreDefaults(o, d); (x.Friends ??= []).Add(o); return o; }
         foreach (Func o in _hiddenFriends.GetValueOrDefault((ns, d.Name)) ?? [])

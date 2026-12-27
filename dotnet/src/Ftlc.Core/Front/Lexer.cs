@@ -238,6 +238,7 @@ public static partial class Lexer
                 if (d == '<') { i++; if (e == '=') { i++; return Tok.ShlEq; } return Tok.Shl; }
                 if (d == ':') { i++; return Tok.LBracket; }
                 if (d == '%') { i++; return Tok.LBrace; }
+                if (d == '=' && e == '>') { i += 2; return Tok.Spaceship; }
                 return Eq(d, ref i, Tok.Le, Tok.Lt);
             case (byte)'>':
                 if (d == '>') { i++; if (e == '=') { i++; return Tok.ShrEq; } return Tok.Shr; }
@@ -262,7 +263,7 @@ public static partial class Lexer
         Tok.Question => "?"u8, Tok.Colon => ":"u8, Tok.ColonColon => "::"u8, Tok.Plus => "+"u8, Tok.Minus => "-"u8,
         Tok.Star => "*"u8, Tok.Slash => "/"u8, Tok.Percent => "%"u8, Tok.Amp => "&"u8, Tok.Pipe => "|"u8,
         Tok.Caret => "^"u8, Tok.Tilde => "~"u8, Tok.Bang => "!"u8, Tok.Assign => "="u8, Tok.Lt => "<"u8, Tok.Gt => ">"u8,
-        Tok.Le => "<="u8, Tok.Ge => ">="u8, Tok.EqEq => "=="u8, Tok.Ne => "!="u8, Tok.AndAnd => "&&"u8, Tok.OrOr => "||"u8,
+        Tok.Le => "<="u8, Tok.Spaceship => "<=>"u8, Tok.Ge => ">="u8, Tok.EqEq => "=="u8, Tok.Ne => "!="u8, Tok.AndAnd => "&&"u8, Tok.OrOr => "||"u8,
         Tok.Shl => "<<"u8, Tok.Shr => ">>"u8, Tok.PlusPlus => "++"u8, Tok.MinusMinus => "--"u8, Tok.PlusEq => "+="u8,
         Tok.MinusEq => "-="u8, Tok.StarEq => "*="u8, Tok.SlashEq => "/="u8, Tok.PercentEq => "%="u8, Tok.AmpEq => "&="u8,
         Tok.PipeEq => "|="u8, Tok.CaretEq => "^="u8, Tok.ShlEq => "<<="u8, Tok.ShrEq => ">>="u8, Tok.Ellipsis => "..."u8,

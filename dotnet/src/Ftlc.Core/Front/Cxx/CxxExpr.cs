@@ -39,7 +39,7 @@ public sealed partial class Parser
             Tok.PipeEq => "|", Tok.CaretEq => "^", Tok.ShlEq => "<<", _ => null,
         };
         if (op != null) { Advance(); return op; }
-        if (K == Tok.Gt && !_noGt && Peek() == Tok.Ge && _t[_i + 1].Pos == P + 1) { Advance(); Advance(); return ">>"; }
+        if (K == Tok.Gt && !_noGt && Peek() == Tok.Ge && (_t[_i + 1].Flags & TokFlags.Glued) != 0) { Advance(); Advance(); return ">>"; }
         return null;
     }
 
@@ -90,16 +90,16 @@ public sealed partial class Parser
             case Tok.Ne: op = "!="; return 6;
             case Tok.Lt: op = "<"; return 7;
             case Tok.Le:
-                if (Peek() == Tok.Gt && _t[_i + 1].Pos == P + 2) { op = "<=>"; tokens = 2; return 8; }
                 op = "<=";
                 return 7;
             case Tok.Gt:
                 if (_noGt) return 0;
-                if (Peek() == Tok.Gt && _t[_i + 1].Pos == P + 1) { op = ">>"; tokens = 2; return 9; }
-                if (Peek() == Tok.Ge && _t[_i + 1].Pos == P + 1) return 0;
+                if (Peek() == Tok.Gt && (_t[_i + 1].Flags & TokFlags.Glued) != 0) { op = ">>"; tokens = 2; return 9; }
+                if (Peek() == Tok.Ge && (_t[_i + 1].Flags & TokFlags.Glued) != 0) return 0;
                 op = ">";
                 return 7;
             case Tok.Ge: if (_noGt) return 0; op = ">="; return 7;
+            case Tok.Spaceship: op = "<=>"; return 8;
             case Tok.Shl: op = "<<"; return 9;
             case Tok.Plus: op = "+"; return 10;
             case Tok.Minus: op = "-"; return 10;
@@ -728,7 +728,7 @@ public sealed partial class Parser
             {
                 case Tok.LBracket:
                 {
-                    if (Peek() == Tok.LBracket && _t[_i + 1].Pos == P + 1) return e;
+                    if (Peek() == Tok.LBracket && (_t[_i + 1].Flags & TokFlags.Glued) != 0) return e;
                     Advance();
                     List<Expr> i = Nested(() => ListOf(Tok.RBracket, InitClause));
                     e = Subscript(e, i, pos);
@@ -1279,14 +1279,14 @@ public sealed partial class Parser
             {
                 i = dots - 1;
                 Tok k = _t[i].Kind, p = _t[i - 1].Kind;
-                if (k is Tok.Gt or Tok.Ge && p == Tok.Gt && _t[i - 1].Pos + 1 == _t[i].Pos) { i--; return k == Tok.Gt ? ">>" : ">>="; }
+                if (k is Tok.Gt or Tok.Ge && p == Tok.Gt && (_t[i].Flags & TokFlags.Glued) != 0) { i--; return k == Tok.Gt ? ">>" : ">>="; }
                 if (k == Tok.Star && p is Tok.Dot or Tok.Arrow) { i--; return p == Tok.Dot ? ".*" : "->*"; }
             }
             else
             {
                 Tok k = _t[dots + 1].Kind, q = _t[dots + 2].Kind;
                 i = dots + 2;
-                if (k == Tok.Gt && q is Tok.Gt or Tok.Ge && _t[dots + 1].Pos + 1 == _t[dots + 2].Pos) { i++; return q == Tok.Gt ? ">>" : ">>="; }
+                if (k == Tok.Gt && q is Tok.Gt or Tok.Ge && (_t[dots + 2].Flags & TokFlags.Glued) != 0) { i++; return q == Tok.Gt ? ">>" : ">>="; }
                 if (k is Tok.Dot or Tok.Arrow && q == Tok.Star) { i++; return k == Tok.Dot ? ".*" : "->*"; }
             }
             return Encoding.UTF8.GetString(Lexer.Spelling(_t[before ? i : dots + 1].Kind));

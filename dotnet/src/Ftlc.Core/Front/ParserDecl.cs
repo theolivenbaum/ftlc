@@ -5,7 +5,7 @@ namespace Ftlc.Front;
 
 public sealed partial class Parser
 {
-    private struct Attrs
+    internal struct Attrs
     {
         public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn, NoUnique, Final;
         public int Align;
