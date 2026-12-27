@@ -4552,8 +4552,10 @@ void Parser::using_declaration() {
                 i64 id = interner().find(pre + n);
                 return id >= 0 && interner().in_base(u32(id));
             };
-            if (!interner().in_base(sym) && !name_class(sym) && !known("__ranges_") && !known("__views_") && !known("__ftl_")
-                && !unsupported_name(n))
+            //@names-reported
+            bool lib = known("__ranges_") || known("__views_") || known("__ftl_");
+            //@end
+            if (!lib && !interner().in_base(sym) && !name_class(sym) && !unsupported_name(n))
                 error(peek(at + 2).loc(), "no member '{}' in namespace 'std::{}'", n, interner().name(peek(at).sym));
         }
         if (q == -2 && depth() == 0 && !cur_ns_ && peek(end).kind == Tok::Ident) global_lib_usings_.insert(peek(end).sym);
