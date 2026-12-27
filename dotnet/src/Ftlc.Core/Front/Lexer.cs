@@ -275,7 +275,8 @@ public static partial class Lexer
             case (byte)'=': return Eq(d, ref i, Tok.EqEq, Tok.Assign);
             case (byte)'<':
                 if (d == '<') { i++; if (e == '=') { i++; return Tok.ShlEq; } return Tok.Shl; }
-                if (d == ':') { i++; return Tok.LBracket; }
+                // <::name is '<' and '::', but <::> and <::: begin with the digraph.
+                if (d == ':' && !(e == ':' && (i + 2 >= s.Length || s[i + 2] is not ((byte)':' or (byte)'>')))) { i++; return Tok.LBracket; }
                 if (d == '%') { i++; return Tok.LBrace; }
                 if (d == '=' && e == '>') { i += 2; return Tok.Spaceship; }
                 return Eq(d, ref i, Tok.Le, Tok.Lt);

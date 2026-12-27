@@ -114,6 +114,7 @@ public sealed partial class Parser
         foreach (Capture c in caps)
         {
             c.F = new Field { Name = N("." + k++ + c.V.Name), Ty = c.Ty, X = new FieldInfo { Pos = pos } };
+            Complete(c.F.Ty);       // a reference to it did not need that
             cls.Struct.Fields.Add(c.F);
             x.Caps[c.V] = c.F;
         }

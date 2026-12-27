@@ -452,7 +452,24 @@ public sealed partial class Parser
             }
             if (!d.Unify(Plainest(y), Plainest(x))) return false;
         }
+        // A parameter that is only in what cannot be deduced (an alias of a trait's type) has no value: b is the special one.
+        foreach (CType y in pb)
+            if (HasOpaque(y) && TypeText(y) is var text)
+                for (int k = 0; k < d.Raw.Length; k++)
+                    if (d.Raw[k] == null && b.Params[k].Name != 0 && HasWord(text, _names.Name(b.Params[k].Name), k)) return false;
         return true;
+    }
+
+    /// <summary>Whether a pattern's text names the parameter, by its name or by its number.</summary>
+    private static bool HasWord(string text, string name, int index)
+    {
+        return At(text, name) || At(text, "$" + index);
+        static bool At(string s, string w)
+        {
+            for (int i = s.IndexOf(w, StringComparison.Ordinal); i >= 0; i = s.IndexOf(w, i + 1, StringComparison.Ordinal))
+                if ((i == 0 || !(char.IsLetterOrDigit(s[i - 1]) || s[i - 1] is '_' or '$')) && (i + w.Length == s.Length || !(char.IsLetterOrDigit(s[i + w.Length]) || s[i + w.Length] == '_'))) return true;
+            return false;
+        }
     }
 
     private static CType SelfOf(Template t) => Info(t.Owner!).Ty.With(t.ThisQ);

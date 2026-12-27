@@ -174,6 +174,7 @@ public sealed class Library
                     Add(ns, [name], start, ++i, section);
                     continue;
                 }
+                if (into == null && Names.Name(name) == "abi") ns = Global;
                 LibSpace at = Kid(ns, name, inline);
                 while (Tokens[i].Kind == Tok.ColonColon) { at = Kid(at, Tokens[i + 1].Sym, false); i += 2; }
                 int e = Balanced(i);
@@ -497,7 +498,7 @@ public sealed partial class Parser
         ranges.Prefix = "__ranges_";
         views.Prefix = "__views_";
         ranges.Put(N("views"), new Sym { Kind = SK.Namespace, Ns = views });
-        _root.Lazy = new LibraryNames(lib.Global);
+        Attach(_root, lib.Global);
     }
 
     private void Attach(Scope s, LibSpace x)

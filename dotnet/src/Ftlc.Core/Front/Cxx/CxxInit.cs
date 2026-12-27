@@ -265,6 +265,7 @@ public sealed partial class Parser
             }
             Var v = NewTemp(at, pos);
             v.Ty = CType.ArrayOf(el.Unq, n);
+            v.X ??= new VarInfo { Kept = true };
             Expr init = AggregateAt(v.Ty, VarRef(v, pos), l, pos);
             if (Destroy(VarRef(v, pos), pos) is { } d) { init = MakeLive(init, d); init.V = v; init.Name = "il"; }
             return new Expr(ExprKind.Comma, CType.Void, pos) { A = init, B = new Expr(ExprKind.Comma, CType.Void, pos) { A = Set(0, First(v)), B = count } };
@@ -440,7 +441,7 @@ public sealed partial class Parser
         {
             Expr p = PtrValue(Coerce(a, t, pos), pos);
             // What it is bound to lives as long as the aggregate.
-            if (!c.Paren) foreach (Var tmp in Temps(p)) if (LiveOf(p, tmp) is { } live) live.Name = "il";
+            if (!c.Paren) foreach (Var tmp in Temps(p)) { if (LiveOf(p, tmp) is { } live) live.Name = "il"; if (tmp.X == null) tmp.X = new VarInfo { Kept = true }; }
             items.Add(new InitItem(off, t.Base!.Ptr, null, p));
             return;
         }
@@ -975,7 +976,11 @@ public sealed partial class Parser
         if (IsRef(t) && code == null && v.Relocs is [{ Offset: 0, Target: { } rt, Addend: 0 }] && SameUnq(rt.Ty, t.Base!)) { x.Const = new Expr(ExprKind.Var, t.Base!, pos) { V = rt }; x.RefConst = true; }
         if (code != null || drop != null)
         {
-            if (IsRef(t) && code!.B is { } p) foreach (Var tmp in Temps(p)) Immortal(code, tmp);
+            // What a reference is bound to, and the arrays of lists, live as long as the variable.
+            var kept = new HashSet<Var>();
+            if (IsRef(t) && code!.B is { } p) kept.UnionWith(Temps(p).Where(q => q.X is null or { Kept: true }));
+            WalkOwn(code, e => { if (e is { Kind: ExprKind.Var, V: { Global: false, X.Kept: true } k }) kept.Add(k); });
+            foreach (Var tmp in kept) Immortal(code!, tmp);
             if (code != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
             if (drop != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = AtExit(v, drop, pos) });
             UseVar(v);
@@ -998,6 +1003,7 @@ public sealed partial class Parser
     private void Immortal(Expr code, Var tmp)
     {
         tmp.Global = tmp.Static = tmp.Defined = true;
+        (tmp.X ??= new VarInfo()).DynInit = true;
         _fn!.Locals.Remove(tmp);
         AddGlobal(tmp);
         UseVar(tmp);

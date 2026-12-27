@@ -166,7 +166,7 @@ public sealed partial class Parser
         if (l.Count == 0) return null;
         Cand b = l[0];
         for (int k = 1; k < l.Count; k++) if (Better(l[k], b) > 0) b = l[k];
-        foreach (Cand c in l) if (c != b && c.F != b.F && Better(b, c) <= 0) { ambiguous = true; return null; }
+        foreach (Cand c in l) if (c != b && c.F != b.F && Better(b, c) <= 0) { if (WhyOn) { _whying = true; foreach (Cand a in l) Why("viable " + Pretty(a.F) + $" at {_map.Describe(a.F.Pos)}"); _whying = false; } ambiguous = true; return null; }
         return b;
     }
 

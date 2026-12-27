@@ -473,7 +473,7 @@ public sealed partial class Parser
     private Stmt XLabelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
-        if (!(IsName && Peek() == Tok.Colon) && IsDeclaration())
+        if (XKw is Kw.Using or Kw.Typedef or Kw.StaticAssert || (!(IsName && Peek() == Tok.Colon) && IsDeclaration()))
         {
             // Its scope is the block around, which reads it next.
             return new Stmt(StmtKind.Empty, P);
@@ -1209,7 +1209,7 @@ public sealed partial class Parser
     {
         if (IsRef(m.Ty)) return new Expr(ExprKind.Assign, place.Ty.Unq, pos) { A = place, B = new Expr(ExprKind.Cast, place.Ty.Unq, pos) { A = src.A } };
         if (m.Ty.Kind == TypeKind.Array) return CopyArray(place, src, pos, move);
-        if (IsClass(m.Ty)) { src.XVal = move; return CtorCall(SpecialFn(m.Ty, move ? Synth.MoveCtor : Synth.CopyCtor, (CvOf(src.Ty) & Quals.Const) != 0 || !move) ?? SpecialFn(m.Ty, Synth.CopyCtor, false) ?? throw Err(pos, $"no way to copy the member '{_names.Name(m.Name)}'"), place, [src], pos, true); }
+        if (IsClass(m.Ty)) { src.XVal = move; return CtorCall(SpecialFn(m.Ty, move && (CvOf(src.Ty) & Quals.Const) == 0 ? Synth.MoveCtor : Synth.CopyCtor, (CvOf(src.Ty) & Quals.Const) != 0 || !move) ?? SpecialFn(m.Ty, Synth.CopyCtor, false) ?? throw Err(pos, $"no way to copy the member '{_names.Name(m.Name)}'"), place, [src], pos, true); }
         return new Expr(ExprKind.Assign, place.Ty.Unq, pos) { A = place, B = src };
     }
 

@@ -593,7 +593,7 @@ public sealed partial class Parser
                 Advance();
                 int a = _autoAt;
                 _autoAt = -1;
-                if (owns && t.Kind == TypeKind.Auto && _this == null && outer.Kind == ScopeKind.Class) ret = WithThis(outer.Cls!, fq, TypeId);
+                if (owns && t.Kind == TypeKind.Auto && _this == null && Outermost(outer) is { Kind: ScopeKind.Class, Cls: { } self }) ret = WithThis(self, fq, TypeId);
                 else ret = TypeId();
                 _autoAt = a;
             }
@@ -1050,7 +1050,8 @@ public sealed partial class Parser
             Token t = _t[k];
             if (t.Kind == Tok.Ident)
             {
-                if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { } y && y.Kind is SK.Type or SK.Value && y.Ty is { Kind: TypeKind.TParam } p) s.Append('$').Append(p.X!.Index);
+                if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { } y && y.Kind is SK.Type or SK.Value && y.Ty is { } p && IsDependent(p)) _ = p.Kind == TypeKind.TParam ? s.Append('$').Append(p.X!.Index) : s.Append(TypeText(p));
+                else if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { Kind: SK.Template, T: { Kind: TK.Param, ParamType.X: { } m } }) s.Append('$').Append(m.Index);      // in an alias, what the parameter is bound to
                 else s.Append(_names.Name(t.Sym));
                 s.Append(' ');
             }
@@ -1757,6 +1758,9 @@ public sealed partial class Parser
         return r;
     }
 
+    /// <summary>The scope around a template's parameters.</summary>
+    private static Scope Outermost(Scope s) { while (s.Kind == ScopeKind.Template && s.Parent != null) s = s.Parent; return s; }
+
     private CType WithThis(CType cls, Quals q, Func<CType> read)
     {
         Expr? old = _this;
@@ -1773,7 +1777,7 @@ public sealed partial class Parser
         string name = _names.Name(d.Name);
         Var? v = null;
         Scope home = d.Id?.In ?? _scope;
-        bool isExtern = s.Extern && !(K == Tok.Assign);
+        bool isExtern = s.Extern && K is not (Tok.Assign or Tok.LParen or Tok.LBrace);
         if (t.Kind == TypeKind.Void) throw Err(pos, $"'{name}' declared void");
         if (d.Id is { Args: { } sa, T: { Kind: TK.Var } vt })
         {

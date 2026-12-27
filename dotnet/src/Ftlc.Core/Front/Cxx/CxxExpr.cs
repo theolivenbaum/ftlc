@@ -848,7 +848,7 @@ public sealed partial class Parser
         if (o.Kind == ExprKind.List) throw Err(pos, "a member of a braced list");
         o = Lvalued(o);
         bool tmpl = AcceptX(Kw.Template);
-        if (!IsClass(o.Ty)) return PseudoDtor(o, pos);
+        if (!IsClass(o.Ty)) return o.Ty.IsPtr && XKw == Kw.Operator ? PointerOperator(o, pos) : PseudoDtor(o, pos);
         Complete(o.Ty);
         if (o.Kind == ExprKind.Obj) o = Materialize(o);
         int at = P;
@@ -923,6 +923,24 @@ public sealed partial class Parser
             if (g.Name == 0 && IsClass(g.Ty) && g.X is { IsBase: false } && IsWithin(g.Ty, f)) return Descend(FieldOf(o, g, pos), f, pos);
         }
         return null;
+    }
+
+    /// <summary>it.operator*(): the library's iterators are pointers.</summary>
+    private Expr PointerOperator(Expr o, int pos)
+    {
+        Advance();
+        string op = _names.Name(OperatorId(new NameRef(), null))["operator".Length..];
+        Expect(Tok.LParen);
+        List<Expr> a = Nested(() => ListOf(Tok.RParen, InitClause));
+        return (op, a.Count) switch
+        {
+            ("->", 0) => XRvalue(o),
+            ("*", 0) => new Expr(ExprKind.Deref, o.Ty.Base!, pos) { A = XRvalue(o) },
+            ("++" or "--", <= 1) => XIncDec(o, op == "++" ? 1 : -1, a.Count == 1, pos),
+            ("[]", 1) => Subscript(o, a, pos),
+            (_, 1) => XBinaryOp(op, o, a[0], pos),
+            _ => throw Err(pos, $"'{TypeText(o.Ty)}' has no 'operator{op}'"),
+        };
     }
 
     private Expr PseudoDtor(Expr o, int pos)

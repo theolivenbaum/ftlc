@@ -127,7 +127,7 @@ public sealed class VarInfo
     public Expr? Alias;                 // the lvalue the name stands for: a reference's referent, a returned object, a capture
     public Expr? Const;                 // the value in constant expressions
     public int Priority;                // init_priority
-    public bool Constexpr, Inline, LazyInit, Initing, DynInit, Extern, NeedsInit;
+    public bool Constexpr, Inline, LazyInit, Initing, DynInit, Kept, Extern, NeedsInit;           // Kept: a temporary that lives as long as what refers to it
     public Src Init;
     public Scope? Scope;
     public CType? Cls;                  // a static data member
@@ -348,7 +348,7 @@ public static class TArgs
     {
         if (a.Pack != null) { int h = 17; foreach (TArg x in a.Pack) h = h * 31 + Hash(x); return h; }
         if (a.Ty != null) return Parser.TypeHash(a.Ty);
-        if (a.T != null) return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a.T);
+        if (a.T != null) return TmplHash(a.T);
         return a.Pat != null ? Parser.TypeHash(a.Pat) : HashCode.Combine(a.C.I, a.C.F);
     }
 
@@ -359,12 +359,17 @@ public static class TArgs
         return true;
     }
 
+    /// <summary>The same template; a template parameter is told by its place, as two declarations of one template have their own.</summary>
+    public static bool SameTmpl(Template? a, Template? b) => a == b || (a is { Kind: TK.Param, ParamType: { } x } && b is { Kind: TK.Param, ParamType: { } y } && x.X!.Index == y.X!.Index && x.X.Depth == y.X.Depth);
+
+    public static int TmplHash(Template t) => t is { Kind: TK.Param, ParamType: { } p } ? 7919 + p.X!.Index : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(t);
+
     public static bool Same(TArg a, TArg b)
     {
         if (ReferenceEquals(a, b)) return true;
         if (a.Pack != null || b.Pack != null) return a.Pack != null && b.Pack != null && Same(a.Pack, b.Pack);
         if (a.Ty != null || b.Ty != null) return a.Ty != null && b.Ty != null && Parser.SameType(a.Ty, b.Ty);
-        if (a.T != null || b.T != null) return a.T == b.T;
+        if (a.T != null || b.T != null) return SameTmpl(a.T, b.T);
         if (a.Pat != null || b.Pat != null) return a.Pat != null && b.Pat != null && Parser.SameType(a.Pat, b.Pat);
         return a.C.I == b.C.I && a.C.Hi == b.C.Hi && BitConverter.DoubleToInt64Bits(a.C.F) == BitConverter.DoubleToInt64Bits(b.C.F) && a.C.Base == b.C.Base && a.C.Fn == b.C.Fn
             && a.C.L == b.C.L && Parser.SameType(a.VTy!.Unq, b.VTy!.Unq);
@@ -424,7 +429,7 @@ public sealed partial class Parser
             case TypeKind.Func: return SameSig(a, b) && (a.X?.NoThrow ?? false) == (b.X?.NoThrow ?? false);
             case TypeKind.MemPtr: return SameType(a.X!.Class!, b.X!.Class!) && SameType(a.Base!, b.Base!);
             case TypeKind.TParam: return a.X!.Index == b.X!.Index && a.X.Depth == b.X.Depth;
-            case TypeKind.TInst: return a.X!.Tmpl == b.X!.Tmpl && TArgs.Same(a.X.Args, b.X.Args);
+            case TypeKind.TInst: return TArgs.SameTmpl(a.X!.Tmpl, b.X!.Tmpl) && TArgs.Same(a.X.Args, b.X.Args);
             case TypeKind.Dep: return a.X!.Key == b.X!.Key;
             case TypeKind.Auto: return a.X!.Decltype == b.X!.Decltype;
             default: return a.Bits == b.Bits && a.Variant == b.Variant;

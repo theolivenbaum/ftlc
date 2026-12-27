@@ -75,9 +75,9 @@ public sealed partial class Parser
         t.Struct!.IsUnion = ci.Union = union;
         ci.Final = a.Final;
         defines = true;
-        if (_lib && !_pat && name != 0 && _fn == null && _scope.Kind == ScopeKind.Namespace && !s.Typedef)
+        if (!_pat && name != 0 && _fn == null && !s.Typedef && (_lib && _scope.Kind == ScopeKind.Namespace || _scope.Kind == ScopeKind.Class && Instantiated(_scope.Cls!)))
         {
-            // The library's classes are read when something needs more than their name.
+            // The library's classes, and those in an instance of a template, are read when something needs more than their name.
             int k = _i;
             while (_t[k].Kind != Tok.LBrace) k = _t[k].Kind == Tok.Lt ? SkipAngles(k) : _t[k].Kind == Tok.LParen ? Matching(k) + 1 : k + 1;
             k = Matching(k) + 1;
@@ -90,6 +90,13 @@ public sealed partial class Parser
         }
         DefineClass(t, isClass, a);
         return t;
+    }
+
+    /// <summary>A class template's instance, or a class in one.</summary>
+    private static bool Instantiated(CType? c)
+    {
+        for (; c != null; c = Info(c).Outer) if (Info(c).Tmpl != null) return true;
+        return false;
     }
 
     private CType DeclaredCtad(ref XSpec s, Template t) { s.Ctad = t; s.Auto = true; return new CType(TypeKind.Auto) { X = new CxxType { Tmpl = t } }; }

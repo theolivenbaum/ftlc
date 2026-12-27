@@ -9,5 +9,5 @@ int main() {
     C v(*p + 0), w(int(int(*p) + 2)), x(int(sizeof(int)));
     int f(int(int)), g(int(a), int b), h(int (*)(int), int());
     int y(int(e.v)), z(int(int(k))), zz((int(k)));
-    printf("%d %d %d %d %d %d %d %d %d %d %d %d\n", o.a, q.a, r.a, s.a, t.a, u.a, v.a, w.a, x.a, y, zz, (int)sizeof(&z));
+    printf("%d %d %d %d %d %d %d %d %d %d %d %d\n", o.a, q.a, r.a, s.a, t.a, u.a, v.a, w.a, x.a, y, zz, (int)(sizeof(&z) / sizeof(void*)));
 }

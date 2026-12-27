@@ -122,3 +122,8 @@ template <> struct __ftl_numeric_limits<T> : __ftl_nl_float {                   
 };
 __FTL_NL(float, __FLT, f, ) __FTL_NL(double, __DBL, , ) __FTL_NL(long double, __LDBL, l, )
 #undef __FTL_NL
+// allocator_traits::rebind_alloc without a member rebind: the allocator with another first argument.
+//@replace __ftl_rebind0
+template <class A, class U> struct __ftl_rebind1 { using type = A; };
+template <template <class, class...> class A, class T, class... R, class U> struct __ftl_rebind1<A<T, R...>, U> { using type = A<U, R...>; };
+template <class A, class U> using __ftl_rebind0 = typename __ftl_rebind1<A, U>::type;

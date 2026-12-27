@@ -16,7 +16,7 @@ public sealed class Macro
     public Special Special;
 }
 
-public enum Special : byte { None, Line, File, Counter, HasInclude, HasBuiltin, HasAttribute, HasPlugin, Date, Time, Pragma, Poisoned }
+public enum Special : byte { None, Line, File, Counter, HasInclude, HasBuiltin, HasAttribute, HasCAttribute, HasCxxAttribute, HasPlugin, Date, Time, Pragma, Poisoned }
 
 /// <summary>Reads files for <c>#include</c>. The driver's answers come from disk; tests may use memory.</summary>
 public interface IFileProvider { byte[]? Read(string path); }
@@ -71,7 +71,7 @@ public sealed partial class Preprocessor
         DefineAll(TargetMacros.Predefined);
         foreach (var (n, s) in new[] { ("__LINE__", Special.Line), ("__FILE__", Special.File), ("__COUNTER__", Special.Counter),
                      ("__has_include", Special.HasInclude), ("__has_builtin", Special.HasBuiltin), ("__has_ftlc_plugin", Special.HasPlugin),
-                     ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasAttribute),
+                     ("__has_attribute", Special.HasAttribute), ("__has_c_attribute", Special.HasCAttribute), ("__has_cpp_attribute", Special.HasCxxAttribute),
                      ("__DATE__", Special.Date), ("__TIME__", Special.Time), ("_Pragma", Special.Pragma) })
         {
             int id = names.Intern(n);
@@ -224,7 +224,7 @@ public sealed partial class Preprocessor
             if (Verbatim) _out.Add(new Token { Kind = Tok.Other, Flags = TokFlags.LineStart, Pos = d.Pos, Sym = _names.Intern("#pragma " + Spell(t.AsSpan(i, end - i))) });
             if (i < end && t[i].Sym == _onceName && t[i].Kind == Tok.Ident)
             {
-                if (_map.Find(d.Pos) is { } f) _once.Add(f.Path);
+                if (_map.Find(d.Pos) is { } f) _once.Add(Path.GetFullPath(f.Path));
             }
             else if (i < end && t[i].Sym == _pack && t[i].Kind == Tok.Ident) PragmaPack(t.AsSpan(i + 1, end - i - 1), d.Pos);
             else if (i + 2 < end && t[i].Kind == Tok.Ident && t[i + 1].Kind == Tok.LParen && t[i + 2].Kind == Tok.Str && _names.Name(t[i].Sym) is "push_macro" or "pop_macro")
@@ -338,7 +338,7 @@ public sealed partial class Preprocessor
         if (Resolve(name, angled, pos, next, out int dir) is { } path)
         {
             Followed?.Add((pos, path));
-            if (_once.Contains(path)) return;
+            if (_once.Contains(Path.GetFullPath(path))) return;
             byte[] text = _files.Read(path)!;
             SourceFile f = _map.Add(path, text, cxx: Cxx);
             (f.IncludedAt, f.Dir) = (pos, dir);
@@ -682,6 +682,7 @@ public sealed partial class Preprocessor
                     Special.HasInclude => HasInclude(a, t.Pos) ? "1" : "0",
                     Special.HasPlugin => a.Length > 0 && Plugins.Plugin.All.Any(p => p.Name == _names.Name(a[0].Sym)) ? "1" : "0",
                     Special.HasBuiltin => a.Length > 0 && Builtins.IsKnown(_names.Name(a[0].Sym)) ? "1" : "0",
+                    Special.HasCAttribute or Special.HasCxxAttribute when a is [{ Kind: Tok.Ident }] => StandardAttribute(_names.Name(a[0].Sym).Trim('_'), m.Special == Special.HasCxxAttribute),
                     _ => a.Length > 0 && a[^1].Kind == Tok.Ident && KnownAttribute(_names.Name(a[^1].Sym)) ? "1" : "0",
                 };
                 break;
@@ -691,6 +692,19 @@ public sealed partial class Preprocessor
         Push(new Source { Tokens = [r], End = 1 });
         return true;
     }
+
+    /// <summary>The year and month of a standard attribute, as __has_cpp_attribute and __has_c_attribute give it.</summary>
+    private static string StandardAttribute(string n, bool cxx) => (n, cxx) switch
+    {
+        ("nodiscard", true) => "201907L",
+        ("maybe_unused" or "fallthrough", true) => "201603L",
+        ("deprecated", true) => "201309L",
+        ("noreturn" or "carries_dependency", true) => "200809L",
+        ("likely" or "unlikely" or "no_unique_address", true) => "201803L",
+        ("assume", true) => "202207L",
+        ("nodiscard" or "maybe_unused" or "deprecated" or "fallthrough" or "noreturn" or "Noreturn" or "unsequenced" or "reproducible", false) => "202311L",
+        _ => "0",
+    };
 
     private static bool KnownAttribute(string n) => n.Trim('_') is "noinline" or "always_inline" or "packed" or "aligned"
         or "noreturn" or "unused" or "maybe_unused" or "cold" or "hot" or "pure" or "const" or "nodiscard" or "fallthrough" or "deprecated";

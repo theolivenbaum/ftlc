@@ -564,6 +564,10 @@ public sealed partial class Parser
             }
             return new Stmt(StmtKind.Asm, pos) { E = new Expr(ExprKind.Builtin, CType.Void, pos) { Name = "asm_barrier", Args = [.. outs, .. ins] } };
         }
+        // cpuid that saves rbx itself, and inputs tied to an output's register.
+        if (text is "xchg{q}\t{%%}rbx, %q1; cpuid; xchg{q}\t{%%}rbx, %q1" && cons.IndexOf("=&r") is >= 0 and var saved && saved < outs.Count) (text, cons[saved]) = ("cpuid", "=b");
+        if (text == "cpuid")
+            for (int k = outs.Count; k < cons.Count; k++) if (int.TryParse(cons[k], out int n) && n < outs.Count) cons[k] = cons[n].TrimStart('=', '+', '&');
         Expr In(string c, CType t)
         {
             int k = cons.FindIndex(outs.Count, x => x == c);

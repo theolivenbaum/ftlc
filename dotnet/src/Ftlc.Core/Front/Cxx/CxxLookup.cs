@@ -111,7 +111,7 @@ public sealed partial class Parser
                 else if (s.Kind == SK.Func && x.Kind == SK.Func) s = Merge(s, x);
             }
         }
-        if (s == null && ns == _std && FromC(name) is { Kind: not SK.Tag } c) s = c;
+        if (s == null && ns == _std && FromC(name) is { } c && (c.Kind != SK.Tag || _names.Name(name) is "tm" or "lconv" or "timespec")) s = c;
         if (s == null && ns.Root) s = ns.Parent == null ? FromC(name) : InSpace(ns.Parent, name);
         return s;
     }
@@ -185,7 +185,8 @@ public sealed partial class Parser
     {
         List<Scope>? used = null;
         Sym? inDep = null;
-        for (Scope? s = _scope; s != null; s = s.Parent)
+        // Out of what the program adds to std comes the program's global namespace, not the library's.
+        for (Scope? s = _scope; s != null; s = s.Parent == _root && s != _global && !_lib ? _global : s.Parent)
         {
             Sym? y;
             if (s.Kind == ScopeKind.Class) y = MemberOf(s.Cls!, name);
