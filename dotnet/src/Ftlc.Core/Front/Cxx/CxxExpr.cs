@@ -397,6 +397,7 @@ public sealed partial class Parser
     private Expr XCompound(string op, Expr l, Expr r, int pos)
     {
         if (UserOp(op + "=", [l, r], pos) is { } u) return u;
+        if (IsClass(l.Ty)) l = AssignableOperand(l, pos) ?? l;
         if (l.Kind is ExprKind.Ovl or ExprKind.List || IsClass(l.Ty)) throw Err(pos, $"no match for 'operator{op}='");
         CheckModifiable(l, pos, "left operand of assignment");
         l = Lvalued(l);
@@ -416,6 +417,7 @@ public sealed partial class Parser
     {
         string op = step > 0 ? "++" : "--";
         if (UserOp(op, post ? [l, IntLit(0, pos)] : [l], pos) is { } u) return u;
+        if (IsClass(l.Ty)) l = AssignableOperand(l, pos) ?? l;
         if (l.Kind == ExprKind.Ovl || IsClass(l.Ty)) throw Err(pos, $"no match for 'operator{op}' (operand type is '{TypeText(l.Ty)}')");
         // --v.end(), where the library's iterator is a pointer.
         if (!post && l.Ty.IsPtr && !IsLv(l) && l is { Kind: ExprKind.Call, A.Fn.X.Lib: true }) return XBinaryOp(step > 0 ? "+" : "-", l, IntLit(1, pos, CType.Long), pos);

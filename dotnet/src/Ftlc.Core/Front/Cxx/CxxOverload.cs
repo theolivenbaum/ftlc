@@ -879,4 +879,22 @@ public sealed partial class Parser
         if (one == null || amb) throw Err(pos, $"no match for 'operator{op}' (operand type '{TypeText(e.Ty)}')");
         return CallMethod(one, e, [], pos);
     }
+
+    /// <summary>A class on the left of a built-in assignment or increment, by its conversion function to a reference.</summary>
+    private Expr? AssignableOperand(Expr e, int pos)
+    {
+        var fns = new List<Func>();
+        Conversions(e.Ty, fns, []);
+        Func? one = null;
+        foreach (Func f in fns)
+        {
+            if (f.X!.Explicit && IsExplicit(f)) continue;
+            if (f.X.AutoRet) NeedType(f);
+            if (f.Ty.Base is not { Kind: TypeKind.Ref } t || (CvOf(t.Base!) & Quals.Const) != 0 || !t.Base!.IsScalar || ObjectConv(e, f) is not { } c) continue;
+            int order = one == null ? -1 : CompareIcs(c, ObjectConv(e, one)!);
+            if (order == 0) return null;
+            if (order < 0) one = f;
+        }
+        return one == null ? null : CallMethod(one, e, [], pos);
+    }
 }
