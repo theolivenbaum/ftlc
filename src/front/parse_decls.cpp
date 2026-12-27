@@ -1292,10 +1292,9 @@ Expr* e = expression();
                     "integer complex types are not supported; treated as double _Complex");
         if (saw_complex) base = cplx_type(base);
         if (!sf_used_ && is_sf(base) && !is_ld(base) && !in_runtime()) sf_used_ = true;
-        bool atomic_struct = base->is_struct() && base->size <= 16 && std::has_single_bit(base->size);
-        if (saw_atomic && !cxx() && (base->is_scalar() || atomic_struct)) {
+        if (saw_atomic && !cxx() && (base->is_scalar() || (base->is_struct() && base->size))) {
             base = qualified_type(base, true);
-            if (atomic_struct) base->align = max(base->align, base->size);
+            if (base->is_struct() && base->size <= 16 && std::has_single_bit(base->size)) base->align = max(base->align, base->size);
         }
         Type* el = base->elem();
         if (saw_volatile && !cxx() && !(base->kind == TypeKind::Array && base->vla)

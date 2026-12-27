@@ -3024,9 +3024,9 @@ Expr* Parser::c_atomic(StringView name, SrcLoc loc) {
     if (!p->ty->is_ptr()) fatal(loc, "{}: expected a pointer", name);
     Var* pv = new_temp(p->ty, loc);
     Expr* seq = assign(var_ref(pv, loc), p);
-    auto obj = [&]() { return deref(var_ref(pv, loc), loc); };
     Type* t = p->ty->base;
     for (Type* u = nullptr; u != t;) u = t, t = Types::unqual(unqualified_type(unqualified_type(t, true), false));
+    auto obj = [&]() { return deref(cast(var_ref(pv, loc), ptr(t)), loc); };
     if (kind == TestAndSet || kind == Clear) t = char_type;
     Type* vt = t;
     if (t->is_float() && kind != FetchOp && kind != OpFetch) t = t->size == 4 ? int_type : long_type;

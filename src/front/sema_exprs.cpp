@@ -777,7 +777,7 @@ __attribute__((noinline)) void Parser::brace_narrowing_check(Expr* x, const Type
         if (cxx() && !in_runtime() && obj_const(e)) cv |= Type::cv_const;
         return un(ExprKind::AddrOf, ptr(cv ? Types::qual(et, et->cv | cv) : et), e);
     }
-    return e;
+    return atomic_value(e);
 }
 
 bool Parser::distinct_pointees(Type* a, Type* b) {
@@ -1493,6 +1493,7 @@ bool Parser::effect_free(const Expr* e) {
 }
 
 Expr* Parser::binary_class_operands(ExprKind op, Expr*& l, Expr*& r, SrcLoc loc) {
+    l = atomic_value(l), r = atomic_value(r);
     if (is_gnu_vector(l->ty) || is_gnu_vector(r->ty)) return vec_binary(op, l, r, loc);
     if (Type* v = l->ty->is_struct() && (op <= ExprKind::Div || op >= ExprKind::BitAnd) && op <= ExprKind::BitXor
             && same_type(l->ty, r->ty) ? intrinsic_vector(l->ty, loc) : nullptr) {
@@ -2041,10 +2042,85 @@ Expr* Parser::atomic_rmw(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc loc) {
     return comma(seq, nv);
 }
 
+// An atomic object that no single load or store of the back end covers: larger than a register, or a number of two parts.
+bool Parser::wide_atomic(const Expr* e) {
+    const Type* t = e->ty;
+    if (cxx() || !fn_ || !t->atomic || !t->is_struct() || !e->is_lvalue()) return false;
+    const Expr* obj = e;
+    while (obj->kind == ExprKind::Member) obj = obj->a;
+    if (obj->kind == ExprKind::Var && obj->var->is_const) return false;    // __ftl_atomic_load16 writes: not to read-only data
+    return t->size > 8 || !std::has_single_bit(t->size) || is_cplx(Types::unqual(e->ty));
+}
+
+Expr* Parser::atomic_locked(Var* p, Expr* body, SrcLoc loc) {
+    auto at = [&] { return cast(var_ref(p, loc), ptr(void_type)); };
+    return comma(comma(rt_call(HookId::rt_atomic_lock, {at()}, loc), cast(body, void_type)),
+                 rt_call(HookId::rt_atomic_unlock, {at()}, loc));
+}
+
+Expr* Parser::atomic_read(Expr* p, Var* o, SrcLoc loc) {
+    auto to = [&](Type* t) { return cast(addr_of(var_ref(o, loc)), ptr(t)); };
+    if (o->ty->size == 16) return rt_call(HookId::rt_atomic_load16, {cast(p, ptr(void_type)), to(void_type)}, loc);
+    if (o->ty->size == 8)
+        return assign(deref(to(ulong_type), loc),
+                      cast(asm_expr(AsmOp::AtomicLoad, 8, {int_lit(0, long_type, loc), p}, loc), ulong_type));
+    Var* at = new_temp(ptr(o->ty), loc);
+    return comma(assign(var_ref(at, loc), cast(p, at->ty)),
+                 atomic_locked(at, assign(var_ref(o, loc), deref(var_ref(at, loc), loc)), loc));
+}
+
+Expr* Parser::atomic_value_slow(Expr* e) {
+    if (e->kind == ExprKind::Comma) {
+        Expr* b = atomic_value(e->b);
+        return b == e->b ? e : comma(e->a, b);
+    }
+    if (!wide_atomic(e)) return e;
+    SrcLoc loc = e->loc;
+    Var* o = new_temp(Types::unqual(unqualified_type(unqualified_type(e->ty, false), true)), loc);
+    return comma(atomic_read(addr_of(e), o, loc), var_ref(o, loc));
+}
+
+Expr* Parser::atomic_write(Expr* l, Expr* r) {
+    SrcLoc loc = l->loc;
+    Type* t = Types::unqual(unqualified_type(unqualified_type(l->ty, false), true));
+    Var *v = new_temp(t, loc), *p = new_temp(ptr(t), loc);
+    Expr* seq = comma(assign(var_ref(v, loc), r), assign(var_ref(p, loc), cast(addr_of(l), p->ty)));
+    Expr* from = addr_of(var_ref(v, loc));
+    Expr* set = t->size == 16 ? rt_call(HookId::rt_atomic_rmw16,
+                                        {cast(var_ref(p, loc), ptr(void_type)), cast(from, ptr(void_type)),
+                                         cast(int_lit(0, long_type, loc), ptr(void_type)), int_lit(6, int_type, loc)}, loc)
+        : t->size == 8 ? asm_expr(AsmOp::AtomicXchg, 8, {int_lit(0, long_type, loc), var_ref(p, loc),
+                                                         deref(cast(from, ptr(long_type)), loc)}, loc)
+                       : atomic_locked(p, assign(deref(var_ref(p, loc), loc), var_ref(v, loc)), loc);
+    return comma(comma(seq, cast(set, void_type)), var_ref(v, loc));
+}
+
 Expr* Parser::atomic_cas_loop(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc loc) {
     Type* t = l->ty;
     u32 w = t->size;
-    if (!t->is_scalar() || !(w == 1 || w == 2 || w == 4 || w == 8)) return nullptr;
+    bool parts = !t->is_scalar() && (is_i128(t) || is_sf(t) || is_cplx(t));
+    if (parts && (w == 16 || w == 32)) {
+        Type* vt = Types::unqual(unqualified_type(unqualified_type(t, false), true));
+        Var *p = new_temp(ptr(vt), loc), *v = new_temp(rvalue(r)->ty, loc), *o = new_temp(vt, loc), *n = new_temp(vt, loc);
+        Expr* seq = comma(assign(var_ref(p, loc), cast(addr_of(l), p->ty)), assign(var_ref(v, loc), rvalue(r)));
+        Expr* next = assign(var_ref(n, loc), cast(binary(op, var_ref(o, loc), var_ref(v, loc), loc), vt));
+        Expr* result = var_ref(old ? o : n, loc);
+        if (w == 32) {
+            Expr* at = deref(var_ref(p, loc), loc);
+            Expr* step = comma(comma(assign(var_ref(o, loc), at), next), assign(at, var_ref(n, loc)));
+            return comma(comma(seq, atomic_locked(p, step, loc)), result);
+        }
+        auto at = [&](Var* x) { return cast(addr_of(var_ref(x, loc)), ptr(void_type)); };
+        Stmt* loop = mk_stmt(StmtKind::DoWhile, loc);
+        loop->body = expr_stmt(next, loc);
+        Expr* done = rt_call(HookId::rt_atomic_cas16, {cast(var_ref(p, loc), ptr(void_type)), at(o), at(n)}, loc);
+        loop->expr = bin(ExprKind::Eq, cmp_type(), cast(done, int_type), int_lit(0, int_type, loc));
+        Expr* e = mk(ExprKind::StmtExpr, vt, loc);
+        e->stmt = block_of({expr_stmt(comma(seq, atomic_read(var_ref(p, loc), o, loc)), loc), loop}, loc);
+        e->a = result;
+        return e;
+    }
+    if ((!t->is_scalar() && !parts) || !(w == 1 || w == 2 || w == 4 || w == 8)) return nullptr;
     Type* vt = unqualified_type(t, true);
     Type* it = w == 1 ? uchar_type : w == 2 ? ushort_type : w == 4 ? uint_type : ulong_type;
     Var* p = new_temp(ptr(t), loc);
@@ -2056,7 +2132,8 @@ Expr* Parser::atomic_cas_loop(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc lo
     Var* n = new_temp(vt, loc);
     Var* seen = new_temp(it, loc);
     auto bits = [&](Var* x) { return deref(cast(addr_of(var_ref(x, loc)), ptr(it)), loc); };
-    seq = comma(seq, assign(var_ref(o, loc), cast(rvalue(deref(var_ref(p, loc), loc)), vt)));
+    seq = comma(seq, parts ? assign(bits(o), cast(asm_expr(AsmOp::AtomicLoad, w, {int_lit(0, long_type, loc), var_ref(p, loc)}, loc), it))
+                           : assign(var_ref(o, loc), cast(rvalue(deref(var_ref(p, loc), loc)), vt)));
     Expr* cas = asm_expr(AsmOp::AtomicCas, w, {rvalue(bits(o)), var_ref(p, loc), rvalue(bits(n))}, loc);
     Var* done = new_temp(int_type, loc);
     Expr* nv = binary(op == ExprKind::BitNot ? ExprKind::BitAnd : op, var_ref(o, loc), var_ref(v, loc), loc);
@@ -2203,6 +2280,8 @@ Expr* Parser::fold(Expr* e) {
 }
 
 Expr* Parser::assign(Expr* l, Expr* r, bool user) {
+    r = atomic_value(r);
+    if (r->kind != ExprKind::InitList && wide_atomic(l)) return atomic_write(l, r);
     if (is_i128(l->ty) && r->ty != l->ty && (r->kind != ExprKind::InitList || is_i128(r->ty))) r = to_i128(r, l->ty);
     if (r->ty != l->ty && r->kind != ExprKind::InitList && (is_cplx(l->ty) || is_cplx(r->ty)))
         r = cast(r, l->ty);
@@ -2662,7 +2741,7 @@ Func* Parser::lvalue_scalar_conversion(Type* t, bool bool_ok) {
 
 Expr* Parser::incdec(Expr* l, bool inc, bool post, SrcLoc loc) {
     if (l->kind == ExprKind::Var) l->var->written = true;
-    if (!cxx() && l->ty->atomic && is_i128(l->ty) && l->is_lvalue())
+    if (!cxx() && l->ty->atomic && (is_i128(l->ty) || is_sf(l->ty) || is_cplx(l->ty)) && l->is_lvalue())
         return atomic_rmw(inc ? ExprKind::Add : ExprKind::Sub, l, int_lit(1, int_type, loc), post, loc);
     if (is_i128(l->ty) || is_sf(l->ty)) {
         Expr* one = int_lit(1, int_type, loc);

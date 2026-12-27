@@ -100,7 +100,7 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 5. (Fixed: "Initializers: elided braces keep what was set, ranges are evaluated once") Valid programs rejected: `struct I { int x, y[4]; } o[2] = { [0 ... 1].y = 10 };` ("must be a brace list").
 6. On ARM64 macOS, unnamed and zero-width bit-fields align the struct (`target_bitfields_aapcs`, `src/targets.h:133`). Apple's
    ABI, as Clang has it for `arm64-apple-macos`, does not do that: `struct { char a; int : 5; }` has size 2 there, not 4.
-7. `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
+7. (Fixed: "Atomic objects of several words are read and written in one piece") `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
    values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
 
 8. What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
@@ -116,7 +116,7 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 
 12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
     `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
-13. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
+13. (Fixed: "Atomic objects of several words are read and written in one piece") `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
 14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); (Fixed: "The sizes in a type name are evaluated once") wrong results in
     `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
 15. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls

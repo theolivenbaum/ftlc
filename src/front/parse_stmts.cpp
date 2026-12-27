@@ -3248,6 +3248,7 @@ Stmt* Parser::return_stmt(SrcLoc loc) {
 
 Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
     auto [loc, e_from, parens, id_var] = syntax;
+    if (e) e = atomic_value(e);
     Stmt* s = mk_stmt(StmtKind::Return, loc);
     Stmt* value_stmt = nullptr;
     Var* nrvo_cand = nullptr;

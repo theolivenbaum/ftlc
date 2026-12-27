@@ -1802,6 +1802,7 @@ Expr* Parser::unary_full() {
 
 Expr* Parser::finish_unary(Tok op, Expr* a, const UnarySyntax& syntax) {
     SrcLoc loc = syntax.loc;
+    if (op == Tok::Minus || op == Tok::Tilde || op == Tok::Bang) a = atomic_value(a);
     switch (op) {
         case Tok::Minus: {
             if (a->ty->bf_of) [[unlikely]]

@@ -4080,7 +4080,8 @@ class Parser {
             && (x->bit_width < bits || (x->bit_width == bits && x->ty->is_unsigned() == to->is_unsigned()));
     }
     Expr* decay(Expr* e) {
-        bool slow = e->kind == ExprKind::FuncRef || e->ty->kind == TypeKind::Array || e->ty->kind == TypeKind::Func;
+        bool slow = e->kind == ExprKind::FuncRef || e->ty->kind == TypeKind::Array || e->ty->kind == TypeKind::Func
+            || e->ty->atomic;
         return slow ? decay_slow(e) : e;
     }
     Expr* decay_slow(Expr* e);
@@ -4362,6 +4363,12 @@ class Parser {
     Type* unqualified_type(Type* t, bool atomic);
     Expr* asm_expr(AsmOp o, i64 width, const Vec<Expr*>& args, SrcLoc loc);
     Expr* atomic_rmw(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc loc);
+    Expr* atomic_value(Expr* e) { return e->ty->atomic ? atomic_value_slow(e) : e; }
+    Expr* atomic_value_slow(Expr* e);
+    bool wide_atomic(const Expr* e);
+    Expr* atomic_read(Expr* p, Var* o, SrcLoc loc);
+    Expr* atomic_write(Expr* l, Expr* r);
+    Expr* atomic_locked(Var* p, Expr* body, SrcLoc loc);
     Expr* atomic_cas_loop(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc loc);
     UnorderedMap<Var*, Expr*> param_size_effects_;
     UnorderedMap<u32, Type*> runtime_tags_;

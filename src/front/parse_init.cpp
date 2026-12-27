@@ -662,6 +662,7 @@ void Parser::c_constexpr_exact_check(Type* ty, Expr* init) {
 }
 
 Expr* Parser::check_init(Type* ty, Expr* init, InitKind k) {
+    init = atomic_value(init);
     if (!cxx() && fold_wide() && init->kind == ExprKind::Var) {
         Vec<u64> l;
         f64 re, im;
