@@ -146,9 +146,12 @@ public sealed partial class Parser
         {
             // template <>: an explicit specialization is an ordinary declaration of one instance.
             Advance(); Advance();
-            if (IsX(Kw.Template)) { TemplateDecl(); return; }
             _specializing = true;
-            try { SpecializationDecl(); }
+            try
+            {
+                if (IsX(Kw.Template)) { TemplateDecl(); return; }
+                SpecializationDecl();
+            }
             finally { _specializing = false; }
             _scope = outer;
             return;
@@ -238,6 +241,8 @@ public sealed partial class Parser
         finally { _i = save; _pat = pat; }
         if (r.InT == null && r.T is { Kind: TK.Class } && r.Args != null) { r.InT = r.T; r.InArgs = r.Args; }
         if (r.InT == null) return false;
+        // template <> template <class U> A<int>::f: a member of one instance.
+        if (_specializing && !Array.Exists(r.InArgs!, IsDependent)) return false;
         cls = r.InT;
         args = FixPattern(cls, r.InArgs!);
         name = KwAt(prev) == Kw.Operator ? OperatorAt(prev) : _t[at].Kind == Tok.Tilde ? N("~") : _t[prev].Sym;
@@ -511,6 +516,12 @@ public sealed partial class Parser
             if (s.NoType && d.Id?.ConvTy == null && t.Name == c.Name) { t.Ctor = true; c.CtorTmpls.Add(t); return; }
             if (d.Id?.ConvTy != null) { t.Conv = true; c.ConvTmpls.Add(t); return; }
         }
+        if (s.Friend && d.Id?.In is { Kind: ScopeKind.Class } other)
+        {
+            // Of another class's member template.
+            foreach (Template o in other.Find(t.Name)?.Tmpls ?? []) if (o.ParamPats.Length == t.ParamPats.Length && o.Params.Length == t.Params.Length) (Info(outer.Cls!).Friends ??= []).Add(o);
+            return;
+        }
         Scope to = s.Friend ? outer.Space : d.Id?.In is { } home && !s.Friend ? home : outer;
         to.Lazy?.Load(this, to, t.Name);
         Sym? y = to.Find(t.Name);
@@ -524,7 +535,7 @@ public sealed partial class Parser
                 if (body)
                 {
                     if (o.Body.Has && _lib) return;      // the port's own stands
-                    if (o.Body.Has) throw Err(d.Pos, $"redefinition of '{_names.Name(t.Name)}'");
+                    if (o.Body.Has && !_specializing) throw Err(d.Pos, $"redefinition of '{_names.Name(t.Name)}'");
                     o.Def = t;
                     o.Body = t.Body;
                     t.HasDefault = o.HasDefault;
@@ -538,12 +549,15 @@ public sealed partial class Parser
         if (s.Friend)
         {
             (Info(outer.Cls!).Friends ??= []).Add(t);
-            if (y == null) return;      // visible to argument-dependent lookup only
+            if (y == null) { _friendTemplates.Add((to, t)); return; }      // visible to argument-dependent lookup only
         }
+        else foreach (var (space, f) in _friendTemplates) if (space == to && f.Name == t.Name && f.Def == null && SameTemplate(f, t)) f.Def = t;
         if (y == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, User = !_lib, Access = _access });
         (y.Tmpls ??= []).Add(t);
         if (!_lib) { y.User = true; y.Hidden = false; }
     }
+
+    private readonly List<(Scope In, Template T)> _friendTemplates = [];
 
     private bool SameTemplate(Template a, Template b)
     {
@@ -551,7 +565,7 @@ public sealed partial class Parser
         if (a.Scope != b.Scope && !(a.Scope.Space == b.Scope.Space)) return false;
         if (a.Owner != b.Owner && (a.Owner != null && b.Owner != null)) return false;
         if (a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
-        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has) return false;
+        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has || a.Params[k].Inner?.Length != b.Params[k].Inner?.Length) return false;
         for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
         if (a.RetPat != null && b.RetPat != null && !SameType(a.RetPat, b.RetPat)) return false;
         if (a.HeadReq.Has != b.HeadReq.Has || a.TrailReq.Has != b.TrailReq.Has) return false;

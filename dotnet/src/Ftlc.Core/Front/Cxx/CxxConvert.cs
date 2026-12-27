@@ -255,6 +255,21 @@ public sealed partial class Parser
         foreach (BaseInfo b in x.Bases) Conversions(b.Ty, fns, tmpls);
     }
 
+    /// <summary>What 'operator T' names.</summary>
+    private Func? ConversionTo(CType cls, CType t, int pos)
+    {
+        var fns = new List<Func>();
+        var tmpls = new List<Template>();
+        Conversions(cls, fns, tmpls);
+        if (fns.Find(g => SameType(g.Ty.Base!, t)) is { } f) return f;
+        foreach (Template m in tmpls)
+        {
+            var d = new Deduction(this, m);
+            if (d.Unify(m.RetPat!, t) && d.Finish(pos) is { } a && Constrained(m, a)) return InstFunc(m, a, pos);
+        }
+        return null;
+    }
+
     private UConv? ConvertBy(Expr e, CType to, bool direct)
     {
         var fns = new List<Func>();
@@ -348,7 +363,7 @@ public sealed partial class Parser
         if (t != 0) return t;
         // Fewer added qualifiers.
         CType x = a.To, y = b.To;
-        if (a.Ref != b.Ref && !(x.IsPtr && y.IsPtr && !a.IsFunc && !b.IsFunc)) return 0;
+        if (a.Ref != b.Ref && !((x.IsPtr || x.Kind == TypeKind.Array) && (y.IsPtr || y.Kind == TypeKind.Array) && !a.IsFunc && !b.IsFunc)) return 0;
         if (!SameType(x, y))
         {
             if (a.Ref && !a.IsFunc && SameUnq(x, y))
@@ -356,6 +371,12 @@ public sealed partial class Parser
                 Quals qx = CvOf(x), qy = CvOf(y);
                 if (qx != qy && CvAtLeast(qy, qx)) return -1;
                 if (qx != qy && CvAtLeast(qx, qy)) return 1;
+            }
+            // An array bound to a reference, against a pointer to it with more qualifiers.
+            if (a.Ref != b.Ref && a.Rank == 0 && b.Rank == 0)
+            {
+                if (a.Ref && x.Kind == TypeKind.Array && y.IsPtr && !SameType(y.Base!, b.From.Base ?? y)) return -1;
+                if (b.Ref && y.Kind == TypeKind.Array && x.IsPtr && !SameType(x.Base!, a.From.Base ?? x)) return 1;
             }
             if (x.IsPtr && y.IsPtr && a.Rank == b.Rank && Similar(x, y))
             {

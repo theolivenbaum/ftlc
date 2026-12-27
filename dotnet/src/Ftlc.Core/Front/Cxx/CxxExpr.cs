@@ -542,7 +542,12 @@ public sealed partial class Parser
     {
         // T(...) and T{...} are expressions; everything else that starts with a type and ends at ')' is a type.
         int u = _unevaluated++;
-        try { TypeId(); }
+        try
+        {
+            // T(...) with something that no parameter begins with.
+            if (_t[SkipTypeWords()] is { Kind: Tok.LParen } && SkipTypeWords() is var w && _t[w + 1].Kind is Tok.Num or Tok.Str or Tok.Char or Tok.Minus or Tok.Plus or Tok.Bang or Tok.Tilde) throw Err("not a type");
+            TypeId();
+        }
         finally { _unevaluated = u; }
     }
 
@@ -824,7 +829,7 @@ public sealed partial class Parser
             if (r.Dtor) return DtorSet(o, pos, true);
             CType? home = r.In?.Cls;
             if (r.S == null || home == null) throw Err(at, $"'{TypeText(o.Ty)}' has no member named '{_names.Name(r.Name)}'");
-            return MemberIs(r.S, IsClass(home) && home.Struct != o.Ty.Struct && r.S.Kind == SK.Func ? AsBase(o, home, at) : o, r.Args, r.Name, true, at);
+            return MemberIs(r.S, IsClass(home) && home.Struct != o.Ty.Struct && r.S.Kind is SK.Func or SK.Field && DerivedFrom(o.Ty, home) ? AsBase(o, home, at) : o, r.Args, r.Name, true, at);
         }
         int name;
         if (XKw == Kw.Operator)
@@ -834,9 +839,7 @@ public sealed partial class Parser
             name = OperatorId(r, Info(o.Ty).Scope);
             if (r.ConvTy != null)
             {
-                var fns = new List<Func>();
-                Conversions(o.Ty, fns, []);
-                Func f = fns.Find(g => SameType(g.Ty.Base!, r.ConvTy)) ?? throw Err(at, $"'{TypeText(o.Ty)}' has no conversion to '{TypeText(r.ConvTy)}'");
+                Func f = ConversionTo(o.Ty, r.ConvTy, at) ?? throw Err(at, $"'{TypeText(o.Ty)}' has no conversion to '{TypeText(r.ConvTy)}'");
                 return new Expr(ExprKind.Ovl, OvlTy, at) { X = new ExprInfo { Fns = [f], Obj = o, Named = f.X!.Cls, Name = f.X.Name, NoAdl = true } };
             }
         }
@@ -1018,7 +1021,7 @@ public sealed partial class Parser
         if (r.Val != null) return r.Val;
         if (r.IsConcept) throw Err(pos, $"a concept without its arguments");
         if (r.Dtor) { if (_this != null) return DtorSet(DerefOf(ThisExpr(pos), pos), pos); throw Err(pos, "a destructor's name alone"); }
-        if (r.ConvTy != null) { if (_this == null) throw Err(pos, "a conversion function's name alone"); CType c = NoRef(DerefOf(ThisExpr(pos), pos).Ty); var fns = new List<Func>(); Conversions(c, fns, []); Func f = fns.Find(g => SameType(g.Ty.Base!, r.ConvTy)) ?? throw Err(pos, "no such conversion"); return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = [f], Obj = DerefOf(ThisExpr(pos), pos), Named = f.X!.Cls, Name = f.X.Name, NoAdl = true, Implicit = true } }; }
+        if (r.ConvTy != null) { if (_this == null) throw Err(pos, "a conversion function's name alone"); CType c = NoRef(DerefOf(ThisExpr(pos), pos).Ty); Func f = ConversionTo(c, r.ConvTy, pos) ?? throw Err(pos, "no such conversion"); return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = [f], Obj = DerefOf(ThisExpr(pos), pos), Named = f.X!.Cls, Name = f.X.Name, NoAdl = true, Implicit = true } }; }
         if (r.Ty != null) return Functional(r.Ty, pos);
         if (r.T is { Kind: TK.Class or TK.Alias } ct) return Functional(new CType(TypeKind.Auto) { X = new CxxType { Tmpl = ct } }, pos);
         Sym? s = r.S;
@@ -1053,7 +1056,11 @@ public sealed partial class Parser
                     if (_this != null)
                     {
                         CType own = _this.Ty.Base!;
-                        if (own.Struct == s.Owner.Cls!.Struct || DerivedFrom(own, s.Owner.Cls)) { x.Obj = DerefOf(ThisExpr(pos), pos); x.Implicit = true; }
+                        if (own.Struct == s.Owner.Cls!.Struct || DerivedFrom(own, s.Owner.Cls)) {
+                            x.Obj = DerefOf(ThisExpr(pos), pos);
+                            x.Implicit = true;
+                            if (r.In is { Kind: ScopeKind.Class, Cls: { } via } && via.Struct != own.Struct && via.Struct != s.Owner.Cls.Struct && BasePath(own, via, out _) == 1) x.Obj = AsBase(x.Obj, via, pos, false);
+                        }
                     }
                 }
                 else if (s.Owner.Kind == ScopeKind.Block) x.NoAdl = true;

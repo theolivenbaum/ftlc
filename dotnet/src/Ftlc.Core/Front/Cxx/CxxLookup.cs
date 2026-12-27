@@ -267,7 +267,7 @@ public sealed partial class Parser
                 foreach (object f in fr)
                 {
                     if (f is Func g && g.X!.Name == name) { if (!fns.Contains(g)) fns.Add(g); }
-                    else if (f is Template t && t.Name == name && !tmpls.Contains(t)) tmpls.Add(t);
+                    else if (f is Template t && t.Name == name && !tmpls.Contains(t) && !(t.Def is { } td && tmpls.Contains(td))) tmpls.Add(t);
                 }
         void AddFrom(Scope s)
         {

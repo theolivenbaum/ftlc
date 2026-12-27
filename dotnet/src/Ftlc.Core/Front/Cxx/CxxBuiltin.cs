@@ -141,20 +141,25 @@ public sealed partial class Parser
         if (x.Constexpr && !(x.Cls != null && Info(x.Cls).Lambda)) s.Append(x.Consteval ? "consteval " : "constexpr ");
         if (x.Static && x.Cls != null) s.Append("static ");
         if (!x.Ctor && !x.Dtor && !x.Conv) s.Append(x.Tmpl != null && x.Tmpl.RetPat is { } rp && IsDependent(rp) ? PatternText(x.Tmpl, rp) : TypeText(x.RetWant != null && x.Tmpl != null ? x.RetWant : f.Ty.Base!)).Append(' ');
-        s.Append(ScopeText(x.Scope is { Kind: ScopeKind.Class } or { Kind: ScopeKind.Namespace } ? x.Scope : x.Cls != null ? Info(x.Cls).Scope : x.Scope)).Append(OwnName(f)).Append(ParamText(f));
-        if (x.Tmpl != null && x.Args != null)
+        bool generic = x.Cls != null && Info(x.Cls) is { Tmpl: not null, Lambda: false };
+        if (generic) { ClassInfo ci = Info(x.Cls!); s.Append(ScopeText(ci.Scope.Space)).Append(_names.Name(ci.Name)).Append('<').Append(string.Join(", ", ci.Tmpl!.Params.Select(p => _names.Name(p.Name) + (p.Pack ? " ..." : "")))).Append(">::"); }
+        else s.Append(ScopeText(x.Scope is { Kind: ScopeKind.Class } or { Kind: ScopeKind.Namespace } ? x.Scope : x.Cls != null ? Info(x.Cls).Scope : x.Scope));
+        s.Append(OwnName(f)).Append(ParamText(f));
+        bool open = false;
+        if (x.Tmpl != null && x.Args != null) With(x.Tmpl, x.Args);
+        if (generic) With(Info(x.Cls!).Tmpl!, Info(x.Cls!).Args);
+        return open ? s.Append(']').ToString() : s.ToString();
+        void With(Template t, TArg[] args)
         {
-            s.Append(" [with ");
-            for (int k = 0; k < x.Tmpl.Params.Length && k < x.Args.Length; k++)
+            for (int k = 0; k < t.Params.Length && k < args.Length; k++)
             {
-                if (k > 0) s.Append("; ");
-                string a = ArgsText([x.Args[k]]);
+                s.Append(open ? "; " : " [with ");
+                open = true;
+                string a = ArgsText([args[k]]);
                 a = a[1..^1].TrimEnd();
-                s.Append(_names.Name(x.Tmpl.Params[k].Name)).Append(" = ").Append(x.Args[k].Pack != null ? "{" + a + "}" : a);
+                s.Append(_names.Name(t.Params[k].Name)).Append(" = ").Append(args[k].Pack != null ? "{" + a + "}" : a);
             }
-            s.Append(']');
         }
-        return s.ToString();
     }
 
     private string PatternText(Template t, CType p) => p.Kind switch

@@ -619,8 +619,8 @@ public sealed partial class Parser
     private bool LooksLikeParameters()
     {
         if (_fn == null && _scope.Kind != ScopeKind.Namespace && _scope.Kind != ScopeKind.Block) return true;
-        if (_pat) return true;
         Tok n = Peek();
+        if (_pat && !(n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1))) return true;
         if (n is Tok.RParen or Tok.Ellipsis) return true;
         if (n == Tok.LBracket) return Peek(2) == Tok.LBracket;
         if (n is not (Tok.Ident or Tok.ColonColon) || !XStartsType(1)) return false;
@@ -1568,7 +1568,7 @@ public sealed partial class Parser
         Scope to = _scope;
         if (at.Kind == ScopeKind.Class) return Method(s, d, t);
         if (local) to = at.Space;
-        if (d.Id?.Args != null) return SpecializeFunction(s, d, t, to);
+        if (d.Id?.Args != null || _specializing) return SpecializeFunction(s, d, t, to);
         return DeclareIn(to, s, d, t, local ? at : null);
     }
 
