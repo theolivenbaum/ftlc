@@ -32,7 +32,7 @@
 - [x] ARM64 macOS (`--target=a64-macos`): Mach-O with an ad-hoc signature; the corpus passes in `dotnet/tests/macho.c` under
       qemu. Never run on a Mac
 - [x] ARM64: loops and straight code use NEON; the SIMD intrinsics are those of x86 only (no `<arm_neon.h>`)
-- [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
+- [ ] ARM64: LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
 - [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; loops and straight code use `simd128`, without
       a switch to turn it off; commands and reactors, imports and exports by name
 - [x] `x64-windows`: the corpus passes under wine, never run on Windows; `dllexport` exports, `dllimport` alone names no DLL:
