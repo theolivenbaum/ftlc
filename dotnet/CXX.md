@@ -34,6 +34,20 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 - **Driver**: `UnitOptions.Cxx` (from `-x` or the extension) and `StdCxx`; the diagnostic engine shows the error.
 - **ABI**: a class parameter is the address of the caller's temporary; `this` first; a class result through a hidden pointer.
   No mangling: functions are objects; `CxxUnit.LinkUnits` binds several source files by signature.
+- **Coroutines**: `CxxCoroutine.cs` makes two functions: the one that is called (allocates the frame, copies the parameters,
+  makes the promise and the result) and an actor (`F.resume`, `FuncInfo.Actor`) with the body, where a suspension is a
+  builtin. `IR/Coroutines.cs` splits the actor before any pass runs: what lives across a suspension moves to the frame, and the
+  entry switches on the state. Later passes see plain functions. `destroy()` resumes with the flag of an exception that no
+  handler catches, so one chain of cleanups serves both. Symmetric transfer is a jump at every level.
+- **Contracts** (`CxxContract.cs`, `contract.hpp`; `-std=c++26`, `-fcontracts`): a check is C++ text from `contract.hpp`, read
+  where the condition is known. Postconditions run at each `return` with the result in its place (`FuncInfo.Post`, `Result`).
+  `LinkContracts` puts the program's `::handle_contract_violation` in the place of the library's.
+- **`import std;`** (`CxxModule.cs`) shows all sections of the library, without macros. Other modules are an error.
+- **After an error** (`CxxRecover.cs`): `GuardedX` around a statement or declaration, `GuardedBody` around a function; not while
+  something is only tried (`_sfinae`, `_trial`: the sum over the bodies being read).
+- **`-g`** (`CxxDebug.cs`): names with scopes and template arguments, bases, references; variables of a coroutine in its frame.
+- **Warnings** (`CxxWarnings.cs`): C's (`Warnings*.cs`) asked at the same places of the C++ grammar, plus those of C++ only.
+  Silent in the library and in instances of templates. A body read inside another keeps the outer one's notes (`WarnState`).
 - **Constant evaluation** (`CxxConst.cs`): an interpreter of the typed tree over byte-addressed objects.
 
 ## Files
@@ -48,6 +62,9 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxStmt, CxxLambda, CxxCoroutine | statements, range-for, structured bindings, try; closures; coroutines |
 | CxxTemplates, CxxDeduce | declaring and instantiating; deduction, constraints, ordering, CTAD |
 | CxxConst, CxxLibrary | constant evaluation; the library |
+| CxxContract, CxxModule | contracts; `import std;` |
+| CxxRecover, CxxDebug, CxxWarnings | going on after an error; names for `-g`; warnings |
+| IR/Coroutines, IR/LowerCoroutine | the split into states and a frame; lowering of suspensions |
 
 ## Working on it
 
@@ -62,8 +79,9 @@ sanitizers, OpenMP, modules). "Of" is the number of tests, of which the original
 
 | Suite | Tests | Original | Port |
 | --- | --- | --- | --- |
-| g++.old-deja | 862 | 795 | 791 |
-| g++.dg | 1452 | 1314 | 1052 (coroutines are 127 of the difference) |
+| g++.old-deja | 862 | 795 | 792 |
+| g++.dg | 1452 | 1314 | 1179 |
+| of it g++.dg/coroutines, -O0 to -O3 with `FTLC_VERIFY=1` | 127 | 127 | 127 |
 
 Hello world with `<iostream>`, AOT build on the busy shared machine: 0.20 s and 36 KB (the original: 0.01 s, 3.8 KB).
 
@@ -76,14 +94,7 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 ./u1 -std=c++23 -O3 -w -I../src -I$GEN ../src/unity.cpp -static -o a; $REF (same options) -o b; cmp a b
 ```
 
-### Two areas that other agents have taken (cxxco: A, then recovery, `-g` and warnings; cxxlib: B)
-
-**A. Coroutines, then contracts, then `import std`.**
-Files: `Front/Cxx/CxxCoroutine.cs` (now a stub), new `IR/Coroutines.cs`, `CxxContract.cs`, `CxxModule.cs`. Reference:
-`src/front/sema_coroutines.cpp`, `src/ir/coroutines.cpp`, `src/front/sema_contracts.cpp`, modules: `grep module src/front/*.cpp`,
-`prelude/coroutine.hpp`. Hooks: `XItem` in `CxxStmt.cs` reports the keywords;
-`ReadBody` in `CxxStmt.cs` is where a function body becomes known. Measure: `g++.dg/coroutines` (127 tests, none passes),
-`g++.dg/contracts`, `std::generator`.
+### An area that another agent can take
 
 **B. The library beyond the common core**: `format`/`print`, `chrono`, `locale`, `regex`, `filesystem`, `random`, then
 `ranges`/`views`, `mdspan`, `flat_map`, `pmr`, `<thread>` and friends, `move_only_function`. Files: `Front/Cxx/*.hpp` (`overlay`,
@@ -93,14 +104,23 @@ against `g++-14` and `clang++`, into `tests/corpus/cxx/lib-*.cpp`; a program tha
 
 **Neither changes** (the core, where work goes on): `CxxOverload`, `CxxDeduce`, `CxxTemplates`, `CxxConvert`, `CxxLookup`,
 `CxxNames`, `CxxClass`, `CxxDecl`, `CxxInit`, `CxxConst`, beyond a fix of a few lines with its own corpus program; a bigger
-fault found there goes into the list below with a small program. Nor `src/`, nor the IR passes and back ends. A and B do
-not meet: B leaves `coroutine.hpp` and `<generator>` to A.
+fault found there goes into the list below with a small program. Nor `src/`, nor the IR passes and back ends.
 
 ### Open
 
-- Coroutines, contracts, `import std`, modules.
-- After an error in a C++ file nothing more is parsed: one error per run, and no warnings. `ParserRecover.cs` does it for C.
-- `-g` for C++: positions only as far as C's code goes; not tested.
+- Modules other than `import std;` and `import std.compat;`. Contracts: GCC 13's syntax (`[[pre: x]]`) is an error; that two
+  source files give one function different contracts is not noticed.
+- Coroutines: a variable-length array across a suspension; `g++.dg/coroutines` that only compile: pr100772-b (`<cxxabi.h>` has
+  no `abi`), pr103868, three with a lambda that deduces its result, pr101765.
+- Warnings of the original that the port lacks: `-Wuse-after-move`, `-Witerator-invalidation`, `-Wdangling`, `-Wresource-copy`,
+  `-Wpadding`, `-Wunused-private-field`, `-Wunused-field`, `-Wunused-function`, `-Wunused-raii`, `-Wbad-comparator`,
+  `-Wnoexcept-move`, `-Wrange-loop-copy`, `-Wcontainer-size-empty`, `-Wuse-contains`, `-Wperf`; unused variables in templates;
+  a deprecated class.
+- `char* p = "abc";` is an error (the original: `-Wwrite-strings`).
+- `Box a, b("text")` with a deduced class: different results for the two are not diagnosed.
+- The library's containers do not call a program's own global `operator new` (nor do the original's).
+- Bodies of members and of functions declared in the class are read even when unused, where the original waits: more errors and
+  warnings than the original gives for unused code.
 - Constant evaluation: reads of uninitialized objects, the active member of a union, constants that own memory at run time.
 - Destructors of the main thread's thread-local objects run through `atexit`; their order among statics is approximate.
 - A variadic virtual function of a second base; bit-fields wider than their type; VLAs of class type.

@@ -15,8 +15,10 @@ public sealed partial class DebugTests
     [GeneratedRegex("0x[0-9a-f]+")] private static partial Regex Address();
 
     private static byte[] Compile(string name, int level, bool debug, bool symbols = false) =>
-        Compiler.Compile([new Source(name + ".c", File.ReadAllBytes(Path.Combine(Dir, name + ".c")))],
+        Compiler.Compile([new Source(name + Extension(name), File.ReadAllBytes(Path.Combine(Dir, name + Extension(name))))],
             new CompileOptions { Level = level, Debug = debug, Symbols = symbols, IncludeDirs = [Dir] });
+
+    private static string Extension(string name) => File.Exists(Path.Combine(Dir, name + ".c")) ? ".c" : ".cpp";
 
     private static async Task<string> SessionAsync(byte[] image, string script)
     {
@@ -33,7 +35,7 @@ public sealed partial class DebugTests
         finally { File.Delete(exe); }
     }
 
-    [Theory, InlineData("list"), InlineData("frames")]
+    [Theory, InlineData("list"), InlineData("frames"), InlineData("objects")]
     public async Task GdbShowsLinesTypesAndVariables(string name)
     {
         if (Gdb == null) Assert.Skip("no gdb");
@@ -42,7 +44,7 @@ public sealed partial class DebugTests
         Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Dir, name + ".expected"), TestContext.Current.CancellationToken), got);
     }
 
-    [Theory, InlineData("frames", 0), InlineData("frames", 2), InlineData("list", 3)]
+    [Theory, InlineData("frames", 0), InlineData("frames", 2), InlineData("list", 3), InlineData("objects", 0), InlineData("objects", 2)]
     public async Task TheStackUnwindsAtEveryInstruction(string name, int level)
     {
         if (Gdb == null) Assert.Skip("no gdb");
@@ -52,7 +54,7 @@ public sealed partial class DebugTests
     }
 
     /// <summary>-g changes nothing in optimized code.</summary>
-    [Theory, InlineData("frames"), InlineData("list")]
+    [Theory, InlineData("frames"), InlineData("list"), InlineData("objects")]
     public void DebugInformationDoesNotChangeCode(string name)
     {
         byte[] plain = Compile(name, 2, false), debug = Compile(name, 2, true);

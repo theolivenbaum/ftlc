@@ -17,7 +17,7 @@ public static class Builtins
     private static readonly string[] LacksPrefix =
     [
         "elementwise_", "reduce_", "masked_", "matrix_", "bitreverse", "arm_", "aarch64_", "neon_", "sve_", "mma_", "vsx_", "altivec_", "ppc_", "wasm_",
-        "riscv_", "amdgcn_", "nvvm_", "ptx_", "s390_", "mips_", "msa_", "loongarch_", "lsx_", "lasx_", "hexagon_", "ia32_", "ftl_", "is_", "HEXAGON_",
+        "riscv_", "amdgcn_", "nvvm_", "ptx_", "s390_", "mips_", "msa_", "loongarch_", "lsx_", "lasx_", "hexagon_", "ia32_", "ftl_", "is_", "HEXAGON_", "coro_",
     ];
 
     public static bool IsKnown(string name)

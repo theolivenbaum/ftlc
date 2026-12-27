@@ -7,8 +7,6 @@ namespace Ftlc.Front;
 // when somebody collects diagnostics. They look at tokens and at the trees made from them, and change nothing.
 public sealed partial class Parser
 {
-    private bool _warn;
-
     private bool Warns(Warn w) => _warn && Engine!.On(w);
     private void Report(Warn w, Diagnostic d) => Engine!.Warning(w, d);
 
@@ -116,6 +114,9 @@ public sealed partial class Parser
         return false;
     }
 
+    /// <summary>With its class, and as people write it.</summary>
+    private string ShownName(Func f) => f.X is not { Cls: { } c } x ? f.Name : $"{TypeText(c)}::{(x.Dtor ? "~" + _names.Name(Info(c).Name) : f.Name)}";
+
     private static Func? Callee(Expr e) => e is { Kind: ExprKind.Call, A: { Kind: ExprKind.FuncRef } a } ? a.Fn : null;
 
     private static readonly string[] EndsProgram = ["exit", "abort", "terminate", "throw", "unreachable", "assert", "fail", "longjmp", "trap", "panic", "Exit"];
@@ -123,6 +124,7 @@ public sealed partial class Parser
     private static bool MayNotReturn(Expr? e) => Any(e, x =>
     {
         if (x.Kind == ExprKind.Builtin) return Array.Exists(EndsProgram, x.Name.Contains);
+        if (x.Kind == ExprKind.Unwind || x.X is { IsThrow: true }) return true;
         if (x.Kind != ExprKind.Call) return false;
         if (Callee(x) is not { } f) return true;
         return f.NoReturn || ((f.Runtime || f.Fallback != null) && Array.Exists(EndsProgram, f.Name.Contains));
@@ -283,16 +285,16 @@ public sealed partial class Parser
         {
             int name = open;
             while (name > 0 && _t[name].Pos != f.Pos) name--;
-            var seen = Seen(f.Params.Where(p => p.Name.Length > 0 && p.Name[0] != '_').Select(p => _names.Intern(p.Name)), name, end);
+            var seen = Seen(f.Params.Where(p => p.Name.Length > 0 && p.Name[0] != '_' && p.Name != "this").Select(p => _names.Intern(p.Name)), name, end);
             foreach (Var p in f.Params)
-                if (p.Name.Length > 0 && p.Name[0] != '_' && !p.MaybeUnused && seen[_names.Intern(p.Name)] is var (first, last) && first >= 0 && first == last)
+                if (p.Name.Length > 0 && p.Name[0] != '_' && p.Name != "this" && !p.MaybeUnused && seen[_names.Intern(p.Name)] is var (first, last) && first >= 0 && first == last)
                     Report(Warn.UnusedParameter, new Diagnostic(PosOf(first), $"unused parameter '{p.Name}'"));
         }
         if (f.Ty.Base!.Kind != TypeKind.Void && f.Name != "main" && !f.Name.StartsWith("__", StringComparison.Ordinal) && Warns(Warn.ReturnType) && FallsThrough(f.Body))
         {
             int last = end - 1;
             while (last > open && _t[last].Kind != Tok.RBrace) last--;
-            Report(Warn.ReturnType, new Diagnostic(PosOf(last), $"non-void function '{f.Name}' does not return a value on every path")
+            Report(Warn.ReturnType, new Diagnostic(PosOf(last), $"non-void function '{ShownName(f)}' does not return a value on every path")
                 .Labelled("control can reach the end without a return"));
         }
     }
@@ -356,7 +358,7 @@ public sealed partial class Parser
     {
         Expr? call = null;
         if (Recursion(f, f.Body, ref call) != Paths.Call || call == null) return;
-        var d = new Diagnostic(f.Pos, $"'{f.Name}' calls itself on every path and never returns").Helped("add a base case that returns without recursing");
+        var d = new Diagnostic(f.Pos, $"'{ShownName(f)}' calls itself on every path and never returns").Helped("add a base case that returns without recursing");
         int at = call.A!.Pos;
         if (SourceIs(at, f.Name)) d.Spanned(at, f.Name.Length).Labelled("always reached");
         else d.Noted("always reached", at);
@@ -365,9 +367,9 @@ public sealed partial class Parser
 
     // ---- reads before any write ----
 
-    private static bool Mentions(Expr? e, Var v) => Any(e, x => x.Kind == ExprKind.StmtExpr || x.V == v);
+    private static bool Mentions(Expr? e, Var v) => Any(e, x => x.Kind == ExprKind.StmtExpr || x.V == v || x is { Kind: ExprKind.Builtin, Name: "asm_unknown" });
 
-    private static bool Mentions(Stmt s, Var v) => s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default or StmtKind.Goto
+    private static bool Mentions(Stmt s, Var v) => s.Kind is StmtKind.Label or StmtKind.Case or StmtKind.Default or StmtKind.Goto or StmtKind.Asm
         || Mentions(s.E, v) || Mentions(s.Step, v) || Inner(s).Any(x => Mentions(x, v));
 
     private enum Use { None, Read, Write, Unsure }
@@ -391,6 +393,7 @@ public sealed partial class Parser
                 if ((r = FirstUse(e.A, v, ref read)) != Use.None) return r;
                 return Mentions(e.B, v) || Mentions(e.C, v) ? Use.Unsure : Use.None;
             case ExprKind.StmtExpr: return Use.Unsure;
+            case ExprKind.Builtin when e.Name.StartsWith("asm", StringComparison.Ordinal): return Mentions(e, v) ? Use.Unsure : Use.None;
             case ExprKind.Call:
                 foreach (Expr a in e.Args) if ((r = FirstUse(a, v, ref read)) != Use.None) return r;
                 return Callee(e) == null && FirstUse(e.A, v, ref read) != Use.None ? Use.Unsure : Use.None;
@@ -449,7 +452,7 @@ public sealed partial class Parser
             CType t = Bare(v.Ty);
             var d = new Diagnostic(read.Pos, $"'{v.Name}' is read before it is ever assigned").Spanned(read.Pos, v.Name.Length).Labelled("read here")
                 .Second(v.Pos, v.Name.Length, "declared without a value");
-            if (t.IsPtr || (t.IsArith && t.Enum == null)) d.Helped($"initialize it: '{t} {v.Name} = {(t.IsPtr ? "NULL" : "0")};'");
+            if (t.IsPtr || (t.IsArith && t.Enum == null)) d.Helped($"initialize it: '{t} {v.Name} = {(t.IsPtr ? _cxx ? "nullptr" : "NULL" : "0")};'");
             Report(Warn.Uninitialized, d);
             return;
         }
@@ -476,7 +479,7 @@ public sealed partial class Parser
                     else more = _t[q].Kind is Tok.Semi or Tok.Comma;
                 if (more) continue;
                 int j = start;
-                if (!PlainName(j) || Lookup(_t[j].Sym) is not { Kind: SymKind.Var }) return;
+                if (_cxx ? !PlainNameX(j) || Find(_t[j].Sym) is not { Kind: SK.Var } : !PlainName(j) || Lookup(_t[j].Sym) is not { Kind: SymKind.Var }) return;
                 for (j++; j < i;)
                     if (_t[j].Kind is Tok.Dot or Tok.Arrow && _t[j + 1].Kind == Tok.Ident) j += 2;
                     else if (_t[j].Kind == Tok.LBracket) j = Closer(j) + 1;
@@ -505,11 +508,11 @@ public sealed partial class Parser
             else break;
         }
         if (at >= _i) return;
-        string? word = Word(at, Kw.Return) ? "return" : Word(at, Kw.Break) ? "break" : Word(at, Kw.Continue) ? "continue" : Word(at, Kw.Goto) ? "goto" : null;
+        string? word = Word(at, Kw.Return) ? "return" : Word(at, Kw.Break) ? "break" : Word(at, Kw.Continue) ? "continue" : Word(at, Kw.Goto) ? "goto" : _cxx && Word(at, Kw.Throw) ? "throw" : null;
         if (word == null || (word == "goto" && Kind(at + 1) == Tok.Star) || InMacro(PosOf(at))) return;
         int n = _i;
         while (Kind(n) == Tok.Semi) n++;
-        if (Kind(n) is Tok.RBrace or Tok.LBrace or Tok.Eof or Tok.PragmaPack || Word(n, Kw.Case) || Word(n, Kw.Default) || (PlainName(n) && Kind(n + 1) == Tok.Colon)) return;
+        if (Kind(n) is Tok.RBrace or Tok.LBrace or Tok.LBracket or Tok.Eof or Tok.PragmaPack || Word(n, Kw.Case) || Word(n, Kw.Default) || (PlainName(n) && Kind(n + 1) == Tok.Colon)) return;
         if (Word(n, Kw.Break) && word != "break") return;
         if (PlainName(n) && _names.Name(_t[n].Sym).Contains("unreachable", StringComparison.OrdinalIgnoreCase)) return;
         if (!_map.Before(PosOf(at), PosOf(n))) return;
@@ -614,7 +617,7 @@ public sealed partial class Parser
         if (!Warns(Warn.Switch)) return;
         foreach (Stmt c in s.Cases!)
             if (c.Kind == StmtKind.Case && c.Lo == c.Hi && !e.Values.Exists(x => x.Value == c.Lo))
-                Report(Warn.Switch, new Diagnostic(c.Pos, $"case value '{c.Lo}' not in enumerated type 'enum {e.Name}'"));
+                Report(Warn.Switch, new Diagnostic(c.Pos, $"case value '{c.Lo}' not in enumerated type '{(_cxx ? "" : "enum ")}{e.Name}'"));
     }
 
     private static bool Reaches(Stmt? s)
@@ -659,6 +662,8 @@ public sealed partial class Parser
             if (!MacroFree(p.At, p.Colon + 1) || !MacroFree(c.At, c.Colon + 1)) continue;
             int last = c.At - 1;
             while (last > p.Colon + 1 && _t[last].Kind is Tok.Semi or Tok.RBrace) last--;
+            if (Kind(last) == Tok.RBracket && Kind(last - 1) == Tok.RBracket) last = Opener(last);     // [[fallthrough]]
+            if (Kind(last) == Tok.RParen && Kind(Opener(last) - 1) == Tok.Ident && _names.Name(_t[Opener(last) - 1].Sym) == "__attribute__") last = Opener(last);
             if (MarkedFallthrough(last, c.At)) continue;
             string pn = TextOf(p.At, p.Colon - 1, 60), cn = TextOf(c.At, c.Colon - 1, 60);
             if (pn.Length == 0 || cn.Length == 0) continue;
@@ -712,7 +717,7 @@ public sealed partial class Parser
         if (Peek() == Tok.RBrace && Peek(2) == Tok.RParen) return;      // the value of ({ ... })
         while (e.Kind == ExprKind.Comma) e = e.B!;
         if (Callee(e) is not { } f || !_notes.TryGetValue(f, out FuncNotes? n) || n.NoDiscard == null || f.Ty.Base!.Kind == TypeKind.Void) return;
-        Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring return value of '{f.Name}', declared with attribute 'nodiscard'{(n.NoDiscard.Length > 0 ? $": '{n.NoDiscard}'" : "")}")
+        Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring return value of '{ShownName(f)}', declared with attribute 'nodiscard'{(n.NoDiscard.Length > 0 ? $": '{n.NoDiscard}'" : "")}")
             .Spanned(PosOf(from), SpanOf(from, _i - 1)).Labelled("result discarded").Helped("use it, or cast to '(void)' if dropping it is intended"));
     }
 }

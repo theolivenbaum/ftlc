@@ -683,6 +683,7 @@ public sealed partial class Parser
             Expr c = ToVoid(BuildCall(cf, null, [XRvalue(AddrOf(new Expr(ExprKind.Var, t, pos) { V = v }, pos))], pos), pos);
             st.Drop = st.Drop == null ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = c, B = st.Drop };
         }
+        if (_warn) NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
     }
 
     private static CType ElementOf(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }

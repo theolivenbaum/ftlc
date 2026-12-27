@@ -338,6 +338,7 @@ public sealed partial class Parser
             if (obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
             Expr p = AddrOf(obj, pos);
             if (obj.Ty.Struct != x.Cls.Struct) p = UpPtr(p, x.Cls, pos, false, false);
+            if (_warn && !direct && IsVirtualCallInCtor(f) && (IsThis(p) || (p.Kind == ExprKind.Cast && IsThis(p.A!)))) _ctorCalls.Add((f, _fn!, pos));
             if (x.Virtual && !direct && !Info(x.Cls).Final && !x.Final && !(obj is { Kind: ExprKind.Var, V.Global: false } && obj.Ty.Struct == x.Cls.Struct) )
             {
                 if (!(IsThis(p) || (p is { Kind: ExprKind.Var } && !p.V!.Global) || IsSimple(p))) { var (set, v) = Once(p); before = set; p = VarRef(v, pos); }

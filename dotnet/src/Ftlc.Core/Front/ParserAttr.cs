@@ -40,6 +40,11 @@ public sealed partial class Parser
                 {
                     if (Accept(Tok.Comma)) continue;
                     if (K != Tok.Ident) throw Err("expected an attribute name");
+                    if (_cxx && (Peek() == Tok.Colon || (Peek() == Tok.Ident && _t[_i + 2].Kind == Tok.Colon)) && _names.Name(_t[_i].Sym) is "pre" or "post" or "assert")
+                        {
+                        string old = _names.Name(_t[_i].Sym);
+                        throw Err($"'[[{old}: ...]]' is not a C++ contract: write '{(old == "assert" ? "contract_assert" : old)}(...)'");
+                    }
                     // [[gnu::packed]] is __attribute__((packed)); of the standard ones only noreturn matters here.
                     bool scoped = Peek() == Tok.ColonColon, gnu = all;
                     if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }

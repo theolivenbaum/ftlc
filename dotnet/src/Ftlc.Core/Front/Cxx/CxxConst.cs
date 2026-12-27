@@ -694,6 +694,11 @@ public sealed partial class Parser
         if (!Runs(f)) throw new NotConstant($"call to non-'constexpr' function '{(f.X != null ? Pretty(f) : f.Name)}'");
         if ((f.Runtime || f.X is { Constexpr: false }) && (Known(f.Name) || IsAlloc(f)) && Library(f, a, out Const r)) return r;
         if (f.Runtime) throw new NotConstant($"call to '{f.Name}'");
+        if (f.Name is "__ftl_contract_violation" or "__ftl_contract_stop")
+        {
+            if (ContractMode == 2) return default;
+            throw new NotConstant("a contract assertion is false");
+        }
         if (f.Ty.Variadic) throw new NotConstant("a call with '...'");
         if (f.Body == null) { if (f.X!.Parsing) throw new NotConstant($"'{Pretty(f)}' is used before its definition"); int due = _frame!.Due.Count; BodyNow(f); _ = due; }
         if (f.Body == null) throw new NotConstant($"'{Pretty(f)}' is used before its definition");
@@ -731,6 +736,7 @@ public sealed partial class Parser
             Stmt? seek = _seek;
             _seek = null;
             Go g = Exec(f.Body);
+            if (g != Go.Return && f.X?.Post is { } post) AtReturn(post);
             _seek = seek;
             if (g != Go.Return && rt.Kind != TypeKind.Void && !agg && f.X is not { Ctor: true } and not { Dtor: true }) throw new NotConstant($"'{Pretty(f)}' ends without returning a value");
             if (!agg) res = n.Ret;
@@ -738,6 +744,20 @@ public sealed partial class Parser
         finally { _frame = old; _calls--; }
         foreach (CObj o in n.Made) o.Dead = true;
         return res;
+    }
+
+    /// <summary>The postconditions, with the result where they name it.</summary>
+    private void AtReturn(Stmt post)
+    {
+        RunDue(0);
+        if (_frame!.F!.X!.Result is { Place: null } r && _frame.Ret is var v)
+        {
+            CType t = IsRef(r.Ty) ? CType.ULong : r.Ty.Unq;
+            var at = new Const { O = new CObj { B = new byte[t.Size] } };
+            Store(at, t, v);
+            _frame.Vars[r] = at;
+        }
+        Exec(post);
     }
 
     private int _calls;
@@ -938,6 +958,7 @@ public sealed partial class Parser
             case StmtKind.Case or StmtKind.Default or StmtKind.Label: return Exec(s.Body);
             case StmtKind.Return:
                 if (s.E != null) { if (s.E.Ty.Kind == TypeKind.Void) Run(s.E); else if (Aggregates(s.E.Ty)) Into(s.E, _frame!.Slot); else _frame!.Ret = Ev(s.E); }
+                if (_frame!.F?.X?.Post is { } post) AtReturn(post);
                 return Go.Return;
             case StmtKind.Break: return Go.Break;
             case StmtKind.Continue: return Go.Continue;

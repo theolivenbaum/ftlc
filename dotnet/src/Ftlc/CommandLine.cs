@@ -68,6 +68,10 @@ public sealed class CommandLine
     public int StdC { get; private set; } = 202311;
     /// <summary>The year of the C++ standard.</summary>
     public int StdCxx { get; private set; } = 2023;
+    private bool? _contracts;
+    private int _semantic = 3;
+    /// <summary>C++26 contracts: 0 off, 1 ignore, 2 observe, 3 enforce, 4 quick_enforce.</summary>
+    public int Contracts => _contracts ?? StdCxx >= 2026 ? _semantic : 0;
     public bool StrictC { get; private set; }
     public bool OldC { get; private set; }
     public bool Gnu89Inline { get; private set; }
@@ -247,9 +251,9 @@ public sealed class CommandLine
                 case "-mexec-model=command" when For.Arch == Arch.Wasm: continue;
                 case "-mexec-model=reactor" when For.Arch == Arch.Wasm: throw new UsageError("FTLC does not support -mexec-model=reactor yet (C# port)");
                 case "-mexec-model=reactor" or "-mexec-model=command": throw new UsageError($"'{a}' is a WebAssembly option: this ftlc does not write WebAssembly");
-                case "-fx87-long-double" or "-fstrict-std" or "-fno-contracts" or "-fopenmp-simd" or "-fno-openmp-simd": continue;
+                case "-fx87-long-double" or "-fstrict-std" or "-fopenmp-simd" or "-fno-openmp-simd": continue;
                 case "-fno-x87-long-double": throw new UsageError("FTLC does not support -fno-x87-long-double yet (C# port)");
-                case "-fcontracts": continue;
+                case "-fcontracts" or "-fno-contracts": _contracts = a == "-fcontracts"; continue;
                 case "-pie" or "-static-pie": AddOnce(_noEffect, a + " has no effect: FTLC's executables load at a fixed address"); continue;
                 case "--emit-ir": EmitIr = true; continue;
                 case "--time": Time = true; continue;
@@ -534,7 +538,8 @@ public sealed class CommandLine
         }
         if (Starts(a, "-fcontract-evaluation-semantic="))
         {
-            if (a[31..] is not ("ignore" or "observe" or "enforce" or "quick_enforce")) throw new UsageError($"'{a}': unknown contract evaluation semantic");
+            _semantic = Array.IndexOf(["ignore", "observe", "enforce", "quick_enforce"], a[31..]) + 1;
+            if (_semantic == 0) throw new UsageError($"'{a}': unknown contract evaluation semantic");
             return;
         }
         if (Starts(a, "-ferror-limit=") || Starts(a, "-fmax-errors="))

@@ -91,6 +91,7 @@ public sealed partial class Parser
         var vars = new Dictionary<string, Var>();
         int nf = 0, nv = 0;
         bool several = _unit > 1;
+        LinkContracts();
         // What is bound may need more, which is bound in turn.
         do
         {

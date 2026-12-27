@@ -208,9 +208,9 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         _externVars.Clear();
         _externFuncs.Clear();
         Enter();
-        _warn = Recovers && !Engine!.Warnings.None;
+        _warnOn = Recovers && !Engine!.Warnings.None;
         ParseUnit(tokens);
-        _warn = false;
+        _warnOn = false;
         Leave();
         _poison.Clear();
     }

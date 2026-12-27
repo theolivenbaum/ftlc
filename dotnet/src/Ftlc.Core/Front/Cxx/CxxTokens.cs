@@ -69,6 +69,7 @@ public sealed partial class Preprocessor
 {
     public bool Cxx { get; init; }
     public int StdCxx { get; init; } = 2023;
+    public bool Contracts { get; init; }
     /// <summary>The headers of the C++ library that were included, and those of C.</summary>
     public HashSet<string> Headers { get; } = [];
 
@@ -108,6 +109,10 @@ public sealed partial class Preprocessor
         Undefine("__STDC_VERSION__");
         Undefine("_Noreturn");
         DefineAll(Resource.Lines("hdr/cxx"), keep: true);
+        if (Contracts) DefineAll(["__cpp_contracts 202502L"]);
+        if (StdCxx < 2026) return;
+        DefineAll(["__cplusplus 202400L", "__cpp_lib_constrained_equality 202403L", "__cpp_lib_saturation_arithmetic 202603L", "__cpp_lib_tuple_like 202311L"]);
+        if (Contracts) DefineAll(["__cpp_lib_contracts 202502L", "__cpp_lib_replaceable_contract_violation_handler 202603L"]);
     }
 
     /// <summary>Macros of C's headers for what the C++ library declares.</summary>
@@ -116,6 +121,7 @@ public sealed partial class Preprocessor
         foreach (string l in TargetMacros.Headers)
             if (l.StartsWith("atomic_", StringComparison.Ordinal) || l.StartsWith("kill_dependency(", StringComparison.Ordinal)) Undefine(l[..l.IndexOf('(')]);
             else if (l.StartsWith("memory_order_", StringComparison.Ordinal)) Undefine(l[..l.IndexOf(' ')]);
+        Undefine("assert");
         DefineAll(["NULL 0L"]);
     }
 }
@@ -134,7 +140,7 @@ internal static class CxxHeaders
         if (h.Contains("codecvt")) h.Add("locale");
         if (h.Contains("ftl/debug.h")) h.UnionWith(["format", "sstream", "cstring", "cstdio"]);
         if (h.Contains("ftl/sha256.h")) h.UnionWith(["array", "string", "string_view"]);
-        bool all = h.Contains("bits/stdc++.h");
+        bool all = h.Contains("bits/stdc++.h") || Parser.ImportsStd(tokens, names);
         if (all) h.Add("&all");
         if (h.Count == 0) return h;
         var used = new HashSet<int>();

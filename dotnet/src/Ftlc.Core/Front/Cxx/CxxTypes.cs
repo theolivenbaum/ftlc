@@ -101,7 +101,7 @@ public sealed class FuncInfo
     public Src[]? Defaults;             // default arguments, by parameter
     public Src NoexceptAt, ExplicitAt, ReqAt;
     public bool Ctor, Dtor, Virtual, Pure, Override, Final, Explicit, Deleted, Defaulted, Constexpr, Consteval, Static, Conv;
-    public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, ReqChecked, ReqOk, Broken, WasAuto;
+    public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, ReqChecked, ReqOk, Broken, WasAuto, Actor;           // Actor: of the coroutine Of
     public CType? RetWant;              // the result as declared, with 'auto'
     public byte Access;
     public int Name;                    // the interned name; of an operator its spelling
@@ -120,6 +120,10 @@ public sealed class FuncInfo
     public Scope? DefaultScope;
     public int Seq;                     // when it was declared, among templates and functions
     public int Sees;                    // of an instance: up to when what its template can name was declared
+    public Contracts? Contracts;
+    public Stmt? Post;                  // postconditions: run at each return, with the result here
+    public Var? Result;
+    public List<(Var V, long At)>? InFrame;    // Actor: the parameters, for a debugger
 }
 
 public sealed class VarInfo
@@ -148,6 +152,7 @@ public sealed class Spec2 { public CType Ty = null!; }
 
 public sealed class FieldInfo
 {
+    public bool Checked;                // a capture that only contract assertions of the lambda name
     public byte Access;
     public bool Mutable, NoUnique, IsBase;
     public Src Init;
