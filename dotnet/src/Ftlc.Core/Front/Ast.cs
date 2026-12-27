@@ -80,6 +80,7 @@ public sealed class CType
         TypeKind.Struct => Struct!.Complete,
         _ => true,
     };
+    public bool Const => (Q & Quals.Const) != 0;
     public bool Volatile => (Q & Quals.Volatile) != 0;
 
     public CType Ptr => _ptr ??= new CType(TypeKind.Ptr, Target.Current.PtrSize, Target.Current.PtrSize) { Base = this };

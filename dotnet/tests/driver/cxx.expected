@@ -70,7 +70,7 @@ m.cpp:1:1: error: FTLC does not support modules (only 'import std;' and 'import 
 1 error
 exit 1
 $ ftlc -Wall -c warn.cpp -o warn.o
-warn.cpp:8:9: warning: 'f' hides 'Base::f' instead of overriding it: parameter 1 is 'int' there, 'long int' here [-Wmissing-override]
+warn.cpp:8:9: warning: 'f' hides 'Base::f' instead of overriding it: parameter 1 is 'int' there, 'long' here [-Wmissing-override]
   4 │ struct Base { virtual ~Base() = default; virtual int f(int) const; virtual void g(); };
     │                                                      - the virtual function
     ⋮

@@ -21,6 +21,18 @@ struct __ftl_coro {
 };
 template <class P> inline constexpr unsigned long __ftl_co_at = (sizeof(__ftl_coro) + alignof(P) - 1) / alignof(P) * alignof(P);
 
+/// The elements of a variable-length array: on the heap, for the stack is another's after a suspension.
+struct __ftl_co_vla {
+  char *p, *all;
+  __ftl_co_vla(unsigned long n, unsigned long align, bool zero) : all((char*)__builtin_malloc(n + align)) {
+    if (!all) __builtin_trap();
+    p = (char*)(((unsigned long)all + align - 1) & -align);
+    if (zero) __builtin_memset(p, 0, n);
+  }
+  __ftl_co_vla(const __ftl_co_vla&) = delete;
+  ~__ftl_co_vla() { __builtin_free(all); }
+};
+
 inline __ftl_coro* __ftl_co_step(__ftl_coro* h) {
   int r = h->resume(h);
   if (r == 1) return h->ask(h);

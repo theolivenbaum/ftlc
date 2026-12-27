@@ -10,7 +10,7 @@ public sealed partial class Parser
     {
         public int Rank;                // 0: exact, 1: promotion, 2: conversion, 3: user-defined, 4: ellipsis
         public CType From = CType.Void, To = CType.Void;    // the standard conversion's ends; of a reference what it refers to
-        public bool Ref, RRef, FromRvalue, IsFunc, PtrBool, ToInitList, Ambiguous, ObjNoRef, ArrayList;
+        public bool Ref, RRef, FromRvalue, IsFunc, PtrBool, ToInitList, Ambiguous, ObjNoRef, ArrayList, Drops;      // Drops: a string literal's const
         public Func? User;
         public bool ByCtor;
         public Ics? Second;
@@ -112,7 +112,7 @@ public sealed partial class Parser
             if (!f.IsPtr) return null;
             CType a = f.Base!, b = t.Base!;
             if (QualConv(a, b)) return r;
-            if (WritableText(e, b)) { r.Rank = 1; return r; }
+            if (e.Kind == ExprKind.Str && (CvOf(b) & Quals.Const) == 0 && SameType(a.Unq, b.Unq)) { r.Drops = true; return r; }
             if (!CvAtLeast(CvOf(b), CvOf(a))) return null;
             if (b.Kind == TypeKind.Void && a.Kind != TypeKind.Func) { r.Rank = 2; return r; }
             if (IsClass(a) && IsClass(b) && DerivedFrom(a, b)) { r.Rank = 2; return r; }
@@ -357,6 +357,7 @@ public sealed partial class Parser
         }
         if (a.Rank == 1 && a.Elems != b.Elems) return a.Elems > b.Elems ? -1 : 1;   // to the fixed underlying type
         if (a.PtrBool != b.PtrBool) return a.PtrBool ? 1 : -1;
+        if (a.Drops != b.Drops) return a.Drops ? 1 : -1;
         if (a.Rank == 2)
         {
             int c = CompareHier(a, b);
@@ -480,18 +481,14 @@ public sealed partial class Parser
             if (u.Ambiguous) throw Err(pos, $"conversion from '{TypeText(e.Ty)}' to '{TypeText(to)}' is ambiguous");
             return ImplicitTo(CallMethod(u.F, e, [], pos), t, pos);
         }
-        if (StdConv(e, t) == null)
+        if (StdConv(e, t) is not { } c)
         {
             if (direct && t.Kind == TypeKind.Bool && e.Ty.Kind == TypeKind.NullPtr) return Then2(e, IntLit(0, pos, CType.Bool));
             throw NoConv(e, to, pos);
         }
-        if (t.IsPtr && WritableText(e, t.Base!) && Warns(Warn.WriteStrings))
-            Report(Warn.WriteStrings, new Diagnostic(e.Pos, $"ISO C++ forbids converting a string constant to '{TypeText(t)}'").Spanned(e.Pos, Engine!.SpanLength(e.Pos, e.Pos)));
+        if (c.Drops && Warns(Warn.WriteStrings)) Report(Warn.WriteStrings, new Diagnostic(e.Pos, $"ISO C++ forbids converting a string constant to '{TypeText(t)}'"));
         return StdCast(XRvalue(e), t, pos);
     }
-
-    /// <summary>char* p = "abc": allowed with a warning, as before C++11.</summary>
-    private static bool WritableText(Expr e, CType to) => e.X is { StrLit: true } && e.Ty.Kind == TypeKind.Array && to.Q == 0 && SameType(e.Ty.Base!.Unq, to);
 
     private static Expr Then2(Expr first, Expr second) => first.Kind == ExprKind.Int ? second : new(ExprKind.Comma, second.Ty.Unq, second.Pos) { A = first, B = second };
 
@@ -499,6 +496,7 @@ public sealed partial class Parser
     private Expr StdCast(Expr v, CType t, int pos)
     {
         CType f = v.Ty.Unq;
+        if (_warn && t.IsPtr && f.IsPtr) AsBytes(v, t);
         if (t.Kind == TypeKind.MemPtr)
         {
             if (f.Kind == TypeKind.MemPtr) return MemPtrCast(v, t, pos);

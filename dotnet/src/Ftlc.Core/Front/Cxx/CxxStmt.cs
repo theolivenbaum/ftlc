@@ -93,11 +93,10 @@ public sealed partial class Parser
             }
             if (f.Name == "main" && x.Scope.Space.Root && x.Cls == null) _prog.Main = f;
             FinishReturns(f, x);
-            if (end >= 0 && _warn && x is { Actor: false, Defaulted: false })
+            if (end >= 0 && _warnTokens && x is { Actor: false, Defaulted: false })
             {
                 _i = end;
-                JoinableThreads(f, open);
-                FunctionWarnings(f, open);
+                BodyWarnings(f, open);
             }
             foreach (LabelDef l in _state.Labels.Values) if (!l.Defined && !(Engine is { Errors: > 0 })) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
             ok = true;
@@ -271,7 +270,10 @@ public sealed partial class Parser
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
             int at = _i;
             GuardedX(b);
-            if (_warn) UnreachableAfter(at);
+            if (!_warn) continue;
+            UnreachableAfter(at);
+            if (_loops == 0) EndlInLoop(at);
+            CostlyStatement(at);
         }
         _scope = outer;
         _blockLabels = labels;
@@ -519,7 +521,9 @@ public sealed partial class Parser
         if (K == Tok.LBrace) return XBlock();
         Scope outer = _scope;
         Push(ScopeKind.Block);
+        int at = _i;
         Stmt s = XStatement();
+        if (_warn) CostlyStatement(at);
         _scope = outer;
         return s;
     }
@@ -645,6 +649,13 @@ public sealed partial class Parser
     /// <summary>A statement that 'if constexpr' discards: in a template nothing in it is looked at.</summary>
     private void SkipStatement()
     {
+        int from = _i;
+        SkipOver();
+        if (_onlyUser != null && !_lib) for (; from < _i; from++) if (_t[from].Kind == Tok.Ident) _discarded.Add(_t[from].Sym);
+    }
+
+    private void SkipOver()
+    {
         if (K == Tok.LBrace) { SkipBalanced(); return; }
         if (K == Tok.LBracket && Peek() == Tok.LBracket) SkipBalanced();
         switch (XKw)
@@ -653,11 +664,11 @@ public sealed partial class Parser
                 Advance();
                 if (AcceptKwX(Kw.Constexpr) || Accept(Tok.Bang)) { }
                 if (!AcceptX(Kw.Consteval)) SkipBalanced();
-                SkipStatement();
-                if (AcceptKwX(Kw.Else)) SkipStatement();
+                SkipOver();
+                if (AcceptKwX(Kw.Else)) SkipOver();
                 return;
-            case Kw.While or Kw.For or Kw.Switch: Advance(); SkipBalanced(); SkipStatement(); return;
-            case Kw.Do: Advance(); SkipStatement(); Advance(); SkipBalanced(); Expect(Tok.Semi); return;
+            case Kw.While or Kw.For or Kw.Switch: Advance(); SkipBalanced(); SkipOver(); return;
+            case Kw.Do: Advance(); SkipOver(); Advance(); SkipBalanced(); Expect(Tok.Semi); return;
             case Kw.Try: Advance(); SkipBalanced(); while (IsX(Kw.Catch)) { Advance(); SkipBalanced(); SkipBalanced(); } return;
         }
         while (K != Tok.Semi)
@@ -784,9 +795,11 @@ public sealed partial class Parser
         Advance();
         int lives = _lives;
         Scope inner = _scope;
+        int ranged = _i;
         Expr r = K == Tok.LBrace ? BracedList() : XExpression();
         Expect(Tok.RParen);
         int body = _i;
+        if (_warnTokens && PlainNameX(ranged) && ranged + 2 == body && Engine!.On(Warn.IteratorInvalidation)) NoteVectorView(ranged, 0, body, false, false);
         Var range = Hidden(RefTo(AutoTy, true), r, b, pos, lives);
         // All temporaries of the range's expression last as long as the loop.
         KeepAll(b, pos);
@@ -826,6 +839,7 @@ public sealed partial class Parser
         var one = new Stmt(StmtKind.Block, pos) { Items = [] };
         Push(ScopeKind.Block);
         _i = decl;
+        Var? plain = null;
         XSpec sp = XSpecifiers();
         lives = _lives;
         Expr elem = XDeref(NameVar(it, pos), pos);
@@ -849,11 +863,14 @@ public sealed partial class Parser
             var g = new Given { Form = Tok.Assign, E = elem };
             var v = new Var { Name = _names.Name(d.Name), Pos = d.Pos, Ty = t, Align = d.A.Align, X = new VarInfo { Owner = _fn } };
             v.Ty = Settle(t, g, sp.Ctad, d.Pos);
+            if (_warn && !sp.Auto) RangeConverts(v.Ty, elem, decl, ranged - 2);
             AddLocal(v, g, one, d.Pos, lives, false);
             at.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = true });
+            plain = v;
         }
         _i = body;
         one.Items!.Add(XLoopBody());
+        if (_warn && plain != null) RangeCopy(plain, decl, ranged - 2, _i);
         _scope = inner;
         s.Body = one;
         return InBlock(b, s);
@@ -900,6 +917,7 @@ public sealed partial class Parser
             return s;
         }
         int from = _i;
+        if (_warn) ReturnMove();
         Expr e = InitClause();
         while (K == Tok.Comma) { int cp = P; Advance(); e = XBinaryOp(",", e, XAssignment(), cp); }
         if (_warn) ReturnWarningsX(e, from);
@@ -1175,7 +1193,12 @@ public sealed partial class Parser
             int lives = _lives;
             MemInit? i = l.Find(q => q.F == m && !q.Used);
             if (from != null) code = CopyMember(m, place, FieldOf(CopyLvalue(from, pos), m, pos), move, pos);
-            else if (i != null) code = MemberCode(m, place, GivenAt(i), pos);
+            else if (i != null)
+            {
+                Given g = GivenAt(i);
+                if (_warnOn && IsRef(m.Ty)) ReferenceMember(m, g.Args is [{ } one] ? one : g.E, pos);
+                code = MemberCode(m, place, g, pos);
+            }
             else if (m.Name == 0 && IsClass(m.Ty))
             {
                 // An anonymous union or struct: whichever of its members has an initializer.

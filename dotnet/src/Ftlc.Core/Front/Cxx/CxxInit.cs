@@ -677,7 +677,7 @@ public sealed partial class Parser
         var sym = new Sym { Kind = SK.Var, V = v, User = true };
         if (!isAuto) at.Put(d.Name, sym);
         if (t.IsVla) { at.Put(d.Name, sym); LocalVla(v, t, into, pos); return; }
-        int lives = _lives;
+        int lives = _lives, init = _i;
         Given g = ReadInit(t);
         t = Settle(t, g, s.Ctad, pos);
         if (s.Constexpr) t = AddQ(t, Quals.Const);
@@ -693,7 +693,9 @@ public sealed partial class Parser
             Expr c = ToVoid(BuildCall(cf, null, [XRvalue(AddrOf(new Expr(ExprKind.Var, t, pos) { V = v }, pos))], pos), pos);
             st.Drop = st.Drop == null ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = c, B = st.Drop };
         }
-        if (_warn) NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
+        if (!_warnTokens) return;
+        NoteLocal(v, new Declared { Name = d.Name, A = d.A }, !g.None || s.Static);
+        NoteView(v, g, init, d.Name);
     }
 
     private static CType ElementOf(CType t) { while (t.Kind == TypeKind.Array) t = t.Base!; return t; }
@@ -701,18 +703,19 @@ public sealed partial class Parser
     private void LocalVla(Var v, CType t, Stmt into, int pos)
     {
         if (IsClass(ElementOf(t))) throw Unsupported(pos, "a variable-length array of class type yet (C# port)");
-        _fn!.Locals.Add(v);
-        into.HasVla = true;
-        _fn.UsesVla = true;
-        var st = new Stmt(StmtKind.Decl, pos) { V = v, E = SizeOf(t, pos) };
+        bool zero = false;
         if (K is Tok.Assign or Tok.LBrace)
         {
             Accept(Tok.Assign);
             if (K != Tok.LBrace || Peek() != Tok.RBrace) throw Err(pos, "a variable-length array cannot be initialized");
             Advance(); Advance();
-            st.Lo = 1;
+            zero = true;
         }
-        into.Items!.Add(st);
+        if (_state!.Co != null) { HeapVla(v, zero, into, pos); return; }
+        _fn!.Locals.Add(v);
+        into.HasVla = true;
+        _fn.UsesVla = true;
+        into.Items!.Add(new Stmt(StmtKind.Decl, pos) { V = v, E = SizeOf(t, pos), Lo = zero ? 1 : 0 });
     }
 
     /// <summary>The declaration of a local whose type and initializer are known.</summary>

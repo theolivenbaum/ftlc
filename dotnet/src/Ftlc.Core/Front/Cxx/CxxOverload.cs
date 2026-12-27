@@ -272,6 +272,7 @@ public sealed partial class Parser
             if (k - from < args.Count)
             {
                 a = args[k - from];
+                if (_moves.Count > 0) MovedInto(f, k, a);
                 if (f.Runtime && a.Kind is not (ExprKind.List or ExprKind.Ovl) && ps[k].IsPtr && Implicit(a, ps[k]) == null && CConv(a, ps[k]) != null) a = new Expr(ExprKind.Cast, ps[k].Unq, a.Pos) { A = XRvalue(a) };
                 else a = Coerce(a, ps[k], a.Pos);
             }
@@ -283,6 +284,7 @@ public sealed partial class Parser
 
     private Expr ParamValue(Expr a, CType p)
     {
+        if (_resources.Count > 0 && _warn && !IsRef(p) && IsClass(p)) ResourceCopied(p, a, a.Pos, true);
         if (!IsRef(p) && IsClass(p)) return a.Kind == ExprKind.Obj ? AsTemp(a) : a;
         if (p.IsMemory) return a;
         return a.IsLvalue ? new Expr(ExprKind.Cast, a.Ty.Unq, a.Pos) { A = a } : a;
@@ -354,7 +356,7 @@ public sealed partial class Parser
         if (f.Runtime && f.Name == "sqrt" && _unevaluated == 0) return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "sqrt", Args = [.. a] };
         if (callee == null)
         {
-            if (_unevaluated == 0) Refer(f);
+            if (_unevaluated == 0) Refer(f); else if (_onlyUser != null) NoteUser(f);
             callee = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f };
         }
         Expr r = Called(callee, a, f.Ty.Base!, pos, !IsNoThrow(f) && !(f.Runtime && !CallsBack(f)));
@@ -447,7 +449,7 @@ public sealed partial class Parser
         PassArgs(f, args, a, pos);
         var c = new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f }, Args = [.. a], Throws = !IsNoThrow(f) };
         if (x.Consteval && _unevaluated == 0 && !InConsteval() && ImmediateObject(c, to, pos) is { } made) return made;
-        if (_unevaluated == 0) Refer(f);
+        if (_unevaluated == 0) Refer(f); else if (_onlyUser != null) NoteUser(f);
         return c;
     }
 
@@ -455,6 +457,7 @@ public sealed partial class Parser
     private Expr CopyObj(Expr to, Expr from, int pos)
     {
         ClassInfo x = Info(to.Ty);
+        if (_resources.Count > 0 && _warn) ResourceCopied(to.Ty, from, pos, true);
         if (x.Empty) return Discarded(from);
         if (from.Kind == ExprKind.Obj) return BuildInto(from, to, pos);
         if (x.NvSize < to.Ty.Size && !to.Ty.Struct!.IsUnion && x.NvSize > 0 && !IsWhole(to))
@@ -466,6 +469,7 @@ public sealed partial class Parser
     private Expr TrivialAssign(Expr obj, Expr from, FuncInfo x, int pos)
     {
         CType c = x.Cls!;
+        if (_resources.Count > 0 && _warn) ResourceCopied(c, from, pos, false);
         obj = Lvalued(Materialize(obj));
         if (obj.Ty.Struct != c.Struct) obj = AsBase(obj, c, pos, false);
         if (from.Kind is ExprKind.List or ExprKind.Ovl || from.Ty.Struct != c.Struct || !IsClass(from.Ty)) from = DerefOf(Coerce(from, NoRefOf(x), pos), pos);
