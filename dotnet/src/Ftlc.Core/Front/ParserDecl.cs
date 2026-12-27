@@ -1048,7 +1048,7 @@ public sealed partial class Parser
             }
             if (c.IsAddress)
             {
-                if (it.Ty.Size != 8) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
+                if (it.Ty.Size != 8 && !it.Ty.IsPtr) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
                 v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label));
                 continue;
             }
@@ -1063,7 +1063,8 @@ public sealed partial class Parser
         {
             case TypeKind.Float: BinaryPrimitives.WriteSingleLittleEndian(to, (float)c.F); break;
             case TypeKind.Double: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
-            case TypeKind.LDouble: c.L.Write(to); break;
+            case TypeKind.LDouble when t.IsX87: c.L.Write(to); break;
+            case TypeKind.LDouble: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
             case TypeKind.Int128 or TypeKind.UInt128:
                 BinaryPrimitives.WriteInt64LittleEndian(to, c.I);
                 BinaryPrimitives.WriteInt64LittleEndian(to[8..], c.Hi);

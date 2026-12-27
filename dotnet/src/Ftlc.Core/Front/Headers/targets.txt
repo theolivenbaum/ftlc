@@ -1,0 +1,53 @@
+[!x64]
+-__AVX2__ __AVX__ __BMI2__ __BMI__ __CRC32__ __F16C__ __FMA__ __FSGSBASE__ __FXSR__ __GCC_ASM_FLAG_OUTPUTS__ __LAHF_SAHF__
+-__LZCNT__ __MMX_WITH_SSE__ __MMX__ __MOVBE__ __PCLMUL__ __POPCNT__ __RDRND__ __SEG_FS __SEG_GS __SIZEOF_FLOAT128__
+-__SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVEOPT__ __XSAVE__
+-__amd64 __amd64__ __x86_64 __x86_64__
+[!x87]
+-__FTL_X87_LONG_DOUBLE
+__DECIMAL_DIG__ 17
+__LDBL_DECIMAL_DIG__ 17
+__LDBL_DENORM_MIN__ 4.94065645841246544176568792868221372e-324L
+__LDBL_DIG__ 15
+__LDBL_EPSILON__ 2.22044604925031308084726333618164062e-16L
+__LDBL_MANT_DIG__ 53
+__LDBL_MAX_10_EXP__ 308
+__LDBL_MAX_EXP__ 1024
+__LDBL_MAX__ 1.79769313486231570814527423731704357e+308L
+__LDBL_MIN_10_EXP__ (-307)
+__LDBL_MIN_EXP__ (-1021)
+__LDBL_MIN__ 2.22507385850720138309023271733240406e-308L
+__LDBL_NORM_MAX__ 1.79769313486231570814527423731704357e+308L
+[!linux]
+-__ELF__ __gnu_linux__ __linux __linux__
+[wasm]
+-__unix __unix__
+__wasm 1
+__wasm__ 1
+__wasm_bulk_memory__ 1
+__wasm_multivalue__ 1
+__wasm_mutable_globals__ 1
+__wasm_nontrapping_fptoint__ 1
+__wasm_sign_ext__ 1
+__wasi 1
+__wasi__ 1
+[wasm64-wasi]
+__wasm64 1
+__wasm64__ 1
+[wasm32-wasi]
+-_LP64 __LP64__
+__SIZEOF_POINTER__ 4
+__wasm32 1
+__wasm32__ 1
+[windows]
+__ftl_host_os__ 1
+__ftl_windows__ 1
+[headers !x87]
+DECIMAL_DIG 17
+LDBL_DIG 15
+LDBL_MANT_DIG 53
+LDBL_MAX_EXP 1024
+LDBL_MIN_EXP (-1021)
+LDBL_MAX_10_EXP 308
+LDBL_MIN_10_EXP (-307)
+LDBL_DECIMAL_DIG 17

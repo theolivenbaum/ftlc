@@ -49,7 +49,9 @@ public sealed class CType
     public bool IsScalar => IsArith || IsPtr;
     public bool Is128 => Kind is TypeKind.Int128 or TypeKind.UInt128;
     /// <summary>Lives in memory in the IR: a struct, or a number the machine has no register for.</summary>
-    public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.LDouble or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex;
+    public bool IsMemory => Kind is TypeKind.Struct or TypeKind.Array or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Complex || IsX87;
+    /// <summary>An 80-bit long double. On other targets long double is computed as double.</summary>
+    public bool IsX87 => Kind == TypeKind.LDouble && Target.Current.X87;
     public bool IsUnsigned => Kind is TypeKind.Bool or TypeKind.UChar or TypeKind.UShort or TypeKind.UInt or TypeKind.ULong
         or TypeKind.ULLong or TypeKind.UInt128 or TypeKind.Ptr;
     /// <summary>A variable size anywhere in the type, such as behind a pointer.</summary>
