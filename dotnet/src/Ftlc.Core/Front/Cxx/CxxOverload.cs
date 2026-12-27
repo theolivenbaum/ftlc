@@ -289,7 +289,7 @@ public sealed partial class Parser
         }
         a = XRvalue(a);
         if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
-        if (a.Ty.Kind == TypeKind.NullPtr) return new Expr(ExprKind.Int, CType.Void.Ptr, a.Pos);
+        if (a.Ty.Kind == TypeKind.NullPtr) return Then2(a, new Expr(ExprKind.Int, CType.Void.Ptr, a.Pos));
         if (a.Ty.Kind == TypeKind.Float) return Cast(a, CType.Double);
         return a.Ty.IsInteger ? XCast(a, a.Ty.Enum is { Scoped: true } s ? s.Under : PromotedTy(a), a.Pos) : a;
     }
@@ -486,7 +486,7 @@ public sealed partial class Parser
         // A prvalue of the same type is the object.
         if (args.Count == 1 && args[0].Kind == ExprKind.Obj && args[0].Ty.Struct == t.Struct) return args[0];
         if (x.Abstract && _noAbstract == 0) throw Err(pos, $"cannot create an object of the abstract type '{TypeText(t)}'");
-        if (args.Count == 0 && !x.UserCtor)
+        if (args.Count == 0 && ZeroesFirst(x))
         {
             // Value-initialization: zeros first, then the constructor when it does something.
             return MakeObj(t, pos, to => ValueInit(t, to, pos));
@@ -494,15 +494,19 @@ public sealed partial class Parser
         return MakeObj(t, pos, to => ConstructAt(t, to, args, pos, direct, list, true));
     }
 
-    private Expr ValueInit(CType t, Expr to, int pos)
+    /// <summary>Whether T() makes zeros before it calls a constructor: there is none that the program wrote.</summary>
+    private bool ZeroesFirst(ClassInfo x) => !x.UserCtor || DefaultCtor(x.Ty) is { X.Synth: Synth.DefaultCtor };
+
+    private Expr ValueInit(CType t, Expr to, int pos, bool complete = true)
     {
         ClassInfo x = Info(t);
         Expr zero = new(ExprKind.Init, CType.Void, pos) { A = to, Items = [] };
+        if (!complete && x.NvSize < t.Size && x.NvSize > 0) zero.A = DerefOf(new Expr(ExprKind.Cast, CType.ArrayOf(CType.Char, x.NvSize).Ptr, pos) { A = AddrOf(to, pos) }, pos);     // its tail is someone else's
         Func? d = DefaultCtor(t);
         if (d == null) { if (x.Aggregate) return AggregateAt(t, to, new Expr(ExprKind.List, ListTy, pos), pos); throw Err(pos, $"no matching function for call to '{TypeText(t)}::{x.Name}()'"); }
         if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
         if (x.TrivialDefault && d.X.Synth != Synth.None) return x.Empty ? new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) } : zero;
-        Expr c = CtorCall(d, to, [], pos, true);
+        Expr c = CtorCall(d, to, [], pos, complete);
         return x.Empty || d.X.Synth == Synth.None ? c : new Expr(ExprKind.Comma, CType.Void, pos) { A = zero, B = c };
     }
 
@@ -735,6 +739,8 @@ public sealed partial class Parser
         if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && BuiltinFits(args) && op is not ("=" or "[]" or "->" or ",")) return null;
         Func f = c!.F;
         if (c.Reversed) args = [args[1], args[0]];
+        bool assigns = args.Count == 2 && op[^1] == '=' && op is not ("==" or "!=" or "<=" or ">=");
+        if (assigns && HasEffects(args[0]) && HasEffects(args[1])) return AssignCall(f, args, op, pos);
         Expr r;
         if (f.X!.Cls != null && !f.X.Static)
         {
@@ -752,6 +758,32 @@ public sealed partial class Parser
             return c.Reversed ? XBinaryOp(op, zero, r, pos) : XBinaryOp(op, r, zero, pos);
         }
         return r;
+    }
+
+    /// <summary>A call of an assignment operator: its right operand is evaluated first.</summary>
+    private Expr AssignCall(Func f, List<Expr> args, string op, int pos)
+    {
+        FuncInfo x = f.X!;
+        bool member = x.Cls != null && !x.Static && !x.Xobj;
+        if (x.Cls != null) CheckAccess(x.Cls, x.Access, pos, "operator" + op);
+        if (x.AutoRet) NeedType(f);
+        CType p = f.Ty.Params[member ? 0 : 1];
+        Expr r = Coerce(args[1], p, pos), first;
+        if (IsRef(p))
+        {
+            var (set, v) = Once(PtrValue(r, pos));
+            first = set;
+            r = DerefOf(VarRef(v, pos), pos);
+            r.XVal = p.Kind == TypeKind.RRef;
+        }
+        else if (IsClass(p)) return member ? BuildCall(f, args[0], [r], pos) : BuildCall(f, null, [args[0], r], pos);
+        else
+        {
+            var (set, v) = Once(ParamValue(r, p));
+            first = set;
+            r = VarRef(v, pos);
+        }
+        return Before(first, member ? BuildCall(f, args[0], [r], pos) : BuildCall(f, null, [args[0], r], pos));
     }
 
     /// <summary>Whether the operands convert to numbers or pointers with no more than a conversion function.</summary>

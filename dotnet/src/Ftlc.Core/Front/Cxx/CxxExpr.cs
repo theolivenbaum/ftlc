@@ -780,11 +780,14 @@ public sealed partial class Parser
         bool xv = e.Ty.Kind == TypeKind.Array && !IsLv(e);
         if (xv) e = Materialize(e);
         Expr a = XRvalue(e), b = XRvalue(i[0]);
+        Expr? first = null;
+        if (HasEffects(a) && HasEffects(b) && !IsClass(a.Ty)) { var (set, v) = Once(a); (first, a) = (set, VarRef(v, pos)); }
         if (!a.Ty.IsPtr) (a, b) = (b, a);
         if (!a.Ty.IsPtr || !b.Ty.IsInteger || b.Ty.Enum is { Scoped: true }) throw Err(pos, $"invalid types '{TypeText(e.Ty)}[{ArgTexts(i)}]' for array subscript");
         if (IsClass(a.Ty.Base!)) Complete(a.Ty.Base!);
         Expr p = Binary(ExprKind.Add, a, Promo(b), pos);
         CType t = p.Ty.Base!;
+        if (first != null) p = new Expr(ExprKind.Comma, p.Ty, pos) { A = first, B = p };
         return p.Kind == ExprKind.AddrOf && SameType(p.A!.Ty, t) ? p.A! : new Expr(ExprKind.Deref, t, pos) { A = p, XVal = xv };
     }
 
@@ -1240,12 +1243,12 @@ public sealed partial class Parser
             throw Err(pos, $"unable to find numeric literal operator 'operator\"\"{suf}'");
         }
         Expr v = flt ? new Expr(ExprKind.LdConst, CType.LDouble, pos) { L = n.Long80 ? n.L : Exactly(num) } : IntLit((long)(ulong)n.Int, pos, CType.ULLong);
-        if (y.Fns != null)
-            foreach (Func f in y.Fns)
+        foreach (bool raw in (ReadOnlySpan<bool>)[false, true])
+            foreach (Func f in y.Fns ?? [])
                 if (f.Ty.Params is [{ } p])
                 {
-                    if (p.IsPtr) return BuildCall(f, null, [MakeString([.. Encoding.ASCII.GetBytes(num), 0], CType.Char.With(Quals.Const), pos)], pos);
-                    if (p.Kind == (flt ? TypeKind.LDouble : TypeKind.ULLong)) return BuildCall(f, null, [v], pos);
+                    if (raw && p.IsPtr) return BuildCall(f, null, [MakeString([.. Encoding.ASCII.GetBytes(num), 0], CType.Char.With(Quals.Const), pos)], pos);
+                    if (!raw && p.Kind == (flt ? TypeKind.LDouble : TypeKind.ULLong)) return BuildCall(f, null, [v], pos);
                 }
         if (y.Tmpls != null)
         {

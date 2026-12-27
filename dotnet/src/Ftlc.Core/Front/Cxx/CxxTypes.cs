@@ -123,6 +123,7 @@ public sealed class VarInfo
 {
     public Expr? Alias;                 // the lvalue the name stands for: a reference's referent, a returned object, a capture
     public Expr? Const;                 // the value in constant expressions
+    public int Priority;                // init_priority
     public bool Constexpr, Inline, LazyInit, Initing, DynInit, Extern, NeedsInit;
     public Src Init;
     public Scope? Scope;

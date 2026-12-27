@@ -465,9 +465,9 @@ public sealed partial class Parser
         if (t.Kind == TypeKind.MemPtr)
         {
             if (f.Kind == TypeKind.MemPtr) return MemPtrCast(v, t, pos);
-            return new Expr(ExprKind.Int, t, pos);
+            return Then2(v, new Expr(ExprKind.Int, t, pos));
         }
-        if (t.Kind == TypeKind.NullPtr) return v.Ty.Kind == TypeKind.NullPtr ? v : new Expr(ExprKind.Int, t, pos);
+        if (t.Kind == TypeKind.NullPtr) return v.Ty.Kind == TypeKind.NullPtr ? v : Then2(v, new Expr(ExprKind.Int, t, pos));
         if (t.IsPtr && f.IsPtr && IsClass(t.Base!) && IsClass(f.Base!) && t.Base!.Struct != f.Base!.Struct)
         {
             // Derived to base; a null pointer stays null.
@@ -750,6 +750,7 @@ public sealed partial class Parser
         if (!IsClass(obj.Ty)) throw Err(pos, "the left operand of '.*' must be an object");
         CType cls = mt.X!.Class!;
         obj = Materialize(obj);
+        if (HasEffects(obj) && HasEffects(pm)) { var (set, v) = Once(AddrOf(obj, pos)); bool rv = !IsLv(obj); if (mt.Base!.Kind == TypeKind.Func) (obj, pm) = (DerefOf(VarRef(v, pos), pos), Then2(set, pm)); else obj = DerefOf(Then2(set, VarRef(v, pos)), pos); obj.XVal = rv; }
         if (obj.Ty.Struct != cls.Struct)
         {
             if (!DerivedFrom(obj.Ty, cls)) throw Err(pos, $"'{TypeText(obj.Ty)}' has no member that '{TypeText(mt)}' can point to");

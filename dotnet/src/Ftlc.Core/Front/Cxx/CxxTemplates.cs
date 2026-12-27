@@ -1240,23 +1240,28 @@ public sealed partial class Parser
     {
         Sym? y = home.Kind == ScopeKind.Class ? MemberOf(home.Cls!, d.Name) : InSpace(home, d.Name);
         TArg[]? given = d.Id?.Args;
+        Template? best = null;
+        TArg[] args = [];
         foreach (Template q in y?.Tmpls ?? [])
         {
             var dd = new Deduction(this, q);
             if (given != null && !dd.Explicit(given)) continue;
             if (q.ParamPats.Length != t.Params.Length && !Array.Exists(q.ParamPats, p => p.Kind == TypeKind.Expand)) continue;
             if (!dd.Types(q.ParamPats, t.Params) || (q.RetPat is { Kind: not TypeKind.Auto } rp && !dd.Unify(rp, t.Base!))) continue;
-            if (dd.Finish(d.Pos) is not { } args || !Constrained(q, args)) continue;
-            Func f = NewFn(d.Name, t, d.Pos, s, _scope, q.Owner);
+            if (dd.Finish(d.Pos) is not { } a || !Constrained(q, a)) continue;
+            if (best == null || MoreSpecialized(q, best, t.Params.Length)) (best, args) = (q, a);
+        }
+        if (best != null)
+        {
+            Func f = NewFn(d.Name, t, d.Pos, s, _scope, best.Owner);
             FuncInfo x = f.X!;
-            x.Tmpl = q;
+            x.Tmpl = best;
             x.Args = args;
-            x.Static = q.Static;
-            x.Access = q.Access;
-            if (q.Owner == null) { f.Inline = s.Inline; f.X!.Pretty = LinkName(f, home, false) + ArgsText(args); }
+            x.Static = best.Static;
+            x.Access = best.Access;
+            if (best.Owner == null) { f.Inline = s.Inline; f.X!.Pretty = LinkName(f, home, false) + ArgsText(args); }
             Finish(f, d);
-            if (q.Insts.TryGetValue(args, out object? had) && ((Func)had).X!.Body.Has && !((Func)had).HasBody && !((Func)had).Referenced) { }
-            q.Insts[args] = f;
+            best.Insts[args] = f;
             return f;
         }
         throw Err(d.Pos, $"'{_names.Name(d.Name)}' does not match any template declaration");

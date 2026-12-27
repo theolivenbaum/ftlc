@@ -460,7 +460,7 @@ public sealed partial class Parser
             else if (x.Dtor != null) throw Err(d.Pos, $"'{Pretty(x.Dtor)}' cannot be overloaded");
             x.Dtor = f;
             x.UserDtor = true;
-            if (!x2.NoexceptAt.Has) { f.Ty = FnType(CType.Void, [], false, 0, 0, true); x2.NoThrowKnown = true; }
+            if (!x2.NoexceptAt.Has) x2.NoThrowKnown = false;     // as its members' and bases'
         }
         else if (conv) { x.Convs.Add(f); }
         else
@@ -606,9 +606,9 @@ public sealed partial class Parser
         {
             Name = _names.Name(Info(cls).Name), Ty = from.Ty, Pos = from.Pos, Inline = true, Static = true,
             X = new FuncInfo { Name = Info(cls).Name, Scope = Info(cls).Scope, Cls = cls, Ctor = true, Synth = Synth.InheritCtor, Of = from, Constexpr = from.X!.Constexpr, Explicit = from.X.Explicit, ExplicitAt = from.X.ExplicitAt, Access = from.X.Access,
-                Defaults = from.X.Defaults, DefaultScope = from.X.DefaultScope ?? from.X.ParamScope ?? from.X.Scope, ReqAt = from.X.ReqAt, ParamScope = from.X.ParamScope, Deleted = from.X.Deleted, NoThrowKnown = true },
+                Defaults = from.X.Defaults, DefaultScope = from.X.DefaultScope ?? from.X.ParamScope ?? from.X.Scope, ReqAt = from.X.ReqAt, ParamScope = from.X.ParamScope, Deleted = from.X.Deleted },
         };
-        f.Ty = FnType(CType.Void, from.Ty.Params, from.Ty.Variadic, 0, 0, IsNoThrow(from));
+        f.Ty = FnType(CType.Void, from.Ty.Params, from.Ty.Variadic);
         f.X.This = new Var { Name = "this", Ty = Info(cls).Ty.Ptr, Pos = f.Pos, X = new VarInfo { Owner = f } };
         f.Params = [f.X.This, .. from.Ty.Params.Select(p => new Var { Name = "", Ty = p, Pos = f.Pos, X = new VarInfo { Owner = f } })];
         f.X.Make = SynthBody;
@@ -639,6 +639,7 @@ public sealed partial class Parser
         else if (id.ConvTy != null) { l = x.Convs; t = FnType(id.ConvTy, t.Params, false, d.ThisQ, d.ThisRef); }
         else if (id.Name == x.Name && s.NoType) l = x.Ctors;
         else l = x.Scope.Find(id.Name)?.Fns ?? [];
+        if (_specializing && l.Count > 1) l = [.. l.Where(f => !f.X!.ReqAt.Has || ReqOk(f)).OrderByDescending(f => l.Count(g => g != f && MoreConstrainedFn(f, g)))];
         foreach (Func f in l)
         {
             if (f.X!.Synth == Synth.InheritCtor || f.X.Cls != cls) continue;

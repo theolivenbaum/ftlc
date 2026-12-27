@@ -53,10 +53,10 @@ public sealed partial class Parser
         if (_root == null!) return;
         _cxx = true;
         LinkUnits();
-        if (_libInits.Count + _inits.Count > 0 && _prog.Main is { } main)
+        if (_libInits.Count + _inits.Count + _early.Count > 0 && _prog.Main is { } main)
         {
             Func init = InitFn;
-            init.Body = new Stmt(StmtKind.Block, main.Pos) { Items = [.. _libInits, .. _inits] };
+            init.Body = new Stmt(StmtKind.Block, main.Pos) { Items = [.. _libInits, .. _early.OrderBy(e => e.Priority).Select(e => e.S), .. _inits] };
             init.Referenced = true;
             main.Body = new Stmt(StmtKind.Block, main.Pos)
             {

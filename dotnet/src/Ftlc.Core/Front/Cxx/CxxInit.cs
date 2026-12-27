@@ -409,12 +409,12 @@ public sealed partial class Parser
         {
             Complete(t);
             ClassInfo x = Info(t);
-            if (a.Kind != ExprKind.List && !c.Paren && x.Aggregate && !x.UserCtor && Implicit(a, u) == null) { Fill(t, c, to, off, items, pos); return; }
+            if (a.Kind != ExprKind.List && !c.Paren && x.Aggregate && !x.UserCtor && Implicit(a, u) == null) { FillObject(t, c, to, off, items, pos); return; }
             c.I++;
             if (a.Kind == ExprKind.List && x.Aggregate && !x.UserCtor && !IsInitList(u, out _) && !(a.Args is [{ } one] && one.Kind is not (ExprKind.List or ExprKind.Ovl) && IsClass(one.Ty)))
             {
                 var inner = new Cursor { L = a };
-                Fill(t, inner, to, off, items, pos);
+                FillObject(t, inner, to, off, items, pos);
                 if (inner.I < a.Args.Length) throw Err(a.Pos, $"too many initializers for '{TypeText(t)}'");
                 return;
             }
@@ -422,17 +422,36 @@ public sealed partial class Parser
             return;
         }
         c.I++;
-        if (IsRef(t)) { items.Add(new InitItem(off, t.Base!.Ptr, null, PtrValue(ExtendedRef(a, t, pos), pos))); return; }
+        if (IsRef(t))
+        {
+            Expr p = PtrValue(Coerce(a, t, pos), pos);
+            // What it is bound to lives as long as the aggregate.
+            if (!c.Paren) foreach (Var tmp in Temps(p)) if (LiveOf(p, tmp) is { } live) live.Name = "il";
+            items.Add(new InitItem(off, t.Base!.Ptr, null, p));
+            return;
+        }
         if (!c.Paren && a.Kind != ExprKind.List) CheckNarrow(a, u, a.Pos);
         items.Add(new InitItem(off, u, bits is { BitWidth: > 0 } ? bits : null, ParamValue(Coerce(a, u, a.Pos), u)));
     }
 
-    private Expr ExtendedRef(Expr a, CType t, int pos) => Coerce(a, t, pos);
+    /// <summary>An aggregate inside another: one with a destructor is destroyed as a whole when what follows throws.</summary>
+    private void FillObject(CType t, Cursor c, Expr to, long off, List<InitItem> items, int pos)
+    {
+        if (Info(t).TrivialDtor || _unevaluated > 0) { Fill(t, c, to, off, items, pos); return; }
+        var own = new List<InitItem>();
+        int lives = _lives;
+        Fill(t, c, to, 0, own, pos);
+        Expr r = new(ExprKind.Init, CType.Void, pos) { A = CopyLvalue(to, pos), Items = own };
+        if (_lives != lives && own.Exists(i => i.Value.Kind == ExprKind.Live && i.Value.Post)) r = new Expr(ExprKind.Guard, CType.Void, pos) { A = r };
+        if (Destroy(to, pos) is { } d) r = MakeLive(r, d, true);
+        items.Add(new InitItem(off, t.Unq, null, r));
+    }
 
-    private void AddObject(Expr o, Expr to, long off, CType t, List<InitItem> items, int pos)
+    private void AddObject(Expr o, Expr to, long off, CType t, List<InitItem> items, int pos, int since = -1)
     {
         Expr code = BuildInto(o, CopyLvalue(to, pos), pos);
         if (o.Kind != ExprKind.Obj) code = CopyObj(CopyLvalue(to, pos), o, pos);
+        if (since >= 0) code = Whole(ToVoid(code, pos), since);
         if (_unevaluated == 0 && Destroy(to, pos) is { } d) code = MakeLive(ToVoid(code, pos), d, true);
         items.Add(new InitItem(off, t, null, ToVoid(code, pos)));
     }
@@ -452,8 +471,10 @@ public sealed partial class Parser
         if (!IsClass(t)) { if (f is not { BitWidth: > 0 }) items.Add(new InitItem(off, t.Unq, null, ZeroOf(t.Unq, pos))); return; }
         Complete(t);
         ClassInfo x = Info(t);
-        if (x.Aggregate && !x.UserCtor) { Fill(t, new Cursor { L = new Expr(ExprKind.List, ListTy, pos) }, to, off, items, pos); return; }
-        AddObject(ListInit(t.Unq, new Expr(ExprKind.List, ListTy, pos), pos, false), to, off, t.Unq, items, pos);
+        if (x.Aggregate && !x.UserCtor) { FillObject(t, new Cursor { L = new Expr(ExprKind.List, ListTy, pos) }, to, off, items, pos); return; }
+        // An array element without an initializer is a full expression of its own.
+        int lives = _lives;
+        AddObject(ListInit(t.Unq, new Expr(ExprKind.List, ListTy, pos), pos, false), to, off, t.Unq, items, pos, f == null ? lives : -1);
     }
 
     /// <summary>A default member initializer, read with 'this' being the object.</summary>
@@ -670,7 +691,7 @@ public sealed partial class Parser
         if (IsRef(t))
         {
             // What a reference is bound to directly lives as long as it does.
-            if (code!.B is { } p && FindTemp(p) is { } tmp) Extend(p, tmp, into, pos);
+            if (code!.B is { } p) foreach (Var tmp in Temps(p)) Extend(p, tmp, into, pos);
             v.X!.Declared = t;
             if (isConstexpr || !HasEffects(code.B!)) Settled(v, code.B!, isConstexpr, pos);
         }
@@ -700,7 +721,7 @@ public sealed partial class Parser
                     return;
                 }
             }
-            if (IsInitList(t.Unq, out _) && code != null) ExtendLists(code, into, pos);
+            if ((IsClass(t) || t.Kind == TypeKind.Array) && code != null) ExtendLists(code, into, pos);
         }
         var st = new Stmt(StmtKind.Decl, pos) { V = v };
         if (code != null)
@@ -734,6 +755,15 @@ public sealed partial class Parser
         if (e.Body != null) Walk(e.Body, each);
     }
 
+    /// <summary>What belongs to the initializer itself: not what calls in it are given.</summary>
+    private static void WalkOwn(Expr? e, Action<Expr> each)
+    {
+        if (e == null || e.Kind == ExprKind.Call) return;
+        each(e);
+        WalkOwn(e.A, each); WalkOwn(e.B, each); WalkOwn(e.C, each);
+        if (e.Items != null) foreach (InitItem i in e.Items) WalkOwn(i.Value, each);
+    }
+
     private static void Walk(Stmt? s, Action<Expr> each)
     {
         if (s == null) return;
@@ -742,18 +772,36 @@ public sealed partial class Parser
         if (s.Items != null) foreach (Stmt x in s.Items) Walk(x, each);
     }
 
-    /// <summary>The temporary that a pointer points into.</summary>
-    private static Var? FindTemp(Expr p) => p.Kind switch
+    /// <summary>The temporaries that a pointer may point into.</summary>
+    private static List<Var> Temps(Expr p)
     {
-        ExprKind.Comma => FindTemp(p.B!), ExprKind.Cast or ExprKind.Decay or ExprKind.Member or ExprKind.Deref when p.A != null => p.Kind == ExprKind.Deref && p.A!.Kind is not (ExprKind.Comma or ExprKind.Cast or ExprKind.Add or ExprKind.AddrOf) ? null : FindTemp(p.A!),
-        ExprKind.Add => FindTemp(p.A!), ExprKind.AddrOf => p.A is { Kind: ExprKind.Var, V: { Global: false } v } ? v : FindTemp(p.A!), _ => null,
-    };
+        var l = new List<Var>();
+        void Look(Expr? e)
+        {
+            switch (e?.Kind)
+            {
+                case ExprKind.Comma: Look(e.B); break;
+                case ExprKind.Cond: Look(e.B); Look(e.C); break;
+                case ExprKind.Deref when e.A!.Kind is not (ExprKind.Comma or ExprKind.Cast or ExprKind.Add or ExprKind.AddrOf or ExprKind.Decay or ExprKind.Cond): break;
+                case ExprKind.Cast or ExprKind.Decay or ExprKind.Member or ExprKind.Add or ExprKind.Deref: Look(e.A); break;
+                case ExprKind.AddrOf: if (e.A is { Kind: ExprKind.Var, V: { Global: false } v }) { if (!l.Contains(v)) l.Add(v); } else Look(e.A); break;
+                case ExprKind.Var when e.Ty.Kind == TypeKind.Array && !e.V!.Global: if (!l.Contains(e.V)) l.Add(e.V); break;
+            }
+        }
+        Look(p);
+        return l;
+    }
 
-    private void Extend(Expr e, Var tmp, Stmt into, int pos)
+    private static Expr? LiveOf(Expr e, Var tmp)
     {
         Expr? live = null;
         Walk(e, x => { if (x.Kind == ExprKind.Live && x.V == tmp && !x.Post) live = x; });
-        if (live != null) Outlive(live, into, pos);
+        return live;
+    }
+
+    private void Extend(Expr e, Var tmp, Stmt into, int pos)
+    {
+        if (LiveOf(e, tmp) is { } live) Outlive(live, into, pos);
         // An aggregate or list inside it whose own temporaries it refers to.
         ExtendLists(e, into, pos);
     }
@@ -761,7 +809,7 @@ public sealed partial class Parser
     private void ExtendLists(Expr e, Stmt into, int pos)
     {
         var l = new List<Expr>();
-        Walk(e, x => { if (x is { Kind: ExprKind.Live, Post: false, Name: "il" }) l.Add(x); });
+        WalkOwn(e, x => { if (x is { Kind: ExprKind.Live, Post: false, Name: "il" }) l.Add(x); });
         foreach (Expr x in l) Outlive(x, into, pos);
     }
 
@@ -781,6 +829,7 @@ public sealed partial class Parser
 
     private Func? _initFn;                                  // runs the dynamic initializers of this unit
     private readonly List<Stmt> _libInits = [], _inits = [];
+    private readonly List<(int Priority, Stmt S)> _early = [];      // init_priority
 
     private Func InitFn => _initFn ??= MakeInitFn();
 
@@ -805,6 +854,7 @@ public sealed partial class Parser
             while (K is not (Tok.Semi or Tok.Comma or Tok.Eof)) { if (K is Tok.LParen or Tok.LBrace or Tok.LBracket) SkipBalanced(); else if (K == Tok.Lt && OpensAngle(_i)) { _i = SkipAngles(_i) - 1; Advance(); } else Advance(); }
             return;
         }
+        v.X!.Priority = Math.Max(s.A.Priority, d.A.Priority);
         InitGlobal(v, into, s.Constexpr || s.Constinit, into != null ? at : null, d.Name);
     }
 
@@ -900,7 +950,7 @@ public sealed partial class Parser
         if (IsRef(t) && code == null && v.Relocs is [{ Offset: 0, Target: { } rt, Addend: 0 }] && SameUnq(rt.Ty, t.Base!)) { x.Const = new Expr(ExprKind.Var, t.Base!, pos) { V = rt }; x.RefConst = true; }
         if (code != null || drop != null)
         {
-            if (IsRef(t) && code!.B is { } p && FindTemp(p) is { } tmp) Immortal(code, tmp);
+            if (IsRef(t) && code!.B is { } p) foreach (Var tmp in Temps(p)) Immortal(code, tmp);
             if (code != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
             if (drop != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = AtExit(v, drop, pos) });
             UseVar(v);
@@ -910,6 +960,7 @@ public sealed partial class Parser
                 into.Items!.Add(v.Tls ? ThreadGuarded(before, v, pos) : Guarded(before, v, pos));
             }
             else if (v.Tls) { TlsInit(v, before, pos); }
+            else if (x.Priority > 0) _early.Add((x.Priority, before));
             else (lib || _lib ? _libInits : _inits).Add(before);
         }
         if (into != null && at != null && name != 0 && at.Find(name) == null) at.Put(name, new Sym { Kind = SK.Var, V = v, User = true });
@@ -1021,7 +1072,8 @@ public sealed partial class Parser
         {
             int lives = _lives;
             Given g = from != null ? new Given { Form = Tok.Assign, E = from } : ReadInit();
-            if (g.Form is Tok.LBrace or Tok.LParen) { Expr one = g.Form == Tok.LBrace ? g.E!.Args.Length == 1 ? g.E.Args[0] : throw Err(pos, "a structured binding takes one initializer") : g.Args is [{ } o] ? o : throw Err(pos, "a structured binding takes one initializer"); g = new Given { Form = Tok.Assign, E = one }; }
+            bool direct = g.Form is Tok.LBrace or Tok.LParen;
+            if (direct) { Expr one = g.Form == Tok.LBrace ? g.E!.Args.Length == 1 ? g.E.Args[0] : throw Err(pos, "a structured binding takes one initializer") : g.Args is [{ } o] ? o : throw Err(pos, "a structured binding takes one initializer"); g = new Given { Form = Tok.Assign, E = one }; }
             // An array is copied element by element.
             CType bt;
             if (g.E is { Kind: not (ExprKind.List or ExprKind.Ovl) } ae && ae.Ty.Kind == TypeKind.Array && !IsRef(t))
@@ -1030,7 +1082,7 @@ public sealed partial class Parser
                 v = new Var { Name = "binding", Ty = bt, Pos = pos, X = new VarInfo { Owner = _fn } };
                 _fn!.Locals.Add(v);
                 var st = new Stmt(StmtKind.Block, pos) { Items = [] };
-                into!.Items!.Add(new Stmt(StmtKind.Decl, pos) { V = v, E = CopyArray(new Expr(ExprKind.Var, bt, pos) { V = v }, ae, pos), Drop = Destroy(new Expr(ExprKind.Var, bt, pos) { V = v }, pos) });
+                into!.Items!.Add(new Stmt(StmtKind.Decl, pos) { V = v, E = CopyArray(new Expr(ExprKind.Var, bt, pos) { V = v }, ae, pos, false, direct), Drop = Destroy(new Expr(ExprKind.Var, bt, pos) { V = v }, pos) });
             }
             else
             {
@@ -1112,7 +1164,7 @@ public sealed partial class Parser
     private static bool HasFields(CType t) => t.Struct!.Fields.Exists(f => f.X is not { IsVptr: true }) || Info(t).Bases.Exists(b => HasFields(b.Ty));
 
     /// <summary>Copies an array's elements to a new one.</summary>
-    private Expr CopyArray(Expr to, Expr from, int pos, bool move = false)
+    private Expr CopyArray(Expr to, Expr from, int pos, bool move = false, bool direct = true)
     {
         CType el = to.Ty.Base!;
         CType e = ElementOf(to.Ty);
@@ -1127,7 +1179,7 @@ public sealed partial class Parser
             // The element's index: its distance from the first.
             Expr i = new(ExprKind.Sub, CType.Long, pos) { A = new Expr(ExprKind.Cast, CType.Long, pos) { A = AddrOf(CopyLvalue(o, pos), pos) }, B = new Expr(ExprKind.Cast, CType.Long, pos) { A = VarRef(dst, pos) } };
             Expr s = new(ExprKind.Deref, src.Ty.Base!, pos) { A = new Expr(ExprKind.Add, src.Ty, pos) { A = VarRef(src, pos), B = i }, XVal = !lv };
-            return ConstructAt(e.Unq, o, [s], pos, true, false, true);
+            return ConstructAt(e.Unq, o, [s], pos, direct, false, true);
         });
         return new Expr(ExprKind.Comma, CType.Void, pos) { A = new Expr(ExprKind.Comma, CType.Void, pos) { A = set, B = ToVoid(s2, pos) }, B = many };
     }

@@ -7,6 +7,7 @@ public sealed partial class Parser
 {
     internal struct Attrs
     {
+        public int Priority;
         public bool Packed, PackStruct, NoInline, AlwaysInline, NoReturn, NoUnique, Final;
         public int Align;
     }
@@ -97,13 +98,14 @@ public sealed partial class Parser
         Advance();
         long arg = 0;
         bool has = K == Tok.LParen;
-        if (has && n == "aligned") { Advance(); arg = ConstInt(); Expect(Tok.RParen); }
+        if (has && n is "aligned" or "init_priority") { Advance(); arg = ConstInt(); Expect(Tok.RParen); }
         else if (has) SkipBalanced();
         switch (n)
         {
             case "ftl_pack_struct": a.PackStruct = true; break;
             case "packed": a.Packed = true; break;
             case "aligned": a.Align = Math.Max(a.Align, has ? (int)arg : 16); break;
+            case "init_priority": a.Priority = (int)arg; break;
             case "noinline": a.NoInline = true; break;
             case "always_inline": a.AlwaysInline = true; break;
             case "noreturn": a.NoReturn = true; break;

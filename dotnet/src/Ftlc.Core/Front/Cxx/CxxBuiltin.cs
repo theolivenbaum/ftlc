@@ -445,6 +445,7 @@ public sealed partial class Parser
     {
         CType t = a[0];
         CType u = a.Length > 1 ? a[1] : t;
+        if (n.StartsWith("has_", StringComparison.Ordinal) && t.Kind == TypeKind.Array) t = Bare(t);
         bool cls = IsClass(t);
         bool Two(int k) => a.Length == k ? true : throw Err(pos, $"'__{n}' takes {k} types");
         switch (n)
@@ -478,7 +479,7 @@ public sealed partial class Parser
             case "is_volatile": return (CvOf(t) & Quals.Volatile) != 0;
             case "is_signed": return t.Enum == null && (t.IsFloat || (t.IsInteger && !t.IsUnsigned));
             case "is_unsigned": return t.Enum == null && t.IsInteger && t.IsUnsigned;
-            case "is_base_of": Two(2); return cls && IsClass(u) && (t.Struct == u.Struct ? true : t.Struct!.IsUnion || u.Struct!.IsUnion ? false : Need(u, pos) && DerivedFrom(u, t));
+            case "is_base_of": Two(2); return cls && IsClass(u) && (t.Struct == u.Struct ? !t.Struct!.IsUnion : t.Struct!.IsUnion || u.Struct!.IsUnion ? false : Need(u, pos) && DerivedFrom(u, t));
             case "is_virtual_base_of": Two(2); return cls && IsClass(u) && Need(u, pos) && Info(u).VBases.Exists(b => b.Ty.Struct == t.Struct);
             case "is_convertible" or "is_convertible_to": Two(2); return Convertible(t, u);
             case "is_nothrow_convertible": Two(2); return Convertible(t, u) && (u.Kind == TypeKind.Void || NoThrowing(() => Coerce(ProbeRef(t), u, pos), u));
@@ -508,6 +509,10 @@ public sealed partial class Parser
             case "is_nothrow_default_constructible" or "has_nothrow_constructor": return Constructible(t, [], pos, out Expr? e3) && Quiet(t, e3);
             case "is_trivially_default_constructible" or "has_trivial_constructor": return Constructible(t, [], pos, out Expr? e4) && Plain(t, e4, true);
             case "is_copy_constructible": return !Refless(t) || Constructible(t, [RefTo(AddQ(t, Quals.Const), false)], pos, out _) && Refless(t);
+            case "has_nothrow_copy" when cls: Need(t, pos); return TriviallyCopyable(t, pos) || AllQuiet(t, Info(t).Ctors);
+            case "has_nothrow_assign" when cls: Need(t, pos); return (t.Q & Quals.Const) == 0 && AllQuiet(t, MemberOf(t, N("operator="))?.Fns);
+            case "has_nothrow_copy" or "has_trivial_copy" when IsRef(t): return true;
+            case "has_nothrow_assign" or "has_trivial_assign" when IsRef(t) || (t.Q & Quals.Const) != 0: return false;
             case "is_nothrow_copy_constructible" or "has_nothrow_copy": return Refless(t) && Constructible(t, [RefTo(AddQ(t, Quals.Const), false)], pos, out Expr? e5) && Quiet(t, e5);
             case "is_trivially_copy_constructible" or "has_trivial_copy": return Refless(t) && Constructible(t, [RefTo(AddQ(t, Quals.Const), false)], pos, out Expr? e6) && Plain(t, e6, false);
             case "is_move_constructible": return Refless(t) && Constructible(t, [RefTo(t, true)], pos, out _);
@@ -530,6 +535,19 @@ public sealed partial class Parser
                 return IsRef(t) && Implicit(ProbeRef(u), t) is { } c && (c.User != null ? !IsRef(c.User.Ty.Base!) : !Related(t.Base!, NoRef(u), out _));
         }
         throw Err(pos, $"'__{n}' was not declared in this scope");
+    }
+
+    /// <summary>What __has_nothrow_copy and _assign ask: whether every function that copies is noexcept.</summary>
+    private bool AllQuiet(CType t, List<Func>? l)
+    {
+        bool any = false;
+        foreach (Func f in l ?? [])
+        {
+            if (f.X!.Deleted || f.Ty.Params.Length == 0 || !(f.Ty.Params.Length == 1 || HasDefaultAt(f, 1)) || f.Ty.Params[0].Kind != TypeKind.Ref && !(IsClass(f.Ty.Params[0]) && !f.X.Ctor) || !SameUnq(NoRef(f.Ty.Params[0]), t)) continue;
+            if (!IsNoThrow(f)) return false;
+            any = true;
+        }
+        return any;
     }
 
     private static bool Refless(CType t) => !(t.Kind == TypeKind.Void || (t.Kind == TypeKind.Func && ((t.X?.FnQ ?? 0) != 0 || (t.X?.FnRef ?? 0) != 0)));

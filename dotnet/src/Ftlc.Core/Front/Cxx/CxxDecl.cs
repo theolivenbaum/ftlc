@@ -1699,7 +1699,7 @@ public sealed partial class Parser
         FuncInfo x = f.X!;
         if (x.NoThrowKnown) return f.Ty.X?.NoThrow ?? false;
         x.NoThrowKnown = true;
-        bool synth = !x.NoexceptAt.Has && x.Synth is >= Synth.DefaultCtor and <= Synth.Dtor;
+        bool synth = !x.NoexceptAt.Has && (x.Dtor || x.Synth is >= Synth.DefaultCtor and <= Synth.Dtor or Synth.InheritCtor);
         if (!x.NoexceptAt.Has && !synth) return f.Ty.X?.NoThrow ?? false;
         bool r = synth ? SynthNoThrow(f) : At(x.NoexceptAt, x.ParamScope ?? x.Scope, () =>
         {

@@ -266,12 +266,13 @@ public sealed partial class Parser
 
     private CType AlignVal(int pos) => InSpace(_std, N("align_val_t"))?.Ty ?? throw Err(pos, "no std::align_val_t");
 
-    private Expr DeleteCall(CType t, Expr p, bool array, Expr? size, int pos, bool global = false)
+    private Expr DeleteCall(CType t, Expr p, bool array, Expr? size, int pos, bool global = false, bool undo = false)
     {
         string name = array ? "operator delete[]" : "operator delete";
         Sym s = Allocation(t, name, global, pos);
         CType e = ElementOf(t);
         p = CastTo(p, CType.Void.Ptr, pos);
+        bool sized = size != null;
         size ??= IntLit(e.Size, pos, CType.ULong);
         if (s.Owner.Kind == ScopeKind.Class)
         {
@@ -282,7 +283,7 @@ public sealed partial class Parser
                 int n = f.Ty.Params.Length;
                 if (n == 1) one = f;
                 else if (n == 2 && f.Ty.Params[1].IsInteger && f.Ty.Params[1].Enum == null) two = f;
-                else if (n >= 2 && IsClass(f.Ty.Params[1]) && f.Ty.Params[1].Struct!.Name == "destroying_delete_t")
+                else if (!undo && n >= 2 && IsClass(f.Ty.Params[1]) && f.Ty.Params[1].Struct!.Name == "destroying_delete_t")
                     return BuildCall(f, null, [CastTo(p, f.Ty.Params[0].Unq, pos), ConstructObj(f.Ty.Params[1].Unq, [], pos, true)], pos);
             }
             Func g = one ?? two ?? throw Err(pos, $"no suitable '{name}' for '{TypeText(e)}'");
@@ -291,7 +292,7 @@ public sealed partial class Parser
             return BuildCall(g, null, g == one ? [p] : [p, size], pos);
         }
         List<Expr> a = [p];
-        if (!array) a.Add(size);
+        if (!array || sized) a.Add(size);
         if (e.Align > 16) a.Add(new Expr(ExprKind.Int, AlignVal(pos), pos) { I = e.Align });
         Cand c = Resolve(s.Fns, s.Tmpls, a, null, null, pos, default, out _) ?? Resolve(s.Fns, s.Tmpls, a = e.Align > 16 ? [p, a[^1]] : [p], null, null, pos, default, out _) ?? throw Err(pos, $"no suitable '{name}'");
         return BuildCall(c.F, null, a, pos);
@@ -421,7 +422,7 @@ public sealed partial class Parser
     /// <summary>What gives the memory back when the constructor throws: null when nothing fits a placement form.</summary>
     private Func<Expr, Expr>? Freeing(CType t, bool array, bool global, Func alloc, List<Expr>? place, bool over, int pos)
     {
-        if (place == null) return p => DeleteCall(t, p, array, IntLit(t.Size, pos, CType.ULong), pos, global);
+        if (place == null) return p => DeleteCall(t, p, array, IntLit(t.Size, pos, CType.ULong), pos, global, true);
         Sym s = Allocation(t, array ? "operator delete[]" : "operator delete", global, pos);
         foreach (Func f in s.Fns ?? [])
         {
@@ -550,7 +551,15 @@ public sealed partial class Parser
             else if (Destroying(el, global)) body = ToVoid(DeleteCall(t, V(), false, null, pos, global), pos);
             else
             {
-                Expr free = DeleteCall(t, V(), false, null, pos, global);
+                Expr whole = V();
+                if (d.X.Virtual)
+                {
+                    // ::delete of a base: the memory begins where the whole object does.
+                    var (sw, w) = Once(new Expr(ExprKind.Add, CType.Void.Ptr, pos) { A = new Expr(ExprKind.Cast, CType.Void.Ptr, pos) { A = V() }, B = new Expr(ExprKind.Deref, CType.Long, pos) { A = PtrAdd(VptrOf(V(), el, pos), -16, CType.Long.Ptr, pos) } });
+                    set = new Expr(ExprKind.Comma, CType.Void, pos) { A = ToVoid(set, pos), B = new Expr(ExprKind.Cond, CType.Void, pos) { A = new Expr(ExprKind.Ne, CType.Int, pos) { A = V(), B = new Expr(ExprKind.Int, v.Ty, pos) }, B = ToVoid(sw, pos), C = new Expr(ExprKind.Cast, CType.Void, pos) { A = IntLit(0, pos) } } };
+                    whole = VarRef(w, pos);
+                }
+                Expr free = DeleteCall(t, whole, false, null, pos, global);
                 body = d.X.Virtual ? After(VirtualDestroy(V(), el, 0, pos), free, pos) : x.TrivialDtor ? ToVoid(free, pos) : After(DtorCall(V(), el, pos, true), free, pos);
             }
         }

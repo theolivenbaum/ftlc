@@ -243,6 +243,8 @@ bool __ftl_exc_match(const __ftl_ti* have, const __ftl_ti* want, void*& p) {
     return true;
   }
   if (have->kind == 3) {
+    static const long null[2] = {};
+    if (want->name[0] == 'M') { p = (void*)null; return true; }
     if (want->kind != 2) return false;
     p = nullptr;
     return true;
@@ -259,6 +261,11 @@ bool __ftl_exc_match(const __ftl_ti* have, const __ftl_ti* want, void*& p) {
     want = want->e[0].type;
     if (have == want) break;
     if (level == 0 && want->name[0] == 'v' && !want->name[1] && have->name[0] != 'F') break;
+    if (level == 0 && have->name[0] == 'D' && have->name[1] == 'o' && want->name[0] == 'F') {
+      const char *a = have->name + 2, *b = want->name;
+      while (*a && *a == *b) a++, b++;
+      if (*a == *b) break;
+    }
     if (level == 0 && have->kind == 1 && want->kind == 1) {
       if (!__ftl_exc_match(have, want, o)) return false;
       break;

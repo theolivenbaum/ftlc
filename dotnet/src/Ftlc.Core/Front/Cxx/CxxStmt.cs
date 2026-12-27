@@ -1167,7 +1167,7 @@ public sealed partial class Parser
         ClassInfo x = Info(b);
         List<Expr> args = g.Args ?? [.. g.E!.Args];
         if (g.E != null && x.Aggregate && !x.UserCtor && !(args is [{ Kind: not (ExprKind.List or ExprKind.Ovl) } s] && IsClass(s.Ty) && (s.Ty.Struct == b.Struct || DerivedFrom(s.Ty, b)))) return AggregateAt(b, to, g.E, pos);
-        if (args.Count == 0 && !x.UserCtor) return ValueInit(b, to, pos);
+        if (args.Count == 0 && ZeroesFirst(x)) return ValueInit(b, to, pos, false);
         if (g.E != null)
         {
             Func f = ListCtor(b, g.E, pos, out bool amb, out bool asList) ?? throw Err(pos, $"no matching function for call to '{TypeText(b)}::{_names.Name(x.Name)}({ArgTexts(args)})'");
@@ -1301,6 +1301,12 @@ public sealed partial class Parser
                 Expr free = DeleteCall(cls, new Expr(ExprKind.Cast, CType.Void.Ptr, pos) { A = This() }, false, null, pos);
                 Func d = Info(cls).Dtor!;
                 if (d.X!.Deleted) break;
+                if (Destroying(cls, false))
+                {
+                    // Its operator delete calls the destructor itself.
+                    to.Add(new Stmt(StmtKind.If, pos) { E = new Expr(ExprKind.Ne, CType.Int, pos) { A = VarRef(f.Params[1], pos), B = IntLit(0, pos) }, Body = new Stmt(StmtKind.Expr, pos) { E = free }, Else = new Stmt(StmtKind.Expr, pos) { E = DtorCall(This(), cls, pos, true) } });
+                    break;
+                }
                 Expr destroy = DtorCall(This(), cls, pos, true);
                 Expr yes = new(ExprKind.Ne, CType.Int, pos) { A = VarRef(f.Params[1], pos), B = IntLit(0, pos) };
                 if (destroy.Throws) to.Add(new Stmt(StmtKind.Cleanup, pos) { E = When(f.Params[1], free, pos), Lo = 1 });

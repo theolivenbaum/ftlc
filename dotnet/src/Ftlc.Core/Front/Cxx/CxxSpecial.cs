@@ -262,10 +262,11 @@ public sealed partial class Parser
         FuncInfo y = f.X!;
         ClassInfo x = Info(y.Cls ?? NoRef(f.Ty.Params[0]));
         if (y.Synth == Synth.Compare) return false;
+        Synth kind = y.Dtor ? Synth.Dtor : y.Synth == Synth.InheritCtor ? Synth.DefaultCtor : y.Synth;
         bool One(CType t, Field? m)
         {
             while (t.Kind == TypeKind.Array) t = t.Base!;
-            if (y.Synth == Synth.DefaultCtor && m is { X.Init.Has: true })
+            if (y.Synth is Synth.DefaultCtor or Synth.InheritCtor && m is { X.Init.Has: true })
             {
                 return At(m.X!.Init, x.Scope, () =>
                 {
@@ -274,10 +275,12 @@ public sealed partial class Parser
                 });
             }
             if (!IsClass(t)) return true;
-            Func? g = SpecialFn(t, y.Synth);
+            if (y.Synth == Synth.InheritCtor && m == null && t.Struct == y.Of!.X!.Cls!.Struct) return IsNoThrow(y.Of);
+            Func? g = kind == Synth.Dtor ? Info(t).Dtor : SpecialFn(t, kind);
             return g == null || IsNoThrow(g);
         }
         foreach (BaseInfo b in x.Bases) if (!One(b.Ty, null)) return false;
+        foreach (BaseInfo b in x.VBases) if (!One(b.Ty, null)) return false;
         foreach (Field m in x.Ty.Struct!.Fields) if (!One(m.Ty, m)) return false;
         return true;
     }
@@ -365,8 +368,9 @@ public sealed partial class Parser
         Expr At() => new(ExprKind.Deref, e, pos) { A = Binary(ExprKind.Add, VarRef(b, pos), VarRef(k, pos), pos) };
         // The element's address in a variable: its construction may mention it often.
         var (s3, el) = Once(MakeAddr(At(), pos));
-        Expr make = MakeFullOf(() => one(DerefOf(VarRef(el, pos), pos)));
-        var body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = s3 }, new Stmt(StmtKind.Expr, pos) { E = make }, new Stmt(StmtKind.Expr, pos) { E = IncDec(VarRef(k, pos), 1, false, pos) }] };
+        // It counts from when its constructor returns: a temporary's destructor may throw after that.
+        Expr make = MakeFullOf(() => new Expr(ExprKind.Comma, CType.Void, pos) { A = ToVoid(one(DerefOf(VarRef(el, pos), pos)), pos), B = ToVoid(IncDec(VarRef(k, pos), 1, false, pos), pos) });
+        var body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = s3 }, new Stmt(StmtKind.Expr, pos) { E = make }] };
         var loop = new Stmt(StmtKind.While, pos) { E = new Expr(ExprKind.Lt, CType.Int, pos) { A = VarRef(k, pos), B = VarRef(c, pos) }, Body = body };
         var items = new List<Stmt> { new(StmtKind.Expr, pos) { E = s0 }, new(StmtKind.Expr, pos) { E = s1 }, new(StmtKind.Expr, pos) { E = s2 } };
         if (IsClass(e) && !Info(e).TrivialDtor && MayThrow(make)) items.Add(new Stmt(StmtKind.Cleanup, pos) { E = DestroyMany(VarRef(b, pos), VarRef(k, pos), pos), Lo = 1 });
