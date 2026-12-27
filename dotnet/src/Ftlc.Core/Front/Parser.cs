@@ -52,6 +52,9 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
     // ---- the function being parsed ----
     private Func? _fn;
     private List<Stmt>? _pendingVla;
+
+    /// <summary>Accepts what C99 and C23 took away: implicit int and functions, parameters without types.</summary>
+    public bool OldC { get; init; }
     private int _unevaluated;
 
     private int Depth => _marks.Count;

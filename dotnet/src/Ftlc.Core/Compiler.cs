@@ -18,6 +18,7 @@ public sealed record CompileOptions
     public Action<Function>? Dump { get; init; }
     /// <summary>Compiles all of the runtime, used or not: a test of the compiler.</summary>
     public bool WholeRuntime { get; init; }
+    public bool OldC { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
 }
 
@@ -42,7 +43,7 @@ public sealed class Compiler
         RuntimeSource rt = RuntimeSource.Instance;
         _names = new Interner(rt.Names);
         _map = new SourceMap(rt.Map);
-        _parser = new Parser(_names, _map, _prog);
+        _parser = new Parser(_names, _map, _prog) { OldC = o.OldC };
     }
 
     public static byte[] Compile(IReadOnlyList<Source> sources, CompileOptions options)
@@ -58,6 +59,7 @@ public sealed class Compiler
         {
             var pp = new Preprocessor(_names, _map, _o.Files, _o.IncludeDirs);
             pp.DefineHeaderMacros();
+            if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
             foreach (string d in _o.Defines) pp.Define(d);
             _parser.ParseUser(pp.Run(_map.Add(s.Path, Lexer.JoinLines(s.Text))));
         }

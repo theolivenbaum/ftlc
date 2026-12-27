@@ -71,6 +71,18 @@ public sealed class Generator(int seed)
             globals.Vars.Add(new Var(n, t, CTypes.Min(t), CTypes.Max(t), true));
             _program.Add($"static {(Chance(0.2) ? "volatile " : "")}{N(t)} {n} = {CTypes.Literal(t, Interesting(t))};\n");
         }
+        foreach (Struct st in _structs)
+        {
+            if (Chance(0.6))
+            {
+                string n = New("gs");
+                _program.Add($"static {st.Name} {n}[8];\n");
+                for (int k = 0; k < 3; k++) globals.Objs.Add(($"{n}[{_r.Next(8)}]", st));
+                _program.Add($"static NOINLINE void h{n}(void) {{ for (int i = 0; i < 8; i++) h{st.Name}({n}[i]); }}\n");
+                _hashes.Add($"  h{n}();\n");
+            }
+            if (Chance(0.7)) StructFunction(st);
+        }
         int count = _r.Next(6, 14);
         var main = new List<object>();
         for (int k = 0; k < count; k++) Function(globals, main);
@@ -85,10 +97,27 @@ public sealed class Generator(int seed)
         foreach (Arr a in globals.Arrs)
             digest.Add(new Node(NodeKind.Statement, $"  for (int i = 0; i < {a.Len}; i++) {Hash(a.Ty, a.Name + "[i]")}\n"));
         foreach (Var v in globals.Vars) digest.Add(new Node(NodeKind.Statement, $"  {Hash(v.Ty, v.Name)}\n"));
+        foreach (string x in _hashes) digest.Add(new Node(NodeKind.Statement, x));
         digest.Add("  printf(\"%s %016lx\\n\", n, H);\n}\n");
         _program.Add(new Node(NodeKind.Fixed, [.. digest]));
         _program.Add(new Node(NodeKind.Fixed, ["int main(void) {\n", .. main, "  return 0;\n}\n"]));
         return new Node(NodeKind.Fixed, [Prelude, .. _program]);
+    }
+
+    private readonly List<string> _hashes = [];
+    private readonly List<(string Name, Struct S, CTy Extra)> _structFuncs = [];
+
+    /// <summary>Takes a struct by value, changes it, returns it.</summary>
+    private void StructFunction(Struct st)
+    {
+        string n = New("sf");
+        CTy x = AnyTy();
+        var s = new Scope();
+        s.Vars.Add(new Var("x", x, IsF(x) ? 0 : CTypes.Min(x), IsF(x) ? 0 : CTypes.Max(x), true));
+        s.Objs.Add(("s", st));
+        (_depth, _budget, _pure) = (3, 100, true);
+        _program.Add(new Node(NodeKind.Statement, $"static {(Chance(0.6) ? "NOINLINE " : "")}{st.Name} {n}({N(CTy.I32)} a, {st.Name} s, {N(x)} x) {{\n", StructOp(s), StructOp(s), Assign(s), StructOp(s), "  return s;\n}\n"));
+        _structFuncs.Add((n, st, x));
     }
 
     private static string Hash(CTy t, string e) => t switch
@@ -134,7 +163,7 @@ public sealed class Generator(int seed)
         }
         // Pure functions may be called inside expressions, where the order of evaluation is not fixed.
         bool pure = kind < 3;
-        if (pure) { s.Arrs = []; s.Vars.RemoveAll(v => v.Name.StartsWith("gv", StringComparison.Ordinal)); }
+        if (pure) { s.Arrs = []; s.Objs = []; s.Vars.RemoveAll(v => v.Name.StartsWith("gv", StringComparison.Ordinal)); }
         var body = new List<object>();
         _depth = 0;
         _budget = 400;
@@ -313,10 +342,17 @@ public sealed class Generator(int seed)
 
     private Node StructOp(Scope s)
     {
+        if (s.Objs.Count == 0) return Assign(s);
         var (n, st) = Pick(s.Objs);
         Field f = Pick(st.Fields);
-        switch (_r.Next(6))
+        switch (_r.Next(8))
         {
+            case 6 or 7 when _structFuncs.Where(f => f.S == st).ToList() is { Count: > 0 } l:
+            {
+                var (g, _, x) = Pick(l);
+                Node arg = Convert(x, Expr(s, x, 1));
+                return new Node(NodeKind.Statement, $"  {n} = {g}({_r.Next(9)}, {(Chance(0.3) ? $"{g}(1, {n}, 0)" : n)}, ", arg, ");\n");
+            }
             case 0 when !_pure: return new Node(NodeKind.Statement, $"  h{st.Name}({n});\n");
             case 1:
             {
@@ -613,12 +649,36 @@ public sealed class Generator(int seed)
             {
                 Field f = Pick(fs);
                 // A bit-field narrower than int promotes to int; a cast hides the difference between compilers for wide ones.
+                if (f.Bits is > 0 and < 32 && Chance(0.8)) return BitField(f, $"{n}.{f.Name}");
                 return Full(f.Ty, f.Bits > 0 ? $"({N(f.Ty)}){n}.{f.Name}" : $"{n}.{f.Name}{(f.Len > 0 ? $"[{_r.Next(f.Len)}]" : "")}");
             }
         }
         Int128 c = Interesting(want);
         return I(want, c, c, CTypes.Literal(want, c));
     }
+
+    private static Node BitField(Field f, params object[] parts) => CTypes.Signed(f.Ty)
+        ? I(CTy.I32, -(Int128.One << (f.Bits - 1)), (Int128.One << (f.Bits - 1)) - 1, parts) : I(CTy.I32, 0, (Int128.One << f.Bits) - 1, parts);
+
+    /// <summary>The value of an assignment, in a variable of its own so that nothing else sees it.</summary>
+    private Node AssignValue(Scope s, CTy t, int d)
+    {
+        if (_structs.Count > 0 && Chance(0.6))
+        {
+            Struct st = Pick(_structs);
+            var l = st.Fields.Where(f => f.Bits is > 0 and < 32).ToList();
+            if (l.Count > 0)
+            {
+                Field f = Pick(l);
+                Node v = BitField(f, $"(z.{f.Name} {(Chance(0.7) ? "=" : Pick(["|=", "^=", "&="]))} ", Convert(f.Ty, Int(s, f.Ty, d - 1)), ")");
+                return Full(CTy.I32, $"({{ {st.Name} z = {{.{f.Name} = 1}}; ", Chance(0.5) ? Arith(v, Constant(CTy.I32, _r.Next(-300, 300)), Pick(["-", "+", "*"])) : I(CTy.I32, 0, 1, "(", v, $" {Pick(["<", ">", ">=", "=="])} {_r.Next(-9, 9)})"), "; })");
+            }
+        }
+        CTy u = Pick(CTypes.Ints);
+        return Full(CTypes.Promoted(u), $"({{ {N(u)} z = ", Convert(u, Int(s, u, d - 1)), $"; +({Pick([$"z = z >> {_r.Next(8)}", "z |= 9", "z ^= 77", "z &= 1000", "z /= 3", "z %= 7"])}); }})");
+    }
+
+    private static Node Constant(CTy t, Int128 v) => I(t, v, v, CTypes.Literal(t, v));
 
     private Node Index0(Scope s, int len) => Chance(0.5) ? new Node(NodeKind.Fixed, _r.Next(len).ToString()) : s.Vars.FirstOrDefault(v => !IsF(v.Ty) && !v.Name.StartsWith('*')) is { } v
         ? I(CTypes.Promoted(v.Ty), 0, len - 1, $"({v.Name} & {len - 1})") : "0";
@@ -627,9 +687,15 @@ public sealed class Generator(int seed)
     private Node Int(Scope s, CTy t, int d)
     {
         if (d <= 0) return IntLeaf(s, t);
-        switch (_r.Next(22))
+        switch (_r.Next(25))
         {
             case 0 or 1: return IntLeaf(s, t);
+            case 22 or 23: return AssignValue(s, t, d);
+            case 24:
+            {
+                Node a = Int(s, t, d - 1);
+                return I(a.Ty, a.Lo, a.Hi, "(", Int(s, IntTy(), 0), ", ", a, ")");
+            }
             case 2 or 3 or 4 or 5 or 6: return Arith(Int(s, t, d - 1), Int(s, Chance(0.7) ? t : IntTy(), d - 1), Pick(["+", "-", "*", "+", "-"]));
             case 7 or 8 or 9:
             {

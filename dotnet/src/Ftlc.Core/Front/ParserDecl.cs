@@ -20,6 +20,7 @@ public sealed partial class Parser
 
     private struct Declared
     {
+        public bool OldStyle;
         public int Name, Pos;
         public List<Var>? Params;       // of the function whose name this is
         public Attrs A;
@@ -46,16 +47,22 @@ public sealed partial class Parser
         {
             if (K == Tok.LBracket && Peek() == Tok.LBracket)
             {
-                int end = _i;
-                for (int depth = 0; ; end++)
-                {
-                    if (_t[end].Kind is Tok.LBracket or Tok.LParen) depth++;
-                    else if (_t[end].Kind is Tok.RBracket or Tok.RParen && --depth == 0) break;
-                    else if (_t[end].Kind == Tok.Eof) throw Err("unterminated attribute");
-                    if (_t[end].Kind == Tok.Ident && _names.Name(_t[end].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
-                }
-                _i = end;
                 Advance();
+                Advance();
+                while (K != Tok.RBracket)
+                {
+                    if (Accept(Tok.Comma)) continue;
+                    if (K != Tok.Ident) throw Err("expected an attribute name");
+                    // [[gnu::packed]] is __attribute__((packed)); of the standard ones only noreturn matters here.
+                    bool scoped = Peek() == Tok.ColonColon, gnu = false;
+                    if (scoped) { gnu = _names.Name(_t[_i].Sym).Trim('_') is "gnu" or "clang"; Advance(); Advance(); }
+                    if (gnu) { Attribute(ref a); continue; }
+                    if (!scoped && _names.Name(_t[_i].Sym).Trim('_').Equals("noreturn", StringComparison.OrdinalIgnoreCase)) a.NoReturn = true;
+                    Advance();
+                    if (K == Tok.LParen) SkipBalanced();
+                }
+                Expect(Tok.RBracket);
+                Expect(Tok.RBracket);
             }
             else if (IsKw(Kw.Attribute))
             {
@@ -65,32 +72,44 @@ public sealed partial class Parser
                 while (K != Tok.RParen)
                 {
                     if (Accept(Tok.Comma)) continue;
-                    if (K != Tok.Ident) throw Err("expected an attribute name");
-                    string n = _names.Name(_t[_i].Sym).Trim('_');
-                    int pos = P;
-                    Advance();
-                    long arg = 0;
-                    bool has = K == Tok.LParen;
-                    if (has && n == "aligned") { Advance(); arg = ConstInt(); Expect(Tok.RParen); }
-                    else if (has) SkipBalanced();
-                    switch (n)
-                    {
-                        case "ftl_pack_struct": a.PackStruct = true; break;
-                        case "packed": a.Packed = true; break;
-                        case "aligned": a.Align = Math.Max(a.Align, has ? (int)arg : 16); break;
-                        case "noinline": a.NoInline = true; break;
-                        case "always_inline": a.AlwaysInline = true; break;
-                        case "noreturn": a.NoReturn = true; break;
-                        case "vector_size": throw Unsupported(pos, "vector types yet (C# port)");
-                        case "cleanup": case "mode": case "weak": case "alias": case "naked": case "constructor": case "destructor": case "ifunc":
-                            throw Unsupported(pos, $"attribute '{n}' (C# port)");
-                    }
+                    Attribute(ref a);
                 }
                 Expect(Tok.RParen);
                 Expect(Tok.RParen);
             }
             else if (IsKw(Kw.Extension)) Advance();
             else return;
+        }
+    }
+
+    /// <summary>A type here has the alignment of its kind: another one for a typedef must not get lost.</summary>
+    private void AlignedTypedef(in Declared d, CType t)
+    {
+        if (d.A.Align != 0 && t.Kind != TypeKind.Void && d.A.Align != t.Align) throw Unsupported(P, "a typedef with an alignment of its own (C# port)");
+    }
+
+    private void Attribute(ref Attrs a)
+    {
+        if (K != Tok.Ident) throw Err("expected an attribute name");
+        string n = _names.Name(_t[_i].Sym).Trim('_');
+        int pos = P;
+        Advance();
+        long arg = 0;
+        bool has = K == Tok.LParen;
+        if (has && n == "aligned") { Advance(); arg = ConstInt(); Expect(Tok.RParen); }
+        else if (has) SkipBalanced();
+        switch (n)
+        {
+            case "ftl_pack_struct": a.PackStruct = true; break;
+            case "packed": a.Packed = true; break;
+            case "aligned": a.Align = Math.Max(a.Align, has ? (int)arg : 16); break;
+            case "noinline": a.NoInline = true; break;
+            case "always_inline": a.AlwaysInline = true; break;
+            case "noreturn": a.NoReturn = true; break;
+            case "vector_size": throw Unsupported(pos, "vector types yet (C# port)");
+            case "cleanup": case "mode": case "weak": case "alias": case "naked": case "constructor": case "destructor": case "ifunc":
+            case "scalar_storage_order": case "transparent_union": case "ms_struct": case "ms_abi":
+                throw Unsupported(pos, $"attribute '{n}' (C# port)");
         }
     }
 
@@ -216,6 +235,7 @@ public sealed partial class Parser
             else if (longs == 1) ty = uns ? CType.ULong : CType.Long;
             else if (isInt || uns || sgn) ty = uns ? CType.UInt : CType.Int;
             else if (autoStorage || s.AutoType || s.Constexpr) { s.AutoType = true; ty = CType.Int; }
+            else if (OldC && !_runtime) ty = CType.Int;
             else throw Err(pos, $"unknown type name {Shown()}");
         }
         s.Ty = ty.With(q);
@@ -277,6 +297,7 @@ public sealed partial class Parser
                     f.BitWidth = w == 0 ? -1 : (int)w;
                 }
                 else if (ft.Kind == TypeKind.Func) throw Err("a field cannot be a function");
+                if (ft.IsVla) throw Unsupported(P, "a variable-length array in a struct");
                 Attributes(ref n.A);
                 d.Fields.Add(f);
                 aligns.Add((n.A.Align, n.A.Packed));
@@ -501,6 +522,7 @@ public sealed partial class Parser
             CType elem = Suffix(t, ref d, false);
             if (elem.Kind == TypeKind.Func) throw Err(pos, "an array of functions");
             if (!elem.IsComplete && elem.Kind != TypeKind.Array && !elem.IsVla) throw Err(pos, $"an array of incomplete type '{elem}'");
+            if (n < -1 || (n > 0 && elem.Size > 0 && n > (1L << 46) / elem.Size)) throw Err(pos, "the array is too large");
             return new CType(TypeKind.Array) { Base = elem.With(q), Count = n, VlaCount = vla };
         }
         if (K == Tok.LParen)
@@ -509,12 +531,22 @@ public sealed partial class Parser
             var ps = new List<Var>();
             bool variadic = false, noProto = false;
             Enter();
-            if (K == Tok.RParen) noProto = false;
+            if (K == Tok.RParen) noProto = OldC && !_runtime;
             else if (IsKw(Kw.Void) && Peek() == Tok.RParen) Advance();
             else
                 do
                 {
                     if (Accept(Tok.Ellipsis)) { variadic = true; break; }
+                    if (!StartsType() && OldC && K == Tok.Ident)
+                    {
+                        // A name alone: its type is an int, unless a declaration before the body says otherwise.
+                        var o = new Var { Name = _names.Name(_t[_i].Sym), Ty = CType.Int, Pos = P };
+                        ps.Add(o);
+                        Bind(_t[_i].Sym, new Symbol { Kind = SymKind.Var, V = o });
+                        d.OldStyle = true;
+                        Advance();
+                        continue;
+                    }
                     if (!StartsType()) throw Err($"expected a parameter's type before {Shown()}");
                     Spec s = Specifiers();
                     var n = new Declared { A = s.A };
@@ -580,9 +612,10 @@ public sealed partial class Parser
             _pendingVla = null;
             CType t = Declarator(s.Ty, ref d);
             if (d.Name == 0) throw Err("expected a name in the declaration");
+            if (d.OldStyle && t.Kind == TypeKind.Func && K is not (Tok.LBrace or Tok.Semi or Tok.Comma)) t = OldParameters(t, d.Params!);
             if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
             Attributes(ref d.A);
-            if (s.Typedef) Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t });
+            if (s.Typedef) { AlignedTypedef(d, t); Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t }); }
             else if (t.Kind == TypeKind.Func)
             {
                 Func f = DeclareFunction(d, s, t);
@@ -614,6 +647,29 @@ public sealed partial class Parser
         }
     }
 
+    /// <summary>int f(a, p) char* p; { ... }</summary>
+    private CType OldParameters(CType t, List<Var> ps)
+    {
+        while (K != Tok.LBrace)
+        {
+            Spec s = Specifiers();
+            do
+            {
+                var d = new Declared { A = s.A };
+                CType pt = Declarator(s.Ty, ref d);
+                if (pt.Kind == TypeKind.Array) pt = pt.Base!.Ptr;
+                else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
+                string name = d.Name == 0 ? "" : _names.Name(d.Name);
+                if (ps.Find(p => p.Name == name) is not { } v) throw Err(d.Pos, $"'{name}' is not a parameter");
+                // Callers without a prototype pass a double.
+                if (pt.Kind == TypeKind.Float) throw Unsupported(d.Pos, "a float parameter without a prototype (C# port)");
+                v.Ty = pt;
+            } while (Accept(Tok.Comma));
+            Expect(Tok.Semi);
+        }
+        return CType.Function(t.Base!, [.. ps.Select(p => p.Ty.Unq)], false, false);
+    }
+
     private Func DeclareFunction(in Declared d, in Spec s, CType t)
     {
         string name = _names.Name(d.Name);
@@ -638,6 +694,7 @@ public sealed partial class Parser
         else if (f.Ty.NoProto) f.Ty = t;
         f.Inline |= s.Inline;
         f.NoInline |= d.A.NoInline;
+        f.Align = Math.Max(f.Align, d.A.Align);
         f.AlwaysInline |= d.A.AlwaysInline;
         f.NoReturn |= d.A.NoReturn;
         if (f.Fallback is { NoReturn: true }) f.NoReturn = true;

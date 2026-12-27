@@ -1,7 +1,7 @@
 NULL ((void*)0)
 offsetof(t,m) __builtin_offsetof(t,m)
 va_start(v,...) __builtin_va_start(v,0)
-va_end(v) ((void)0)
+va_end(v) __builtin_va_end(v)
 va_arg(v,t) __builtin_va_arg(v,t)
 va_copy(d,s) ((d)=(s))
 assert(...) ((__VA_ARGS__) ? (void)0 : __ftl_assert_fail(#__VA_ARGS__, __FILE__, __LINE__))

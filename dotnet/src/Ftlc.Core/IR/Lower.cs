@@ -21,7 +21,9 @@ public sealed class Lower
     private sealed class Scope
     {
         public Block? Break, Continue;
-        public Inst? VlaMark;       // set by a block with a variable-length array: released on the way out
+        public Stmt? Vla;           // a block with variable-length arrays
+        public List<Inst> Marks = [];   // the stack before each of them, as far as declared: released on the way out
+        public Inst? VlaMark => Marks.Count > 0 ? Marks[0] : null;
     }
 
     private readonly Stack<Scope> _scopes = new();
@@ -119,6 +121,7 @@ public sealed class Lower
         CType ret = src.Ty.Base!;
         _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count] };
         _scopes.Clear();
+        _labelScopes = null;
         _allocas = 0;
         _sret = _allocaMark = null;
         _b = _f.NewBlock();
@@ -192,12 +195,12 @@ public sealed class Lower
             case StmtKind.Block:
             {
                 Scope? scope = null;
-                if (s.HasVla) _scopes.Push(scope = new Scope { VlaMark = CallRuntime("__ftl_alloca_mark") });
+                if (s.HasVla) _scopes.Push(scope = new Scope { Vla = s });
                 foreach (Stmt x in CollectionsMarshal.AsSpan(s.Items)) Statement(x);
                 if (scope != null)
                 {
                     _scopes.Pop();
-                    if (!_b.Closed) CallRuntime("__ftl_alloca_release", scope.VlaMark!);
+                    if (!_b.Closed && scope.VlaMark is { } m) CallRuntime("__ftl_alloca_release", m);
                 }
                 return;
             }
@@ -312,6 +315,7 @@ public sealed class Lower
                 return;
             }
             case StmtKind.Goto:
+                if (_src.UsesVla && !_b.Closed) ReleaseForGoto(s.Label!);
                 Go(LabelBlock(s.Label!));
                 Start(NewBlock());
                 return;
@@ -376,12 +380,54 @@ public sealed class Lower
         Start(end);
     }
 
+    private Dictionary<LabelDef, (Stmt Block, int Before)[]>? _labelScopes;
+
+    /// <summary>A goto that leaves the scope of variable-length arrays, also back to before their declaration, ends their
+    /// life.</summary>
+    private void ReleaseForGoto(LabelDef to)
+    {
+        if (_labelScopes == null)
+        {
+            _labelScopes = [];
+            FindLabels(_src.Body!, []);
+        }
+        if (!_labelScopes.TryGetValue(to, out var at)) return;
+        int k = 0;
+        foreach (Scope c in _scopes.Reverse())
+        {
+            if (c.Vla == null) continue;
+            int live = k < at.Length && at[k].Block == c.Vla ? at[k++].Before : -1;
+            if (c.Marks.Count > Math.Max(live, 0)) { CallRuntime("__ftl_alloca_release", c.Marks[Math.Max(live, 0)]); return; }
+            if (live < 0) return;
+        }
+    }
+
+    /// <summary>For each label, the blocks with variable-length arrays around it and how many of these stand before it.</summary>
+    private void FindLabels(Stmt? s, List<(Stmt Block, int Before)> around)
+    {
+        if (s == null) return;
+        if (s.Kind == StmtKind.Label) _labelScopes![s.Label!] = [.. around];
+        FindLabels(s.Init, around);
+        FindLabels(s.Body, around);
+        FindLabels(s.Else, around);
+        if (s.Items == null) return;
+        if (s.HasVla) around.Add((s, 0));
+        foreach (Stmt x in s.Items)
+        {
+            FindLabels(x, around);
+            if (s.HasVla && x is { Kind: StmtKind.Decl, V.Ty.IsVla: true }) around[^1] = (s, around[^1].Before + 1);
+        }
+        if (s.HasVla) around.RemoveAt(around.Count - 1);
+    }
+
     private void Declare(Stmt s)
     {
         Var v = s.V!;
         if (v.Ty.IsVla)
         {
             Inst size = Value(s.E!);
+            // Not at the start of the block: a goto may enter it before the first of its arrays.
+            foreach (Scope c in _scopes) if (c.Vla != null) { c.Marks.Add(CallRuntime("__ftl_alloca_mark")!); break; }
             Inst p = CallRuntime("__ftl_alloca", size, I64(Math.Max(16, Math.Max(v.Align, v.Ty.Align))))!;
             Emit(Op.Store, Ty.None, SlotOf(v), p).Mem = Mem.I64;
             if (s.Lo != 0) CallRuntime("memset", p, I32(0), size);

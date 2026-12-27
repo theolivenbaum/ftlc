@@ -43,6 +43,9 @@ public sealed class Preprocessor
     private readonly IFileProvider _files;
     private readonly IReadOnlyList<string> _includeDirs;
     private Dictionary<int, Macro> _macros = [];
+    private readonly Dictionary<int, Stack<Macro?>> _pushed = [];
+
+    public void Undefine(string name) => _macros.Remove(_names.Intern(name));
     private Source[] _stack = new Source[64];
     private int _depth;
     private readonly List<Token> _out = [];
@@ -211,6 +214,14 @@ public sealed class Preprocessor
                 if (_map.Find(d.Pos) is { } f) _once.Add(f.Path);
             }
             else if (i < end && t[i].Sym == _pack && t[i].Kind == Tok.Ident) PragmaPack(t.AsSpan(i + 1, end - i - 1), d.Pos);
+            else if (i + 2 < end && t[i].Kind == Tok.Ident && t[i + 1].Kind == Tok.LParen && t[i + 2].Kind == Tok.Str && _names.Name(t[i].Sym) is "push_macro" or "pop_macro")
+            {
+                int name = _names.Intern(Spell(t.AsSpan(i + 2, 1)).Trim('"'));
+                if (!_pushed.TryGetValue(name, out Stack<Macro?>? stack)) _pushed[name] = stack = new();
+                if (_names.Name(t[i].Sym)[1] == 'u') stack.Push(_macros.GetValueOrDefault(name));
+                else if (stack.TryPop(out Macro? old)) { if (old != null) _macros[name] = old; else _macros.Remove(name); }
+            }
+            else if (i < end && t[i].Kind == Tok.Ident && _names.Name(t[i].Sym) is "scalar_storage_order" or "ms_struct") throw _map.Error(d.Pos, "FTLC does not support this #pragma (C# port)");
         }
         else if (n == _line || n == _warning || d.Kind == Tok.Num) { }
         else throw _map.Error(d.Pos, $"invalid preprocessing directive '#{Spell(t.AsSpan(i - 1, 1))}'");

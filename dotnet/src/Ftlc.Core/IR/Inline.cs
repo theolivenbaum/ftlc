@@ -66,6 +66,14 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
         return n <= (level >= 3 ? 60 : callee.Inline ? 45 : 25);
     }
 
+    /// <summary>A call through a cast function pointer can have another signature than the function: it stays a call.</summary>
+    private static bool Matches(Inst c, Function g)
+    {
+        if ((c.Ty != g.Ret && c.Ty != Ty.None) || c.Args!.Length != g.Params.Length) return false;
+        for (int k = 0; k < g.Params.Length; k++) if (c.Args[k].Ty != g.Params[k]) return false;
+        return true;
+    }
+
     private void Into(Function f, Dictionary<Func, int> state)
     {
         bool any = false;
@@ -73,7 +81,7 @@ public sealed class Inliner(IReadOnlyList<Function> functions, int level)
         for (int round = 0; round < 3; round++)
         {
             var sites = new List<Inst>();
-            foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i.Fn, state)) sites.Add(i);
+            foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) if (i.Op == Op.Call && i.Fn != null && Wanted(f, i.Fn, state) && Matches(i, _by[i.Fn])) sites.Add(i);
             bool some = false;
             foreach (Inst c in sites)
             {

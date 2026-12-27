@@ -177,6 +177,7 @@ public sealed class Func
     public required string Name;
     public required CType Ty;
     public int Pos;
+    public int Align;               // of its code, when an attribute asks for more
     public bool Runtime, Static, Inline, NoInline, AlwaysInline, NoReturn, Referenced;
     public bool HasBody => Body != null || LazyStart >= 0;
     public List<Var> Params = [];

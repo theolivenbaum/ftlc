@@ -53,7 +53,14 @@ public sealed partial class Parser
         switch (n)
         {
             case "expect" or "expect_with_probability":
-                return Cast(Args(2, pos, true)[0], CType.Long);
+            {
+                // The hint is a constant in practice, but an argument like any other.
+                List<Expr> a = Args(2, pos, true);
+                Expr v = Cast(a[0], CType.Long);
+                if (a[1].Kind == ExprKind.Int) return v;
+                Expr t = VarRef(NewTemp(CType.Long, pos), pos);
+                return Then(MakeAssign(t, v, pos), Then(Cast(a[1], CType.Void), VarRef(t.V!, pos)));
+            }
             case "unpredictable" or "assume_aligned": return Args(1, pos, true)[0];
             case "unreachable": Args(0, pos); return Special("unreachable", CType.Void, pos);
             case "trap": Args(0, pos); return Special("trap", CType.Void, pos);
@@ -78,7 +85,7 @@ public sealed partial class Parser
                 Expect(Tok.Comma);
                 CType b = TypeName();
                 Expect(Tok.RParen);
-                return IntLit(CType.Same(a, b) ? 1 : 0, pos);
+                return IntLit(CType.Same(a, b) && (a.Unq.Enum == null || b.Unq.Enum == null || a.Unq.Enum == b.Unq.Enum) ? 1 : 0, pos);
             }
             case "choose_expr":
             {
@@ -174,7 +181,7 @@ public sealed partial class Parser
                 if (_fn?.VaPtr == null) throw Err(pos, "va_start in a function without '...'");
                 return Cast(new Expr(ExprKind.Assign, ap.Ty.Unq, pos) { A = ap, B = new Expr(ExprKind.Var, CType.Char.Ptr, pos) { V = _fn.VaPtr } }, CType.Void);
             }
-            case "va_end": Args(1, pos); return Cast(IntLit(0, pos), CType.Void);
+            case "va_end": return Cast(Args(1, pos)[0], CType.Void);
             case "va_copy":
             {
                 List<Expr> a = Args(2, pos);

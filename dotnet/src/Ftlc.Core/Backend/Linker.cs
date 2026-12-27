@@ -35,7 +35,7 @@ public sealed class Linker
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
         {
-            at = Align(at, 16);
+            at = Align(at, Math.Max(16, c.Fn?.Align ?? 0));
             c.Address = at;
             at += c.Code.Length;
         }

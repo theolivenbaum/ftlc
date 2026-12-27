@@ -104,7 +104,7 @@ public sealed partial class Parser
             if (IsKw(Kw.Asm)) { Advance(); SkipBalanced(); }
             Attributes(ref d.A);
             string name = _names.Name(d.Name);
-            if (s.Typedef) { Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t }); continue; }
+            if (s.Typedef) { AlignedTypedef(d, t); Bind(d.Name, new Symbol { Kind = SymKind.Typedef, Ty = t }); continue; }
             if (t.Kind == TypeKind.Func)
             {
                 if (K == Tok.LBrace) throw Unsupported(d.Pos, "nested functions (C# port)");

@@ -235,6 +235,7 @@ public sealed partial class Parser
                 }
                 if (size) return SizeOf(t, pos);
                 int al = t.Kind is TypeKind.Void or TypeKind.Func ? 1 : t.Align;
+                if (e is { Fn: { } fa } && t.Kind == TypeKind.Func) al = Math.Max(al, fa.Align);
                 if (e is { Kind: ExprKind.Var }) al = Math.Max(al, e.V!.Align);
                 return IntLit(al, pos, CType.ULong);
             }
@@ -402,6 +403,12 @@ public sealed partial class Parser
         Symbol? y = Lookup(t.Sym);
         if (y == null && name.StartsWith("__builtin_", StringComparison.Ordinal) && _prog.Runtime.TryGetValue(name[10..], out Func? rf))
             return new Expr(ExprKind.FuncRef, rf.Ty, pos) { Fn = rf };
+        if (y == null && OldC && !_runtime && K == Tok.LParen)
+        {
+            CType ft = _prog.Runtime.TryGetValue(name, out Func? known) ? known.Ty : CType.Function(CType.Int, [], false, true);
+            Func f = DeclareFunction(new Declared { Name = t.Sym, Pos = pos }, new Spec { Ty = ft }, ft);
+            return new Expr(ExprKind.FuncRef, f.Ty, pos) { Fn = f };
+        }
         if (y == null) throw Err(pos, K == Tok.LParen ? $"call to undeclared function '{name}'" : $"'{name}' undeclared");
         return y.Kind switch
         {
