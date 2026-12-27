@@ -105,9 +105,11 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
 7. (Fixed: "Atomic objects of several words are read and written in one piece") `_Atomic` structs of 16 bytes are copied in pieces and `_Atomic long double` is changed without a lock: threads see torn
    values and lose updates (`tests/corpus/bug_atomic_objects.c`; `ExprKind::Assign` in `src/ir/lower.cpp:2941` stops at 8 bytes).
 
-8. What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
+8. (Fixed: "C: errors for conflicting functions, repeated enumerators, writes to const") What the C front end lets pass. With a warning only: assignment to a `const` parameter or member (`c_check_read_only`,
    `src/front/parse_exprs.cpp:36`), `switch` on a `double` (`parse_stmts.cpp:3767`), `1lul` and `1e` (`lexer_raw.cpp:1627`). Without a
-   word: `void g(void); void g(int);`, an enumerator defined twice, a pointer compared with an integer, arguments to `void f();` in C23.
+   word: `void g(void); void g(int);`, an enumerator defined twice, a pointer compared with an integer (a warning now, as in GCC). Arguments
+   to `void f();` in C23 are an error already. The first group are errors that `-Wno-error=read-only-assignment` (`switch-non-integer`,
+   `invalid-number-literal`) turns back into warnings.
 9. `-Winclude -Werror -c` prints errors, exits with 0 and writes the object (`src/driver/main.cpp:3131`).
 10. `-g`: a breakpoint on the closing `}` of a function stops in the next one. `-fsanitize=undefined` looks only at
     the low 32 bits of a shift count, and misses `3 << 31` as a constant.

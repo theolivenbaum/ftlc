@@ -3805,7 +3805,7 @@ Stmt* Parser::statement_inner() {
             }
             Type* cty = Types::unqual(c->ty);
             if (!cty->is_integer() && !cty->is_enum && !is_i128(cty) && !in_template_code() && !in_runtime())
-                warning(Warn::SwitchNonInteger, c->loc, "switch condition has type '{}', not an integer or enumeration type",
+                permerror(Warn::SwitchNonInteger, c->loc, "switch condition has type '{}', not an integer or enumeration type",
                         shown_type(cty));
             Var* big_cond = is_i128(cty) ? new_temp(cty, loc) : nullptr;
             if (big_cond) bigint_switch_ty_[s] = cty;

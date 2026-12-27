@@ -1941,6 +1941,10 @@ Type* Parser::enum_spec(StructDef* owner) {
             hi = consts.empty() ? lv : max(hi, lv);
             big |= lv > 0x7fffffffLL || lv < -0x80000000LL;
             if (!cxx() && !fixed && big) enum_ty = lo < 0 ? long_type : hi <= 0xffffffffLL ? uint_type : ulong_type;
+            if (!cxx() && !in_runtime() && id.sym < table_.size() && !table_[id.sym].empty()
+                && (contains(consts, id.sym) || !tu_main_lines_))
+                if (const Entry& was = table_[id.sym].back(); was.kind == EntryKind::EnumConst && !was.rt && was.depth == depth())
+                    fatal(id.loc(), "redefinition of '{}'", interner().name(id.sym));
             consts.push_back(id.sym);
             if (!cxx()) c_enum_values.push_back(v);
             if (cxx()) scope.push_back({id.sym, v});

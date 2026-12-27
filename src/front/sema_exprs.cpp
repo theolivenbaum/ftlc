@@ -1867,6 +1867,10 @@ Expr* Parser::binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
             fatal(loc, "comparison between distinct pointer types '{}' and '{}' lacks a cast",
                   Types::display(lt), Types::display(rt));
         }
+        if (const Expr* o = lt->is_ptr() ? r : l; !cxx() && !in_runtime() && lt->is_ptr() != rt->is_ptr() && o->ty->is_integer()
+            && Types::unqual(o->ty) != nullptr_type && !(o->kind == ExprKind::Int && o->ival == 0))
+            warning(Warn::PointerIntegerCompare, loc, "comparison between pointer and integer ('{}' and '{}')", Types::display(lt),
+                    Types::display(rt));
         if ((lt->is_ptr() || rt->is_ptr()) && l->kind == ExprKind::Int && r->kind == ExprKind::Int)
             return fold(bin(op, cmp_type(), int_lit(l->ival, ulong_type, l->loc), int_lit(r->ival, ulong_type, r->loc)));
         if (lt->is_ptr() || rt->is_ptr())

@@ -33,6 +33,11 @@ Expr* Parser::expression() {
     return e;
 }
 
+static bool has_const_member(const Type* t) {
+    while (t->kind == TypeKind::Array) t = t->base;
+    return t->is_struct() && t->sd && any_of(t->sd->fields, [](const Field& f) { return f.is_const || has_const_member(f.ty); });
+}
+
 void Parser::c_check_read_only(const Expr* l, const char* what) {
     if (l->kind == ExprKind::Deref && !in_runtime()) {
         const Expr* q = l->a->kind == ExprKind::Add || l->a->kind == ExprKind::Sub ? l->a->a : l->a;
@@ -46,15 +51,22 @@ void Parser::c_check_read_only(const Expr* l, const char* what) {
                 if (f.offset == u32(l->ival) && f.ty == l->ty)
                     fatal(l->loc, "{} of member '{}' in read-only object", what, String(interner().name(f.name)));
     }
+    if (l->ty->is_struct() && !in_runtime() && has_const_member(l->ty)) {
+        if (l->kind == ExprKind::Var)
+            permerror(Warn::ReadOnlyAssignment, l->loc, "{} of variable '{}' with read-only member", what,
+                      String(interner().name(l->var->name)));
+        else permerror(Warn::ReadOnlyAssignment, l->loc, "{} of location with read-only member", what);
+        return;
+    }
     if (in_runtime() || !c_const_obj(l)) return;
     if (!l->ty->is_ptr() && !is_sf(l->ty)) {
         if (l->kind == ExprKind::Var)
-            warning(Warn::ReadOnlyAssignment, l->loc, "{} of read-only variable '{}'", what,
+            permerror(Warn::ReadOnlyAssignment, l->loc, "{} of read-only variable '{}'", what,
                     String(interner().name(l->var->name)));
         else if (l->kind == ExprKind::Member && l->a->ty->is_struct() && l->a->ty->sd)
             for (const Field& f : l->a->ty->sd->fields)
                 if (f.is_const && f.offset == u32(l->ival) && f.ty == l->ty) {
-                    warning(Warn::ReadOnlyAssignment, l->loc, "{} of read-only member '{}'", what,
+                    permerror(Warn::ReadOnlyAssignment, l->loc, "{} of read-only member '{}'", what,
                             String(interner().name(f.name)));
                     break;
                 }

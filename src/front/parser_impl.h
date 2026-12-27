@@ -4086,6 +4086,7 @@ class Parser {
     }
     Expr* decay_slow(Expr* e);
     static bool same_type(Type* a, Type* b);
+    static bool c_conflicting(const Type* f, const Type* g);
     static bool same_visible_params(const Func* f, Type* fty);
     bool iter_member(const Func* f);
     Expr* this_base_obj(Type* base, SrcLoc loc);
