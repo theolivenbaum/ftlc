@@ -1,4 +1,302 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using Ftlc.Front;
+
 namespace Ftlc.IR;
-public sealed class Inst { }
-public sealed class Block { }
-public sealed class Function { }
+
+public enum Ty : byte { None, I32, I64, F32, F64 }
+
+/// <summary>What a load or store moves. Narrow integers extend to the instruction's type.</summary>
+public enum Mem : byte { I8, I16, I32, I64, F32, F64 }
+
+public enum Op : byte
+{
+    Const, FConst, Arg, Alloca, GlobalAddr, FuncAddr, TlsAddr, LabelAddr,
+    Load, Store,
+    Add, Sub, Mul, SDiv, UDiv, SRem, URem, And, Or, Xor, Shl, Sar, Shr, Rotl, MulHS, MulHU,
+    Neg, Not, Bswap, Clz, Ctz, Popcnt,
+    SExt, ZExt, Trunc, SExt8, ZExt8, SExt16, ZExt16,
+    Eq, Ne, Slt, Sle, Sgt, Sge, Ult, Ule, Ugt, Uge,
+    FAdd, FSub, FMul, FDiv, FNeg, FAbs, FSqrt, FCopysign, FRound, Fma, FMin, FMax,
+    FEq, FNe, FLt, FLe,
+    SIToF, UIToF, FToSI, FToUI, FExt, FTrunc, FBits, BitsF,
+    Select, Phi,
+    Call, Syscall, AsmOp, MemCopy, MemZero, VOp, VToInt, VSplat, VMov, Trap,
+    // terminators
+    Br, CondBr, Switch, JumpTable, IndirectBr, Ret, Unreachable,
+}
+
+/// <summary>An instruction, and the SSA value it makes. Operands are A, B, C, then Args.</summary>
+public sealed class Inst(Op op, Ty ty)
+{
+    public Op Op = op;
+    public Ty Ty = ty;
+    public Mem Mem;
+    public bool Signed, Volatile;
+    public Inst? A, B, C;
+    public Inst[]? Args;
+    /// <summary>Const: the value (I32: sign-extended). FConst: the bits. Load/Store: the offset. Alloca, MemCopy, MemZero:
+    /// the size. GlobalAddr: the addend.</summary>
+    public long Imm;
+    public Var? Sym;
+    public Func? Fn;
+    public Block[]? Targets;
+    public long[]? Cases;           // Switch: lo, hi pairs; Targets[0] is the default
+    public Block Block = null!;
+
+    // ---- scratch of the passes and the back end ----
+    public int Id;
+    public int Num;
+    public int Uses;
+    public Inst? Fwd;               // replaced by
+    public bool Mark;
+    public int Align;               // Alloca
+
+    public bool IsConst => Op == Op.Const;
+    public bool IsTerm => Op >= Op.Br;
+    public bool IsCmp => Op is >= Op.Eq and <= Op.Uge;
+    public bool IsFCmp => Op is >= Op.FEq and <= Op.FLe;
+    public bool Is64 => Ty is Ty.I64 or Ty.F64;
+
+    public int OpCount => (A != null ? 1 : 0) + (B != null ? 1 : 0) + (C != null ? 1 : 0) + (Args?.Length ?? 0);
+
+    /// <summary>What it was replaced by, in the end.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Inst Resolve() => Fwd == null ? this : ResolveSlow();
+
+    private Inst ResolveSlow()
+    {
+        Inst r = this;
+        while (r.Fwd != null) r = r.Fwd;
+        for (Inst x = this; x.Fwd != null && x.Fwd != r;) (x, x.Fwd) = (x.Fwd, r);
+        return r;
+    }
+
+    public void ResolveOps()
+    {
+        A = A?.Resolve();
+        B = B?.Resolve();
+        C = C?.Resolve();
+        if (Args is { } a) for (int k = 0; k < a.Length; k++) a[k] = a[k].Resolve();
+    }
+
+    /// <summary>Must stay although nothing uses its value.</summary>
+    public bool HasEffect => IsTerm || Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VOp
+        or Op.VSplat or Op.VMov or Op.Trap || (Op == Op.Load && Volatile);
+
+    /// <summary>The value depends on the operands alone.</summary>
+    public bool IsPure => Op is >= Op.Const and <= Op.LabelAddr and not (Op.Alloca or Op.Arg) or >= Op.Add and <= Op.Select;
+
+    public bool WritesMemory => Op is Op.Store or Op.Call or Op.Syscall or Op.AsmOp or Op.MemCopy or Op.MemZero or Op.VOp or Op.VSplat or Op.VMov;
+
+    public Inst Clone() => new(Op, Ty)
+    {
+        Mem = Mem, Signed = Signed, Volatile = Volatile, A = A, B = B, C = C, Args = (Inst[]?)Args?.Clone(), Imm = Imm, Sym = Sym, Fn = Fn,
+        Targets = (Block[]?)Targets?.Clone(), Cases = Cases, Align = Align,
+    };
+
+    public override string ToString()
+    {
+        var s = new StringBuilder();
+        if (Ty != Ty.None) s.Append($"%{Id} = ");
+        s.Append(Op);
+        if (Ty != Ty.None) s.Append('.').Append(Ty);
+        if (Op is Op.Load or Op.Store) s.Append('.').Append(Signed ? "s" : "").Append(Mem).Append(Volatile ? ".volatile" : "");
+        if (A != null) s.Append($" %{A.Id}");
+        if (B != null) s.Append($" %{B.Id}");
+        if (C != null) s.Append($" %{C.Id}");
+        if (Args != null) s.Append(" (").Append(string.Join(", ", Args.Select(a => "%" + a.Id))).Append(')');
+        if (Imm != 0 || Op is Op.Const or Op.FConst or Op.Arg) s.Append($" #{(Op == Op.FConst ? Ty == Ty.F32 ? BitConverter.Int32BitsToSingle((int)Imm) : BitConverter.Int64BitsToDouble(Imm) : Imm)}");
+        if (Sym != null) s.Append(" @").Append(Sym.Name);
+        if (Fn != null) s.Append(" @").Append(Fn.Name);
+        if (Cases != null) s.Append(" cases ").Append(string.Join(",", Cases));
+        if (Targets != null) s.Append(" -> ").Append(string.Join(", ", Targets.Select(b => "b" + b.Id)));
+        return s.ToString();
+    }
+}
+
+public sealed class Block
+{
+    public int Id;
+    public List<Inst> Insts = [];
+    public List<Block> Preds = [];
+    // ---- scratch ----
+    public int Order = -1;          // in reverse postorder; -1: unreachable
+    public Block? Idom;
+    public int DomDepth, DomIn, DomOut;
+    public int LoopDepth;
+    public Block? LoopHead;
+    public bool Mark;
+
+    public Inst Term => Insts[^1];
+    public bool Closed => Insts.Count > 0 && Insts[^1].IsTerm;
+    public ReadOnlySpan<Block> Succs => Insts.Count > 0 ? Insts[^1].Targets : default;
+
+    public bool Dominates(Block b) => DomIn <= b.DomIn && b.DomOut <= DomOut;
+
+    public Inst Add(Inst i) { i.Block = this; Insts.Add(i); return i; }
+}
+
+public sealed class Function
+{
+    public required string Name;
+    public required Func Source;
+    public List<Block> Blocks = [];     // the first is the entry
+    public Ty Ret;
+    public Ty[] Params = [];
+    public bool NoPromote;              // calls setjmp: locals stay in memory
+    public bool HasLabels;              // the address of a block is taken
+    public Block?[] LabelBlocks = [];
+    public int NextBlock;
+
+    public Block Entry => Blocks[0];
+
+    public Block NewBlock()
+    {
+        var b = new Block { Id = NextBlock++ };
+        Blocks.Add(b);
+        return b;
+    }
+
+    /// <summary>Drops unreachable blocks, orders the rest in reverse postorder, and rebuilds predecessor lists; phi
+    /// operands follow their predecessors.</summary>
+    public void Rebuild()
+    {
+        foreach (Block b in Blocks) { b.Order = -1; b.Mark = false; }
+        var order = new List<Block>(Blocks.Count);
+        var stack = new Stack<(Block B, int Next)>();
+        Entry.Mark = true;
+        stack.Push((Entry, 0));
+        while (stack.Count > 0)
+        {
+            var (b, n) = stack.Pop();
+            ReadOnlySpan<Block> s = b.Succs;
+            // Last successor first, so that the first one follows its block.
+            while (n < s.Length && s[s.Length - 1 - n].Mark) n++;
+            if (n == s.Length) { order.Add(b); continue; }
+            stack.Push((b, n + 1));
+            Block t = s[s.Length - 1 - n];
+            t.Mark = true;
+            stack.Push((t, 0));
+        }
+        order.Reverse();
+        for (int k = 0; k < order.Count; k++) order[k].Order = k;
+        var preds = new List<Block>[order.Count];
+        for (int k = 0; k < preds.Length; k++) preds[k] = [];
+        foreach (Block b in order)
+            foreach (Block s in b.Succs)
+                if (!preds[s.Order].Contains(b)) preds[s.Order].Add(b);
+        foreach (Block b in order)
+        {
+            List<Block> now = preds[b.Order];
+            if (b.Insts.Count > 0 && b.Insts[0].Op == Op.Phi && !now.SequenceEqual(b.Preds))
+                foreach (Inst i in b.Insts)
+                {
+                    if (i.Op != Op.Phi) break;
+                    var a = new Inst[now.Count];
+                    for (int k = 0; k < a.Length; k++)
+                    {
+                        int at = b.Preds.IndexOf(now[k]);
+                        if (at < 0) throw new InvalidOperationException($"{Name}: b{b.Id} has a new predecessor b{now[k].Id} without a phi operand");
+                        a[k] = i.Args![at];
+                    }
+                    i.Args = a;
+                }
+            b.Preds = now;
+        }
+        Blocks = order;
+    }
+
+    /// <summary>Dominators (Cooper, Harvey, Kennedy) and natural loops. After <see cref="Rebuild"/>.</summary>
+    public void Dominators()
+    {
+        foreach (Block b in Blocks) { b.Idom = null; b.LoopDepth = 0; b.LoopHead = null; }
+        Entry.Idom = Entry;
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (int k = 1; k < Blocks.Count; k++)
+            {
+                Block b = Blocks[k];
+                Block? d = null;
+                foreach (Block p in b.Preds)
+                {
+                    if (p.Idom == null) continue;
+                    if (d == null) { d = p; continue; }
+                    Block x = p;
+                    while (x != d)
+                    {
+                        while (x.Order > d.Order) x = x.Idom!;
+                        while (d.Order > x.Order) d = d.Idom!;
+                    }
+                }
+                if (b.Idom != d) { b.Idom = d; changed = true; }
+            }
+        }
+        var kids = new List<Block>[Blocks.Count];
+        for (int k = 1; k < Blocks.Count; k++) (kids[Blocks[k].Idom!.Order] ??= []).Add(Blocks[k]);
+        int clock = 0;
+        var stack = new Stack<(Block, bool)>();
+        stack.Push((Entry, false));
+        Entry.DomDepth = 0;
+        while (stack.Count > 0)
+        {
+            var (b, done) = stack.Pop();
+            if (done) { b.DomOut = clock++; continue; }
+            b.DomIn = clock++;
+            stack.Push((b, true));
+            if (kids[b.Order] is { } l) foreach (Block c in l) { c.DomDepth = b.DomDepth + 1; stack.Push((c, false)); }
+        }
+        // Loops, from the innermost header out: a header's order is greater than that of the loop around it.
+        var work = new Stack<Block>();
+        for (int k = Blocks.Count - 1; k >= 0; k--)
+        {
+            Block h = Blocks[k];
+            foreach (Block p in h.Preds) if (h.Dominates(p)) work.Push(p);
+            if (work.Count == 0) continue;
+            var body = new HashSet<Block> { h };
+            while (work.TryPop(out Block? b))
+            {
+                if (!body.Add(b)) continue;
+                foreach (Block p in b.Preds) work.Push(p);
+            }
+            foreach (Block b in body) { b.LoopDepth++; b.LoopHead ??= h; }
+        }
+    }
+
+    public void Renumber()
+    {
+        int n = 0;
+        foreach (Block b in Blocks) foreach (Inst i in b.Insts) i.Id = n++;
+    }
+
+    public void ResolveAll()
+    {
+        foreach (Block b in Blocks) foreach (Inst i in b.Insts) i.ResolveOps();
+    }
+
+    public void CountUses()
+    {
+        foreach (Block b in Blocks) foreach (Inst i in b.Insts) i.Uses = 0;
+        foreach (Block b in Blocks)
+            foreach (Inst i in b.Insts)
+            {
+                if (i.A != null) i.A.Uses++;
+                if (i.B != null) i.B.Uses++;
+                if (i.C != null) i.C.Uses++;
+                if (i.Args != null) foreach (Inst a in i.Args) a.Uses++;
+            }
+    }
+
+    public override string ToString()
+    {
+        Renumber();
+        var s = new StringBuilder($"function {Name}\n");
+        foreach (Block b in Blocks)
+        {
+            s.Append($"b{b.Id}: ; preds {string.Join(", ", b.Preds.Select(p => "b" + p.Id))}{(b.LoopDepth > 0 ? $" depth {b.LoopDepth}" : "")}\n");
+            foreach (Inst i in b.Insts) s.Append("  ").Append(i).Append('\n');
+        }
+        return s.ToString();
+    }
+}

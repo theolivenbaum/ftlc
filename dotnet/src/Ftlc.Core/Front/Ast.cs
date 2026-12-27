@@ -166,10 +166,11 @@ public sealed class Var
     public int GlobalIndex = -1;    // in the module
     public IR.Inst? Slot;           // a local's
     public Var? Fallback;           // the runtime's variable that a declaration without a definition means
+    public Var Resolved => !Defined && Fallback != null ? Fallback : this;
 }
 
 /// <summary>An address stored in static data: of one of a variable, a function, or a string; plus an addend.</summary>
-public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend);
+public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null);
 
 public sealed class Func
 {
@@ -185,9 +186,9 @@ public sealed class Func
     public int[] ParamNames = [];
     public Var? VaPtr;              // the hidden parameter of a variadic function: its arguments' slots
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
-    public int LabelAddrs;
+    public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
     public Func? Fallback;          // the runtime's function that a declaration without a definition means
-    public IR.Function? Ir;
+    public Func Resolved => !HasBody && Fallback != null ? Fallback : this;
 }
 
 public enum ExprKind : byte
@@ -230,7 +231,7 @@ public enum StmtKind : byte
     Block, Expr, Decl, If, While, DoWhile, For, Return, Break, Continue, Switch, Case, Default, Empty, Goto, Label, GotoPtr, Asm,
 }
 
-public sealed class LabelDef { public string Name = ""; public bool Defined; public int Pos; public IR.Block? Block; public int AddrId = -1; }
+public sealed class LabelDef { public string Name = ""; public bool Defined; public int Pos; public IR.Block? Block; public int AddrId = -1; public Func? Owner; }
 
 public sealed class Stmt(StmtKind kind, int pos)
 {

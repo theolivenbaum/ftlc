@@ -1,0 +1,1182 @@
+using System.Runtime.InteropServices;
+using Ftlc.Front;
+using Ftlc.Support;
+
+namespace Ftlc.IR;
+
+/// <summary>Typed trees to IR, one function at a time. Locals are allocas; memory-class values (structs, long double,
+/// __int128) are represented by their address.</summary>
+public sealed class Lower
+{
+    private readonly SourceMap _map;
+    private readonly Func<string, Func> _runtime;
+    private Function _f = null!;
+    private Func _src = null!;
+    private Block _b = null!;
+    private Inst? _sret;
+    private Inst? _allocaMark;
+    private int _allocas;
+
+    private sealed class Scope
+    {
+        public Block? Break, Continue;
+        public Inst? VlaMark;       // set by a block with a variable-length array: released on the way out
+    }
+
+    private readonly Stack<Scope> _scopes = new();
+
+    public Lower(SourceMap map, Func<string, Func> runtime) => (_map, _runtime) = (map, runtime);
+
+    private CompileError Unsupported(int pos, string what) => _map.Error(pos, $"FTLC does not support {what} yet (C# port)");
+
+    public static Ty TyOf(CType t) => t.Kind switch
+    {
+        TypeKind.Void => Ty.None,
+        TypeKind.Float => Ty.F32,
+        TypeKind.Double => Ty.F64,
+        _ => t.IsMemory ? Ty.I64 : t.Size <= 4 && t.Kind != TypeKind.Func ? Ty.I32 : Ty.I64,
+    };
+
+    private static Mem MemOf(CType t) => t.Kind switch
+    {
+        TypeKind.Float => Mem.F32,
+        TypeKind.Double => Mem.F64,
+        _ => t.Size switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, _ => Mem.I64 },
+    };
+
+    // ---- building ----
+
+    private Inst Emit(Op op, Ty ty, Inst? a = null, Inst? b = null, Inst? c = null, long imm = 0) =>
+        _b.Add(new Inst(op, ty) { A = a, B = b, C = c, Imm = imm });
+
+    private Inst I32(long v) => Emit(Op.Const, Ty.I32, imm: (int)v);
+    private Inst I64(long v) => Emit(Op.Const, Ty.I64, imm: v);
+    private Inst Int(Ty t, long v) => t == Ty.I32 ? I32(v) : I64(v);
+
+    private Inst Float(Ty t, double v) =>
+        Emit(Op.FConst, t, imm: t == Ty.F32 ? BitConverter.SingleToInt32Bits((float)v) : BitConverter.DoubleToInt64Bits(v));
+
+    private Block NewBlock() => _f.NewBlock();
+
+    private void Go(Block to)
+    {
+        if (!_b.Closed) _b.Add(new Inst(Op.Br, Ty.None) { Targets = [to] });
+    }
+
+    private void Start(Block b) => _b = b;
+
+    private void CondGo(Inst c, Block t, Block f)
+    {
+        if (!_b.Closed) _b.Add(new Inst(Op.CondBr, Ty.None) { A = c, Targets = [t, f] });
+    }
+
+    private Inst Alloca(long size, int align)
+    {
+        var i = new Inst(Op.Alloca, Ty.I64) { Imm = size, Align = Math.Max(align, 1), Block = _f.Entry };
+        _f.Entry.Insts.Insert(_allocas++, i);
+        return i;
+    }
+
+    private Inst Offset(Inst a, long off) => off == 0 ? a : Emit(Op.Add, Ty.I64, a, I64(off));
+
+    private Inst Load(Inst addr, CType t, long off = 0)
+    {
+        if (t.IsMemory) return Offset(addr, off);
+        Inst i = Emit(Op.Load, TyOf(t), addr, imm: off);
+        i.Mem = MemOf(t);
+        i.Signed = t.IsInteger && !t.IsUnsigned;
+        i.Volatile = t.Volatile;
+        return i;
+    }
+
+    private void Store(Inst addr, Inst v, CType t, long off = 0)
+    {
+        if (t.IsMemory)
+        {
+            Copy(Offset(addr, off), v, t.Size);
+            return;
+        }
+        Inst i = Emit(Op.Store, Ty.None, addr, v, imm: off);
+        i.Mem = MemOf(t);
+        i.Volatile = t.Volatile;
+    }
+
+    private void Copy(Inst to, Inst from, long size)
+    {
+        if (size <= 0 || to == from) return;
+        if (size > 256) CallRuntime("memcpy", to, from, I64(size));
+        else Emit(Op.MemCopy, Ty.None, to, from, imm: size);
+    }
+
+    private Inst Temp(CType t) => Alloca(t.Size, t.Align);
+
+    // ---- functions ----
+
+    public Function Run(Func src)
+    {
+        _src = src;
+        CType ret = src.Ty.Base!;
+        _f = new Function { Name = src.Name, Source = src, NoPromote = src.CallsSetjmp, HasLabels = src.HasLabelAddr, LabelBlocks = new Block?[src.AddrLabels.Count] };
+        _scopes.Clear();
+        _allocas = 0;
+        _sret = _allocaMark = null;
+        _b = _f.NewBlock();
+        foreach (LabelDef l in src.AddrLabels) _f.LabelBlocks[l.AddrId] = LabelBlock(l);
+        var ps = new List<Ty>();
+        bool memRet = ret.IsMemory;
+        _f.Ret = memRet ? Ty.None : TyOf(ret);
+        Inst Arg(Ty t)
+        {
+            ps.Add(t);
+            return Emit(Op.Arg, t, imm: ps.Count - 1);
+        }
+        if (memRet) _sret = Arg(Ty.I64);
+        Inst? va = src.VaPtr != null ? Arg(Ty.I64) : null;
+        var args = src.Params.Select(p => Arg(TyOf(p.Ty))).ToList();
+        for (int k = 0; k < args.Count; k++)
+        {
+            Var p = src.Params[k];
+            // A memory-class parameter arrives as the address of a copy that is the callee's.
+            if (p.Ty.IsMemory) { p.Slot = args[k]; continue; }
+            p.Slot = Alloca(p.Ty.Size, Math.Max(p.Ty.Align, p.Align));
+            Store(p.Slot, args[k], p.Ty.Unq);
+        }
+        if (va != null)
+        {
+            src.VaPtr!.Slot = Alloca(8, 8);
+            Store(src.VaPtr.Slot, va, src.VaPtr.Ty);
+        }
+        foreach (Var v in src.Locals) v.Slot = null;
+        if (src.UsesVla || src.UsesAlloca) _allocaMark = CallRuntime("__ftl_alloca_mark");
+        Statement(src.Body!);
+        if (!_b.Closed)
+        {
+            // Falling off the end: 0 for main; otherwise the caller must not use the value.
+            Release();
+            Emit(Op.Ret, Ty.None, _f.Ret == Ty.None ? null : _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0));
+        }
+        foreach (Block b in _f.Blocks) if (!b.Closed) b.Add(new Inst(Op.Unreachable, Ty.None));
+        _f.Params = [.. ps];
+        _f.Rebuild();
+        return _f;
+    }
+
+    private void Release()
+    {
+        if (_allocaMark != null) CallRuntime("__ftl_alloca_release", _allocaMark);
+    }
+
+    private Inst SlotOf(Var v)
+    {
+        if (v.Slot != null) return v.Slot;
+        return v.Slot = v.Ty.IsVla ? Alloca(8, 8) : Alloca(v.Ty.Size, Math.Max(v.Ty.Align, v.Align));
+    }
+
+    private Inst VarAddr(Var v)
+    {
+        if (!v.Global) return v.Ty.IsVla ? Emit(Op.Load, Ty.I64, SlotOf(v)).With(Mem.I64) : SlotOf(v);
+        if (!v.Defined && v.Fallback != null) v = v.Fallback;
+        if (!v.Defined && v.Data == null) throw new CompileError($"error: undefined symbol '{v.Name}'");
+        Inst i = Emit(v.Tls ? Op.TlsAddr : Op.GlobalAddr, Ty.I64);
+        i.Sym = v;
+        return i;
+    }
+
+    // ---- statements ----
+
+    private void Statement(Stmt s)
+    {
+        switch (s.Kind)
+        {
+            case StmtKind.Block:
+            {
+                Scope? scope = null;
+                if (s.HasVla) _scopes.Push(scope = new Scope { VlaMark = CallRuntime("__ftl_alloca_mark") });
+                foreach (Stmt x in CollectionsMarshal.AsSpan(s.Items)) Statement(x);
+                if (scope != null)
+                {
+                    _scopes.Pop();
+                    if (!_b.Closed) CallRuntime("__ftl_alloca_release", scope.VlaMark!);
+                }
+                return;
+            }
+            case StmtKind.Empty: return;
+            case StmtKind.Expr: Discard(s.E!); return;
+            case StmtKind.Decl: Declare(s); return;
+            case StmtKind.Asm:
+            {
+                foreach (Expr a in s.E!.Args)
+                    if (a.Kind == ExprKind.Assign) Value(a);
+                    else if (!a.IsLvalue || a.Kind != ExprKind.Var) Value(a);
+                Emit(Op.AsmOp, Ty.I64, I64(0), I64(0), I64(0), AsmKind.Barrier);
+                return;
+            }
+            case StmtKind.If:
+            {
+                if (s.E!.Kind == ExprKind.Int && _b.Closed is false)
+                {
+                    // Both arms may hold labels: the one not taken is reached only through them.
+                    Block after = NewBlock(), dead = NewBlock();
+                    Stmt? live = s.E.I != 0 ? s.Body : s.Else, other = s.E.I != 0 ? s.Else : s.Body;
+                    if (live != null) Statement(live);
+                    Go(after);
+                    Start(dead);
+                    if (other != null) Statement(other);
+                    Go(after);
+                    Start(after);
+                    return;
+                }
+                Block t = NewBlock(), f = NewBlock(), end = s.Else == null ? f : NewBlock();
+                Branch(s.E!, t, f);
+                Start(t);
+                Statement(s.Body!);
+                Go(end);
+                if (s.Else != null)
+                {
+                    Start(f);
+                    Statement(s.Else);
+                    Go(end);
+                }
+                Start(end);
+                return;
+            }
+            case StmtKind.While or StmtKind.For:
+            {
+                if (s.Init != null) Statement(s.Init);
+                Block body = NewBlock(), step = NewBlock(), end = NewBlock();
+                // Tested once before the loop and then at its bottom, unless the condition is large or cannot be
+                // lowered twice.
+                int budget = 24;
+                bool twice = s.E == null || Repeatable(s.E, ref budget);
+                Block test = twice ? body : NewBlock();
+                Go(twice && s.E != null ? test = NewBlock() : test);
+                Start(test);
+                if (s.E != null) Branch(s.E, body, end);
+                if (twice) test = body;
+                _scopes.Push(new Scope { Break = end, Continue = step });
+                Start(body);
+                Statement(s.Body!);
+                Go(step);
+                _scopes.Pop();
+                Start(step);
+                if (s.Step != null) Discard(s.Step);
+                if (twice && s.E != null) Branch(s.E, body, end); else Go(test);
+                Start(end);
+                return;
+            }
+            case StmtKind.DoWhile:
+            {
+                Block body = NewBlock(), test = NewBlock(), end = NewBlock();
+                Go(body);
+                _scopes.Push(new Scope { Break = end, Continue = test });
+                Start(body);
+                Statement(s.Body!);
+                Go(test);
+                _scopes.Pop();
+                Start(test);
+                Branch(s.E!, body, end);
+                Start(end);
+                return;
+            }
+            case StmtKind.Break or StmtKind.Continue:
+            {
+                Inst? mark = null;
+                foreach (Scope c in _scopes)
+                {
+                    if (c.VlaMark != null) mark = c.VlaMark;
+                    if ((s.Kind == StmtKind.Break ? c.Break : c.Continue) is not { } to) continue;
+                    if (!_b.Closed && mark != null) CallRuntime("__ftl_alloca_release", mark);
+                    Go(to);
+                    Start(NewBlock());
+                    return;
+                }
+                throw new InvalidOperationException("break without a loop");
+            }
+            case StmtKind.Return:
+            {
+                Inst? v = null;
+                if (s.E != null)
+                {
+                    if (_sret != null) ValueInto(s.E, _sret);
+                    else
+                    {
+                        v = Value(s.E);
+                        if (_f.Ret == Ty.None) v = null;
+                    }
+                }
+                else if (_f.Ret != Ty.None) v = _f.Ret is Ty.F32 or Ty.F64 ? Float(_f.Ret, 0) : Int(_f.Ret, 0);
+                Release();
+                Emit(Op.Ret, Ty.None, v);
+                Start(NewBlock());
+                return;
+            }
+            case StmtKind.Goto:
+                Go(LabelBlock(s.Label!));
+                Start(NewBlock());
+                return;
+            case StmtKind.Label:
+            {
+                Block b = LabelBlock(s.Label!);
+                Go(b);
+                Start(b);
+                Statement(s.Body!);
+                return;
+            }
+            case StmtKind.GotoPtr:
+            {
+                Inst a = Value(s.E!);
+                _b.Add(new Inst(Op.IndirectBr, Ty.None) { A = a, Targets = _f.LabelBlocks! });
+                Start(NewBlock());
+                return;
+            }
+            case StmtKind.Switch: Switch(s); return;
+            case StmtKind.Case or StmtKind.Default:
+                s.Block ??= NewBlock();
+                Go(s.Block);
+                Start(s.Block);
+                Statement(s.Body!);
+                return;
+            default: throw new InvalidOperationException(s.Kind.ToString());
+        }
+    }
+
+    private static bool Repeatable(Expr e, ref int budget)
+    {
+        if (--budget < 0 || e.Kind is ExprKind.StmtExpr or ExprKind.CompoundLit or ExprKind.LabelAddr) return false;
+        if (e.A != null && !Repeatable(e.A, ref budget)) return false;
+        if (e.B != null && !Repeatable(e.B, ref budget)) return false;
+        if (e.C != null && !Repeatable(e.C, ref budget)) return false;
+        foreach (Expr a in e.Args) if (!Repeatable(a, ref budget)) return false;
+        return true;
+    }
+
+    private Block LabelBlock(LabelDef l) => l.Block ??= NewBlock();
+
+    private void Switch(Stmt s)
+    {
+        Inst v = Value(s.E!);
+        Block end = NewBlock();
+        var targets = new List<Block> { end };
+        var cases = new List<long>();
+        foreach (Stmt c in s.Cases!)
+        {
+            c.Block = NewBlock();
+            if (c.Kind == StmtKind.Default) { targets[0] = c.Block; continue; }
+            targets.Add(c.Block);
+            cases.Add(c.Lo);
+            cases.Add(c.Hi);
+        }
+        if (!_b.Closed) _b.Add(new Inst(Op.Switch, Ty.None) { A = v, Targets = [.. targets], Cases = [.. cases], Signed = !s.E!.Ty.IsUnsigned });
+        Start(NewBlock());
+        _scopes.Push(new Scope { Break = end });
+        Statement(s.Body!);
+        _scopes.Pop();
+        Go(end);
+        Start(end);
+    }
+
+    private void Declare(Stmt s)
+    {
+        Var v = s.V!;
+        if (v.Ty.IsVla)
+        {
+            Inst size = Value(s.E!);
+            Inst p = CallRuntime("__ftl_alloca", size, I64(Math.Max(16, Math.Max(v.Align, v.Ty.Align))))!;
+            Emit(Op.Store, Ty.None, SlotOf(v), p).Mem = Mem.I64;
+            if (s.Lo != 0) CallRuntime("memset", p, I32(0), size);
+            return;
+        }
+        Inst slot = SlotOf(v);
+        if (s.E == null) return;
+        if (s.E.Kind == ExprKind.Init) InitInto(slot, v.Ty, s.E.Items!);
+        else ValueInto(s.E, slot, v.Ty);
+    }
+
+    private static bool IsZero(Expr e) => e.Kind switch
+    {
+        ExprKind.Int => e.I == 0,
+        ExprKind.Float => BitConverter.DoubleToInt64Bits(e.F) == 0,
+        ExprKind.LdConst => e.L == default,
+        ExprKind.Cast => e.Ty.IsScalar && e.A!.Kind == ExprKind.Int && e.A.I == 0,
+        _ => false,
+    };
+
+    private void InitInto(Inst to, CType t, List<InitItem> items)
+    {
+        long covered = 0;
+        bool bits = false;
+        foreach (InitItem i in items) { covered += i.Ty.Size; bits |= i.Bits != null; }
+        bool zeroed = covered < t.Size || bits || items.Count(i => IsZero(i.Value)) > 4;
+        if (zeroed && t.Size > 256) CallRuntime("memset", to, I32(0), I64(t.Size));
+        else if (zeroed && t.Size > 0) Emit(Op.MemZero, Ty.None, to, imm: t.Size);
+        foreach (InitItem i in items)
+        {
+            if (i.Bits != null) { StoreBits(to, i.Offset, i.Bits, Value(i.Value)); continue; }
+            // A later item for the same place (a designator again) must still overwrite, even with zero.
+            if (zeroed && IsZero(i.Value) && !Overwrites(items, i)) continue;
+            if (i.Value.Kind == ExprKind.Str && i.Ty.Kind == TypeKind.Array)
+            {
+                byte[] d = i.Value.V!.Data!;
+                if (d.Length <= 32)
+                {
+                    int k = 0;
+                    for (; k + 8 <= d.Length; k += 8) Emit(Op.Store, Ty.None, to, I64(BitConverter.ToInt64(d, k)), imm: i.Offset + k).Mem = Mem.I64;
+                    if (k + 4 <= d.Length) { Emit(Op.Store, Ty.None, to, I32(BitConverter.ToInt32(d, k)), imm: i.Offset + k).Mem = Mem.I32; k += 4; }
+                    for (; k < d.Length; k++) Emit(Op.Store, Ty.None, to, I32((sbyte)d[k]), imm: i.Offset + k).Mem = Mem.I8;
+                }
+                else Copy(Offset(to, i.Offset), VarAddr(i.Value.V), i.Ty.Size);
+                continue;
+            }
+            if (i.Ty.IsMemory) ValueInto(i.Value, Offset(to, i.Offset));
+            else Store(to, Value(i.Value), i.Ty.Unq, i.Offset);
+        }
+    }
+
+    private static bool Overwrites(List<InitItem> items, InitItem x)
+    {
+        foreach (InitItem i in items)
+        {
+            if (i == x) return false;
+            if (i.Offset < x.Offset + x.Ty.Size && x.Offset < i.Offset + i.Ty.Size) return true;
+        }
+        return false;
+    }
+
+    // ---- values ----
+
+    /// <summary>For side effects only.</summary>
+    private void Discard(Expr e)
+    {
+        switch (e.Kind)
+        {
+            case ExprKind.Comma: Discard(e.A!); Discard(e.B!); return;
+            case ExprKind.Cast when e.Ty.Kind == TypeKind.Void || !e.A!.Ty.IsMemory: Discard(e.A!); return;
+            case ExprKind.Cond:
+            {
+                Block t = NewBlock(), f = NewBlock(), end = NewBlock();
+                Branch(e.A!, t, f);
+                Start(t); Discard(e.B!); Go(end);
+                Start(f); Discard(e.C!); Go(end);
+                Start(end);
+                return;
+            }
+            case ExprKind.IncDec when e.Post && !e.A!.Ty.IsMemory:
+                IncDec(e, false);
+                return;
+        }
+        Value(e);
+    }
+
+    private void Branch(Expr c, Block t, Block f)
+    {
+        switch (c.Kind)
+        {
+            case ExprKind.Int: Go(c.I != 0 ? t : f); return;
+            case ExprKind.LogNot: Branch(c.A!, f, t); return;
+            case ExprKind.LogAnd:
+            {
+                Block m = NewBlock();
+                Branch(c.A!, m, f);
+                Start(m);
+                Branch(c.B!, t, f);
+                return;
+            }
+            case ExprKind.LogOr:
+            {
+                Block m = NewBlock();
+                Branch(c.A!, t, m);
+                Start(m);
+                Branch(c.B!, t, f);
+                return;
+            }
+        }
+        CondGo(Value(c), t, f);
+    }
+
+    /// <summary>Where an lvalue (or any memory-class value) is.</summary>
+    private Inst Addr(Expr e)
+    {
+        switch (e.Kind)
+        {
+            case ExprKind.Var or ExprKind.Str: return VarAddr(e.V!);
+            case ExprKind.Deref: return Value(e.A!);
+            case ExprKind.Member: return Offset(Addr(e.A!), e.Fld!.Offset);
+            case ExprKind.CompoundLit:
+                if (e.V!.Global) return VarAddr(e.V);
+                InitInto(SlotOf(e.V), e.Ty, e.Items!);
+                return SlotOf(e.V);
+            case ExprKind.Cast when e.Ty.IsPtr && e.A!.IsLvalue: return Addr(e.A!);
+            default:
+                if (e.Ty.IsMemory) return Value(e);
+                throw new InvalidOperationException("not an lvalue: " + e.Kind);
+        }
+    }
+
+    /// <summary>The value into memory at <paramref name="to"/>; for calls and initializers without a copy between.</summary>
+    private void ValueInto(Expr e, Inst to, CType? t = null)
+    {
+        t ??= e.Ty.Unq;
+        if (!t.IsMemory) { Store(to, Value(e), t); return; }
+        // Straight into the target only when the expression cannot see it: a fresh temporary otherwise.
+        Store(to, Value(e), t.Unq);
+    }
+
+    private Inst Value(Expr e)
+    {
+        CType t = e.Ty;
+        switch (e.Kind)
+        {
+            case ExprKind.Int:
+                return t.Is128 ? Wide(e, I64(e.I), I64(t.IsUnsigned ? 0 : e.I >> 63)) : Int(TyOf(t), e.I);
+            case ExprKind.Float: return Float(TyOf(t), e.F);
+            case ExprKind.LdConst:
+            {
+                Inst s = Temp(t);
+                Emit(Op.Store, Ty.None, s, I64((long)e.L.M)).Mem = Mem.I64;
+                Emit(Op.Store, Ty.None, s, I64(e.L.Se), imm: 8).Mem = Mem.I64;
+                return s;
+            }
+            case ExprKind.FuncRef: return FuncAddr(e.Fn!, e.Pos);
+            case ExprKind.Decay or ExprKind.AddrOf: return Addr(e.A!);
+            case ExprKind.LabelAddr:
+                return Emit(Op.LabelAddr, Ty.I64, imm: e.Label!.AddrId);
+            case ExprKind.Var or ExprKind.Deref or ExprKind.Str or ExprKind.CompoundLit: return Load(Addr(e), t);
+            case ExprKind.Member:
+            {
+                if (e.Fld!.BitWidth > 0) return LoadBits(Addr(e.A!), e.Fld, t);
+                return Load(Addr(e.A!), t, e.Fld.Offset);
+            }
+            case ExprKind.Comma: Discard(e.A!); return Value(e.B!);
+            case ExprKind.StmtExpr:
+                Statement(e.Body!);
+                return e.A == null ? I32(0) : Value(e.A);
+            case ExprKind.LogNot: return Emit(Op.Eq, Ty.I32, Value(e.A!), I32(0));
+            case ExprKind.LogAnd or ExprKind.LogOr:
+            {
+                Block one = NewBlock(), zero = NewBlock(), end = NewBlock();
+                Inst slot = Alloca(4, 4);
+                Branch(e, one, zero);
+                Start(one); Emit(Op.Store, Ty.None, slot, I32(1)).Mem = Mem.I32; Go(end);
+                Start(zero); Emit(Op.Store, Ty.None, slot, I32(0)).Mem = Mem.I32; Go(end);
+                Start(end);
+                return Emit(Op.Load, Ty.I32, slot).With(Mem.I32);
+            }
+            case ExprKind.Cond:
+            {
+                Block a = NewBlock(), b = NewBlock(), end = NewBlock();
+                Branch(e.A!, a, b);
+                if (t.Kind == TypeKind.Void)
+                {
+                    Start(a); Discard(e.B!); Go(end);
+                    Start(b); Discard(e.C!); Go(end);
+                    Start(end);
+                    return I32(0);
+                }
+                // Of memory-class values the address: whichever it is, it stays valid.
+                Ty ty = TyOf(t);
+                Inst slot = Alloca(ty is Ty.I32 or Ty.F32 ? 4 : 8, 8);
+                Mem m = ty switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, _ => Mem.F64 };
+                Start(a); Inst va = Value(e.B!); Emit(Op.Store, Ty.None, slot, va).Mem = m; Go(end);
+                Start(b); Inst vb = Value(e.C!); Emit(Op.Store, Ty.None, slot, vb).Mem = m; Go(end);
+                Start(end);
+                return Emit(Op.Load, ty, slot).With(m);
+            }
+            case ExprKind.Assign: return Assign(e);
+            case ExprKind.AssignOp: return AssignOp(e);
+            case ExprKind.IncDec: return IncDec(e, e.Post);
+            case ExprKind.Call: return Call(e);
+            case ExprKind.Cast: return Convert(Value(e.A!), e.A!.Ty.Unq, t.Unq, e);
+            case ExprKind.Builtin: return Builtin(e);
+            case ExprKind.VaArg: return VaArg(e);
+            case ExprKind.Neg:
+                if (t.Is128) return Arith128(ExprKind.Sub, Pair(I64(0), I64(0)), Value(e.A!), t, e.Pos);
+                if (t.Kind == TypeKind.LDouble) return LdNeg(Value(e.A!));
+                return Emit(t.IsFloat ? Op.FNeg : Op.Neg, TyOf(t), Value(e.A!));
+            case ExprKind.BitNot:
+                if (t.Is128)
+                {
+                    Inst a = Value(e.A!);
+                    return Pair(Emit(Op.Not, Ty.I64, Lo(a)), Emit(Op.Not, Ty.I64, Hi(a)));
+                }
+                return Emit(Op.Not, TyOf(t), Value(e.A!));
+            default:
+            {
+                Inst a = Value(e.A!);
+                Inst b = Value(e.B!);
+                return Arith(e.Kind, a, b, e.A!.Ty.Unq, e.Pos);
+            }
+        }
+    }
+
+    private Inst Arith(ExprKind k, Inst a, Inst b, CType t, int pos)
+    {
+        if (t.Is128) return Arith128(k, a, b, t, pos);
+        if (t.Kind == TypeKind.LDouble) return ArithLd(k, a, b);
+        Ty ty = TyOf(t);
+        bool u = t.IsUnsigned;
+        if (t.IsFloat)
+        {
+            switch (k)
+            {
+                case ExprKind.Add: return Emit(Op.FAdd, ty, a, b);
+                case ExprKind.Sub: return Emit(Op.FSub, ty, a, b);
+                case ExprKind.Mul: return Emit(Op.FMul, ty, a, b);
+                case ExprKind.Div: return Emit(Op.FDiv, ty, a, b);
+                case ExprKind.Eq: return Emit(Op.FEq, Ty.I32, a, b);
+                case ExprKind.Ne: return Emit(Op.FNe, Ty.I32, a, b);
+                case ExprKind.Lt: return Emit(Op.FLt, Ty.I32, a, b);
+                case ExprKind.Le: return Emit(Op.FLe, Ty.I32, a, b);
+                case ExprKind.Gt: return Emit(Op.FLt, Ty.I32, b, a);
+                case ExprKind.Ge: return Emit(Op.FLe, Ty.I32, b, a);
+            }
+        }
+        Op op = k switch
+        {
+            ExprKind.Add => Op.Add, ExprKind.Sub => Op.Sub, ExprKind.Mul => Op.Mul, ExprKind.Div => u ? Op.UDiv : Op.SDiv,
+            ExprKind.Rem => u ? Op.URem : Op.SRem, ExprKind.BitAnd => Op.And, ExprKind.BitOr => Op.Or, ExprKind.BitXor => Op.Xor,
+            ExprKind.Shl => Op.Shl, ExprKind.Shr => u ? Op.Shr : Op.Sar, ExprKind.Eq => Op.Eq, ExprKind.Ne => Op.Ne,
+            ExprKind.Lt => u ? Op.Ult : Op.Slt, ExprKind.Le => u ? Op.Ule : Op.Sle, ExprKind.Gt => u ? Op.Ugt : Op.Sgt,
+            ExprKind.Ge => u ? Op.Uge : Op.Sge, _ => throw new InvalidOperationException(k.ToString()),
+        };
+        return Emit(op, op is >= Op.Eq and <= Op.Uge ? Ty.I32 : ty, a, b);
+    }
+
+    // ---- conversions ----
+
+    private Inst Convert(Inst v, CType from, CType to, Expr e)
+    {
+        if (to.Kind == TypeKind.Void) return v;
+        if (from.Kind == to.Kind && !(e.A is { Kind: ExprKind.Member, Fld.BitWidth: > 0 })) return v;
+        if (from.IsMemory || to.IsMemory)
+        {
+            if (from.Is128 && to.Is128) return v;
+            if (from.Kind == TypeKind.Struct || to.Kind == TypeKind.Struct) return v;
+            return ConvertWide(v, from, to);
+        }
+        Ty tt = TyOf(to);
+        if (to.Kind == TypeKind.Bool)
+            return from.IsFloat ? Emit(Op.FNe, Ty.I32, v, Float(v.Ty, 0)) : Emit(Op.Ne, Ty.I32, v, Int(v.Ty, 0));
+        if (from.IsFloat && to.IsFloat) return v.Ty == tt ? v : Emit(tt == Ty.F64 ? Op.FExt : Op.FTrunc, tt, v);
+        if (from.IsFloat)
+        {
+            if (to.Size == 8) return Emit(to.IsUnsigned ? Op.FToUI : Op.FToSI, Ty.I64, v);
+            // Narrow and unsigned targets go through the next wider signed one, as GCC and Clang do.
+            if (to.Kind == TypeKind.UInt) return Emit(Op.Trunc, Ty.I32, Emit(Op.FToSI, Ty.I64, v));
+            return Narrow(Emit(Op.FToSI, Ty.I32, v), to);
+        }
+        if (to.IsFloat)
+        {
+            if (from.Size == 8) return Emit(from.IsUnsigned ? Op.UIToF : Op.SIToF, tt, v);
+            return Emit(Op.SIToF, tt, from.Kind == TypeKind.UInt ? Emit(Op.ZExt, Ty.I64, v) : v);
+        }
+        if (to.Size == 8) return v.Ty == Ty.I64 ? v : Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
+        if (v.Ty == Ty.I64) v = Emit(Op.Trunc, Ty.I32, v);
+        return to.Size < 4 && !(from.Size < to.Size && (from.IsUnsigned || !to.IsUnsigned)) ? Narrow(v, to) : v;
+    }
+
+    /// <summary>An I32 to the canonical form of a type of at most 32 bits.</summary>
+    private Inst Narrow(Inst v, CType to) => to.Kind switch
+    {
+        TypeKind.Char or TypeKind.SChar => Emit(Op.SExt8, Ty.I32, v),
+        TypeKind.UChar => Emit(Op.ZExt8, Ty.I32, v),
+        TypeKind.Short => Emit(Op.SExt16, Ty.I32, v),
+        TypeKind.UShort => Emit(Op.ZExt16, Ty.I32, v),
+        _ => v,
+    };
+
+    private Inst ConvertWide(Inst v, CType from, CType to)
+    {
+        if (to.Is128)
+        {
+            if (from.Kind == TypeKind.LDouble) return CallRuntime("__ftl_ld_to_u128", v)!;
+            if (from.IsFloat)
+            {
+                if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
+                return CallRuntime("__ftl_u128_from_f64", v, I32(to.IsUnsigned ? 0 : 1))!;
+            }
+            Inst lo = v.Ty == Ty.I64 ? v : Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
+            return Pair(lo, from.IsUnsigned ? I64(0) : Emit(Op.Sar, Ty.I64, lo, I32(63)));
+        }
+        if (from.Is128)
+        {
+            Inst sgn = I32(from.IsUnsigned ? 0 : 1);
+            if (to.Kind == TypeKind.LDouble) return CallRuntime("__ftl_u128_to_ld", v, sgn)!;
+            if (to.Kind == TypeKind.Double) return CallRuntime("__ftl_u128_to_f64", v, sgn)!;
+            if (to.Kind == TypeKind.Float) return CallRuntime("__ftl_u128_to_f32", v, sgn)!;
+            if (to.Kind == TypeKind.Bool) return Emit(Op.Ne, Ty.I32, Emit(Op.Or, Ty.I64, Lo(v), Hi(v)), I64(0));
+            Inst lo = Lo(v);
+            return to.Size == 8 ? lo : Narrow(Emit(Op.Trunc, Ty.I32, lo), to);
+        }
+        if (to.Kind == TypeKind.LDouble)
+        {
+            if (from.Kind == TypeKind.Float) v = Emit(Op.FExt, Ty.F64, v);
+            if (from.IsFloat) return CallRuntime("__ftl_ld_from_f64", v)!;
+            if (v.Ty == Ty.I32) v = Emit(from.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
+            return CallRuntime(from.IsUnsigned && from.Size == 8 ? "__ftl_ld_from_u64" : "__ftl_ld_from_i64", v)!;
+        }
+        if (to.Kind == TypeKind.Double) return CallRuntime("__ftl_ld_to_f64", v)!;
+        if (to.Kind == TypeKind.Float) return CallRuntime("__ftl_ld_to_f32", v)!;
+        if (to.Kind == TypeKind.Bool) return Emit(Op.Ne, Ty.I32, Lo(v), I64(0));
+        if (to.IsUnsigned && to.Size == 8) return CallRuntime("__ftl_ld_to_u64", v)!;
+        Inst l = CallRuntime("__ftl_ld_to_i64", v)!;
+        return to.Size == 8 ? l : Narrow(Emit(Op.Trunc, Ty.I32, l), to);
+    }
+
+    // ---- 128 bits, 80 bits ----
+
+    private Inst Lo(Inst a) => Emit(Op.Load, Ty.I64, a).With(Mem.I64);
+    private Inst Hi(Inst a) => Emit(Op.Load, Ty.I64, a, imm: 8).With(Mem.I64);
+
+    private Inst Pair(Inst lo, Inst hi)
+    {
+        Inst s = Alloca(16, 16);
+        Emit(Op.Store, Ty.None, s, lo).Mem = Mem.I64;
+        Emit(Op.Store, Ty.None, s, hi, imm: 8).Mem = Mem.I64;
+        return s;
+    }
+
+    private Inst Wide(Expr e, Inst lo, Inst hi) => Pair(lo, hi);
+
+    private Inst Arith128(ExprKind k, Inst a, Inst b, CType t, int pos)
+    {
+        bool u = t.IsUnsigned;
+        switch (k)
+        {
+            case ExprKind.Div: return CallRuntime(u ? "__ftl_u128_udiv" : "__ftl_u128_sdiv", a, b)!;
+            case ExprKind.Rem: return CallRuntime(u ? "__ftl_u128_urem" : "__ftl_u128_srem", a, b)!;
+            case ExprKind.Shl: return CallRuntime("__ftl_u128_shl", a, b)!;
+            case ExprKind.Shr: return CallRuntime(u ? "__ftl_u128_lshr" : "__ftl_u128_ashr", a, b)!;
+        }
+        Inst al = Lo(a), ah = Hi(a), bl = Lo(b), bh = Hi(b);
+        switch (k)
+        {
+            case ExprKind.Add:
+            {
+                Inst lo = Emit(Op.Add, Ty.I64, al, bl);
+                Inst c = Emit(Op.ZExt, Ty.I64, Emit(Op.Ult, Ty.I32, lo, al));
+                return Pair(lo, Emit(Op.Add, Ty.I64, Emit(Op.Add, Ty.I64, ah, bh), c));
+            }
+            case ExprKind.Sub:
+            {
+                Inst c = Emit(Op.ZExt, Ty.I64, Emit(Op.Ult, Ty.I32, al, bl));
+                return Pair(Emit(Op.Sub, Ty.I64, al, bl), Emit(Op.Sub, Ty.I64, Emit(Op.Sub, Ty.I64, ah, bh), c));
+            }
+            case ExprKind.Mul:
+            {
+                Inst hi = Emit(Op.MulHU, Ty.I64, al, bl);
+                hi = Emit(Op.Add, Ty.I64, hi, Emit(Op.Mul, Ty.I64, ah, bl));
+                hi = Emit(Op.Add, Ty.I64, hi, Emit(Op.Mul, Ty.I64, al, bh));
+                return Pair(Emit(Op.Mul, Ty.I64, al, bl), hi);
+            }
+            case ExprKind.BitAnd: return Pair(Emit(Op.And, Ty.I64, al, bl), Emit(Op.And, Ty.I64, ah, bh));
+            case ExprKind.BitOr: return Pair(Emit(Op.Or, Ty.I64, al, bl), Emit(Op.Or, Ty.I64, ah, bh));
+            case ExprKind.BitXor: return Pair(Emit(Op.Xor, Ty.I64, al, bl), Emit(Op.Xor, Ty.I64, ah, bh));
+            case ExprKind.Eq or ExprKind.Ne:
+            {
+                Inst d = Emit(Op.Or, Ty.I64, Emit(Op.Xor, Ty.I64, al, bl), Emit(Op.Xor, Ty.I64, ah, bh));
+                return Emit(k == ExprKind.Eq ? Op.Eq : Op.Ne, Ty.I32, d, I64(0));
+            }
+        }
+        // a < b: high halves decide, low halves when those are equal. The others are its mirror or negation.
+        if (k is ExprKind.Gt or ExprKind.Le) (al, ah, bl, bh) = (bl, bh, al, ah);
+        Inst lt = Emit(Op.Or, Ty.I32, Emit(u ? Op.Ult : Op.Slt, Ty.I32, ah, bh),
+            Emit(Op.And, Ty.I32, Emit(Op.Eq, Ty.I32, ah, bh), Emit(Op.Ult, Ty.I32, al, bl)));
+        return k is ExprKind.Lt or ExprKind.Gt ? lt : Emit(Op.Xor, Ty.I32, lt, I32(1));
+    }
+
+    private Inst LdNeg(Inst a)
+    {
+        Inst hi = Emit(Op.Load, Ty.I32, a, imm: 8).With(Mem.I16);
+        return Pair(Lo(a), Emit(Op.ZExt, Ty.I64, Emit(Op.Xor, Ty.I32, hi, I32(0x8000))));
+    }
+
+    private Inst ArithLd(ExprKind k, Inst a, Inst b)
+    {
+        switch (k)
+        {
+            case ExprKind.Add: return CallRuntime("__ftl_ld_add", a, b)!;
+            case ExprKind.Sub: return CallRuntime("__ftl_ld_sub", a, b)!;
+            case ExprKind.Mul: return CallRuntime("__ftl_ld_mul", a, b)!;
+            case ExprKind.Div: return CallRuntime("__ftl_ld_div", a, b)!;
+        }
+        // 1: greater; 2: less; 0: equal; 6: unordered.
+        Inst c = CallRuntime("__ftl_ld_cmp", a, b)!;
+        return k switch
+        {
+            ExprKind.Eq => Emit(Op.Eq, Ty.I32, c, I32(0)),
+            ExprKind.Ne => Emit(Op.Ne, Ty.I32, c, I32(0)),
+            ExprKind.Gt => Emit(Op.Eq, Ty.I32, c, I32(1)),
+            ExprKind.Lt => Emit(Op.Eq, Ty.I32, c, I32(2)),
+            ExprKind.Ge => Emit(Op.Ule, Ty.I32, c, I32(1)),
+            _ => Emit(Op.Eq, Ty.I32, Emit(Op.And, Ty.I32, c, I32(~2)), I32(0)),
+        };
+    }
+
+    // ---- assignment ----
+
+    private Inst LoadBits(Inst s, Field f, CType t)
+    {
+        bool wide = f.UnitSize == 8 || t.Size == 8;
+        Ty ty = wide ? Ty.I64 : Ty.I32;
+        Inst u = Emit(Op.Load, ty, s, imm: f.Offset).With(UnitMem(f));
+        u.Volatile = t.Volatile;
+        int size = wide ? 64 : 32;
+        Inst v = Emit(Op.Shl, ty, u, I32(size - f.BitOffset - f.BitWidth));
+        v = Emit(t.IsUnsigned ? Op.Shr : Op.Sar, ty, v, I32(size - f.BitWidth));
+        return wide && t.Size < 8 ? Emit(Op.Trunc, Ty.I32, v) : v;
+    }
+
+    private static Mem UnitMem(Field f) => f.UnitSize switch { 1 => Mem.I8, 2 => Mem.I16, 4 => Mem.I32, _ => Mem.I64 };
+
+    private void StoreBits(Inst s, long off, Field f, Inst v)
+    {
+        // off is the unit's offset.
+        bool wide = f.UnitSize == 8;
+        Ty ty = wide ? Ty.I64 : Ty.I32;
+        if (wide && v.Ty == Ty.I32) v = Emit(Op.ZExt, Ty.I64, v);
+        if (!wide && v.Ty == Ty.I64) v = Emit(Op.Trunc, Ty.I32, v);
+        ulong mask = f.BitWidth == 64 ? ~0UL : (1UL << f.BitWidth) - 1;
+        Inst st;
+        if (f.BitWidth == f.UnitSize * 8) st = v;
+        else
+        {
+            Inst u = Emit(Op.Load, ty, s, imm: off).With(UnitMem(f));
+            u.Volatile = f.Ty.Volatile;
+            u = Emit(Op.And, ty, u, Int(ty, (long)~(mask << f.BitOffset)));
+            v = Emit(Op.And, ty, v, Int(ty, (long)mask));
+            st = Emit(Op.Or, ty, u, Emit(Op.Shl, ty, v, I32(f.BitOffset)));
+        }
+        Inst o = Emit(Op.Store, Ty.None, s, st, imm: off);
+        o.Mem = UnitMem(f);
+        o.Volatile = f.Ty.Volatile;
+    }
+
+    /// <summary>What a bit-field holds after <paramref name="v"/> is stored in it.</summary>
+    private Inst Truncated(Inst v, Field f, CType t)
+    {
+        if (t.Kind == TypeKind.Bool) return v;
+        int size = v.Ty == Ty.I64 ? 64 : 32;
+        if (f.BitWidth == size) return v;
+        return Emit(t.IsUnsigned ? Op.Shr : Op.Sar, v.Ty, Emit(Op.Shl, v.Ty, v, I32(size - f.BitWidth)), I32(size - f.BitWidth));
+    }
+
+    private static bool IsAtomic(CType t) => (t.Q & Quals.Atomic) != 0 && t.IsScalar && !t.IsMemory;
+
+    private Inst Assign(Expr e)
+    {
+        Expr l = e.A!;
+        CType t = l.Ty;
+        if (l is { Kind: ExprKind.Member, Fld: { BitWidth: > 0 } f })
+        {
+            Inst v0 = Value(e.B!);
+            Inst s = Addr(l.A!);
+            StoreBits(s, f.Offset, f, v0);
+            return Truncated(v0, f, t);
+        }
+        if (t.IsMemory)
+        {
+            // The value may be the address of something that computing the target changes: no such C is defined.
+            Inst from = Value(e.B!);
+            Inst to = Addr(l);
+            Copy(to, from, t.Size);
+            return to;
+        }
+        Inst v = Value(e.B!);
+        Inst a = Addr(l);
+        if (IsAtomic(t)) Xchg(a, v, t);
+        else Store(a, v, t);
+        return v;
+    }
+
+    private Inst AsLong(Inst v) => v.Ty switch
+    {
+        Ty.I64 => v,
+        Ty.I32 => Emit(Op.SExt, Ty.I64, v),
+        Ty.F32 => Emit(Op.SExt, Ty.I64, Emit(Op.FBits, Ty.I32, v)),
+        _ => Emit(Op.FBits, Ty.I64, v),
+    };
+
+    private Inst Xchg(Inst a, Inst v, CType t) => Emit(Op.AsmOp, Ty.I64, I64(0), a, AsLong(v), AsmKind.Xchg | t.Size << 8);
+
+    /// <summary>Computes the new value of an lvalue from its old one, in <c>Calc</c>.</summary>
+    private Inst Step(Inst old, CType t, CType calc, ExprKind op, Inst r, Expr e)
+    {
+        Inst x = ConvertScalar(old, t.Unq, calc);
+        Inst v = calc.IsPtr ? Emit(op == ExprKind.Add ? Op.Add : Op.Sub, Ty.I64, x, r) : Arith(op, x, r, calc, e.Pos);
+        return ConvertScalar(v, calc, t.Unq);
+    }
+
+    private static readonly Expr NoExpr = new(ExprKind.Int, CType.Int, 0);
+
+    private Inst ConvertScalar(Inst v, CType from, CType to) => ReferenceEquals(from, to) ? v : Convert(v, from, to, NoExpr);
+
+    private Inst AssignOp(Expr e)
+    {
+        Expr l = e.A!;
+        CType t = l.Ty, calc = e.Calc!;
+        Inst r = Value(e.B!);
+        if (l is { Kind: ExprKind.Member, Fld: { BitWidth: > 0 } f })
+        {
+            Inst s = Addr(l.A!);
+            // The field's value fits a promoted type that Calc covers.
+            Inst n = Step(LoadBits(s, f, t), t, calc, e.Op, r, e);
+            StoreBits(s, f.Offset, f, n);
+            return Truncated(n, f, t);
+        }
+        Inst a = Addr(l);
+        if (IsAtomic(t)) return AtomicStep(a, t, old => Step(old, t, calc, e.Op, r, e)).New;
+        Inst v = Step(Load(a, t), t, calc, e.Op, r, e);
+        Store(a, v, t);
+        return v;
+    }
+
+    private (Inst Old, Inst New) AtomicStep(Inst a, CType t, Func<Inst, Inst> step)
+    {
+        Inst slot = Alloca(8, 8);
+        Mem m = MemOf(t);
+        CType plain = t.Unq;
+        Inst first = Load(a, t);
+        Store(slot, first, plain);
+        Block loop = NewBlock(), again = NewBlock(), done = NewBlock();
+        Go(loop);
+        Start(loop);
+        Inst old = Load(slot, plain);
+        Inst n = step(old);
+        Inst want = AsLong(old);
+        Inst got = Emit(Op.AsmOp, Ty.I64, want, a, AsLong(n), AsmKind.Cas | t.Size << 8);
+        // Of the value found only the low bytes count.
+        Inst same;
+        if (t.Size == 8) same = Emit(Op.Eq, Ty.I32, got, want);
+        else
+        {
+            Inst x = Emit(Op.Xor, Ty.I32, Emit(Op.Trunc, Ty.I32, got), Emit(Op.Trunc, Ty.I32, want));
+            if (t.Size == 1) x = Emit(Op.ZExt8, Ty.I32, x);
+            if (t.Size == 2) x = Emit(Op.ZExt16, Ty.I32, x);
+            same = Emit(Op.Eq, Ty.I32, x, I32(0));
+        }
+        CondGo(same, done, again);
+        Start(again);
+        Inst st = Emit(Op.Store, Ty.None, slot, t.Size == 8 ? got : Emit(Op.Trunc, Ty.I32, got));
+        st.Mem = m is Mem.F32 ? Mem.I32 : m is Mem.F64 ? Mem.I64 : m;
+        Go(loop);
+        Start(done);
+        return (old, n);
+    }
+
+    private Inst IncDec(Expr e, bool post)
+    {
+        Expr l = e.A!;
+        CType t = l.Ty, calc = e.Calc!;
+        Inst Next(Inst old)
+        {
+            if (calc.IsPtr) return Emit(Op.Add, Ty.I64, old, I64(e.I));
+            Inst one = calc.IsFloat && calc.Kind != TypeKind.LDouble ? Float(TyOf(calc), 1)
+                : calc.IsMemory ? ConvertScalar(I32(1), CType.Int, calc) : Int(TyOf(calc), 1);
+            return Step(old, t, calc, e.I < 0 ? ExprKind.Sub : ExprKind.Add, one, e);
+        }
+        if (l is { Kind: ExprKind.Member, Fld: { BitWidth: > 0 } f })
+        {
+            Inst s = Addr(l.A!);
+            Inst old = LoadBits(s, f, t);
+            Inst n = Next(old);
+            StoreBits(s, f.Offset, f, n);
+            return post ? old : Truncated(n, f, t);
+        }
+        Inst a = Addr(l);
+        if (IsAtomic(t))
+        {
+            var (o, n) = AtomicStep(a, t, Next);
+            return post ? o : n;
+        }
+        if (t.IsMemory)
+        {
+            Inst before = Temp(t);
+            Copy(before, a, t.Size);
+            Inst n = Next(before);
+            Copy(a, n, t.Size);
+            return post ? before : a;
+        }
+        Inst v = Load(a, t);
+        Inst w = Next(v);
+        Store(a, w, t);
+        return post ? v : w;
+    }
+
+    // ---- calls ----
+
+    private Func Target(Func f, int pos)
+    {
+        if (!f.HasBody && f.Fallback != null) f = f.Fallback;
+        if (!f.HasBody && !Backend.MachineCode.Is(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        return f;
+    }
+
+    private Inst FuncAddr(Func f, int pos)
+    {
+        Inst i = Emit(Op.FuncAddr, Ty.I64);
+        i.Fn = Target(f, pos);
+        return i;
+    }
+
+    private Inst? CallRuntime(string name, params ReadOnlySpan<Inst> args)
+    {
+        Func f = _runtime(name);
+        CType ft = f.Ty;
+        bool mem = ft.Base!.IsMemory;
+        var a = new List<Inst>();
+        Inst? result = null;
+        if (mem) a.Add(result = Temp(ft.Base));
+        for (int k = 0; k < args.Length; k++)
+        {
+            Inst v = args[k];
+            if (ft.Params[k].IsMemory)
+            {
+                Inst c = Temp(ft.Params[k]);
+                Copy(c, v, ft.Params[k].Size);
+                v = c;
+            }
+            else if (TyOf(ft.Params[k]) != v.Ty) v = v.Ty == Ty.I32 ? Emit(Op.SExt, Ty.I64, v) : Emit(Op.Trunc, Ty.I32, v);
+            a.Add(v);
+        }
+        Inst call = Emit(Op.Call, mem ? Ty.None : TyOf(ft.Base));
+        call.Fn = f;
+        call.Args = [.. a];
+        return result ?? call;
+    }
+
+    private Inst Call(Expr e)
+    {
+        CType ft = e.A!.Ty.Base!, ret = ft.Base!;
+        Func? direct = e.A.Kind == ExprKind.FuncRef ? Target(e.A.Fn!, e.Pos) : null;
+        Inst? callee = direct == null ? Value(e.A) : null;
+        var a = new List<Inst>();
+        Inst? result = null;
+        if (ret.IsMemory) a.Add(result = Temp(ret));
+        int fixedCount = ft.NoProto ? e.Args.Length : ft.Params.Length;
+        int vaAt = a.Count;
+        var named = new Inst[Math.Min(fixedCount, e.Args.Length)];
+        for (int k = 0; k < named.Length; k++)
+        {
+            CType t = e.Args[k].Ty.Unq;
+            Inst v = Value(e.Args[k]);
+            if (t.IsMemory)
+            {
+                // The callee's own copy.
+                Inst c = Temp(t);
+                Copy(c, v, t.Size);
+                v = c;
+            }
+            named[k] = v;
+        }
+        if (ft.Variadic)
+        {
+            // Variable arguments in consecutive 8-byte slots of the caller's frame; va_list points at them.
+            long size = 0;
+            for (int k = fixedCount; k < e.Args.Length; k++) size += (e.Args[k].Ty.Size + 7) / 8 * 8;
+            Inst slots = Alloca(Math.Max(size, 8), 16);
+            long at = 0;
+            for (int k = fixedCount; k < e.Args.Length; k++)
+            {
+                CType t = e.Args[k].Ty.Unq;
+                Inst v = Value(e.Args[k]);
+                if (t.IsMemory) Copy(Offset(slots, at), v, t.Size);
+                else
+                {
+                    if (v.Ty == Ty.I32) v = Emit(t.IsUnsigned ? Op.ZExt : Op.SExt, Ty.I64, v);
+                    Emit(Op.Store, Ty.None, slots, v, imm: at).Mem = v.Ty == Ty.F64 ? Mem.F64 : Mem.I64;
+                }
+                at += (t.Size + 7) / 8 * 8;
+            }
+            a.Add(slots);
+        }
+        a.AddRange(named);
+        Inst call = Emit(Op.Call, ret.IsMemory ? Ty.None : TyOf(ret), callee);
+        call.Fn = direct;
+        call.Args = [.. a];
+        if (direct is { NoReturn: true })
+        {
+            _b.Add(new Inst(Op.Unreachable, Ty.None));
+            Start(NewBlock());
+            // What follows is unreachable, but what it computes must have a value.
+            if (ret.IsMemory) return Temp(ret);
+            return TyOf(ret) switch { Ty.None or Ty.I32 => I32(0), Ty.I64 => I64(0), var t => Float(t, 0) };
+        }
+        return result ?? call;
+    }
+
+    private Inst VaArg(Expr e)
+    {
+        CType t = e.Ty;
+        Inst ap = Addr(e.A!);
+        Inst p = Emit(Op.Load, Ty.I64, ap).With(Mem.I64);
+        long step = Math.Max(8, (t.Size + 7) / 8 * 8);
+        if (t.Size == 0) step = 0;
+        Emit(Op.Store, Ty.None, ap, Emit(Op.Add, Ty.I64, p, I64(step))).Mem = Mem.I64;
+        if (t.Kind == TypeKind.Float) return Emit(Op.FTrunc, Ty.F32, Emit(Op.Load, Ty.F64, p).With(Mem.F64));
+        if (t.IsMemory)
+        {
+            Inst c = Temp(t);
+            Copy(c, p, t.Size);
+            return c;
+        }
+        return Load(p, t);
+    }
+
+    private Inst Builtin(Expr e)
+    {
+        Ty ty = TyOf(e.Ty);
+        Expr[] x = e.Args;
+        switch (e.Name)
+        {
+            case "unreachable" or "trap":
+                if (e.Name == "trap") Emit(Op.Trap, Ty.None);
+                if (!_b.Closed) _b.Add(new Inst(Op.Unreachable, Ty.None));
+                Start(NewBlock());
+                return I32(0);
+            case "clz": return Emit(Op.Trunc, Ty.I32, Wide(Emit(Op.Clz, TyOf(x[0].Ty), Value(x[0]))));
+            case "ctz": return Emit(Op.Trunc, Ty.I32, Wide(Emit(Op.Ctz, TyOf(x[0].Ty), Value(x[0]))));
+            case "popcnt": return Emit(Op.Trunc, Ty.I32, Wide(Emit(Op.Popcnt, TyOf(x[0].Ty), Value(x[0]))));
+            case "bswap": return Emit(Op.Bswap, ty, Value(x[0]));
+            case "mulhu": { Inst a = Value(x[0]); return Emit(Op.MulHU, Ty.I64, a, Value(x[1])); }
+            case "mulhs": { Inst a = Value(x[0]); return Emit(Op.MulHS, Ty.I64, a, Value(x[1])); }
+            case "fabs": return Emit(Op.FAbs, ty, Value(x[0]));
+            case "sqrt": return Emit(Op.FSqrt, ty, Value(x[0]));
+            case "copysign": { Inst a = Value(x[0]); return Emit(Op.FCopysign, ty, a, Value(x[1])); }
+            case "round": return Emit(Op.FRound, ty, Value(x[0]), imm: e.I);
+            case "fma": { Inst a = Value(x[0]), b = Value(x[1]); return Emit(Op.Fma, ty, a, b, Value(x[2])); }
+            case "bits": return Emit(Op.FBits, ty, Value(x[0]));
+            case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));
+            case "alloca": return CallRuntime("__ftl_alloca", Value(x[0]), I64(16))!;
+            case "frame_address": return Alloca(16, 16);
+            case "syscall":
+            {
+                Inst call = new(Op.Syscall, Ty.I64) { Args = [.. x.Select(Value)] };
+                return _b.Add(call);
+            }
+            case "asm_op":
+            {
+                var a = x.Select(Value).ToList();
+                while (a.Count < 3) a.Add(I64(0));
+                Inst i = new(Op.AsmOp, Ty.I64) { Imm = e.I };
+                if (a.Count == 3) (i.A, i.B, i.C) = (a[0], a[1], a[2]);
+                else i.Args = [.. a];
+                return _b.Add(i);
+            }
+            case "vop":
+            {
+                Inst d = Value(x[0]), a = Value(x[1]), b = x.Length > 2 ? Value(x[2]) : a;
+                return Emit(Op.VOp, Ty.None, d, a, b, e.I);
+            }
+            case "vtoint": return Emit(Op.VToInt, Ty.I64, Value(x[0]), imm: e.I);
+            case "vsplat": { Inst d = Value(x[0]); return Emit(Op.VSplat, Ty.None, d, Value(x[1]), imm: e.I); }
+            case "vmov" or "ymov": { Inst d = Value(x[0]); return Emit(Op.VMov, Ty.None, d, Value(x[1]), imm: e.Name == "vmov" ? 16 : 32); }
+            default: throw Unsupported(e.Pos, "the builtin " + e.Name);
+        }
+        Inst Wide(Inst v) => v.Ty == Ty.I64 ? v : Emit(Op.ZExt, Ty.I64, v);
+    }
+}
+
+file static class InstExtensions
+{
+    public static Inst With(this Inst i, Mem m) { i.Mem = m; return i; }
+}

@@ -915,7 +915,7 @@ public sealed partial class Parser
             if (c.IsAddress)
             {
                 if (it.Ty.Size != 8) throw Err(it.Value.Pos, "the initializer of a static object must be a constant");
-                v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I));
+                v.Relocs.Add(new Reloc(at, c.Base, c.Fn, c.I, c.Label));
                 continue;
             }
             WriteScalar(to, it.Ty, c);

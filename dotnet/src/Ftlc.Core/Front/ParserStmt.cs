@@ -7,7 +7,7 @@ public sealed partial class Parser
     private readonly Dictionary<int, LabelDef> _labels = [];
     private readonly Stack<Stmt> _switches = new();
     private readonly Stack<CType> _switchTypes = new();
-    private int _loops, _labelAddrs;
+    private int _loops;
 
     private LabelDef LabelNamed(int name, int pos)
     {
@@ -19,10 +19,11 @@ public sealed partial class Parser
     private void FunctionBody(Func f, List<Stmt>? sizes = null)
     {
         _fn = f;
+        if (f.Name == "main" && !f.Runtime) _prog.Main = f;
         _labels.Clear();
         _switches.Clear();
         _switchTypes.Clear();
-        _loops = _labelAddrs = 0;
+        _loops = 0;
         _pendingVla = null;
         CType ret = f.Ty.Base!;
         if (ret.Kind != TypeKind.Void && !ret.IsComplete) throw Err(f.Pos, $"'{f.Name}' returns the incomplete type '{ret}'");
@@ -39,7 +40,6 @@ public sealed partial class Parser
         f.Body.Items!.Add(Block());
         Leave();
         foreach (LabelDef l in _labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
-        f.LabelAddrs = _labelAddrs;
         _fn = null;
     }
 

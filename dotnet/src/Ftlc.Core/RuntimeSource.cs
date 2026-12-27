@@ -1,0 +1,38 @@
+using Ftlc.Front;
+using Ftlc.Support;
+
+namespace Ftlc;
+
+/// <summary>The embedded runtime as tokens. Preprocessed once per process; every compilation starts from copies of the
+/// interner and source map that they refer to.</summary>
+public sealed class RuntimeSource
+{
+    private static readonly Lazy<RuntimeSource> Lazy = new(() => new RuntimeSource());
+    public static RuntimeSource Instance => Lazy.Value;
+
+    public Interner Names { get; } = new();
+    public SourceMap Map { get; } = new();
+    public Token[] Tokens { get; }
+
+    private sealed class Embedded : IFileProvider
+    {
+        public byte[]? Read(string path) => null;
+    }
+
+    private RuntimeSource()
+    {
+        Keywords.Register(Names);
+        var pp = new Preprocessor(Names, Map, new Embedded(), []);
+        pp.DefineHeaderMacros(generic: false);
+        // The runtime's mark, in a member's declaration, for a packed struct.
+        pp.Define("__ftl_packed=__attribute__((__ftl_pack_struct__))");
+        var files = new List<SourceFile> { File("os/linux_sys.h") };
+        foreach (string f in Resource.Lines("rt/order.txt"))
+            if (f.Trim() is { Length: > 0 } n && !n.StartsWith('#')) files.Add(File("rt/" + n));
+        files.Add(File("arch/x64.c"));
+        files.Add(File("os/linux.c"));
+        Tokens = pp.Run([.. files]);
+    }
+
+    private SourceFile File(string name) => Map.Add("<runtime>/" + name, Lexer.JoinLines(Resource.Bytes(name)));
+}

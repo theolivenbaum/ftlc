@@ -173,7 +173,7 @@ public sealed partial class Parser
                 Advance();
                 LabelDef l = LabelNamed(Ident(), pos);
                 _fn!.HasLabelAddr = true;
-                if (l.AddrId < 0) l.AddrId = _labelAddrs++;
+                if (l.AddrId < 0) { l.AddrId = _fn.AddrLabels.Count; l.Owner = _fn; _fn.AddrLabels.Add(l); }
                 return new Expr(ExprKind.LabelAddr, CType.Void.Ptr, pos) { Label = l };
             }
             case Tok.Star: Advance(); return MakeDeref(CastExpr(), pos);

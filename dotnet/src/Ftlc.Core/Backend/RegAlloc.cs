@@ -1,0 +1,370 @@
+using System.Numerics;
+using Ftlc.IR;
+
+namespace Ftlc.Backend;
+
+/// <summary>Where a value lives: a register, or a slot of the frame. Folded values live nowhere: their users compute
+/// them.</summary>
+public sealed class Interval
+{
+    public required Inst V;
+    public List<(int From, int To)> Ranges = [];    // sorted, disjoint; built back to front, then reversed
+    public double Weight;
+    public int Reg = -1;
+    public int Slot = -1;
+    public bool Float;
+    public uint Forbidden;
+    public List<(Interval? Other, int Reg, double Weight)> Hints = [];
+
+    public int Start => Ranges[0].From;
+    public int End => Ranges[^1].To;
+
+    public void AddRange(int from, int to)
+    {
+        // Called with ever smaller positions.
+        if (Ranges.Count > 0 && Ranges[^1].From <= to)
+        {
+            var (f, t) = Ranges[^1];
+            Ranges[^1] = (Math.Min(f, from), Math.Max(t, to));
+        }
+        else Ranges.Add((from, to));
+    }
+
+    public bool Covers(int p)
+    {
+        int lo = 0, hi = Ranges.Count - 1;
+        while (lo <= hi)
+        {
+            int m = (lo + hi) >> 1;
+            if (p < Ranges[m].From) hi = m - 1;
+            else if (p >= Ranges[m].To) lo = m + 1;
+            else return true;
+        }
+        return false;
+    }
+}
+
+/// <summary>Priority register allocation over live intervals with holes: the values used most per unit of length choose
+/// first; what finds no register lives in memory.</summary>
+public sealed class RegAlloc(Function f, Folding fold)
+{
+    public const uint CallerSaved = 1u << R.Rax | 1u << R.Rcx | 1u << R.Rdx | 1u << R.Rsi | 1u << R.Rdi | 1u << R.R8 | 1u << R.R9;
+    public const uint Allocatable = 0xFFFF & ~(1u << R.Rsp | 1u << R.R10 | 1u << R.R11);
+    public const uint AllocatableFloat = 0x3FFF;
+
+    public Interval?[] Of = [];
+    public int Slots;
+    public uint UsedSaved;          // callee-saved registers that are used
+    public int Count;
+
+    /// <summary>Registers an instruction destroys, besides writing its result.</summary>
+    public static (uint Int, uint Float) Clobbers(Inst i) => i.Op switch
+    {
+        Op.Call => (CallerSaved, 0xFFFF),
+        Op.AsmOp => ((int)(i.Imm & 255) == Front.AsmKind.Barrier ? 0 : CallerSaved, 0),
+        Op.Syscall => (CallerSaved, 0),
+        Op.Rotl when !i.B!.IsConst => (1u << R.Rcx, 0),
+        Op.SDiv or Op.UDiv or Op.SRem or Op.URem or Op.MulHS or Op.MulHU => (1u << R.Rax | 1u << R.Rdx, 0),
+        _ => (0, 0),
+    };
+
+    public void Run()
+    {
+        // Numbers: instruction n reads at 2n and writes at 2n + 1.
+        int n = 0;
+        var first = new int[f.Blocks.Count];
+        var last = new int[f.Blocks.Count];
+        for (int k = 0; k < f.Blocks.Count; k++)
+        {
+            first[k] = n;
+            foreach (Inst i in f.Blocks[k].Insts) i.Num = n++;
+            last[k] = n - 1;
+        }
+        Count = n;
+        Of = new Interval?[n];
+        var values = new List<Interval>();
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+                if (i.Ty != Ty.None && !fold.IsFolded(i)) values.Add(Of[i.Num] = new Interval { V = i, Float = i.Ty is Ty.F32 or Ty.F64 });
+
+        // Which values live into each block.
+        int words = (n + 63) / 64, blocks = f.Blocks.Count;
+        var liveIn = new ulong[blocks][];
+        var liveOut = new ulong[blocks][];
+        var use = new ulong[blocks][];
+        var def = new ulong[blocks][];
+        for (int k = 0; k < blocks; k++)
+        {
+            (liveIn[k], liveOut[k], use[k], def[k]) = (new ulong[words], new ulong[words], new ulong[words], new ulong[words]);
+            Block b = f.Blocks[k];
+            for (int j = b.Insts.Count - 1; j >= 0; j--)
+            {
+                Inst i = b.Insts[j];
+                if (Of[i.Num] != null) { Set(def[k], i.Num); Clear(use[k], i.Num); }
+                if (i.Op == Op.Phi || fold.IsFolded(i)) continue;
+                fold.VisitUses(i, u => Set(use[k], u.Num));
+            }
+        }
+        var phiUse = new List<Inst>[blocks];
+        for (int k = 0; k < blocks; k++) phiUse[k] = [];
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+            {
+                if (i.Op != Op.Phi) break;
+                for (int p = 0; p < i.Args!.Length; p++) fold.VisitValue(i.Args[p], phiUse[b.Preds[p].Order].Add);
+            }
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (int k = blocks - 1; k >= 0; k--)
+            {
+                ulong[] o = liveOut[k], i = liveIn[k];
+                foreach (Block s in f.Blocks[k].Succs)
+                {
+                    ulong[] si = liveIn[s.Order];
+                    for (int w = 0; w < words; w++) o[w] |= si[w];
+                }
+                foreach (Inst u in phiUse[k]) Set(o, u.Num);
+                for (int w = 0; w < words; w++)
+                {
+                    ulong v = use[k][w] | (o[w] & ~def[k][w]);
+                    if (v != i[w]) { i[w] = v; changed = true; }
+                }
+            }
+        }
+
+        // Ranges, from the end of the function to its start.
+        for (int k = blocks - 1; k >= 0; k--)
+        {
+            Block b = f.Blocks[k];
+            int from = 2 * first[k], to = 2 * last[k] + 2;
+            double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
+            for (int w = 0; w < words; w++)
+                for (ulong bits = liveOut[k][w]; bits != 0; bits &= bits - 1)
+                    Of[w * 64 + BitOperations.TrailingZeroCount(bits)]!.AddRange(from, to);
+            // An operand of a phi in the successor is read where the block jumps.
+            foreach (Inst u in phiUse[k])
+            {
+                Interval v = Of[u.Num]!;
+                if (!LiveInto(b, u)) Trim(v, from, 2 * last[k] + 1);
+                v.Weight += freq;
+            }
+            for (int j = b.Insts.Count - 1; j >= 0; j--)
+            {
+                Inst i = b.Insts[j];
+                if (Of[i.Num] is { } d)
+                {
+                    int at = i.Op is Op.Phi ? from : i.Op == Op.Arg ? 0 : 2 * i.Num + 1;
+                    if (d.Ranges.Count > 0 && d.Ranges[^1].From <= at) d.Ranges[^1] = (at, Math.Max(d.Ranges[^1].To, at + 1));
+                    else d.AddRange(at, at + 1);
+                    d.Weight += freq;
+                }
+                if (i.Op == Op.Phi || fold.IsFolded(i)) continue;
+                fold.VisitUses(i, u =>
+                {
+                    Interval v = Of[u.Num]!;
+                    v.AddRange(from, 2 * i.Num + 1);
+                    v.Weight += freq;
+                });
+            }
+        }
+        foreach (Interval v in values) v.Ranges.Reverse();
+
+        // Registers that are destroyed while a value lives.
+        var clobbers = new List<(int At, uint Int, uint Float)>();
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+                if (Clobbers(i) is var c && (c.Int | c.Float) != 0) clobbers.Add((2 * i.Num, c.Int, c.Float));
+        foreach (Interval v in values)
+        {
+            int c = Lower(clobbers, v.Start);
+            for (; c < clobbers.Count && clobbers[c].At < v.End; c++)
+                if (v.Covers(clobbers[c].At) && v.Covers(clobbers[c].At + 1)) v.Forbidden |= v.Float ? clobbers[c].Float : clobbers[c].Int;
+        }
+        AddHints();
+        Assign(values);
+        AssignSlots(values);
+
+        bool LiveInto(Block b, Inst u)
+        {
+            foreach (Block s in b.Succs) if (Has(liveIn[s.Order], u.Num)) return true;
+            return false;
+        }
+    }
+
+    private static void Trim(Interval v, int from, int to)
+    {
+        // The range just added for the whole block ends at the jump, not after it.
+        var (f0, t0) = v.Ranges[^1];
+        if (f0 == from && t0 == to + 1) v.Ranges[^1] = (f0, to);
+    }
+
+    private static int Lower(List<(int At, uint, uint)> l, int p)
+    {
+        int lo = 0, hi = l.Count;
+        while (lo < hi)
+        {
+            int m = (lo + hi) >> 1;
+            if (l[m].At < p) lo = m + 1; else hi = m;
+        }
+        return lo;
+    }
+
+    private static void Set(ulong[] s, int n) => s[n >> 6] |= 1UL << n;
+    private static void Clear(ulong[] s, int n) => s[n >> 6] &= ~(1UL << n);
+    private static bool Has(ulong[] s, int n) => (s[n >> 6] >> n & 1) != 0;
+
+    public static readonly int[] IntArgs = [R.Rdi, R.Rsi, R.Rdx, R.Rcx, R.R8, R.R9];
+
+    private void AddHints()
+    {
+        void Pair(Inst a, Inst b, double w)
+        {
+            if (fold.IsFolded(a) || fold.IsFolded(b)) return;
+            Interval x = Of[a.Num]!, y = Of[b.Num]!;
+            if (x.Float != y.Float) return;
+            x.Hints.Add((y, -1, w));
+            y.Hints.Add((x, -1, w));
+        }
+        void Fixed(Inst a, int reg, double w) { if (!fold.IsFolded(a)) Of[a.Num]!.Hints.Add((null, reg, w)); }
+        foreach (Block b in f.Blocks)
+        {
+            double freq = Math.Pow(8, Math.Min(b.LoopDepth, 8));
+            foreach (Inst i in b.Insts)
+            {
+                if (fold.IsFolded(i)) continue;
+                switch (i.Op)
+                {
+                    case Op.Phi:
+                        for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], Math.Pow(8, Math.Min(b.Preds[k].LoopDepth, 8)));
+                        break;
+                    case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor: Pair(i, i.A!, freq); Pair(i, i.B!, freq * 0.9); break;
+                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap: Pair(i, i.A!, freq); break;
+                    case Op.Select: Pair(i, i.C!, freq); Pair(i, i.B!, freq * 0.9); break;
+                    case Op.Arg:
+                    {
+                        int k = ArgReg(f.Params, (int)i.Imm);
+                        if (k >= 0) Fixed(i, k, 1);
+                        break;
+                    }
+                    case Op.Call:
+                    {
+                        var tys = i.Args!.Select(a => a.Ty).ToArray();
+                        for (int k = 0; k < tys.Length; k++) if (ArgReg(tys, k) is >= 0 and var r) Fixed(i.Args![k], r, freq);
+                        if (i.Ty != Ty.None) Fixed(i, 0, freq);
+                        break;
+                    }
+                    case Op.Ret: if (i.A != null) Fixed(i.A, 0, freq); break;
+                    case Op.SDiv or Op.UDiv: Fixed(i, R.Rax, freq); Fixed(i.A!, R.Rax, freq); break;
+                    case Op.SRem or Op.URem or Op.MulHS or Op.MulHU: Fixed(i, R.Rdx, freq); Fixed(i.A!, R.Rax, freq); break;
+                }
+            }
+        }
+    }
+
+    /// <summary>The register that argument <paramref name="k"/> travels in; -1: the stack.</summary>
+    public static int ArgReg(ReadOnlySpan<Ty> tys, int k)
+    {
+        int ints = 0, floats = 0;
+        for (int n = 0; ; n++)
+        {
+            bool fl = tys[n] is Ty.F32 or Ty.F64;
+            int r = fl ? (floats < 8 ? floats++ : -1) : ints < 6 ? IntArgs[ints++] : -1;
+            if (n == k) return r;
+        }
+    }
+
+    private void Assign(List<Interval> values)
+    {
+        var taken = new List<(int From, int To)>[32];
+        for (int k = 0; k < 32; k++) taken[k] = [];
+        var order = values.Where(v => v.V.Uses > 0 || v.V.HasEffect).ToList();
+        static int Length(Interval v) { int n = 0; foreach (var (a, b) in v.Ranges) n += b - a; return n; }
+        var keys = order.Select(v => -v.Weight / (Length(v) + 4)).ToArray();
+        var sorted = order.ToArray();
+        // Ties by position, so that the result does not depend on the sort.
+        Array.Sort(keys, sorted);
+        for (int a = 0; a < sorted.Length;)
+        {
+            int b = a + 1;
+            while (b < sorted.Length && keys[b] == keys[a]) b++;
+            if (b - a > 1) Array.Sort(sorted, a, b - a, Comparer<Interval>.Create((x, y) => x.V.Num.CompareTo(y.V.Num)));
+            a = b;
+        }
+        Span<double> score = stackalloc double[16];
+        foreach (Interval v in sorted)
+        {
+            uint free = (v.Float ? AllocatableFloat : Allocatable) & ~v.Forbidden;
+            int bank = v.Float ? 16 : 0;
+            score.Clear();
+            foreach (var (other, reg, w) in v.Hints)
+            {
+                int r = other == null ? reg : other.Reg;
+                if (r >= 0) score[r] += w;
+                else if (other != null)
+                    // Not placed yet: what it would like is worth something too.
+                    foreach (var (_, r2, w2) in other.Hints) if (r2 >= 0) score[r2] += Math.Min(w, w2) * 0.5;
+            }
+            int best = -1;
+            double top = double.NegativeInfinity;
+            for (uint m = free; m != 0; m &= m - 1)
+            {
+                int r = BitOperations.TrailingZeroCount(m);
+                double s = score[r];
+                if (!v.Float && (CallerSaved >> r & 1) == 0) s -= (UsedSaved >> r & 1) != 0 ? 0.01 : 0.5;
+                if (s <= top || !Fits(taken[bank + r], v)) continue;
+                (best, top) = (r, s);
+            }
+            // A fresh callee-saved register costs a push and a pop: not for a value that is hardly used.
+            if (best >= 0 && !v.Float && (CallerSaved >> best & 1) == 0 && (UsedSaved >> best & 1) == 0 && v.Weight < 2.5) best = -1;
+            if (best < 0) continue;
+            v.Reg = best;
+            if (!v.Float && (CallerSaved >> best & 1) == 0) UsedSaved |= 1u << best;
+            Insert(taken[bank + best], v);
+        }
+    }
+
+    private static bool Fits(List<(int From, int To)> t, Interval v)
+    {
+        foreach (var (from, to) in v.Ranges)
+        {
+            int lo = 0, hi = t.Count;
+            while (lo < hi)
+            {
+                int m = (lo + hi) >> 1;
+                if (t[m].To <= from) lo = m + 1; else hi = m;
+            }
+            if (lo < t.Count && t[lo].From < to) return false;
+        }
+        return true;
+    }
+
+    private static void Insert(List<(int From, int To)> t, Interval v)
+    {
+        foreach (var r in v.Ranges)
+        {
+            int lo = 0, hi = t.Count;
+            while (lo < hi)
+            {
+                int m = (lo + hi) >> 1;
+                if (t[m].From < r.From) lo = m + 1; else hi = m;
+            }
+            t.Insert(lo, r);
+        }
+    }
+
+    private void AssignSlots(List<Interval> values)
+    {
+        // Slots are shared by values that never live together; not after setjmp, which can come back.
+        var slots = new List<List<(int, int)>>();
+        foreach (Interval v in values)
+        {
+            if (v.Reg >= 0 || (v.V.Uses == 0 && !v.V.HasEffect)) continue;
+            int s = f.NoPromote || slots.Count > 400 ? -1 : slots.FindIndex(t => Fits(t, v));
+            if (s < 0) { s = slots.Count; slots.Add([]); }
+            Insert(slots[s], v);
+            v.Slot = s;
+        }
+        Slots = slots.Count;
+    }
+}

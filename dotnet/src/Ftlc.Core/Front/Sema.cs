@@ -11,7 +11,8 @@ public struct Const
     public Ld80 L;
     public Var? Base;
     public Func? Fn;
-    public readonly bool IsAddress => Base != null || Fn != null;
+    public LabelDef? Label;
+    public readonly bool IsAddress => Base != null || Fn != null || Label != null;
 }
 
 // Typed trees from operands: conversions, folding of integers and floats, checks.
@@ -522,6 +523,7 @@ public sealed partial class Parser
             case ExprKind.Float: c.F = e.F; return true;
             case ExprKind.LdConst: c.L = e.L; return true;
             case ExprKind.FuncRef: c.Fn = e.Fn; return true;
+            case ExprKind.LabelAddr: c.Label = e.Label; return true;
             case ExprKind.Decay or ExprKind.AddrOf: return EvalAddr(e.A!, out c);
             case ExprKind.Var:
                 return !_strict && e.V is { Global: true, Data: { } d, Relocs.Count: 0 } && (e.Ty.Q & (Quals.Const | Quals.Volatile)) == Quals.Const && t.IsScalar
@@ -566,7 +568,7 @@ public sealed partial class Parser
         {
             if (e.Kind == ExprKind.Add && !(x.IsAddress && y.IsAddress)) { c = x.IsAddress ? x : y; c.I = x.I + y.I; return true; }
             if (e.Kind == ExprKind.Sub && !y.IsAddress) { c = x; c.I = x.I - y.I; return true; }
-            if (x.Base == y.Base && x.Fn == y.Fn)
+            if (x.Base == y.Base && x.Fn == y.Fn && x.Label == y.Label)
             {
                 if (e.Kind == ExprKind.Sub) { c.I = x.I - y.I; return true; }
                 if (e.Kind is >= ExprKind.Eq and <= ExprKind.Ge) { c.I = Compare(e.Kind, (ulong)x.I, (ulong)y.I) ? 1 : 0; return true; }
