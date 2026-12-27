@@ -115,7 +115,7 @@ public sealed partial class Parser
     }
 
     /// <summary>With its class, and as people write it.</summary>
-    private string ShownName(Func f) => f.X is not { Cls: { } c } x ? f.Name : $"{TypeText(c)}::{(x.Dtor ? "~" + _names.Name(Info(c).Name) : f.Name)}";
+    private string ShownName(Func f) => f.X is not { Cls: { } c } x ? f.X is { CLinkage: false, Scope: { } s } && f.Name != "main" ? ScopeText(s.Space).Replace("{anonymous}::", "") + f.Name : f.Name : $"{Shown(c)}::{(x.Dtor ? "~" + _names.Name(Info(c).Name) : f.Name)}";
 
     private static Func? Callee(Expr e) => e is { Kind: ExprKind.Call, A: { Kind: ExprKind.FuncRef } a } ? a.Fn : null;
 
@@ -278,7 +278,7 @@ public sealed partial class Parser
         if (Warns(Warn.InfiniteRecursion)) InfiniteRecursion(f);
         if (_uninit.Count > 0 && Warns(Warn.Uninitialized)) Uninitialized(f, end);
         if (Warns(Warn.UnusedVariable)) UnusedLocals(end);
-        if (f.X?.Cls == null && Warns(Warn.UnusedParameter))
+        if ((f.X == null || (f.X.Cls == null && !OddName(f))) && Warns(Warn.UnusedParameter))
         {
             int name = open;
             while (name > 0 && _t[name].Pos != f.Pos) name--;
@@ -516,12 +516,12 @@ public sealed partial class Parser
             else break;
         }
         if (at >= _i) return;
-        string? word = Word(at, Kw.Return) ? "return" : Word(at, Kw.Break) ? "break" : Word(at, Kw.Continue) ? "continue" : Word(at, Kw.Goto) ? "goto" : _cxx && Word(at, Kw.Throw) ? "throw" : null;
+        string? word = Word(at, Kw.Return) ? "return" : Word(at, Kw.Break) ? "break" : Word(at, Kw.Continue) ? "continue" : Word(at, Kw.Goto) ? "goto" : _cxx && KwAt(at) == Kw.Throw ? "throw" : null;
         if (word == null || (word == "goto" && Kind(at + 1) == Tok.Star) || InMacro(PosOf(at))) return;
         int n = _i;
         while (Kind(n) == Tok.Semi) n++;
         if (Kind(n) is Tok.RBrace or Tok.LBrace or Tok.LBracket or Tok.Eof or Tok.PragmaPack || Word(n, Kw.Case) || Word(n, Kw.Default) || (PlainName(n) && Kind(n + 1) == Tok.Colon)) return;
-        if (Word(n, Kw.Break) && word != "break") return;
+        if ((Word(n, Kw.Break) && word != "break") || (Word(n, Kw.Return) && _fn?.X is { AutoRet: true })) return;
         if (PlainName(n) && _names.Name(_t[n].Sym).Contains("unreachable", StringComparison.OrdinalIgnoreCase)) return;
         if (!_map.Before(PosOf(at), PosOf(n))) return;
         int stop = SkipErroneous(n, false);

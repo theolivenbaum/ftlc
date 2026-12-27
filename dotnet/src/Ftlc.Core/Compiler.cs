@@ -123,6 +123,7 @@ public sealed partial class Compiler
         _map = new SourceMap(lib?.Map ?? rt.Map);
         if (o.Diagnostics != null) _engine = new DiagnosticEngine(_map, o.Diagnostics);
         _parser = new Parser(_names, _map, _prog) { OldC = o.OldC, Engine = _engine, Checks = o.Checks.On, Hardened = o.Hardened, StackProtector = o.StackProtector, Rounding = o.Rounding };
+        _parser.FollowUsers = cxx && _engine?.On(Warn.UnusedFunction) == true;
         _gates = new Gates(_prog, o.WholeRuntime, Refs);
     }
 
@@ -146,6 +147,7 @@ public sealed partial class Compiler
             if (stage <= Stage.Macros) text = c.Preprocessed(sources, stage == Stage.Macros, options.NoLineMarkers);
             else
             {
+                c._parser.WholeProgram = stage == Stage.Link && sources.Count == 1;
                 c.Read(sources);
                 if (stage == Stage.Link && d.Errors == 0) image = c.Link();
             }
@@ -288,6 +290,7 @@ public sealed partial class Compiler
             functions = Live(functions, main, exit);
         }
         UndefinedFuncs(lower);
+        if (_cxx) _parser.UnusedFunctions(_seen);
         if (_engine is { Errors: > 0 }) return [];
         foreach (Function f in functions) f.TailCalls = _o.Level > 2;
         Each(functions, back.Prepare);

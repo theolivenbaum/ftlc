@@ -277,7 +277,7 @@ public sealed partial class Parser
             if (!classes.TryGetValue(x.Name, out var same)) classes[x.Name] = same = [];
             same.Add(s);
             if (x.Union || s.Fields.Exists(f => f.Ty.Volatile) || s.Align < s.Fields.Max(f => f.Ty.Align) || s.Fields[^1].Ty is { Kind: TypeKind.Array, Size: 0 }) { _asBytes.Add(s); continue; }
-            if (_allRead.Contains(s) || s.Fields.Exists(f => f.BitWidth != 0 || (f.Name == 0 && f.X is not { IsBase: true } and not { IsVptr: true }))) continue;
+            if (x.Name == 0 || !(_names.Name(x.Name) is [var c0, ..] && (char.IsLetter(c0) || c0 == '_')) || _allRead.Contains(s) || s.Fields.Exists(f => f.BitWidth != 0 || (f.Name == 0 && f.X is not { IsBase: true } and not { IsVptr: true }))) continue;
             if (x.Scope.Map!.Values.Any(m => m.Fns?.Exists(f => f.X!.Synth is Synth.Compare or Synth.Eq || (f.X.Defaulted && _names.Name(f.X.Name) is "operator==" or "operator<=>")) == true)) continue;
             int named = s.Fields.Count(f => f.Name != 0);
             foreach (Field f in s.Fields)
@@ -313,6 +313,12 @@ public sealed partial class Parser
         var work = new Stack<StructDef>(_asBytes);
         while (work.TryPop(out StructDef? s))
             foreach (Field f in s.Fields) if (ElementOf(f.Ty) is { Struct: { } i } e && IsClass(e) && _asBytes.Add(i)) work.Push(i);
+        Dictionary<int, int>? text = null;
+        foreach (FieldUse u in all) if (!u.Read && !_asBytes.Contains(u.S)) (text ??= [])[_t[u.At].Sym] = 0;
+        if (text == null) return;
+        CountNames(text);
+        // Also named in what the preprocessor left out: read under other conditions.
+        foreach (var (name, l) in uses) if (text.TryGetValue(name, out int n) && n > l.Count + l[0].Writes.Count) foreach (FieldUse u in l) u.Read = true;
         var touched = all.Where(u => u.Read || u.Writes.Count > 0).Select(u => u.S).ToHashSet();
         foreach (FieldUse u in all)
         {
@@ -328,6 +334,25 @@ public sealed partial class Parser
             Report(priv ? Warn.UnusedPrivateField : Warn.UnusedField, d);
         }
     }
+
+    /// <summary>How often names are in the text of the user's files, whatever conditions they are under.</summary>
+    private void CountNames(Dictionary<int, int> names)
+    {
+        var bytes = names.Keys.ToDictionary(n => Encoding.UTF8.GetBytes(_names.Name(n)), n => n);
+        foreach (SourceFile f in _written.Select(w => _map.Find(PosOf(w.From))).Where(f => f != null).Distinct()!)
+            foreach (var (b, n) in bytes)
+            {
+                ReadOnlySpan<byte> s = f!.Text;
+                for (int from = 0, at; (at = s[from..].IndexOf(b)) >= 0; from += b.Length)
+                {
+                    from += at;
+                    int line = s[..from].LastIndexOf((byte)'\n') + 1;
+                    if ((from == 0 || !IsNameByte(s[from - 1])) && (from + b.Length == s.Length || !IsNameByte(s[from + b.Length])) && s[line..from].IndexOf("//"u8) < 0) names[n]++;
+                }
+            }
+    }
+
+    private static bool IsNameByte(byte c) => char.IsAsciiLetterOrDigit((char)c) || c is (byte)'_' or >= 0x80;
 
     private static bool InHeader(string file) => System.IO.Path.GetExtension(file) is ".h" or ".hpp" or ".hh" or ".hxx" or ".inl" or ".ipp" or ".tcc";
 

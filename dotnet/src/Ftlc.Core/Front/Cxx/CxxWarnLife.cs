@@ -444,7 +444,7 @@ public sealed partial class Parser
 
     // ---- guards without a name ----
 
-    private static bool IsGuardCtor(Func m, CType t) => Array.Exists(m.Ty.Params, p => p.Kind == TypeKind.Ref && !p.Base!.Const && p.Base.Struct != t.Struct);
+    private static bool IsGuardCtor(Func m, CType t) => Array.Exists(m.Ty.Params, p => p.Kind == TypeKind.Ref && (CvOf(p.Base!) & Quals.Const) == 0 && p.Base!.Struct != t.Struct);
 
     /// <summary>Guard(x); is gone before it guards anything.</summary>
     private void UnusedGuard(Expr e, int from)

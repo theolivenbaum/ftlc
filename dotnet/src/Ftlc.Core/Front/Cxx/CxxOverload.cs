@@ -347,7 +347,7 @@ public sealed partial class Parser
         if (f.Runtime && f.Name == "sqrt" && _unevaluated == 0) return new Expr(ExprKind.Builtin, CType.Double, pos) { Name = "sqrt", Args = [.. a] };
         if (callee == null)
         {
-            if (_unevaluated == 0) Refer(f);
+            if (_unevaluated == 0) Refer(f); else if (_onlyUser != null) NoteUser(f);
             callee = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f };
         }
         Expr r = Called(callee, a, f.Ty.Base!, pos, !IsNoThrow(f) && !(f.Runtime && !CallsBack(f)));
@@ -439,7 +439,7 @@ public sealed partial class Parser
         PassArgs(f, args, a, pos);
         var c = new Expr(ExprKind.Call, CType.Void, pos) { A = new Expr(ExprKind.FuncRef, CallTyOf(f).Ptr, pos) { Fn = f }, Args = [.. a], Throws = !IsNoThrow(f) };
         if (x.Consteval && _unevaluated == 0 && !InConsteval() && ImmediateObject(c, to, pos) is { } made) return made;
-        if (_unevaluated == 0) Refer(f);
+        if (_unevaluated == 0) Refer(f); else if (_onlyUser != null) NoteUser(f);
         return c;
     }
 

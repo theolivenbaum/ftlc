@@ -106,6 +106,7 @@ public sealed partial class Parser
             if (!cStyle) throw Err(pos, $"invalid 'static_cast' from type '{TypeText(s)}' to type '{TypeText(t)}'");
             return CastTo(v, t, pos);
         }
+        if (e.Kind == ExprKind.Str && t.IsPtr && !t.Base!.Const && t.Base.IsArith) return CastTo(v, t, pos);
         if (StdConv(e, t) != null) return AsValueOf(ImplicitTo(e, t, pos, true));
         if (s.IsPtr && t.IsPtr && s.Base!.Kind == TypeKind.Void && t.Base!.Kind != TypeKind.Func && CvAtLeast(CvOf(t.Base), CvOf(s.Base))) return CastTo(v, t, pos);
         if (s.Kind == TypeKind.MemPtr && t.Kind == TypeKind.MemPtr)

@@ -117,14 +117,14 @@ public sealed partial class Parser
             Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring return value of '{text}', declared with attribute 'nodiscard'").Spanned(PosOf(from), text.Length));
         else if (Callee(e) is { } u && Unchecked(u, from)) { }
         else if (Callee(e) is { } g && g.Ty.Base is { Struct: { } s } && _noDiscard.Contains(s) && Warns(Warn.UnusedResult))
-            Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring returned value of type '{TypeText(g.Ty.Base.Unq)}', declared with attribute 'nodiscard'")
+            Report(Warn.UnusedResult, new Diagnostic(PosOf(from), $"ignoring returned value of type '{Shown(g.Ty.Base.Unq)}', declared with attribute 'nodiscard'")
                 .Spanned(PosOf(from), SpanOf(from, _i - 1)).Labelled("result discarded").Helped("use it, or cast to '(void)' if dropping it is intended"));
         else Discarded(e, from);
     }
 
-    private static bool IsView(CType t) => IsClass(t) && !Info(t).User && TypeText(t.Unq) is var n && (n.StartsWith("std::basic_string_view<", StringComparison.Ordinal) || n == "std::string_view" || n.StartsWith("std::span<", StringComparison.Ordinal));
+    private static bool IsView(CType t) => IsClass(t) && !Info(t).User && Shown(t.Unq) is var n && (n.StartsWith("std::basic_string_view<", StringComparison.Ordinal) || n == "std::string_view" || n.StartsWith("std::span<", StringComparison.Ordinal));
 
-    private static bool OwnsStorage(CType t) => t.Kind == TypeKind.Array || (IsClass(t) && !Info(t).User && TypeText(t.Unq) is var n
+    private static bool OwnsStorage(CType t) => t.Kind == TypeKind.Array || (IsClass(t) && !Info(t).User && Shown(t.Unq) is var n
         && (n is "std::string" || n.StartsWith("std::basic_string<", StringComparison.Ordinal) || n.StartsWith("std::vector<", StringComparison.Ordinal)));
 
     /// <summary>The local variable that an lvalue is, or is a part of.</summary>
@@ -220,7 +220,7 @@ public sealed partial class Parser
             CType cls = @in.X!.Cls!;
             bool pure = f.X!.Pure;
             if (!pure && !_userClasses.Exists(c => c.Struct != cls.Struct && HasBase(c, cls) && OwnVirtuals(c, Info(c)).Any(m => Overrides(m, f)))) continue;
-            string n = _names.Name(f.X.Name), c = TypeText(cls), where = @in.X.Dtor ? "destructor" : "constructor", owner = TypeText(f.X.Cls!);
+            string n = _names.Name(f.X.Name), c = Shown(cls), where = @in.X.Dtor ? "destructor" : "constructor", owner = Shown(f.X.Cls!);
             if (!Engine!.On(Warn.VirtualInCtor)) break;
             Report(Warn.VirtualInCtor, pure ? new Diagnostic(pos, $"'{n}' is pure virtual: calling it from '{c}'s {where} is undefined behavior")
                 : new Diagnostic(pos, $"'{n}' is virtual, but in '{c}'s {where} it calls '{owner}::{n}', never an override")
@@ -255,7 +255,7 @@ public sealed partial class Parser
             CType? over = Subobjects(cls).Skip(1).FirstOrDefault(s => OwnVirtuals(s.T, Info(s.T)).Any(g => Overrides(f, g))).T;
             if (over == null) continue;
             string n = _names.Name(f.X!.Name);
-            Report(Warn.MissingOverride, new Diagnostic(f.Pos, $"'{n}' overrides '{TypeText(over)}::{n}' but is not marked 'override'").Spanned(f.Pos, n.Length).Helped("mark it 'override'"));
+            Report(Warn.MissingOverride, new Diagnostic(f.Pos, $"'{n}' overrides '{Shown(over)}::{n}' but is not marked 'override'").Spanned(f.Pos, n.Length).Helped("mark it 'override'"));
         }
     }
 
@@ -281,10 +281,10 @@ public sealed partial class Parser
                     CType a = f.Ty.Params[k], c = v.Ty.Params[k];
                     if (SameType(a, c)) continue;
                     similar = Similar(a, c);
-                    why = $"parameter {k + 1} is '{TypeText(c)}' there, '{TypeText(a)}' here";
+                    why = $"parameter {k + 1} is '{Shown(c)}' there, '{Shown(a)}' here";
                 }
                 if (!similar) continue;
-                string o = TypeText(b);
+                string o = Shown(b);
                 Quals q = v.Ty.X?.FnQ ?? 0, mine = f.Ty.X?.FnQ ?? 0;
                 if (why == null && ((q ^ mine) & Quals.Const) != 0) why = $"'{o}::{n}' is {((q & Quals.Const) != 0 ? "" : "not ")}const";
                 why ??= (v.Ty.X?.FnRef ?? 0) != (f.Ty.X?.FnRef ?? 0) ? "the ref-qualifiers differ" : null;
@@ -312,7 +312,7 @@ public sealed partial class Parser
             changes |= Kind(after) == Tok.Assign || Kind(after) is Tok.PlusPlus or Tok.MinusMinus || Kind(k - 1) is Tok.PlusPlus or Tok.MinusMinus;
         }
         if (changes && rethrows) return;
-        string shown = TypeText(t.Unq), text = TextOf(from, _i - 1 - (name != 0 ? 1 : 0), 80), n = name != 0 ? " " + _names.Name(name) : "";
+        string shown = Shown(t.Unq), text = TextOf(from, _i - 1 - (name != 0 ? 1 : 0), 80), n = name != 0 ? " " + _names.Name(name) : "";
         if (text.Length == 0) return;
         bool c = changes || (CvOf(t) & Quals.Const) != 0;
         Report(Warn.CatchValue, new Diagnostic(PosOf(from), x.Polymorphic ? $"catching '{shown}' by value slices derived exceptions and copies it" : $"catching '{shown}' by value copies it")
@@ -328,7 +328,7 @@ public sealed partial class Parser
         int end = _i;
         foreach (Var v in f.Locals)
         {
-            if (v.Global || !IsClass(v.Ty) || Info(v.Ty).User || TypeText(v.Ty.Unq) != "std::thread" || v.Name.Length == 0) continue;
+            if (v.Global || !IsClass(v.Ty) || Info(v.Ty).User || Shown(v.Ty.Unq) != "std::thread" || v.Name.Length == 0) continue;
             int d = open;
             while (d < end && (_t[d].Pos != v.Pos || _t[d].Kind != Tok.Ident)) d++;
             if (d + 2 >= end || _names.Name(_t[d].Sym) != v.Name) continue;

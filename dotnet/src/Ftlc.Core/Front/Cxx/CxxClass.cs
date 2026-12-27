@@ -206,6 +206,7 @@ public sealed partial class Parser
         cls.Struct!.Complete = true;
         DeclareSpecials(cls);
         if (_warn && attrs.NoDiscard != null) _noDiscard.Add(cls.Struct);
+        if (_warn && attrs.Deprecated != null) _deprecated[cls.Struct] = attrs.Deprecated;
         if (_warn && x.Tmpl == null) ClassWarnings(cls, x, first);
         _scope = outer;
         _access = access;
@@ -323,7 +324,7 @@ public sealed partial class Parser
                     fx.InClass = true;
                     bool body = FunctionTail(f, d, false);
                     if (body && !s.Friend) x.Bodies.Add(f);
-                    if (body && s.Friend && !_lib) _checkLater.Add(f);
+                    if (body && s.Friend && !_lib && !InTemplate(at)) _checkLater.Add(f);
                     _scope = at;
                     if (body) { _declStart = declStart; return; }
                 }

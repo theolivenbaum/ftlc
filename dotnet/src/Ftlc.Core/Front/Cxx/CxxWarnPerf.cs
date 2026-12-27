@@ -5,7 +5,7 @@ namespace Ftlc.Front;
 // -Wperf and -Wrange-loop-copy (src/front/warnings.cpp): copies and lookups that the program does not need.
 public sealed partial class Parser
 {
-    private bool CostlyCopy(CType t) => IsClass(t) && !IsLib(t, "function") && (IsString(t) || IsVector(t) || (Info(t).Laid && Ability(t.Unq, Synth.CopyCtor).Ok && (t.Size > 64 || !Info(t).TrivialCopy)));
+    private bool CostlyCopy(CType t) => IsClass(t) && !(!Info(t).User && BareName(Info(t)) is "function" or "shared_ptr" or "weak_ptr" or "any" or "deque") && (IsString(t) || IsVector(t) || (Info(t).Laid && Ability(t.Unq, Synth.CopyCtor).Ok && (t.Size > 64 || !Info(t).TrivialCopy)));
 
     private static readonly string[] Defaults = [", std::allocator<", ", std::char_traits<", ", std::default_delete<", ", std::less<", ", std::hash<", ", std::equal_to<"];
 

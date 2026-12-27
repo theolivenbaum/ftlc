@@ -83,7 +83,7 @@ public sealed partial class Parser
         var s = new XSpec();
         Quals q = Quals.None;
         CType? ty = null;
-        int longs = 0, pos = P;
+        int longs = 0, pos = P, first = _i;
         bool uns = false, sgn = false, shrt = false, isInt = false, chr = false, dbl = false, flt = false, cplx = false, i128 = false, any = false;
         while (true)
         {
@@ -237,6 +237,7 @@ public sealed partial class Parser
             else throw Err(pos, $"unknown type name {Shown()}");
         }
         s.Ty = AddQ(ty, q);
+        if (_deprecated.Count > 0) DeprecatedUse(s.Ty, first);
         return s;
     }
 

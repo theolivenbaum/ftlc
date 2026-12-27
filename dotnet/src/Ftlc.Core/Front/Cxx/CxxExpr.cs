@@ -1127,6 +1127,7 @@ public sealed partial class Parser
             return BraceTemp(t, l, pos);
         }
         if (K != Tok.LParen) throw Err(pos, $"expected '(' or '{{' after a type before {Shown()}");
+        if (_deprecated.Count > 0) DeprecatedClass(t, pos);
         Advance();
         List<Expr> a = Nested(() => ListOf(Tok.RParen, InitClause));
         if (t.Kind == TypeKind.Auto) t = t.X!.Tmpl != null ? DeduceClass(t.X.Tmpl, a, false, pos) : Decayed(a is [{ } o] ? Settled(o).Ty : throw Err(pos, "auto() takes one expression"));

@@ -614,6 +614,13 @@ public sealed partial class Parser
     /// <summary>A statement that 'if constexpr' discards: in a template nothing in it is looked at.</summary>
     private void SkipStatement()
     {
+        int from = _i;
+        SkipOver();
+        if (_onlyUser != null) for (; from < _i; from++) if (_t[from].Kind == Tok.Ident) _discarded.Add(_t[from].Sym);
+    }
+
+    private void SkipOver()
+    {
         if (K == Tok.LBrace) { SkipBalanced(); return; }
         if (K == Tok.LBracket && Peek() == Tok.LBracket) SkipBalanced();
         switch (XKw)
@@ -622,11 +629,11 @@ public sealed partial class Parser
                 Advance();
                 if (AcceptKwX(Kw.Constexpr) || Accept(Tok.Bang)) { }
                 if (!AcceptX(Kw.Consteval)) SkipBalanced();
-                SkipStatement();
-                if (AcceptKwX(Kw.Else)) SkipStatement();
+                SkipOver();
+                if (AcceptKwX(Kw.Else)) SkipOver();
                 return;
-            case Kw.While or Kw.For or Kw.Switch: Advance(); SkipBalanced(); SkipStatement(); return;
-            case Kw.Do: Advance(); SkipStatement(); Advance(); SkipBalanced(); Expect(Tok.Semi); return;
+            case Kw.While or Kw.For or Kw.Switch: Advance(); SkipBalanced(); SkipOver(); return;
+            case Kw.Do: Advance(); SkipOver(); Advance(); SkipBalanced(); Expect(Tok.Semi); return;
             case Kw.Try: Advance(); SkipBalanced(); while (IsX(Kw.Catch)) { Advance(); SkipBalanced(); SkipBalanced(); } return;
         }
         while (K != Tok.Semi)
