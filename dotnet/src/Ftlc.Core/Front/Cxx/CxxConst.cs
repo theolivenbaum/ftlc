@@ -395,12 +395,9 @@ public sealed partial class Parser
         Unpoint(o, at.I, n);
         switch (t.Kind)
         {
-            case TypeKind.Float: BinaryPrimitives.WriteSingleLittleEndian(b, (float)v.F); return;
-            case TypeKind.Double: BinaryPrimitives.WriteDoubleLittleEndian(b, v.F); return;
-            case TypeKind.Float16 or TypeKind.BFloat16 or TypeKind.Float128: WriteScalar(b, t, v); return;
-            case TypeKind.LDouble when !t.IsX87: BinaryPrimitives.WriteDoubleLittleEndian(b, v.F); return;
-            case TypeKind.LDouble: BinaryPrimitives.WriteUInt64LittleEndian(b, v.L.M); BinaryPrimitives.WriteUInt16LittleEndian(b[8..], v.L.Se); return;
-            case TypeKind.Int128 or TypeKind.UInt128: BinaryPrimitives.WriteInt64LittleEndian(b, v.I); BinaryPrimitives.WriteInt64LittleEndian(b[8..], v.Hi); return;
+            case TypeKind.Float or TypeKind.Double or TypeKind.LDouble or TypeKind.Float16 or TypeKind.BFloat16 or TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Float128:
+                WriteScalar(b, t, v);
+                return;
         }
         Const w = v;
         if (w.Base != null) { w.O = ObjectOf(w.Base); w.Base = null; }

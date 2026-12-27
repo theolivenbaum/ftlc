@@ -3,9 +3,9 @@
 // pointer, and one function, __ce, for all that changes.
 //@section *
 // Where an iterator is wanted: a literal 0 is a position first.
-struct __ftl_cit {
+struct __ftl_str_at {
   const char* __p;
-  constexpr __ftl_cit(const char* p) : __p(p) {}
+  constexpr __ftl_str_at(const char* p) : __p(p) {}
   constexpr operator const char*() const { return __p; }
 };
 template <> class basic_string<char, char_traits<char>, allocator<char>> : public __ftl_str_members<char> {
@@ -317,26 +317,26 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   template <class T> requires __svl<T> constexpr basic_string& insert(size_type at, const T& t, size_type pos, size_type n = npos) {
     return insert(at, string_view(t).substr(pos, n));
   }
-  constexpr char* insert(__ftl_cit p, char c) { return insert(p, 1, c); }
-  constexpr char* insert(__ftl_cit p, size_type n, char c) {
+  constexpr char* insert(__ftl_str_at p, char c) { return insert(p, 1, c); }
+  constexpr char* insert(__ftl_str_at p, size_type n, char c) {
     unsigned long at = (unsigned long)(p - data());
     __putn(at, 0, n, c);
     return data() + at;
   }
-  template <class It> requires __ftl_iter_arg<It> constexpr char* insert(__ftl_cit p, It f, It l) {
+  template <class It> requires __ftl_iter_arg<It> constexpr char* insert(__ftl_str_at p, It f, It l) {
     unsigned long at = (unsigned long)(p - data());
     basic_string t(f, l);
     __put(at, 0, t.data(), t.size());
     return data() + at;
   }
-  constexpr char* insert(__ftl_cit p, initializer_list<char> l) { return insert(p, l.begin(), l.end()); }
+  constexpr char* insert(__ftl_str_at p, initializer_list<char> l) { return insert(p, l.begin(), l.end()); }
 
   constexpr basic_string& erase(size_type at = 0, size_type n = npos) {
     __at(at, "basic_string::erase");
     return __put(at, __lim(at, n), nullptr, 0);
   }
-  constexpr char* erase(__ftl_cit p) { return erase(p, p + 1); }
-  constexpr char* erase(__ftl_cit f, __ftl_cit l) {
+  constexpr char* erase(__ftl_str_at p) { return erase(p, p + 1); }
+  constexpr char* erase(__ftl_str_at f, __ftl_str_at l) {
     unsigned long at = (unsigned long)(f - data());
     __put(at, (unsigned long)(l - f), nullptr, 0);
     return data() + at;
@@ -364,25 +364,25 @@ template <> class basic_string<char, char_traits<char>, allocator<char>> : publi
   constexpr basic_string& replace(size_type at, size_type cut, const T& t, size_type pos, size_type n = npos) {
     return replace(at, cut, string_view(t).substr(pos, n));
   }
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, const char* s, size_type n) {
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, const char* s, size_type n) {
     return replace((unsigned long)(f - data()), (unsigned long)(l - f), s, n);
   }
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, const char* s) { return replace(f, l, s, __len(s)); }
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, const basic_string& o) { return replace(f, l, o.data(), o.size()); }
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, size_type n, char c) {
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, const char* s) { return replace(f, l, s, __len(s)); }
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, const basic_string& o) { return replace(f, l, o.data(), o.size()); }
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, size_type n, char c) {
     return replace((unsigned long)(f - data()), (unsigned long)(l - f), n, c);
   }
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, initializer_list<char> i) { return replace(f, l, i.begin(), i.size()); }
-  template <class T> requires __svl<T> constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, const T& t) {
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, initializer_list<char> i) { return replace(f, l, i.begin(), i.size()); }
+  template <class T> requires __svl<T> constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, const T& t) {
     string_view v = t;
     return replace(f, l, v.data(), v.size());
   }
   template <class It> requires(__ftl_iter_arg<It> && !is_convertible_v<It, const char*>)
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, It a, It b) {
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, It a, It b) {
     basic_string t(a, b);
     return replace(f, l, t.data(), t.size());
   }
-  constexpr basic_string& replace(__ftl_cit f, __ftl_cit l, const char* a, const char* b) { return replace(f, l, a, (unsigned long)(b - a)); }
+  constexpr basic_string& replace(__ftl_str_at f, __ftl_str_at l, const char* a, const char* b) { return replace(f, l, a, (unsigned long)(b - a)); }
 
   constexpr basic_string substr(size_type pos = 0, size_type n = npos) const& {
     __at(pos, "basic_string::substr");

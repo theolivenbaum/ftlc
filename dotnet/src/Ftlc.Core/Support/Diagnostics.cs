@@ -66,7 +66,7 @@ public readonly record struct Place(string File, int Line, int Column);
 /// without backslash-newlines; places are always those of <see cref="Original"/>.</summary>
 public sealed class SourceFile
 {
-    private readonly int[]? _anchors;   // pairs: an offset in Text, the offset in Original that it came from
+    private int[]? _anchors;   // pairs: an offset in Text, the offset in Original that it came from
     private int[]? _lines;
     private List<(int From, int Delta, string? File)>? _marks;
 
@@ -75,13 +75,29 @@ public sealed class SourceFile
     {
         if (data) { (Path, Original, Text, Base) = (path, original, original, basePos); return; }
         if (original.AsSpan().StartsWith("\uFEFF"u8)) original = original[3..];
-        (Path, Original, Base) = (path, original, basePos);
+        (Path, Base) = (path, basePos);
+        Original = original;
         Text = Front.Lexer.JoinLines(original, out _anchors, cxx);
     }
 
+    /// <summary>A file lexed before, whose text only messages need.</summary>
+    internal SourceFile(string path, int length, int basePos, Func<byte[]> read) => (Path, _length, Base, _read) = (path, length, basePos, read);
+
+    private readonly Func<byte[]>? _read;
+    private readonly int _length;
+
+    private byte[] Joined()
+    {
+        byte[] original = _read!();
+        if (original.AsSpan().StartsWith("\uFEFF"u8)) original = original[3..];
+        Original = original;
+        return Front.Lexer.JoinLines(original, out _anchors, false);
+    }
+
     public string Path { get; }
-    public byte[] Text { get; }
-    public byte[] Original { get; }
+    public byte[] Text { get => field ??= Joined(); private set; }
+    public byte[] Original { get { _ = Text; return field!; } private set; }
+    public int Length => _read != null ? _length : Text.Length;
     public int Base { get; }
     /// <summary>A header that warnings leave alone: from -isystem, or part of a program compiled before.</summary>
     public bool System { get; set; }
@@ -152,12 +168,29 @@ public sealed class SourceMap
     private int _next = 1;
 
     public SourceMap() { }
+    internal SourceMap(Front.ImageReader r, Func<string, byte[]> read)
+    {
+        for (int n = r.Int(); n > 0; n--)
+        {
+            string path = r.Text();
+            int length = r.Int();
+            _files.Add(new SourceFile(path, length, _next, () => read(path)));
+            _next += length + 1;
+        }
+    }
+
+    internal void Save(Front.ImageWriter w)
+    {
+        w.Int(_files.Count);
+        foreach (SourceFile f in _files) { w.Text(f.Path); w.Int(f.Length); }
+    }
+
     public SourceMap(SourceMap seed) { _files.AddRange(seed._files); _next = seed._next; }
 
     public SourceFile Add(string path, byte[] text, bool data = false, bool cxx = false)
     {
         var f = new SourceFile(path, text, _next, data, cxx);
-        _next = checked(_next + f.Text.Length + 1);
+        _next = checked(_next + f.Length + 1);
         _files.Add(f);
         return f;
     }
@@ -170,7 +203,7 @@ public sealed class SourceMap
             int mid = (lo + hi) >> 1;
             SourceFile f = _files[mid];
             if (pos < f.Base) hi = mid - 1;
-            else if (pos > f.Base + f.Text.Length) lo = mid + 1;
+            else if (pos > f.Base + f.Length) lo = mid + 1;
             else return f;
         }
         return null;

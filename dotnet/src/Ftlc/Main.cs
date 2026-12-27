@@ -72,6 +72,7 @@ public static class Main
     /// <summary>The result of a command that compiles, from the cache if it is there.</summary>
     public static async Task<Outcome> BuildAsync(CommandLine o, IReadOnlyList<string> args, bool color, CancellationToken ct)
     {
+        Front.Prepared.Source = typeof(Main).Assembly.GetManifestResourceStream;
         Task<RuntimeSource> warm = Task.Run(() => RuntimeSource.Instance, ct);      // while the sources are read
         BuildCache? cache = BuildCache.For(o, args, color);
         if (cache != null && cache.Lookup() is { } hit) return hit;

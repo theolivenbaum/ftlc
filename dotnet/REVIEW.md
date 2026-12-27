@@ -109,15 +109,18 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
     instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
     in the frame; GCC 14 does that as well, the port does not.
 
-11. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
+12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
     `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
-12. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
-13. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in
+13. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
+14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in
     `gcc.dg/vla-13.c` and `vla-16.c`; macros of headers are defined without an `#include`.
+15. C++: `std::pow(1.5f32, 2.25f32)` and the like never return: the template of `__FTL_MATH2L` (`src/rt/prelude/cmath.hpp`) calls
+    itself for types without an overload of their own. `using std::ranges::blah;` with an unknown name is accepted.
+    `#embed` on a line of its own in the braces of a `std::vector<unsigned char>` is rejected.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
-overflow, floating-point exceptions of folded operations. These searches covered C only.
+overflow, floating-point exceptions of folded operations. The random programs covered C only so far.
 
 Real C++ libraries that the original rejects: `{fmt}` and spdlog (`fmt/format.h:958`: "~format_error() is declared but never
 defined"), range-v3 (`random.hpp:122`: no matching `operator()`), robin-map ("call to 'erase' is ambiguous"). In

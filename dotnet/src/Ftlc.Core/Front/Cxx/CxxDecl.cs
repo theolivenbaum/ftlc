@@ -93,7 +93,7 @@ public sealed partial class Parser
             bool have = ty != null || any;
             if (K == Tok.ColonColon || k == Kw.CxxCount)
             {
-                if (_lib && member && !have && _t[_i].Sym == (_nua != 0 ? _nua : _nua = N("__ftl_no_unique_address"))) { s.A.NoUnique = true; Advance(); continue; }
+                if (_lib && !have && _t[_i].Sym == (_nua != 0 ? _nua : _nua = N("__ftl_no_unique_address"))) { s.A.NoUnique = true; Advance(); continue; }
                 if (have) break;
                 if (TypeBuiltin(_i) is > 0 and int tb) { ty = BuiltinType(tb, pos); continue; }
                 if (!typeOnly && IsConstructorName(member)) { s.NoType = true; break; }
@@ -403,8 +403,8 @@ public sealed partial class Parser
                 bool rv = K == Tok.AndAnd;
                 Advance();
                 Attributes(ref d.A);
-                if (t.Kind == TypeKind.Void) throw Err(pos, "forming a reference to void");
-                t = RefTo(t, rv);
+                if (t.Kind != TypeKind.Void) t = RefTo(t, rv);
+                else if (!_lib || _sfinae > 0) throw Err(pos, "forming a reference to void");
             }
             else if (IsMemberPointer(out int star))
             {
@@ -574,6 +574,7 @@ public sealed partial class Parser
             byte rq = 0;
             if (K == Tok.Amp) { rq = 1; Advance(); } else if (K == Tok.AndAnd) { rq = 2; Advance(); }
             bool nt = false;
+            CType? nxPat = null;
             Src nx = default;
             if (IsX(Kw.Noexcept))
             {
@@ -581,6 +582,7 @@ public sealed partial class Parser
                 Advance();
                 if (K == Tok.LParen)
                 {
+                    if (!owns && _pat && Peek() == Tok.Ident && Peek(2) == Tok.RParen && Find(_t[_i + 1].Sym) is { Kind: SK.Value, Ty.Kind: TypeKind.TParam } np) nxPat = np.Ty;
                     if (owns || _pat) { SkipBalanced(); nt = false; }
                     else { Advance(); nt = ConstTrue(XConditional()); Expect(Tok.RParen); }
                 }
@@ -614,7 +616,9 @@ public sealed partial class Parser
             }
             else _autoAt = autos;
             CType[] pt = [.. ps.Select(p => p.Pack && _pat ? new CType(TypeKind.Expand) { Base = p.Ty } : p.Ty.Unq)];
-            return FnType(ret, pt, variadic, fq, rq, nt);
+            CType made = FnType(ret, pt, variadic, fq, rq, nt);
+            if (nxPat != null) (made.X ??= new CxxType()).Class = nxPat;
+            return made;
         }
         return t;
     }
@@ -622,7 +626,16 @@ public sealed partial class Parser
     /// <summary>At the '(' after a declared name: parameters, not an initializer.</summary>
     private bool LooksLikeParameters(bool ofClass = false)
     {
+        if (_scope.Kind == ScopeKind.Class && !ofClass) return true;
         Tok n = Peek();
+        if (_fn != null && !_pat && K == Tok.LParen && Matching(_i) is var close && _t[close - 1].Kind == Tok.Ellipsis && n != Tok.Ellipsis && PacksIn(_i + 1, close - 1) is { Count: > 0 } packs && packs.TrueForAll(p => p.Cur < 0))
+        {
+            // T x(f(args)...): what the first element makes of it.
+            if (packs[0].PackSize == 0) return Peek(2) == Tok.Ellipsis;
+            foreach (Sym p in packs) p.Cur = 0;
+            try { return LooksLikeParameters(); }
+            finally { foreach (Sym p in packs) p.Cur = -1; }
+        }
         bool call = _scope.Kind == ScopeKind.Template && n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1);
         if (_fn == null && !call && !ofClass && _scope.Kind != ScopeKind.Namespace && _scope.Kind != ScopeKind.Block) return true;
         if (_pat && !(n == Tok.Ident && Peek(2) == Tok.LParen && _t[_i + 1].Sym >= (int)Kw.CxxCount && !XStartsType(1))) return true;
@@ -652,7 +665,15 @@ public sealed partial class Parser
         }
         if (IsMemberPointerAt(end + 1)) return true;
         if (u.Kind is Tok.Star or Tok.Amp or Tok.AndAnd) { int m = Matching(end); return _t[m + 1].Kind is Tok.LParen or Tok.LBracket; }
-        if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma && _t[end + 3].Kind is not (Tok.Num or Tok.Str or Tok.Char);
+        if (u.Kind == Tok.RParen)
+        {
+            if (_t[end + 2].Kind != Tok.Comma || _t[end + 3].Kind == Tok.Ellipsis) return _t[end + 2].Kind is Tok.RParen or Tok.Comma;
+            int save4 = _i;
+            _i = end + 2;
+            bool next = LooksLikeParameters();
+            _i = save4;
+            return next;
+        }
         int save2 = _i;
         _i = end;
         bool r = XStartsType(1) && LooksLikeParameters(ofClass);
@@ -1148,6 +1169,7 @@ public sealed partial class Parser
             e = new EnumDef { Name = name == 0 ? "<unnamed enum>" : _names.Name(name), Under = u, Scoped = scoped, Outer = home, Fixed = fixedTy != null || scoped };
             t = new CType(u.Kind, (int)u.Size, u.Align) { Enum = e };
             e.Members = new Scope(ScopeKind.Enum, home);
+            _prog.Enums.Add(e);
             if (name != 0) Name(home, name, t);
         }
         if (K != Tok.LBrace) { s.Defines = true; return t; }
@@ -1397,7 +1419,19 @@ public sealed partial class Parser
     {
         NameRef r = ReadName(true, declarator: true, usingDecl: true);
         if (r.Dep) return;
-        if (_scope.Kind == ScopeKind.Class) { UsingMember(r, pos); return; }
+        if (_scope.Kind == ScopeKind.Class)
+        {
+            // using Alias::Alias and using Param<T>::Param name the constructors too.
+            int k = _i - 3;
+            if (r.S == null && r.In?.Cls is { } from && k > 0 && _t[k + 1].Kind == Tok.ColonColon)
+            {
+                for (int d = 0; ; k--) if (_t[k].Kind == Tok.Gt) d++; else if ((_t[k].Kind == Tok.Lt && --d == 0) || d == 0) break;
+                if (_t[k].Kind == Tok.Lt) k--;
+                if (_t[k].Kind == Tok.Ident && _t[k].Sym == r.Name) r.Name = Info(from).Name;
+            }
+            UsingMember(r, pos);
+            return;
+        }
         if (r.S == null && _lib) return;       // of a header that is not included
         if (r.S == null) throw Err(pos, $"'{_names.Name(r.Name)}' has not been declared" + (r.In != null ? $" in '{ScopeText(r.In).TrimEnd(':')}'" : ""));
         Sym s = r.S;
@@ -1594,7 +1628,7 @@ public sealed partial class Parser
         {
             Name = _names.Name(name), Ty = t, Pos = pos, Inline = s.Inline || s.Constexpr || cls != null, Static = s.Static && cls == null,
             NoInline = s.A.NoInline, AlwaysInline = s.A.AlwaysInline, NoReturn = s.A.NoReturn, Align = s.A.Align,
-            X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
+            X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Lib = _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
         };
         _prog.Funcs.Add(f);
         return f;
@@ -1682,7 +1716,7 @@ public sealed partial class Parser
     private static bool SameCType(CType a, CType b)
     {
         if (a.Kind == TypeKind.Ptr && b.Kind == TypeKind.Ptr) return a.Base!.Kind == TypeKind.Void || b.Base!.Kind == TypeKind.Void || a.Base.Kind == TypeKind.Struct || SameCType(a.Base!, b.Base!);
-        return a.Kind == b.Kind || (a.IsInteger && b.IsInteger && a.Size == b.Size);
+        return a.Kind == b.Kind || (a.IsInteger && b.IsInteger && a.Size == b.Size) || NumberOf(a)?.Kind == b.Kind; // (the runtime's struct for _Float128)
     }
 
     private bool SameReq(Func o, XDecl d)
@@ -1784,7 +1818,8 @@ public sealed partial class Parser
         string name = _names.Name(d.Name);
         Var? v = null;
         Scope home = d.Id?.In ?? _scope;
-        bool isExtern = s.Extern && K is not (Tok.Assign or Tok.LParen or Tok.LBrace);
+        // extern "C" in front of a single declaration is an extern as well.
+        bool declared = s.Extern || _externBlock && into == null && !s.Static, isExtern = declared && K is not (Tok.Assign or Tok.LParen or Tok.LBrace);
         if (t.Kind == TypeKind.Void) throw Err(pos, $"'{name}' declared void");
         if (d.Id is { Args: { } sa, T: { Kind: TK.Var } vt })
         {
@@ -1820,9 +1855,9 @@ public sealed partial class Parser
                 Sym n = where.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = !_lib });
                 if (y != null) n.Tag = y.Ty;
                 if (into != null) at.Put(d.Name, n);
-                if (!s.Static && !InAnonymous(where) && ((CvOf(t) & (Quals.Const | Quals.Volatile)) != Quals.Const && !s.Constexpr || s.Extern || s.Inline)) v.X.Decl = new Spec2 { Ty = t };
-                if (where.Root || _cLinkage || (_lib && s.Extern))
-                    if (Lookup(d.Name) is { Kind: SymKind.Var, V.Runtime: true } r && s.Extern) v.Fallback = r.V;
+                if (!s.Static && !InAnonymous(where) && ((CvOf(t) & (Quals.Const | Quals.Volatile)) != Quals.Const && !s.Constexpr || declared || s.Inline)) v.X.Decl = new Spec2 { Ty = t };
+                if (where.Root || _cLinkage || (_lib && declared))
+                    if (Lookup(d.Name) is { Kind: SymKind.Var, V.Runtime: true } r && declared) v.Fallback = r.V;
             }
         }
         else
@@ -1831,7 +1866,7 @@ public sealed partial class Parser
             _prog.Globals.Add(v);
             at.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = !_lib });
         }
-        if (_lib) v.Runtime = false;
+        if (_lib) (v.Runtime, v.Library) = (false, true);
         v.Align = Math.Max(v.Align, d.A.Align);
         v.X!.Constexpr |= s.Constexpr;
         v.Tls |= s.Tls;

@@ -121,6 +121,8 @@ template <> struct __ftl_numeric_limits<T> : __ftl_nl_float {                   
   static constexpr T denorm_min() noexcept { return P##_DENORM_MIN__; }                                                \
 };
 __FTL_NL(float, __FLT, f, ) __FTL_NL(double, __DBL, , ) __FTL_NL(long double, __LDBL, l, )
+// The types of <stdfloat> are types of their own.
+__FTL_NL(_Float16, __FLT16, f16, ) __FTL_NL(__bf16, __BFLT16, f16b, ) __FTL_NL(_Float32, __FLT32, f32, ) __FTL_NL(_Float64, __FLT64, f64, ) __FTL_NL(_Float128, __FLT128, f128, )
 #undef __FTL_NL
 // allocator_traits::rebind_alloc without a member rebind: the allocator with another first argument.
 //@replace __ftl_rebind0

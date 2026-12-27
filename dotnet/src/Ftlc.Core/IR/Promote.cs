@@ -279,24 +279,27 @@ public static class Promote
         }
         f.Dominators();
         // Dominance frontiers.
-        var df = new List<Block>[f.Blocks.Count];
-        for (int k = 0; k < df.Length; k++) df[k] = [];
+        var df = new List<Block>?[f.Blocks.Count];
         foreach (Block b in f.Blocks)
         {
             if (b.Preds.Count < 2) continue;
             foreach (Block p in b.Preds)
                 for (Block r = p; r != b.Idom; r = r.Idom!)
-                    if (!df[r.Order].Contains(b)) df[r.Order].Add(b);
+                {
+                    List<Block> l = df[r.Order] ??= [];
+                    if (l.Count == 0 || l[^1] != b) l.Add(b);       // (All of one b come together.)
+                }
         }
         var phis = new Dictionary<Inst, int>();
         var perBlock = new List<(Inst Phi, int Slot)>?[f.Blocks.Count];
         var placed = new HashSet<Block>();
+        List<Block> none = [];
         foreach (Slot s in list)
         {
             placed.Clear();
             var work = new Stack<Block>(s.Defs);
             while (work.TryPop(out Block? b))
-                foreach (Block d in df[b.Order])
+                foreach (Block d in df[b.Order] ?? none)
                 {
                     if (!placed.Add(d)) continue;
                     var phi = new Inst(Op.Phi, s.Ty) { Args = new Inst[d.Preds.Count], Block = d };
@@ -308,14 +311,20 @@ public static class Promote
         Inst Undef(Ty t) => undef[(int)t - 1] ??= Undefined(t, f.Entry);
         var kids = new List<Block>[f.Blocks.Count];
         for (int k = 1; k < f.Blocks.Count; k++) (kids[f.Blocks[k].Idom!.Order] ??= []).Add(f.Blocks[k]);
-        var walk = new Stack<(Block B, Inst?[] Now)>();
-        walk.Push((f.Entry, new Inst?[list.Count]));
+        // The values at the end of the dominator, and what to put back to get there from the block before.
+        var now = new Inst?[list.Count];
+        var undo = new List<(int Slot, Inst? Was)>();
+        void Set(int s, Inst v) { undo.Add((s, now[s])); now[s] = v; }
+        var walk = new Stack<(Block B, int From)>();
+        walk.Push((f.Entry, 0));
         while (walk.TryPop(out var top))
         {
-            var (b, now) = top;
+            Block b = top.B;
+            for (int k = undo.Count - 1; k >= top.From; k--) now[undo[k].Slot] = undo[k].Was;
+            undo.RemoveRange(top.From, undo.Count - top.From);
             var o = new List<Inst>(b.Insts.Count);
             if (perBlock[b.Order] is { } ps)
-                foreach (var (phi, s) in ps) { o.Add(phi); now[s] = phi; }
+                foreach (var (phi, s) in ps) { o.Add(phi); Set(s, phi); }
             foreach (Inst i in b.Insts)
             {
                 i.ResolveOps();
@@ -326,7 +335,7 @@ public static class Promote
                     {
                         Inst v = i.B!;
                         if (v.Ty != s.Ty) { v = new Inst(Op.FBits, s.Ty) { A = v, Block = b }; o.Add(v); }
-                        now[s.Index] = v;
+                        Set(s.Index, v);
                         continue;
                     }
                     Inst x = now[s.Index] ?? Undef(s.Ty);
@@ -357,7 +366,7 @@ public static class Promote
                 foreach (var (phi, k) in sp) phi.Args![at] = now[k] ?? Undef(phi.Ty);
             }
             if (kids[b.Order] is { } l)
-                for (int k = l.Count - 1; k >= 0; k--) walk.Push((l[k], k == 0 ? now : (Inst?[])now.Clone()));
+                for (int k = l.Count - 1; k >= 0; k--) walk.Push((l[k], undo.Count));
         }
         foreach (Inst? u in undef) if (u != null) f.Entry.Insts.Insert(0, u);
         f.ResolveAll();

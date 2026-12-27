@@ -46,8 +46,10 @@ public sealed partial class Parser
                     return Unify(p.Base!, a.Base!);
                 case TypeKind.Func:
                     if (a.Kind != TypeKind.Func || p.Variadic != a.Variadic || !SameFnX(p, a)) return false;
-                    if ((p.X?.NoThrow ?? false) && !(a.X?.NoThrow ?? false)) return false;
-                    if (!_loose && !Ordering && (a.X?.NoThrow ?? false) && !(p.X?.NoThrow ?? false)) return false;
+                    // noexcept(N)
+                    if (p.X?.Class is { } nx) { if (!UnifyValue(nx, TArg.Value(CType.Bool, (a.X?.NoThrow ?? false) ? 1 : 0))) return false; }
+                    else if ((p.X?.NoThrow ?? false) && !(a.X?.NoThrow ?? false)) return false;
+                    else if (!_loose && !Ordering && (a.X?.NoThrow ?? false) && !(p.X?.NoThrow ?? false)) return false;
                     return Unify(p.Base!, a.Base!) && Types(p.Params, a.Params);
                 case TypeKind.MemPtr:
                     return a.Kind == TypeKind.MemPtr && Cv(p, a) && Unify(p.X!.Class!, a.X!.Class!) && Unify(p.Base!, a.Base!);
@@ -434,7 +436,7 @@ public sealed partial class Parser
         if (a.Conv && b.Conv) return d.Unify(Plainest(b.RetPat!), Plainest(a.RetPat!));
         if (swap && pa.Length >= 2) pa = [pa[1], pa[0]];
         if (n == 99) n = Math.Max(pa.Length, pb.Length);
-        bool memberA = a.Owner != null && !a.Static && !a.Ctor, memberB = b.Owner != null && !b.Static && !b.Ctor;
+        bool memberA = a.Owner != null && !a.Static && !a.Ctor && !a.Friend, memberB = b.Owner != null && !b.Static && !b.Ctor && !b.Friend;
         if (memberA != memberB) { if (memberA) pa = [SelfOf(a), .. pa]; else pb = [SelfOf(b), .. pb]; }
         else if (memberA) n = Math.Max(0, n - 1);
         for (int k = 0; k < n; k++)
@@ -535,10 +537,17 @@ public sealed partial class Parser
     private Scope ParamScopeOf(Template t, Scope bound) => At((t.Def ?? t).Decl, bound, () =>
     {
         _pat = false; _fn = null; _this = null;
-        XSpec s = t.Ctor && t.Owner != null ? ClassSpecs(t.Owner.Struct!.X!.Scope) : XSpecifiers();
-        var d = new XDecl();
-        XDeclarator(s.Ty, d);
-        return d.ParamScope ?? bound;
+        int before = _autoAt;
+        _autoAt = -1;
+        try
+        {
+            XSpec s = t.Ctor && t.Owner != null ? ClassSpecs(t.Owner.Struct!.X!.Scope) : XSpecifiers();
+            var d = new XDecl();
+            _autoAt = Array.Exists((t.Def ?? t).Params, p => p.Name <= AutoName(0)) ? 0 : -1;
+            XDeclarator(s.Ty, d);
+            return d.ParamScope ?? bound;
+        }
+        finally { _autoAt = before; }
     });
 
     /// <summary>A type-constraint at <paramref name="at"/> for a type (or value).</summary>
@@ -695,7 +704,7 @@ public sealed partial class Parser
             Expr e = XExpression();
             if (e.Kind == ExprKind.Ovl) e = Single(e);
             Expect(Tok.RBrace);
-            if (AcceptX(Kw.Noexcept) && MayThrow(e)) return false;
+            if (AcceptX(Kw.Noexcept) && MightThrow(e)) return false;
             if (Accept(Tok.Arrow))
             {
                 // C<args>: of decltype((e)).
@@ -971,7 +980,7 @@ public sealed partial class Parser
                     if (!d.Call(a, false) || d.Finish(pos, a.Count) is not { } r) return;
                     TArg[] first = r[..t.Params.Length];
                     if (!Constrained(t, first)) return;
-                    CType c = InstClass(t, first, pos);
+                    CType c = InstClass(t, [.. first.SelectMany(x => x.Pack ?? [x])], pos);
                     Complete(c);
                     ClassInfo x = Info(c);
                     if (g.ParamPats.Length == 0 && x.Ctors.Count == 0) { found.Add((new Cand { F = new Func { Name = "", Ty = FnType(c, [], false), X = new FuncInfo { Scope = _scope } }, T = g }, c, false)); return; }
@@ -984,6 +993,14 @@ public sealed partial class Parser
                             foreach (Cand v in l) { v.T = g; found.Add((v, c, false)); }
                             return;
                         }
+                    // The constructors are the primary template's; a partial specialization has others.
+                    if (x.Ctors.Exists(f => f.Pos == g.Pos)) return;
+                    if (!g.Decl.Has) return;
+                    var names = new Scope(ScopeKind.Template, x.Scope);
+                    foreach (var (name, y) in Bind(g, r).Map!) names.Put(name, y);
+                    CType like = At(g.Decl, names, () => { _pat = false; return XSuffix(CType.Void, new XDecl { Name = t.Name }, true); });
+                    var stand = new Func { Name = "", Ty = FnType(c, like.Params[..Math.Min(a.Count, like.Params.Length)], like.Variadic), X = new FuncInfo { Scope = _scope, Name = t.Name } };
+                    if (Viable(stand, a, null, default) is { } w) { w.T = g; found.Add((w, c, false)); }
                 });
             }
             if (found.Count > 0) break;
@@ -1001,7 +1018,7 @@ public sealed partial class Parser
             if (c > 0 || (c == 0 && found[k].Guide && !best.Guide)) best = found[k];
         }
         return best.T;
-        void Try(Action a) { _sfinae++; try { a(); } catch (CompileError e) when (!e.Fatal) { } finally { _sfinae--; } }
+        void Try(Action a) { _sfinae++; try { a(); } catch (CompileError e) when (!e.Fatal) { if (_whying) Console.Error.WriteLine($"  guide: {e.Message}"); } finally { _sfinae--; } }
     }
 
     private Template? InitListTemplate()
@@ -1141,10 +1158,11 @@ public sealed partial class Parser
             g.Pos = own.Count > 0 ? pos : _t[i].Pos;
             _i = i;
             Advance();
+            g.Decl = Here;
             var d = new XDecl { Name = t.Name };
             CType ty;
             try { ty = XSuffix(CType.Void, d, true); }
-            catch (CompileError e) when (!e.Fatal) { return; }
+            catch (CompileError e) when (!e.Fatal) { if (_whying) Console.Error.WriteLine($"  constructor: {e.Message}"); return; }
             if (d.Params == null) return;
             if (K == Tok.Assign && KwAt(_i + 1) == Kw.Delete) return;
             g.ParamPats = ty.Params;

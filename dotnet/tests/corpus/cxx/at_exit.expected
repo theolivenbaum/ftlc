@@ -1,0 +1,20 @@
++a
++b
++in a vector
++local
+end of main
+second
++in a handler
+from a handler
+-in a handler
+-local
+first
+cout still works 1002
+-b
+~Reg
+registered by a constructor
++late
+~Late
+-late
+-in a vector
+-a

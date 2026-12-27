@@ -102,7 +102,7 @@ public sealed class FuncInfo
     public Src[]? Defaults;             // default arguments, by parameter
     public Src NoexceptAt, ExplicitAt, ReqAt;
     public bool Ctor, Dtor, Virtual, Pure, Override, Final, Explicit, Deleted, Defaulted, Constexpr, Consteval, Static, Conv;
-    public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, ReqChecked, ReqOk, Broken, WasAuto, Actor;           // Actor: of the coroutine Of
+    public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, Lib, ReqChecked, ReqOk, Broken, WasAuto, Actor;           // Actor: of the coroutine Of
     public CType? RetWant;              // the result as declared, with 'auto'
     public byte Access;
     public int Name;                    // the interned name; of an operator its spelling
@@ -192,6 +192,7 @@ public sealed class ClassInfo
     public TArg[] Args = [];
     public Scope? ArgScope;
     public Src Body;                    // at '{' or ':', until it is needed
+    public string? Text;                // see ClassText
     public bool Union, Polymorphic, Abstract, Final, Lambda, Aggregate = true, Laid, Empty = true, Completing, User, Local;
     public bool TrivialCopy = true, TrivialMove = true, TrivialAssign = true, TrivialMoveAssign = true, TrivialDtor = true, TrivialDefault = true;
     public bool UserCtor, UserCopy, UserMove, UserCopyAssign, UserMoveAssign, UserDtor, StdLayout = true;
@@ -236,6 +237,7 @@ public sealed class ExprInfo
     public TArg[]? Targs;               // Ovl: explicit template arguments
     public bool Qualified, NoAdl, Implicit;
     public int Name;
+    public bool Embed;                  // Str: bytes of #embed
     public int[]? Desig;                // List: the designators, or null
     public CType? DtorOf;               // Pseudo
     public Var? Temp;                   // Obj: where it goes when nobody says otherwise
@@ -426,7 +428,7 @@ public sealed partial class Parser
     public static bool SameType(CType a, CType b)
     {
         if (ReferenceEquals(a, b)) return true;
-        if (a.Kind != b.Kind || a.Q != b.Q || a.Enum != b.Enum) return false;
+        if (a.Kind != b.Kind || a.Q != b.Q || a.Enum != b.Enum || (a.Variant != b.Variant && a.Kind != TypeKind.Ptr)) return false;
         switch (a.Kind)
         {
             case TypeKind.Ptr or TypeKind.Ref or TypeKind.RRef or TypeKind.Expand: return SameType(a.Base!, b.Base!);
@@ -494,7 +496,7 @@ public sealed partial class Parser
                 var s = new StringBuilder(inner).Append('(').AppendJoin(", ", t.Params.Select(TypeText));
                 if (t.Variadic) s.Append(t.Params.Length > 0 ? ", ..." : "...");
                 s.Append(')');
-                if (t.X is { } x) s.Append((x.FnQ & Quals.Const) != 0 ? " const" : "").Append(x.FnRef == 1 ? " &" : x.FnRef == 2 ? " &&" : "").Append(x.NoThrow ? " noexcept" : "");
+                if (t.X is { } x) s.Append((x.FnQ & Quals.Const) != 0 ? " const" : "").Append(x.FnRef == 1 ? " &" : x.FnRef == 2 ? " &&" : "").Append(x.NoThrow ? " noexcept" : x.Class != null ? $" noexcept({TypeText(x.Class)})" : "");
                 return Around(t.Base!, s.ToString()[..].Insert(0, inner.StartsWith(' ') ? "" : " "));
             }
         }
@@ -532,8 +534,12 @@ public sealed partial class Parser
     private static string ClassText(CType t)
     {
         if (t.Struct!.X is not { } x) return t.Struct.Name;
+        if (x.Text != null && LinkKeys.On == null) return x.Text;
         string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name + LinkKeys.On?.Of(t, x);
-        return x.Tmpl != null ? s + ArgsText(x.Args) : s;
+        if (x.Tmpl == null) return s;
+        s += ArgsText(x.Args);
+        if (x.Laid && LinkKeys.On == null) x.Text = s;
+        return s;
     }
 
     private static string ArgsText(TArg[] a)

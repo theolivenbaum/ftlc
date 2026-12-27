@@ -13,6 +13,8 @@ public sealed partial class Parser
         bool g = _noGt;
         _noGt = false;
         List<int>? desig = null;
+        bool bytes = _bytes;
+        _bytes = false;
         var a = new List<Expr>();
         while (K != Tok.RBrace)
         {
@@ -40,7 +42,7 @@ public sealed partial class Parser
                 Expect(Tok.Assign);
                 a.Add(InitClause());
             }
-            else if (K == Tok.EmbedData) { EmbeddedNumbers(a); if (desig != null) while (desig.Count < a.Count) desig.Add(0); }
+            else if (K == Tok.EmbedData) EmbedElements(a, bytes);
             else { Element(a, InitClause); if (desig != null) while (desig.Count < a.Count) desig.Add(0); }
             if (!Accept(Tok.Comma)) break;
         }
@@ -237,7 +239,9 @@ public sealed partial class Parser
         if (x.Aggregate && !x.UserCtor) return MakeObj(t, pos, to => AggregateAt(t, to, l, pos));
         if (l.X?.Desig != null) throw Err(pos, $"designated initializers cannot be used with a non-aggregate type '{TypeText(t)}'");
         if (l.Args.Length == 0 && DefaultCtor(t) != null) return ConstructObj(t, [], pos, true);
-        Func f = ListCtor(t, l, pos, out bool amb, out bool asList) ?? throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts([.. l.Args])})'{(amb ? " is ambiguous" : "")}");
+        Func? g = ListCtor(t, l, pos, out bool amb, out bool asList);
+        if (g == null && l.Args is [{ } only] && IsClass(only.Ty) && (amb ? x.Ctors is [{ X.Lib: true }, ..] : direct)) return ConstructObj(t, [only], pos, true);
+        Func f = g ?? throw Err(pos, $"{(amb ? "call of overloaded" : "no matching function for call to")} '{TypeText(t)}::{_names.Name(x.Name)}({ArgTexts([.. l.Args])})'{(amb ? " is ambiguous" : "")}");
         if (!direct && IsExplicit(f)) throw Err(pos, $"converting to '{TypeText(t)}' from initializer list would use explicit constructor '{Pretty(f)}'");
         if (!asList) for (int k = 0; k < l.Args.Length && k < f.Ty.Params.Length; k++) if (NoRef(f.Ty.Params[k]) is { IsArith: true } pt && !(IsRef(f.Ty.Params[k]) && SameUnq(pt, l.Args[k].Ty))) CheckNarrow(l.Args[k], pt, l.Args[k].Pos);
         return MakeObj(t, pos, to => CtorCall(f, to, asList ? [l] : [.. l.Args], pos, true));
@@ -302,7 +306,7 @@ public sealed partial class Parser
             finally { _unevaluated--; _lives = lives; }
             return CType.ArrayOf(el, n);
         }
-        return CType.ArrayOf(el, l.Args.Length);
+        return CType.ArrayOf(el, l.Args.Sum(a => IsEmbed(a) ? a.Ty.Count : 1));
     }
 
     private sealed class Cursor
@@ -344,7 +348,16 @@ public sealed partial class Parser
             // A flexible array member takes what there is.
             long n = t.Count >= 0 ? t.Count : _flexible ? c.L.Args.Length - c.I : throw Err(pos, "an array of unknown size"), k = 0;
             if (t.Count < 0) _flexEnd = Math.Max(_flexEnd, off + n * el.Size);
-            for (; k < n && c.I < c.L.Args.Length; k++) FillOne(el, c, ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
+            for (; k < n && c.I < c.L.Args.Length; k++)
+                if (IsEmbed(c.L.Args[c.I]))
+                {
+                    Expr s = c.L.Args[c.I];
+                    if (s.Ty.Count > n - k) break;
+                    c.I++;
+                    items.Add(new InitItem(off + k, s.Ty, null, s));
+                    k += s.Ty.Count - 1;
+                }
+                else FillOne(el, c, ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
             Rest(el, to, k, n, off, items, pos);
             return;
         }
@@ -560,18 +573,34 @@ public sealed partial class Parser
         public readonly bool None => E == null && Args == null;
     }
 
-    private Given ReadInit(CType? t = null)
+    private Given ReadInit() => ReadInit(null);
+
+    private Given ReadInit(CType? t)
     {
         var g = new Given();
-        if (t is { Kind: TypeKind.Array } && EmbeddedArray(t) is { } whole) { g.Form = Tok.LBrace; g.E = whole; return g; }
+        _bytes = t is { Kind: TypeKind.Array, Base.Kind: TypeKind.Char or TypeKind.SChar or TypeKind.UChar };
         switch (K)
         {
             case Tok.Assign: g.Form = K; Advance(); g.E = InitClause(); break;
             case Tok.LBrace: g.Form = K; g.E = BracedList(); break;
             case Tok.LParen: g.Form = K; Advance(); g.Args = ListOf(Tok.RParen, InitClause); break;
         }
+        _bytes = false;
         return g;
     }
+
+    private bool _bytes;                // the list that is read next is for an array of characters
+
+    /// <summary>The bytes of #embed: numbers, or for an array of characters one string without its end.</summary>
+    private void EmbedElements(List<Expr> a, bool bytes)
+    {
+        byte[] data = _names.Bytes(_t[_i].Sym).ToArray();
+        if (bytes) { Expr s = MakeString(data, CType.Char, P); s.X = new ExprInfo { Embed = true }; a.Add(s); }
+        else foreach (byte b in data) a.Add(IntLit(b, P, CType.Int));
+        Advance();
+    }
+
+    private static bool IsEmbed(Expr e) => e is { Kind: ExprKind.Str, X.Embed: true };
 
     /// <summary>The type a declaration means, with its initializer known.</summary>
     private CType Settle(CType t, in Given g, Template? ctad, int pos)
@@ -643,7 +672,7 @@ public sealed partial class Parser
         if (x.Abstract && _noAbstract == 0) throw Err(pos, $"cannot declare variable to be of abstract type '{TypeText(e)}'");
         Func d = DefaultCtor(e.Unq) ?? throw Err(pos, $"no matching function for call to '{TypeText(e.Unq)}::{_names.Name(x.Name)}()'");
         if (d.X!.Deleted) throw Err(pos, $"use of deleted function '{Pretty(d)}'");
-        CheckAccess(e, d.X.Access, pos, Pretty(d));
+        CheckAccess(e, d.X.Access, pos, d);
         if (d.X.Synth == Synth.DefaultCtor && x.TrivialDefault) return null;
         if (t.Kind != TypeKind.Array) return CtorCall(d, to, [], pos, true);
         Expr p = new(ExprKind.Cast, e.Unq.Ptr, pos) { A = AddrOf(to, pos) };
@@ -996,7 +1025,7 @@ public sealed partial class Parser
             WalkOwn(code, e => { if (e is { Kind: ExprKind.Var, V: { Global: false, X.Kept: true } k }) kept.Add(k); });
             foreach (Var tmp in kept) Immortal(code!, tmp);
             if (code != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = Whole(ToVoid(code, pos), lives) });
-            if (drop != null) before.Items!.Add(new Stmt(StmtKind.Expr, pos) { E = AtExit(v, drop, pos) });
+            if (drop != null) DropAtExit(v, t, drop, before, pos);
             UseVar(v);
             x.DynInit = true;
             if (into != null)
@@ -1031,7 +1060,12 @@ public sealed partial class Parser
         f.Body = new Stmt(StmtKind.Block, pos) { Items = [new Stmt(StmtKind.Expr, pos) { E = drop }] };
         Walk(drop, x => { if (x.V is { Global: false } l && _fn!.Locals.Remove(l)) f.Locals.Add(l); });
         _prog.Funcs.Add(f);
-        if (!v.Tls) return RuntimeCall("atexit", pos, FuncPtr(f, pos));
+        if (!v.Tls)
+        {
+            Var record = NewStatic("drop", InSpace(_std, N("__ftl_drop"))!.Ty!, pos);
+            record.Runtime = false;
+            return LibCall("__ftl_drop_at_exit", pos, AddrOfVar(record, pos), FuncPtr(f, pos));
+        }
         if (_prog.Runtime.TryGetValue("__ftl_tls_fini", out Func? fini)) fini.Fallback ??= LibFunc("__ftl_tls_run", pos);
         return LibCall("__ftl_tls_atexit", pos, FuncPtr(f, pos));
     }

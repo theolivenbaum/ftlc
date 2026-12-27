@@ -252,6 +252,7 @@ public sealed class Var
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
     public bool AddrTaken;
+    public bool Library;            // of the C++ library
     public int Align;               // 0: the type's
     public bool StackPointer;       // register long sp asm("rsp")
     public Expr? Init;              // of a const local scalar: what static initializers may take for it
@@ -302,7 +303,7 @@ public sealed class Var
 }
 
 /// <summary>An address stored in static data: of one of a variable, a function, or a string; plus an addend.</summary>
-public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null, LabelDef? Minus = null, int Size = 8);
+public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Addend, LabelDef? Label = null, LabelDef? Minus = null, int Size = 8, Func? Slot = null);
 
 public sealed class Func
 {

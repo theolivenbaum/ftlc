@@ -1,0 +1,26 @@
+"/usr/lib/libx.so.1" root="/" rel="usr/lib/libx.so.1" parent="/usr/lib" name="libx.so.1" stem="libx.so" ext=".1" norm="/usr/lib/libx.so.1" 11 : / usr lib libx.so.1
+"a/b/../c/./d.txt" root="" rel="a/b/../c/./d.txt" parent="a/b/../c/." name="d.txt" stem="d" ext=".txt" norm="a/c/d.txt" 01 : a b .. c . d.txt
+"" root="" rel="" parent="" name="" stem="" ext="" norm="" 00 :
+"/" root="/" rel="" parent="/" name="" stem="" ext="" norm="/" 10 : /
+"dir/" root="" rel="dir/" parent="dir" name="" stem="" ext="" norm="dir/" 00 : dir 
+".hidden" root="" rel=".hidden" parent="" name=".hidden" stem=".hidden" ext="" norm=".hidden" 00 : .hidden
+"a//b" root="" rel="a//b" parent="a" name="b" stem="b" ext="" norm="a/b" 00 : a b
+"../x.tar.gz" root="" rel="../x.tar.gz" parent=".." name="x.tar.gz" stem="x.tar" ext=".gz" norm="../x.tar.gz" 01 : .. x.tar.gz
+"." root="" rel="." parent="" name="." stem="." ext="" norm="." 00 : .
+"/home/metoo/f.txt" "/home/metoo/f.md" "/home/metoo/g" "/home/metoo/"
+"../b/c""/b"11-1"b"
+10111
+511
+1"one/a.txt"511
+link@ one/ z 0one 0one/a.txt 0z 1one/a.txt 1one/two 2one/two/b.bin 
+0111000
+021
+2
+640
+1
+01001
+211
+No such file or directory
+111
+1-11
+1120

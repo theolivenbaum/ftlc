@@ -10,8 +10,8 @@ public sealed class RuntimeSource
     private static readonly Lazy<RuntimeSource> Lazy = new(() => new RuntimeSource());
     public static RuntimeSource Instance => Lazy.Value;
 
-    public Interner Names { get; } = new();
-    public SourceMap Map { get; } = new();
+    public Interner Names { get; }
+    public SourceMap Map { get; }
     public Token[] Tokens { get; }
 
     internal sealed class Embedded : IFileProvider
@@ -24,6 +24,15 @@ public sealed class RuntimeSource
 
     private RuntimeSource()
     {
+        if (Prepared.Open("runtime") is { } image)
+        {
+            Names = new Interner(image);
+            Map = new SourceMap(image, Text);
+            Tokens = image.Tokens();
+            return;
+        }
+        Names = new Interner();
+        Map = new SourceMap();
         Keywords.Register(Names);
         var pp = new Preprocessor(Names, Map, new Embedded(), []);
         pp.DefineHeaderMacros(generic: false);
@@ -36,6 +45,17 @@ public sealed class RuntimeSource
         foreach (string f in Target.Current.RuntimeFiles) files.Add(File(f));
         Tokens = pp.Run([.. files]);
     }
+
+    internal void Save(ImageWriter w)
+    {
+        Names.Save(w);
+        Map.Save(w);
+        w.Tokens(Tokens);
+    }
+
+    /// <summary>The text of a file that the source map names.</summary>
+    internal static byte[] Text(string path) => Resource.Bytes(path.StartsWith("<library>/port/", StringComparison.Ordinal) ? "cxx/" + path[15..]
+        : path.StartsWith("<library>/", StringComparison.Ordinal) ? "prelude/" + path[10..] : path[10..]);
 
     private SourceFile File(string name) => Map.Add("<runtime>/" + name, Resource.Bytes(name));
 }
