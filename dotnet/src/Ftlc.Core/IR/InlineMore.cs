@@ -83,7 +83,7 @@ public sealed partial class Inliner
     private void Itself(Function f)
     {
         if (f.Source.NoInline || f.Source.Runtime || f.NoPromote || f.HasLabels) return;
-        for (int round = 0; round < 3; round++)
+        for (int round = 0; round < 2; round++)
         {
             int size = Size(f);
             if (size > SelfLimit) return;

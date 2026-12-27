@@ -36,6 +36,7 @@ public static class Optimizer
         if (Calls.Run(f)) Verify(f, "calls");
         Clean(f);
         if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
+        if (TailCalls.Accumulate(f)) { Verify(f, "tail sums"); Clean(f); }
     }
 
     public static void Late(Function f, int level, bool small)
