@@ -97,10 +97,10 @@ public sealed class Unroll
 
         Inst Get(Inst v, Block b, int at)
         {
-            Mem m = v.Ty switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, _ => Mem.F64 };
+            Mem m = v.Ty switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, Ty.F64 => Mem.F64, Ty.V128 => Mem.V128, _ => Mem.V256 };
             if (!slots.TryGetValue(v, out Inst? s))
             {
-                slots[v] = s = new Inst(Op.Alloca, Ty.I64) { Imm = 8, Align = 8, Block = f.Entry };
+                slots[v] = s = new Inst(Op.Alloca, Ty.I64) { Imm = Vec.Bytes(v.Ty) > 8 ? 32 : 8, Align = Vec.Bytes(v.Ty) > 8 ? 32 : 8, Block = f.Entry };
                 f.Entry.Insts.Insert(0, s);
                 int n = v.Block.Insts.IndexOf(v) + 1;
                 while (v.Block.Insts[n].Op == Op.Phi) n++;
@@ -262,7 +262,7 @@ public sealed class Unroll
         if (h.Preds.Count != 2 || t.Op != Op.CondBr || !t.A!.IsCmp || t.Targets![0] == t.Targets[1]) return false;
         int size = Size(l);
         if (size > Partial) return false;
-        foreach (Inst i in h.Insts) if (i.Op is Op.Call or Op.Syscall or Op.Trap or Op.MemCopy or Op.MemZero or Op.VOp or Op.VMov or Op.SDiv or Op.UDiv or Op.FDiv or Op.FSqrt || i.Volatile) return false;
+        foreach (Inst i in h.Insts) if (i.Op is Op.Call or Op.Syscall or Op.Trap or Op.MemCopy or Op.MemZero or Op.SDiv or Op.UDiv or Op.FDiv or Op.FSqrt || i.Volatile) return false;
         Inst c = t.A;
         Op op = t.Targets[0] == h ? c.Op : Simplify.Invert(c.Op);
         Inst v = c.A!, n = c.B!;

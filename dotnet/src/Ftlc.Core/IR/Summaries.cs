@@ -35,9 +35,9 @@ public static class Summaries
             foreach (Inst i in b.Insts)
                 switch (i.Op)
                 {
-                    case Op.Store or Op.MemZero or Op.VSplat: Write(i.A!, cls); break;
-                    case Op.MemCopy or Op.VOp or Op.VMov: Write(i.A!, cls); Read(i.B); Read(i.C); break;
-                    case Op.VToInt or Op.Load: Read(i.A); break;
+                    case Op.Store or Op.MemZero or Op.VMaskStore: Write(i.A!, cls); break;
+                    case Op.MemCopy: Write(i.A!, cls); Read(i.B); break;
+                    case Op.VMaskLoad or Op.Load: Read(i.A); break;
                     case Op.Call:
                         for (int k = 0; k < i.Args!.Length; k++)
                         {
@@ -113,7 +113,7 @@ public static class Summaries
         if (g is not { Op: Op.GlobalAddr, Sym: { } v } || load.Volatile || !(v.ReadOnly || IsConst(v)) || !v.Defined || v.Tls) return null;
         off += g.Imm + load.Imm;
         int size = Alias.SizeOf(load.Mem);
-        if (off < 0 || off + size > v.Ty.Size) return null;
+        if (off < 0 || size > 8 || off + size > v.Ty.Size) return null;
         foreach (Reloc r in CollectionsMarshal.AsSpan(v.Relocs))
         {
             if (r.Offset + 8 <= off || r.Offset >= off + size) continue;

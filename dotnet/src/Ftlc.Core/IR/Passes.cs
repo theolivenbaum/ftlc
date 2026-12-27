@@ -172,6 +172,8 @@ public static partial class Passes
         return true;
     }
 
+    public static int SizeOf(Mem m) => m switch { Mem.I8 => 1, Mem.I16 => 2, Mem.I32 or Mem.F32 => 4, Mem.V128 => 16, Mem.V256 => 32, _ => 8 };
+
     /// <summary>Can run where the program would not have run it.</summary>
     public static bool Speculable(Inst i) => i.IsPure && (i.Op is not (Op.SDiv or Op.UDiv or Op.SRem or Op.URem)
         || (i.B is { IsConst: true, Imm: not (0 or -1) }));

@@ -94,12 +94,12 @@ public sealed class Gvn
         h = (h ^ (uint)a) * 0x9E3779B1;
         h = (h ^ (h >> 15) ^ (uint)b) * 0x85EBCA77;
         h = (h ^ (h >> 13) ^ (uint)(i.C?.Id ?? 0)) * 0xC2B2AE3D;
-        h = (h ^ (h >> 16) ^ (uint)i.Imm ^ (uint)(i.Imm >> 32)) * 0x9E3779B1;
+        h = (h ^ (h >> 16) ^ (uint)i.Imm ^ (uint)(i.Imm >> 32) ^ (uint)(i.Bits?.GetHashCode() ?? 0)) * 0x9E3779B1;
         return (int)(h ^ (h >> 16));
     }
 
     private static bool Equal(Inst x, Inst y) => x.Op == y.Op && x.Ty == y.Ty && x.Imm == y.Imm && x.C == y.C && x.Sym == y.Sym && x.Fn == y.Fn
-        && x.Signed == y.Signed && ((x.A == y.A && x.B == y.B) || (x.A == y.B && x.B == y.A && Commutes(x.Op)));
+        && x.Signed == y.Signed && x.Mem == y.Mem && Equals(x.Bits, y.Bits) && ((x.A == y.A && x.B == y.B) || (x.A == y.B && x.B == y.A && Commutes(x.Op)));
 
     private Inst? Find(Inst i, Block b)
     {
@@ -164,6 +164,7 @@ public sealed class Gvn
         }
         else if (v.Ty != i.Ty)
         {
+            if (v.Ty >= Ty.V128 || i.Ty >= Ty.V128) return false;
             Turn(i.Ty is Ty.F32 or Ty.F64 ? Op.BitsF : Op.FBits);
             return false;
         }

@@ -24,7 +24,7 @@ public abstract class BackEnd
     /// <summary>The one place that knows which targets exist; null: not ported yet.</summary>
     private static BackEnd? For(Target t) => t == Target.X64Linux ? new X64LinuxBackEnd() : null;
 
-    public abstract ICodeGen NewGenerator();
+    public abstract ICodeGen NewGenerator(VectorPool vectors);
 
     /// <summary>A function without C code to compile: written in machine code here (its C body, if any, is ignored), or an
     /// import from the system.</summary>
@@ -48,7 +48,7 @@ public abstract class BackEnd
 
 public sealed class X64LinuxBackEnd : BackEnd
 {
-    public override ICodeGen NewGenerator() => new Codegen();
+    public override ICodeGen NewGenerator(VectorPool vectors) => new Codegen(vectors);
     public override bool Provides(Func f) => MachineCode.Is(f);
     public override string[] Callees(Func f) => MachineCode.Callee(f) is { } c ? [c] : [];
     public override FuncCode Make(Func f, Func<string, Func> runtime) => MachineCode.Make(f, MachineCode.Callee(f) is { } c ? runtime(c) : null);

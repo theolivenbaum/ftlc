@@ -141,7 +141,7 @@ public sealed class Alias
         {
             case Op.Load or Op.Phi or Op.Const or >= Op.Eq and <= Op.Uge: return;
             case Op.Store: Out(i.B); return;
-            case Op.MemCopy or Op.MemZero or Op.VOp or Op.VMov or Op.VToInt or Op.VSplat: return;
+            case Op.MemCopy or Op.MemZero or Op.VMaskLoad or Op.VMaskStore: return;
             case Op.Sub when _cls[i.A!.Id] == _cls[i.B!.Id]: return;
             case Op.Add or Op.Sub or Op.And: Same(i.A); Same(i.B); return;
             case Op.Select: Same(i.B); Same(i.C); return;
@@ -174,7 +174,8 @@ public sealed class Alias
         public static Place Of(Inst m) => new(m.A!, m.Imm, SizeOf(m.Mem), m.Tag);
     }
 
-    public static int SizeOf(Mem m) => m switch { Mem.I8 => 1, Mem.I16 => 2, Mem.I32 or Mem.F32 => 4, _ => 8 };
+    public static int SizeOf(Mem m) => Passes.SizeOf(m);
+    private static Place Masked(Inst m) => new(m.A!, m.Imm, 32, 0);
 
     public bool MayOverlap(in Place x, in Place y, bool types = true)
     {
@@ -229,7 +230,7 @@ public sealed class Alias
         {
             case Op.Store: return MayOverlap(Place.Of(i), at, types);
             case Op.MemCopy or Op.MemZero: return MayOverlap(new Place(i.A!, 0, i.Imm, 0), at);
-            case Op.VOp or Op.VMov or Op.VSplat: return MayOverlap(new Place(i.A!, 0, 32, 0), at);
+            case Op.VMaskStore: return MayOverlap(Masked(i), at);
             case Op.Call or Op.Syscall or Op.AsmOp:
             {
                 int c = Class(at.Addr);
@@ -254,8 +255,8 @@ public sealed class Alias
         {
             case Op.Load: return i.Volatile || MayOverlap(Place.Of(i), at);
             case Op.MemCopy: return MayOverlap(new Place(i.B!, 0, i.Imm, 0), at);
-            case Op.VOp or Op.VMov or Op.VToInt: return MayOverlap(new Place(i.B ?? i.A!, 0, 32, 0), at) || (i.C != null && MayOverlap(new Place(i.C, 0, 32, 0), at));
-            case Op.Store or Op.MemZero or Op.VSplat: return false;
+            case Op.VMaskLoad: return MayOverlap(Masked(i), at);
+            case Op.Store or Op.MemZero or Op.VMaskStore: return false;
             case Op.Call or Op.Syscall or Op.AsmOp:
             {
                 int c = Class(at.Addr);

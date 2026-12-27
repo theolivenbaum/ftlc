@@ -178,6 +178,7 @@ public sealed class Assembler
 
     public void VexRM(int map, int pp, int op, int reg, int vvvv, in MemRef m, bool w = false, bool l = false)
     {
+        if (m.Tls) Byte(0x64);
         VexPrefix(map, pp, w, l, reg, vvvv, m.Index, m.Base);
         Byte(op);
         ModMem(reg, m);

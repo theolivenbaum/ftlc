@@ -57,9 +57,12 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
     public const uint AllocatableFloat = 0x3FFF;
 
     public Interval?[] Of = [];
-    public int Slots;
+    public int Slots;               // units of 8 bytes; a vector takes two or four
     public uint UsedSaved, UsedSavedFloat;      // callee-saved registers that are used
     public int Count;
+
+    /// <summary>Lives in a vector register.</summary>
+    public static bool IsFloat(Ty t) => t >= Ty.F32;
 
     /// <summary>Registers an instruction destroys, besides writing its result.</summary>
     public static (uint Int, uint Float) Clobbers(Inst i) => i.Op switch
@@ -89,7 +92,7 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
         var values = new List<Interval>();
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Ty != Ty.None && !fold.IsFolded(i)) values.Add(Of[i.Num] = new Interval { V = i, Float = i.Ty is Ty.F32 or Ty.F64 });
+                if (i.Ty != Ty.None && !fold.IsFolded(i)) values.Add(Of[i.Num] = new Interval { V = i, Float = IsFloat(i.Ty) });
 
         // Which values live into each block.
         int words = (n + 63) / 64, blocks = f.Blocks.Count;
@@ -420,16 +423,20 @@ public sealed class RegAlloc(Function f, Folding fold, RegFile file)
 
     private void AssignSlots(List<Interval> values)
     {
-        // Slots are shared by values that never live together; not after setjmp, which can come back.
-        var slots = new List<List<(int, int)>>();
-        foreach (Interval v in values)
+        // Slots are shared by values of one size that never live together; not after setjmp, which can come back. The largest come
+        // first, so that all are aligned as far as the frame is.
+        foreach (int units in (ReadOnlySpan<int>)[4, 2, 1])
         {
-            if (v.Reg >= 0 || (v.V.Uses == 0 && !v.V.HasEffect)) continue;
-            int s = f.NoPromote || slots.Count > 400 ? -1 : slots.FindIndex(t => Fits(t, v));
-            if (s < 0) { s = slots.Count; slots.Add([]); }
-            Insert(slots[s], v);
-            v.Slot = s;
+            var slots = new List<List<(int, int)>>();
+            foreach (Interval v in values)
+            {
+                if (v.Reg >= 0 || (v.V.Uses == 0 && !v.V.HasEffect) || Vec.Bytes(v.V.Ty) != units * 8 && (units > 1 || v.V.IsVec)) continue;
+                int s = f.NoPromote || slots.Count > 400 ? -1 : slots.FindIndex(t => Fits(t, v));
+                if (s < 0) { s = slots.Count; slots.Add([]); }
+                Insert(slots[s], v);
+                v.Slot = Slots + s * units;
+            }
+            Slots += slots.Count * units;
         }
-        Slots = slots.Count;
     }
 }
