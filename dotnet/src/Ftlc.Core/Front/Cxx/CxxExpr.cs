@@ -1448,7 +1448,7 @@ public sealed partial class Parser
     private CType DecltypeRead()
     {
         if (XKw == Kw.Auto && Peek() == Tok.RParen) { Advance(); return DeclAutoTy; }
-        return Unevaluated(() => Nested(() => { Expr e = XExpression(); if (e.Kind == ExprKind.Obj) Complete(e.Ty); return DecltypeOf(e); }));
+        return Unevaluated(() => Nested(() => { Expr e = XExpression(); if (e is { Kind: ExprKind.Obj, A.Kind: not ExprKind.Call }) Complete(e.Ty); return DecltypeOf(e); }));
     }
 
     /// <summary>The function of an overload set that a type picks, as an expression.</summary>

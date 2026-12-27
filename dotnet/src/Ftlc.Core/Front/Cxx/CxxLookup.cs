@@ -23,6 +23,7 @@ public sealed partial class Parser
         public Token[] T;
         public int I, Unevaluated, Loops, PatDepth, Sees;
         public Scope Scope;
+        public byte Access;
         public bool Lib, Pat, Runtime;
         public Func? Fn;
         public FnState? State;
@@ -34,13 +35,13 @@ public sealed partial class Parser
     private Spot Save() => new()
     {
         T = _t, I = _i, Unevaluated = _unevaluated, Loops = _loops, Scope = _scope, Lib = _lib, Pat = _pat, Runtime = _runtime, Fn = _fn, State = _state,
-        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, Sees = _sees,
+        This = _this, InFull = _inFull, Live = _flags, Gt = _noGt, PatDepth = _patDepth, Sees = _sees, Access = _access,
     };
 
     private void Restore(in Spot p)
     {
         (_t, _i, _unevaluated, _loops, _scope, _lib, _pat, _runtime, _fn, _state) = (p.T, p.I, p.Unevaluated, p.Loops, p.Scope, p.Lib, p.Pat, p.Runtime, p.Fn, p.State);
-        (_this, _inFull, _flags, _noGt, _patDepth, _sees) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.Sees);
+        (_this, _inFull, _flags, _noGt, _patDepth, _sees, _access) = (p.This, p.InFull, p.Live, p.Gt, p.PatDepth, p.Sees, p.Access);
     }
 
     private void GoTo(Src s, Scope scope)

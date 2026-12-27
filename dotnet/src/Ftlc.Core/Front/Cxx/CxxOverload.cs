@@ -294,7 +294,7 @@ public sealed partial class Parser
         if (IsClass(a.Ty))
         {
             // One that is not trivial goes as the address of a copy.
-            return TrivialToPass(a.Ty) ? a : PtrValue(AddrOf(Materialize(Coerce(a, a.Ty.Unq, a.Pos)), a.Pos), a.Pos);
+            return _unevaluated > 0 || TrivialToPass(a.Ty) ? a : PtrValue(AddrOf(Materialize(Coerce(a, a.Ty.Unq, a.Pos)), a.Pos), a.Pos);
         }
         a = XRvalue(a);
         if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");
@@ -403,7 +403,7 @@ public sealed partial class Parser
 
     private Expr Called(Expr callee, List<Expr> a, CType ret, int pos, bool throws)
     {
-        if (ret.Kind != TypeKind.Void && !IsRef(ret)) { if (IsClass(ret)) Complete(ret); else if (!ret.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{TypeText(ret)}'"); }
+        if (ret.Kind != TypeKind.Void && !IsRef(ret)) { if (IsClass(ret)) { if (_unevaluated == 0) Complete(ret); } else if (!ret.IsComplete) throw Err(pos, $"a call that returns the incomplete type '{TypeText(ret)}'"); }
         if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: "setjmp" or "sigsetjmp" or "_setjmp" or "__sigsetjmp" } } && _fn != null) _fn.CallsSetjmp = true;
         if (callee is { Kind: ExprKind.FuncRef, Fn: { Runtime: true, Name: "sqrt" } }) return new Expr(ExprKind.Builtin, ret.Unq, pos) { Name = "sqrt", Args = [.. a] };
         if (IsRef(ret))
