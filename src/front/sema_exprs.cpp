@@ -2623,6 +2623,16 @@ Expr* Parser::compound_assign(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
     if (sfinae_ && fp_down(unref(r->ty), unref(l->ty))) return sfinae_fails(), l;
     if (cxx() && (is_class_like(l->ty) || l->ty->is_enum || is_class_like(r->ty)))
         if (Expr* u = user_operator(String(op_name(op)) + "=", {l, r}, loc)) return u;
+    // The built-in operator takes a number: an operator+ of the right operand's class has no say in +=.
+    if (cxx() && (!is_class_like(l->ty) || is_i128(l->ty) || is_sf(l->ty)) && !l->ty->is_enum) {
+        if (r->ty->is_class() && r->ty->sd->user_class) {
+            bool integral = l->ty->is_ptr() || (op >= ExprKind::Rem && op <= ExprKind::BitXor);
+            Func* m = arith_conversion(r, integral);
+            if (!m) m = operand_conversion(r, [&](Type* t) { return scalar_or_ref_to_scalar(t) && !unref(t)->is_ptr(); });
+            if (m) r = conversion_call(m, r, loc);
+        }
+        if (r->ty->is_enum && !scoped_enum(Types::unqual(r->ty))) r = cast(rvalue(r), promote(Types::unqual(r->ty)));
+    }
     if (cxx() && is_class_like(l->ty)) {
         if (Expr* lb = lib_subobject(l)) return comma(compound_assign(op, lb, r, loc), l);
         if (Func* one = lvalue_scalar_conversion(l->ty, true)) return compound_assign(op, conversion_call(one, l, loc), r, loc);

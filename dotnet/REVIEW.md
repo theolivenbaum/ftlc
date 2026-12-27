@@ -139,6 +139,8 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`. "Fixed" names 
     constructor (`cxx/const_prvalues`).
 19. In a generic lambda, `const int& b = a;` with a constant `a` of the function binds to a copy, not to `a`, when the lambda
     captures by reference (`cxx/constants_captured`); other lambdas are right.
+20. (Fixed: "+= with a number on the left is the built-in operator") `n += x` with a number `n` also looked for an `operator+` of
+    the class of `x`: rejected as ambiguous, or that operator was called instead of the conversion of `x`.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
