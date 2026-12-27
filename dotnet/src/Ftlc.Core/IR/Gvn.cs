@@ -9,7 +9,8 @@ public sealed class Gvn
 {
     private readonly Function _f;
     private readonly Alias _alias;
-    private readonly List<Inst>?[] _mem;            // by block: what reads or writes memory, in order
+    private Inst[] _mem = [];                       // what reads or writes memory, in order
+    private readonly int[] _from;                   // by block: where its part begins
     private readonly List<Inst>?[] _phis;           // to insert
     private readonly List<Inst> _entry = [];        // constants found elsewhere
     private int[] _heads, _next = new int[64];
@@ -23,7 +24,7 @@ public sealed class Gvn
         f.Dominators();
         _alias = new Alias(f);      // (Numbers the instructions. Hashes use that: those of new ones are all the same.)
         int blocks = f.Blocks.Count;
-        _mem = new List<Inst>?[blocks];
+        _from = new int[blocks + 1];
         _phis = new List<Inst>?[blocks];
         int n = 16;
         while (n < f.Entry.Insts.Count + 8 * blocks) n *= 2;
@@ -44,9 +45,15 @@ public sealed class Gvn
 
     private void Number()
     {
+        int count = 0;
         foreach (Block b in _f.Blocks)
-            foreach (Inst i in b.Insts)
-                if (Touches(i)) (_mem[b.Order] ??= []).Add(i);
+        {
+            foreach (Inst i in b.Insts) if (Touches(i)) count++;
+            _from[b.Order + 1] = count;
+        }
+        _mem = new Inst[count];
+        count = 0;
+        foreach (Block b in _f.Blocks) foreach (Inst i in b.Insts) if (Touches(i)) _mem[count++] = i;
         foreach (Block b in _f.Blocks)
         {
             List<Inst> l = b.Insts;
@@ -195,9 +202,11 @@ public sealed class Gvn
             if (Scan(b, at, out bool stop) is { } v) return v.Resolve() == i.B && v.Ty == i.B.Ty;
             if (stop || b.Preds.Count != 1 || Above(b)) return false;
             b = b.Preds[0];
-            at = _mem[b.Order]?.Count ?? 0;
+            at = Touching(b);
         }
     }
+
+    private int Touching(Block b) => _from[b.Order + 1] - _from[b.Order];
 
     /// <summary>The value at the end of a block, or before its access number <paramref name="at"/>.</summary>
     private Inst? Out(Block b, int at)
@@ -205,7 +214,7 @@ public sealed class Gvn
         if (Scan(b, at, out bool stop) is { } v) return v;
         if (stop || --_budget < 0 || Above(b)) return null;
         if (_in.TryGetValue(b.Order, out Inst? have)) return have;
-        if (b.Preds.Count == 1) return Out(b.Preds[0], _mem[b.Preds[0].Order]?.Count ?? 0);
+        if (b.Preds.Count == 1) return Out(b.Preds[0], Touching(b.Preds[0]));
         if (b.Preds.Count > 16 || _made.Count > 12) return null;
         Inst phi;
         if (_spare.Count == 0) phi = new Inst(Op.Phi, Ty.None);
@@ -217,7 +226,7 @@ public sealed class Gvn
         for (int k = 0; k < phi.Args.Length; k++)
         {
             Block p = b.Preds[k];
-            if (Out(p, _mem[p.Order]?.Count ?? 0) is not { } x) return null;
+            if (Out(p, Touching(p)) is not { } x) return null;
             phi.Args[k] = x;
         }
         return phi;
@@ -230,10 +239,9 @@ public sealed class Gvn
     private Inst? Scan(Block b, int at, out bool stop)
     {
         stop = false;
-        if (_mem[b.Order] is not { } l) return null;
-        for (int k = at - 1; k >= 0; k--)
+        for (int k = _from[b.Order] + at - 1; k >= _from[b.Order]; k--)
         {
-            Inst m = l[k];
+            Inst m = _mem[k];
             if (--_budget < 0) { stop = true; return null; }
             switch (m.Op)
             {

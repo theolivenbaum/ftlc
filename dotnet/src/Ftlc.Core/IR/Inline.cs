@@ -136,13 +136,12 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
         var map = new Inst[count];
         var rets = new List<(Block B, Inst? V)>();
         List<Inst>? allocas = null;
-        var copies = new List<Inst>(count);
         foreach (Block b in g.Blocks)
         {
             Block to = blocks[b.Order];
-            to.Preds = new BlockList(b.Preds.Count);
+            to.Preds.EnsureCapacity(b.Preds.Count);
             foreach (Block p in b.Preds) to.Preds.Add(blocks[p.Order]);
-            to.Insts = new InstList(b.Insts.Count);
+            to.Insts.EnsureCapacity(b.Insts.Count);
             foreach (Inst i in b.Insts)
             {
                 if (i.Op == Op.Arg) { map[i.Num] = call.Args![(int)i.Imm]; continue; }
@@ -154,7 +153,6 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                     (allocas ??= []).Add(c);
                     continue;
                 }
-                copies.Add(c);
                 if (i.Op == Op.Ret)
                 {
                     rets.Add((to, i.A));
@@ -164,7 +162,7 @@ public sealed partial class Inliner(IReadOnlyList<Function> functions, IEnumerab
                 to.Add(c);
             }
         }
-        foreach (Inst c in copies)
+        foreach (Block to in blocks) foreach (Inst c in to.Insts)
         {
             if (c.A != null) c.A = map[c.A.Num];
             if (c.B != null) c.B = map[c.B.Num];

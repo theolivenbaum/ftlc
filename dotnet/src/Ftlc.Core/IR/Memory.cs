@@ -28,7 +28,7 @@ public static class Memory
                 List<Alias.Place>? there = s.Order > k ? at[s.Order] : null;
                 if (first) { dead = there == null ? null : [.. there]; first = false; }
                 else if (there == null) dead = null;
-                else dead?.RemoveAll(p => !there.Exists(q => Covers(alias, q, p)));
+                else if (dead != null) Both(alias, dead, there);
                 if (dead == null) break;
             }
             List<Inst> l = b.Insts;
@@ -41,17 +41,17 @@ public static class Memory
                     case Op.Store when !i.Volatile:
                     {
                         Alias.Place p = Alias.Place.Of(i) with { Tag = 0 };
-                        if (dead != null && dead.Exists(q => Covers(alias, q, p))) { i.Mark = some = any = true; continue; }
+                        if (dead != null && Covered(alias, dead, p)) { i.Mark = some = any = true; continue; }
                         Add(p);
                         break;
                     }
                     case Op.MemZero or Op.MemCopy:
-                        if (i.Op == Op.MemCopy) dead?.RemoveAll(p => alias.Reads(i, p));
+                        if (i.Op == Op.MemCopy && dead != null) Read(alias, dead, i);
                         Add(new Alias.Place(i.A!, 0, i.Imm, 0));
                         break;
                     default:
                         if (dead is not { Count: > 0 } || i.IsPure || i.Op == Op.Phi || (i.IsTerm && i.Op is not (Op.Ret or Op.Unreachable))) break;
-                        dead.RemoveAll(p => alias.Reads(i, p));
+                        Read(alias, dead, i);
                         break;
                 }
                 i.Mark = false;
@@ -67,6 +67,15 @@ public static class Memory
         }
         return any;
     }
+
+    private static bool Covered(Alias alias, List<Alias.Place> by, in Alias.Place p)
+    {
+        foreach (ref readonly Alias.Place q in CollectionsMarshal.AsSpan(by)) if (Covers(alias, q, p)) return true;
+        return false;
+    }
+
+    private static void Both(Alias alias, List<Alias.Place> dead, List<Alias.Place> there) => dead.RemoveAll(p => !Covered(alias, there, p));
+    private static void Read(Alias alias, List<Alias.Place> dead, Inst by) => dead.RemoveAll(p => alias.Reads(by, p));
 
     private static bool Covers(Alias alias, in Alias.Place all, in Alias.Place part) =>
         alias.Offset(part, all) is { } d && d >= 0 && d + part.Size <= all.Size;

@@ -34,15 +34,16 @@ public static class Advance
                 Note(i.A, i, b);
                 if (i.B != i.A) Note(i.B, i, b);
                 Note(i.C, i, b);
-                foreach (Inst a in i.Args ?? []) Note(a, i, b);
+                if (i.Args != null) foreach (Inst a in i.Args) Note(a, i, b);
             }
         void Note(Inst? v, Inst u, Block b)
         {
-            if (v == null) return;
-            if (users.TryGetValue(v, out var l)) l.Add((u, b));
+            if (v is not { Ty: Ty.I64 } || !users.TryGetValue(v, out var l)) return;
+            l.Add((u, b));
             // Sums and scaled indexes of the counters are looked through.
-            else return;
-            if (u is { Op: Op.Add or Op.Shl, Ty: Ty.I64 } && !work.Exists(w => w.Next == u)) users.TryAdd(u, []);
+            if (u is not { Op: Op.Add or Op.Shl, Ty: Ty.I64 } || users.ContainsKey(u)) return;
+            foreach (var w in work) if (w.Item2 == u) return;
+            users.Add(u, []);
         }
         bool any = false;
         var change = new List<(Inst Access, Inst Sum, Inst? Scaled, Inst Other)>();
