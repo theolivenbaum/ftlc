@@ -204,6 +204,7 @@ public sealed partial class Compiler
     /// <summary>The front end: the runtime's declarations and all sources.</summary>
     private void Read(IReadOnlyList<Source> sources)
     {
+        _parser.MoreUnits = sources.Count > 1;
         _ = BackEnd.Current;        // an error for a target without one
         _parser.ParseRuntime(RuntimeSource.Instance.Tokens);
         _input = sources.Count > 0 ? sources[0].Path : "";

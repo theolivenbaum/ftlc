@@ -647,6 +647,7 @@ public sealed partial class Parser
             _i = save3;
             return next;
         }
+        if (IsMemberPointerAt(end + 1)) return true;
         if (u.Kind is Tok.Star or Tok.Amp or Tok.AndAnd) { int m = Matching(end); return _t[m + 1].Kind is Tok.LParen or Tok.LBracket; }
         if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma && _t[end + 3].Kind is not (Tok.Num or Tok.Str or Tok.Char);
         int save2 = _i;
@@ -1803,7 +1804,7 @@ public sealed partial class Parser
             }
             else
             {
-                v = new Var { Name = name, Ty = t, Pos = pos, Global = true, Static = s.Static, Tls = s.Tls, X = new VarInfo { Inline = s.Inline } };
+                v = new Var { Name = name, Ty = t, Pos = pos, Global = true, Static = s.Static, Tls = s.Tls, X = new VarInfo { Inline = s.Inline, Home = where } };
                 _prog.Globals.Add(v);
                 Sym n = where.Put(d.Name, new Sym { Kind = SK.Var, V = v, User = !_lib });
                 if (y != null) n.Tag = y.Ty;

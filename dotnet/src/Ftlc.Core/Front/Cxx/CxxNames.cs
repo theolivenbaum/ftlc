@@ -326,6 +326,7 @@ public sealed partial class Parser
         if (x?.Owner is { } own && own != _fn && !v.Global && !(x.Alias is { Kind: ExprKind.Var, V.Global: true })) return Captured(v, pos);
         if (x?.Alias is { } a) return CopyLvalue(a, pos);
         if (v.Global && x != null && !_pat) NeedInit(v);
+        if (v is { Tls: true, Defined: false, Runtime: false } && !_lib && x is { TlsInit: null } && _unevaluated == 0) TlsInitFn(v, pos);
         if (IsRef(v.Ty))
         {
             if (x?.Const is { } c && x.RefConst) return CopyLvalue(c, pos);

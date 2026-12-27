@@ -131,6 +131,7 @@ public sealed class VarInfo
     public Src Init;
     public Scope? Scope;
     public CType? Cls;                  // a static data member
+    public Scope? Home;                 // the namespace it is a member of
     public Func? Owner;                 // a local's function
     public CObj? CVal;                  // what the constant evaluator holds
     public Var? Guard;
@@ -504,19 +505,19 @@ public sealed partial class Parser
     {
         for (; s != null; s = s.Parent)
         {
-            if (s.Kind == ScopeKind.Namespace) return s.Root ? "" : s.Inline ? ScopeText(s.Parent) : ScopeText(s.Parent) + (s.Name.Length == 0 ? "{anonymous}" : s.Name) + "::";
+            if (s.Kind == ScopeKind.Namespace) return s.Root ? "" : s.Inline ? ScopeText(s.Parent) : ScopeText(s.Parent) + (s.Name.Length == 0 ? "{anonymous}" + LinkKeys.On?.Of(s) : s.Name) + "::";
             if (s.Kind == ScopeKind.Class) return ClassText(s.Cls!) + "::";
         }
         return "";
     }
 
-    private static string EnumText(EnumDef e) => ScopeText(e.Outer) + e.Name;
+    private static string EnumText(EnumDef e) => ScopeText(e.Outer) + e.Name + (LinkKeys.On is { } k && (e.Name.StartsWith('<') || e.Outer is { Kind: ScopeKind.Block or ScopeKind.Params }) ? k.Of(e) : "");
     private static string TemplateText(Template t) => ScopeText(t.Scope) + Shared!.Name(t.Name);
 
     private static string ClassText(CType t)
     {
         if (t.Struct!.X is not { } x) return t.Struct.Name;
-        string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name;
+        string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name + LinkKeys.On?.Of(t, x);
         return x.Tmpl != null ? s + ArgsText(x.Args) : s;
     }
 

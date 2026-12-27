@@ -21,7 +21,7 @@ public sealed partial class Parser
         }
         StartLibrary(CxxHeaders.Wanted(headers, tokens, _names));
         _scope = _global = new Scope(ScopeKind.Namespace, _root) { Root = true };
-        _unit++;
+        _roots[_global] = ++_unit;
         _t = tokens;
         _i = 0;
         _lib = _runtime = false;
@@ -57,7 +57,7 @@ public sealed partial class Parser
         if (_libInits.Count + _inits.Count + _early.Count > 0 && _prog.Main is { } main)
         {
             Func init = InitFn;
-            init.Body = new Stmt(StmtKind.Block, main.Pos) { Items = [.. _libInits, .. _early.OrderBy(e => e.Priority).Select(e => e.S), .. _inits] };
+            init.Body = new Stmt(StmtKind.Block, main.Pos) { Items = [.. _libInits, .. _early.OrderBy(e => e.Priority).Select(e => e.S).Where(Runs), .. _inits.Where(Runs)] };
             init.Referenced = true;
             main.Body = new Stmt(StmtKind.Block, main.Pos)
             {
@@ -83,26 +83,4 @@ public sealed partial class Parser
         _cxx = false;
         return f;
     }
-
-    /// <summary>Functions and variables that one file declares and another defines.</summary>
-    private void LinkUnits()
-    {
-        var defs = new Dictionary<string, Func>();
-        foreach (Func f in _prog.Funcs)
-            if (!f.Runtime && !f.Static && WillHaveBody(f)) defs.TryAdd(LinkOf(f), f);
-        foreach (Func f in _prog.Funcs)
-            if (!f.Runtime && f.Referenced && !WillHaveBody(f) && defs.TryGetValue(LinkOf(f), out Func? d) && d != f)
-            {
-                f.Fallback = d;
-                Refer(d);
-            }
-        var vars = new Dictionary<string, Var>();
-        foreach (Var v in _prog.Globals) if (!v.Runtime && !v.Static && v.Defined) vars.TryAdd(LinkOf(v), v);
-        foreach (Var v in _prog.Globals) if (!v.Runtime && !v.Defined && vars.TryGetValue(LinkOf(v), out Var? d) && d != v) v.Fallback = d;
-        Drain();
-    }
-
-    private string LinkOf(Func f) => f.X is not { CLinkage: false } x ? f.Name : x.Cls != null ? LinkName(f, Info(x.Cls).Scope, false) + ArgsText(x.Args ?? []) : x.Pretty ?? f.Name;
-
-    private string LinkOf(Var v) => v.X is not { } x ? v.Name : (x.Cls != null ? ScopeText(Info(x.Cls).Scope) : x.Scope is { Space: { Root: false } s } ? ScopeText(s) : "") + v.Name;
 }

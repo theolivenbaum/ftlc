@@ -286,8 +286,8 @@ public sealed partial class Parser
         if (a.Kind == ExprKind.List) throw Err(a.Pos, "a braced list as a variable argument");
         if (IsClass(a.Ty))
         {
-            if (!TrivialToPass(a.Ty)) throw Err(a.Pos, $"cannot pass an object of non-trivially-copyable type '{TypeText(a.Ty)}' through '...'");
-            return a;
+            // One that is not trivial goes as the address of a copy.
+            return TrivialToPass(a.Ty) ? a : PtrValue(AddrOf(Materialize(Coerce(a, a.Ty.Unq, a.Pos)), a.Pos), a.Pos);
         }
         a = XRvalue(a);
         if (a.Ty.Kind == TypeKind.Void) throw Err(a.Pos, "a void argument");

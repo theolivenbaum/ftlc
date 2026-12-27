@@ -1241,10 +1241,12 @@ public sealed partial class Parser
             Expect(Tok.Semi);
             if (!define || r.Ty == null || !IsClass(r.Ty)) return;
             Complete(r.Ty);
+            if (MoreUnits && !_lib) { NeedMembers(r.Ty); return; }
             foreach (Func f in Info(r.Ty).Bodies.ToArray()) if (f.X!.Body.Has && !f.X.ReqAt.Has && !_lib) NeedBody(f);
             return;
         }
         // A function's or variable's instance is made when something uses it.
+        if (define && MoreUnits && !_lib) { NeedInstance(); Expect(Tok.Semi); return; }
         while (K != Tok.Semi) { if (K is Tok.LParen or Tok.LBracket or Tok.LBrace) SkipBalanced(); else Advance(); }
         Advance();
     }
@@ -1290,12 +1292,29 @@ public sealed partial class Parser
     /// <summary>template &lt;&gt; int f&lt;int&gt;(int), or f(int) with the arguments deduced.</summary>
     private Func SpecializeFunction(in XSpec s, XDecl d, CType t, Scope home)
     {
+        if (d.Id?.ConvTy is { } conv) t = FnType(conv, t.Params, false, d.ThisQ, d.ThisRef);
+        if (Specialized(d, t, home, out TArg[] args) is not { } best) throw Err(d.Pos, $"'{_names.Name(d.Name)}' does not match any template declaration");
+        Func f = NewFn(d.Name, t, d.Pos, s, _scope, best.Owner);
+        FuncInfo x = f.X!;
+        x.Tmpl = best;
+        x.Args = args;
+        x.Static = best.Static;
+        x.Conv = d.Id?.ConvTy != null;
+        x.Access = best.Access;
+        if (best.Owner == null) { f.Inline = s.Inline; x.Pretty = LinkName(f, home, false) + ArgsText(args); }
+        Finish(f, d);
+        best.Insts[args] = f;
+        return f;
+    }
+
+    /// <summary>The template that a declaration with these arguments and this type is an instance of.</summary>
+    private Template? Specialized(XDecl d, CType t, Scope home, out TArg[] args)
+    {
         Sym? y = home.Kind == ScopeKind.Class ? MemberOf(home.Cls!, d.Name) : InSpace(home, d.Name);
         TArg[]? given = d.Id?.Args;
         Template? best = null;
-        TArg[] args = [];
+        args = [];
         CType? conv = d.Id?.ConvTy;
-        if (conv != null) t = FnType(conv, t.Params, false, d.ThisQ, d.ThisRef);
         foreach (Template q in conv != null && home.Cls != null ? Info(home.Cls).ConvTmpls : y?.Tmpls ?? [])
         {
             var dd = new Deduction(this, q);
@@ -1305,20 +1324,6 @@ public sealed partial class Parser
             if (dd.Finish(d.Pos) is not { } a || !Constrained(q, a)) continue;
             if (best == null || MoreSpecialized(q, best, t.Params.Length + (q.Owner != null && !q.Static && !q.Ctor ? 1 : 0))) (best, args) = (q, a);
         }
-        if (best != null)
-        {
-            Func f = NewFn(d.Name, t, d.Pos, s, _scope, best.Owner);
-            FuncInfo x = f.X!;
-            x.Tmpl = best;
-            x.Args = args;
-            x.Static = best.Static;
-            x.Conv = conv != null;
-            x.Access = best.Access;
-            if (best.Owner == null) { f.Inline = s.Inline; f.X!.Pretty = LinkName(f, home, false) + ArgsText(args); }
-            Finish(f, d);
-            best.Insts[args] = f;
-            return f;
-        }
-        throw Err(d.Pos, $"'{_names.Name(d.Name)}' does not match any template declaration");
+        return best;
     }
 }

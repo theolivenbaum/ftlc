@@ -18,12 +18,16 @@ public sealed class CompilerTests
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
             for (int o = 0; o <= 3; o++) d.Add(Path.GetFileName(f), o);
         foreach (string f in Directory.EnumerateFiles(Path.Combine(Corpus, "cxx"), "*.cpp").Order(StringComparer.Ordinal))
-            for (int o = 0; o <= 2; o += 2) d.Add("cxx/" + Path.GetFileName(f), o);
+            for (int o = 0; o <= 2 && !f.Contains('+'); o += 2) d.Add("cxx/" + Path.GetFileName(f), o);
         return d;
     }
 
     private static byte[] Compile(string path, string text, int level, int threads = 2, bool whole = false) =>
-        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text))], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole });
+        Compiler.Compile([new Source(path, System.Text.Encoding.UTF8.GetBytes(text)), .. More(path)], new CompileOptions { Level = level, Threads = threads, WholeRuntime = whole });
+
+    /// <summary>The other files of the program a.cpp: a+*.cpp.</summary>
+    private static IEnumerable<Source> More(string path) => !path.EndsWith(".cpp", StringComparison.Ordinal) ? []
+        : Directory.EnumerateFiles(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "+*.c*").Order(StringComparer.Ordinal).Select(f => new Source(f, File.ReadAllBytes(f)));
 
     internal static async Task<Outcome> RunAsync(byte[] image)
     {

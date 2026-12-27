@@ -985,7 +985,7 @@ public sealed partial class Parser
                 into.Items!.Add(v.Tls ? ThreadGuarded(before, v, pos) : Guarded(before, v, pos));
             }
             else if (v.Tls) { TlsInit(v, before, pos); }
-            else if (x.Priority > 0) _early.Add((x.Priority, before));
+            else if (_initOf.TryAdd(before, v) && x.Priority > 0) _early.Add((x.Priority, before));
             else (lib || _lib ? _libInits : _inits).Add(before);
         }
         if (into != null && at != null && name != 0 && at.Find(name) == null) at.Put(name, new Sym { Kind = SK.Var, V = v, User = true });
@@ -1046,11 +1046,18 @@ public sealed partial class Parser
     /// <summary>A thread_local with an initializer that runs: the first use in each thread runs it.</summary>
     private void TlsInit(Var v, Stmt body, int pos)
     {
-        var f = new Func { Name = "init " + v.Name, Ty = CType.Function(CType.Void, [], false, false), Pos = pos, Static = true, NoInline = true, X = new FuncInfo { Scope = _global, NoThrowKnown = true } };
+        Func f = v.X!.TlsInit ?? TlsInitFn(v, pos);
+        f.NoInline = true;
         Walk(body, x => { if (x.V is { Global: false } l && _initFn!.Locals.Remove(l)) f.Locals.Add(l); });
         f.Body = new Stmt(StmtKind.Block, pos) { Items = [ThreadGuarded(body, v, pos)] };
+    }
+
+    /// <summary>What the first use in a thread calls. A definition gives it a body, perhaps in another file.</summary>
+    private Func TlsInitFn(Var v, int pos)
+    {
+        var f = new Func { Name = "init " + v.Name, Ty = CType.Function(CType.Void, [], false, false), Pos = pos, Static = true, X = new FuncInfo { Scope = _global, NoThrowKnown = true }, Body = new Stmt(StmtKind.Block, pos) { Items = [] } };
         _prog.Funcs.Add(f);
-        v.X!.TlsInit = f;
+        return v.X!.TlsInit = f;
     }
 
     // ---- structured bindings ----

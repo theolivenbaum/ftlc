@@ -131,6 +131,20 @@ public sealed partial class Parser
         return true;
     }
 
+    /// <summary>The text of a requires-clause, with the parameters by number: their names may be others.</summary>
+    private string HeadKey(Src req, TParam[] ps) => At(req, _scope, () =>
+    {
+        int from = _i--;
+        SkipConstraint();
+        var b = new System.Text.StringBuilder();
+        for (int k = from; k < _i; k++)
+        {
+            int n = _t[k].Kind == Tok.Ident ? Array.FindIndex(ps, p => p.Name == _t[k].Sym) : -1;
+            b.Append(n >= 0 ? "$" + n : Key(k, k + 1)).Append(' ');
+        }
+        return b.ToString();
+    });
+
     private void OutsideBody(Func g, Template? t)
     {
         CType cls = g.X!.Cls!;
@@ -152,7 +166,8 @@ public sealed partial class Parser
                         if (!IsX(Kw.Template)) return false;
                         Advance();
                         TParam[] ps = TemplateHead(out Src req);
-                        if (ps.Length != t.Params.Length) return false;
+                        if (ps.Length != t.Params.Length || req.Has != t.HeadReq.Has || req.Has && HeadKey(req, ps) != HeadKey(t.HeadReq, t.Params)) return false;
+                        for (int k = 0; k < ps.Length; k++) if (ps[k].Kind != t.Params[k].Kind || ps[k].Pack != t.Params[k].Pack || ps[k].ConceptAt.Has != t.Params[k].ConceptAt.Has) return false;
                         var m = new Template { Kind = TK.Func, Name = t.Name, Params = ps, Scope = at };
                         _scope = Bind(m, g.X.Args!);
                         return TakeOutside(g, t.Params.Length > 0);

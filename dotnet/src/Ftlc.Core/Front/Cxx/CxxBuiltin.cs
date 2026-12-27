@@ -109,7 +109,7 @@ public sealed partial class Parser
                 Expect(Tok.RParen);
                 if (IsClass(t))
                 {
-                    if (!TrivialToPass(t)) throw Err(pos, "va_arg of a class with its own copy constructor");
+                    if (!TrivialToPass(t)) return DerefOf(new Expr(ExprKind.VaArg, PtrTo(t.Unq, pos), pos) { A = ap }, pos);
                     return MakeObj(t.Unq, pos, to => new Expr(ExprKind.Assign, t.Unq, pos) { A = to, B = new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap } });
                 }
                 return new Expr(ExprKind.VaArg, t.Unq, pos) { A = ap };
@@ -448,7 +448,7 @@ public sealed partial class Parser
     {
         CType t = a[0];
         CType u = a.Length > 1 ? a[1] : t;
-        if (n.StartsWith("has_", StringComparison.Ordinal) && t.Kind == TypeKind.Array) t = BareName(t);
+        if (n.StartsWith("has_", StringComparison.Ordinal) && n != "has_virtual_destructor" && t.Kind == TypeKind.Array) t = BareName(t);
         bool cls = IsClass(t);
         bool Two(int k) => a.Length == k ? true : throw Err(pos, $"'__{n}' takes {k} types");
         switch (n)
@@ -490,7 +490,7 @@ public sealed partial class Parser
             case "is_polymorphic": return cls && Need(t, pos) && Info(t).Polymorphic;
             case "is_abstract": return cls && Need(t, pos) && Info(t).Abstract;
             case "is_final": return cls && Need(t, pos) && Info(t).Final;
-            case "is_aggregate": return t.Kind == TypeKind.Array || t.Kind is TypeKind.Complex || (cls && Need(t, pos) && Info(t) is { Aggregate: true, UserCtor: false });
+            case "is_aggregate": return t.Kind is TypeKind.Array or TypeKind.Vector || t.Kind is TypeKind.Complex || (cls && Need(t, pos) && Info(t) is { Aggregate: true, UserCtor: false });
             case "has_virtual_destructor": return cls && Need(t, pos) && Info(t).Dtor?.X!.Virtual == true;
             case "is_standard_layout": { CType e = BareName(t); return e.IsScalar || (IsClass(e) && Need(e, pos) && Info(e).StdLayout); }
             case "is_trivially_copyable": return TriviallyCopyable(BareName(t), pos);
