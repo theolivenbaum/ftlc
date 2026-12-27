@@ -1,0 +1,10 @@
+bits                         39d4acf162ae1598
+atomic i8                    f0e8f2faa69636d5
+atomic u8                    0966e36a5a6cc586
+atomic i16                   c615c56f4cba7c66
+atomic u16                   d1e3e77510375b1a
+atomic i32                   08d12137fedce7ef
+atomic u32                   9d89135e2dc375b5
+atomic i64                   3e11263f6370c52d
+atomic u64                   3e11263f6370c52d
+842135 842125

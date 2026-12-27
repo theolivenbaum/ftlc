@@ -1,0 +1,13 @@
+// setjmp and longjmp, variable-length arrays, alloca, big frames, over-aligned locals.
+#include "common.h"
+#include <setjmp.h>
+#include <alloca.h>
+static jmp_buf jb; static NI void thrower(int n) { if (n == 0) longjmp(jb, 7); thrower(n - 1); }
+static NI int catcher(int n) { volatile int tries = 0; int r = setjmp(jb); if (r == 0) { tries++; thrower(n); return -1; } tries += r; if (tries < 20) thrower(n / 2); return tries; }
+static NI int nested(void) { jmp_buf save; volatile int s = 0; if (setjmp(jb) == 0) { memcpy(&save, &jb, sizeof jb); if (setjmp(jb) == 0) { s += 1; longjmp(jb, 1); } s += 10; memcpy(&jb, &save, sizeof jb); longjmp(jb, 0); } return s + 100; }
+static NI double keep(double a, double b, long c, long d) { volatile double x = a * b; jmp_buf e; long k = c ^ d; if (!setjmp(e)) { x += 1; longjmp(e, 1); } return x + a - b + (double)(c * d) + (double)k; }
+static NI u64 vla(int n, int m) { int a[n][m]; u64 s = 0; for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) a[i][j] = i * 31 + j; for (int j = 0; j < m; j++) { char b[j + 1]; memset(b, j, sizeof b); s = s * 7 + (u64)b[j / 2] + sizeof b; for (int i = 0; i < n; i++) s += (u64)a[i][j] * s; } return s + sizeof a; }
+static NI int sum2(int n, int m, int a[n][m]) { int s = 0; for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) s += a[i][j] * (i + 1); return s; } static NI int dyn(int n) { int s = 0; for (int i = 0; i < n; i++) { int* p = alloca((size_t)(i + 1) * 4); for (int j = 0; j <= i; j++) p[j] = j; s += p[i / 2]; } return s; }
+static NI u64 aligned(int n) { _Alignas(64) char a[70]; _Alignas(32) double d[3] = {1, 2, 3}; char c = (char)n; memset(a, n, sizeof a); return ((u64)a & 63) + ((u64)d & 31) + (u64)a[69] + (u64)d[n & 1] + (u64)c; } static NI u64 al10(int a, int b, int c, int d, int e, int f, int g, int i, double x, int j) { _Alignas(128) int v[4] = {g, i, j, a}; return ((u64)v & 127) + (u64)(v[b] + c + d + e + f) + (u64)x; }
+static NI u64 big(int n) { char a[100000]; memset(a, n, sizeof a); int s = 0; for (int i = 0; i < 100000; i += 997) s += a[i]; return (u64)s; } static NI int loopvla(int n) { int s = 0; for (int i = 1; i < 2000; i++) { int v[i * n]; v[0] = i; v[i * n - 1] = 3; if (i % 5 == 0) continue; if (i == 1999) break; s += v[0] ^ v[i * n - 1]; } return s; }
+int main(void) { printf("%d %d %d %g\n", catcher(5), catcher(0), nested(), keep(1.5, 2.5, 7, 9)); for (int i = 1; i < 12; i++) h(vla(i, 13 - i)); show("vla"); int a[3][4] = {{1, 2, 3, 4}, {5, 6}, {7}}; printf("%d %d %lu %lu %lu %d\n", sum2(3, 4, a), dyn(50), (unsigned long)aligned(3), (unsigned long)al10(1, 2, 3, 4, 5, 6, 7, 8, 9.5, 10), (unsigned long)big(3), loopvla(50)); return 0; }

@@ -679,8 +679,10 @@ public sealed class Simplify(Function f)
     private Inst Switch(Inst i, Inst a)
     {
         if (!a.IsConst) return i;
+        // Constants are kept sign-extended, unsigned case values are not.
+        ulong U(long x) => a.Ty == Ty.I32 ? (uint)x : (ulong)x;
         for (int k = 0; k < i.Cases!.Length; k += 2)
-            if (i.Signed ? a.Imm >= i.Cases[k] && a.Imm <= i.Cases[k + 1] : (ulong)a.Imm >= (ulong)i.Cases[k] && (ulong)a.Imm <= (ulong)i.Cases[k + 1])
+            if (i.Signed ? a.Imm >= i.Cases[k] && a.Imm <= i.Cases[k + 1] : U(a.Imm) >= U(i.Cases[k]) && U(a.Imm) <= U(i.Cases[k + 1]))
                 return SwitchTo(i, i.Targets![k / 2 + 1]);
         return SwitchTo(i, i.Targets![0]);
     }

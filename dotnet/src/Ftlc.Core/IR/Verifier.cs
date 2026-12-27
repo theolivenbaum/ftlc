@@ -3,7 +3,7 @@ namespace Ftlc.IR;
 /// <summary>Checks what every pass must keep true. On with <c>FTLC_VERIFY=1</c>, and in the tests.</summary>
 public static class Verifier
 {
-    public static readonly bool Enabled = Environment.GetEnvironmentVariable("FTLC_VERIFY") == "1";
+    public static bool Enabled { get; set; } = Environment.GetEnvironmentVariable("FTLC_VERIFY") == "1";
 
     public static void Check(Function f, string after)
     {
