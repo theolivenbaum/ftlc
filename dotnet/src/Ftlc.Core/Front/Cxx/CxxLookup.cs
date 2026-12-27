@@ -96,7 +96,7 @@ public sealed partial class Parser
                 else if (s.Kind == SK.Func && x.Kind == SK.Func) s = Merge(s, x);
             }
         }
-        if (s == null && ns == _std && FromC(name) is { Kind: not SK.Tag } c) s = c;
+        if (s == null && ns == _std && FromC(name) is { } c && (c.Kind != SK.Tag || _names.Name(name) is "tm" or "lconv" or "timespec")) s = c;
         if (s == null && ns.Root) s = ns.Parent == null ? FromC(name) : InSpace(ns.Parent, name);
         return s;
     }

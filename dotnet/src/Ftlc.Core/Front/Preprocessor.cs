@@ -382,6 +382,7 @@ public sealed partial class Preprocessor
             if (name == "assert.h") RedefineAssert();
             return;
         }
+        if (angled && SystemDirs.Exists(d => name.StartsWith(d, StringComparison.Ordinal))) return;
         throw NotFound(name, pos);
     }
 
@@ -400,6 +401,10 @@ public sealed partial class Preprocessor
 
     /// <summary>The headers of the x86 intrinsics: all of them are one text.</summary>
     private static bool IsIntrinsics(string n) => n.EndsWith("intrin.h", StringComparison.Ordinal) && KnownHeaders.Value.Contains(n);
+
+    /// <summary>A header of the system in one of these that is not known is read as empty.</summary>
+    private static readonly List<string> SystemDirs =
+        ["sys/", "linux/", "asm/", "net/", "netinet/", "netpacket/", "arpa/", "bits/", "gnu/", "ext/", "experimental/", "tr1/", "rpc/", "scsi/"];
 
     private static bool IsBuiltinHeader(string n) => KnownHeaders.Value.Contains(n) && (Target.Current.Arch == Arch.X64 || !IsIntrinsics(n) && n != "cpuid.h")
         || n.StartsWith("bits/", StringComparison.Ordinal) || n.StartsWith("linux/", StringComparison.Ordinal);

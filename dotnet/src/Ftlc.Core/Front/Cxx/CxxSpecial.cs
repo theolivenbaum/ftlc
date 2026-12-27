@@ -130,6 +130,7 @@ public sealed partial class Parser
         SettleSpecial(cls, x, x.Dtor);
         if (noCtor && !x.Lambda)
         {
+            x.Ctors.RemoveAll(c => c.Ty.Params.Length == 0);        // an inherited one
             Func f = NewSpecial(cls, Synth.DefaultCtor, FnType(CType.Void, [], false));
             x.Ctors.Insert(0, f);
         }

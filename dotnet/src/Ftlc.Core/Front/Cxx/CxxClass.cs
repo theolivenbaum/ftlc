@@ -574,8 +574,8 @@ public sealed partial class Parser
             {
                 FuncInfo y = f.X!;
                 CType[] ps = f.Ty.Params;
-                if (y.Synth is Synth.DefaultCtor || ps.Length == 0) continue;
-                if (NoRef(ps[0]).Struct == from.Struct && ps[0].Struct == null && (ps.Length == 1 || HasDefaultAt(f, 1))) continue;
+                if (y.Synth is Synth.DefaultCtor) continue;
+                if (ps.Length > 0 && NoRef(ps[0]).Struct == from.Struct && ps[0].Struct == null && (ps.Length == 1 || HasDefaultAt(f, 1))) continue;
                 if (x.Ctors.Exists(o => SameSig(o.Ty, f.Ty))) continue;
                 x.Ctors.Add(InheritCtor(cls, f));
             }

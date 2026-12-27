@@ -36,6 +36,7 @@ public sealed class Library
 
     private readonly List<(int Pos, int Section, bool C)> _starts = [];
     private int _order;
+    private readonly HashSet<int> _dropped = [];        // where declarations stand that the port replaces
 
     private sealed class Embedded : IFileProvider { public byte[]? Read(string path) => null; }
 
@@ -46,16 +47,19 @@ public sealed class Library
         Map = new SourceMap(rt.Map);
         var text = new StringBuilder();
         var dropped = new HashSet<string>();
+        var lines = new List<string>();
         var parts = new List<(string Name, string Text)>();
         void Own(string f)
         {
             string own = Encoding.UTF8.GetString(Resource.Bytes("cxx/" + f));
             foreach (string l in own.Split('\n'))
-                if (l.StartsWith("//@replace ", StringComparison.Ordinal)) foreach (string w in l[11..].Split(' ', StringSplitOptions.RemoveEmptyEntries)) dropped.Add(w);
+                if (l.StartsWith("//@drop ", StringComparison.Ordinal)) lines.Add(l[8..]);
+                else if (l.StartsWith("//@replace ", StringComparison.Ordinal)) foreach (string w in l[11..].Split(' ', StringSplitOptions.RemoveEmptyEntries)) dropped.Add(w);
             parts.Add(("port/" + f, own));
         }
         Own("overlay.hpp");
         Own("traits.hpp");
+        Own("view.hpp");
         Own("builtins.hpp");
         foreach (string f in Resource.Lines("prelude/order.txt"))
         {
@@ -66,6 +70,7 @@ public sealed class Library
         }
         Own("vector.hpp");
         Own("string.hpp");
+        Own("more.hpp");
         var pp = new Preprocessor(Names, Map, new Embedded(), []) { Cxx = true };
         pp.DefineHeaderMacros(generic: false);
         var files = new List<SourceFile>();
@@ -89,6 +94,12 @@ public sealed class Library
                 at += e;
             }
         }
+        foreach (string l in lines)
+        {
+            byte[] want = Encoding.UTF8.GetBytes('\n' + l);
+            SourceFile? f = files.Find(x => x.Text.AsSpan().IndexOf(want) >= 0 && !x.Path.StartsWith("<library>/port/", StringComparison.Ordinal));
+            _dropped.Add(f == null ? throw new InvalidDataException("the library has no line " + l) : f.Base + f.Text.AsSpan().IndexOf(want) + 1);
+        }
         Tokens = Parser.ForCxx(pp.Run([.. files]), Names);
         int n = Tokens.Length;
         // Concepts that share their name with a function: the original keeps the two apart.
@@ -98,6 +109,9 @@ public sealed class Library
             for (int k = 1; k < n; k++)
                 if (Tokens[k].Sym == id && Tokens[k].Kind == Tok.Ident && (Tokens[k + 1].Kind == Tok.Lt || (Tokens[k - 1].Kind == Tok.Ident && Tokens[k - 1].Sym == (int)Kw.Concept))) Tokens[k].Sym = own;
         }
+        // A member of match_results, not the null pointer.
+        int nul = Names.Intern("__null"), member = Names.Intern("__null_sub");
+        for (int k = 1; k < n; k++) if (Tokens[k].Sym == nul && Tokens[k].Kind == Tok.Ident) Tokens[k].Sym = member;
         Index(0, n - 1, null);
         foreach (string d in dropped)
         {
@@ -196,6 +210,7 @@ public sealed class Library
 
     private void Add(LibSpace ns, List<int> names, int start, int end, int section)
     {
+        if (_dropped.Contains(Tokens[start].Pos)) return;
         var d = new LibDecl { Start = start, End = end, Section = section, Order = _order++ };
         foreach (int n in names)
         {

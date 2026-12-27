@@ -1390,7 +1390,19 @@ public sealed partial class Parser
     {
         NameRef r = ReadName(true, declarator: true, usingDecl: true);
         if (r.Dep) return;
-        if (_scope.Kind == ScopeKind.Class) { UsingMember(r, pos); return; }
+        if (_scope.Kind == ScopeKind.Class)
+        {
+            // using Alias::Alias and using Param<T>::Param name the constructors too.
+            int k = _i - 3;
+            if (r.S == null && r.In?.Cls is { } from && k > 0 && _t[k + 1].Kind == Tok.ColonColon)
+            {
+                for (int d = 0; ; k--) if (_t[k].Kind == Tok.Gt) d++; else if ((_t[k].Kind == Tok.Lt && --d == 0) || d == 0) break;
+                if (_t[k].Kind == Tok.Lt) k--;
+                if (_t[k].Kind == Tok.Ident && _t[k].Sym == r.Name) r.Name = Info(from).Name;
+            }
+            UsingMember(r, pos);
+            return;
+        }
         if (r.S == null && _lib) return;       // of a header that is not included
         if (r.S == null) throw Err(pos, $"'{_names.Name(r.Name)}' has not been declared" + (r.In != null ? $" in '{ScopeText(r.In).TrimEnd(':')}'" : ""));
         Sym s = r.S;
@@ -1601,6 +1613,12 @@ public sealed partial class Parser
         to.Lazy?.Load(this, to, d.Name);
         Sym? y = to.Find(d.Name);
         if (y != null && y.Kind is SK.Tag or SK.Type) { Sym n = new() { Kind = SK.Func, Fns = [], Tag = y.Ty, User = !_lib }; y = to.Put(d.Name, n); }
+        if (y is { Kind: SK.Template, T.Kind: TK.Class } && s.NoType)
+        {
+            Func g = NewFn(d.Name, t, d.Pos, s, _scope, null);
+            (y.T!.PlainGuides ??= []).Add(g);
+            return g;
+        }
         if (y != null && y.Kind != SK.Func) throw Err(d.Pos, $"'{_names.Name(d.Name)}' redeclared as a different kind of symbol");
         bool c = _cLinkage || _externBlock && _cLinkage;
         if (y?.Fns != null)
