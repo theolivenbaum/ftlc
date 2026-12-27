@@ -45,6 +45,9 @@ public sealed record CompileOptions
     public bool NoLineMarkers { get; init; }
     /// <summary>In bytes, for WebAssembly; 0: no limit.</summary>
     public long MaxMemory { get; init; }
+    /// <summary>-mexec-model=reactor, and -Wl,--export: functions that the host finds under their own names.</summary>
+    public bool Reactor { get; init; }
+    public IReadOnlyList<string> Exports { get; init; } = [];
     /// <summary>-mwindows: a Windows program without a console.</summary>
     public bool WindowsGui { get; init; }
     public IFileProvider Files { get; init; } = new DiskFiles();
@@ -233,6 +236,7 @@ public sealed partial class Compiler
             if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
         if (_engine is { Errors: > 0 } && sources.Any(IsCxx)) throw new Parser.TooManyErrors();
+        if (_o.Reactor) _parser.MakeReactor();
         _parser.FinishCxx();
         _parser.WrapMain();
     }
@@ -249,6 +253,7 @@ public sealed partial class Compiler
         if (_prog.Main == null && !_o.Listing) throw new CompileError("error: no definition of 'main'");
         foreach (string f in (IEnumerable<string>)["__ftl_exit", .. back.Roots, .. Guard]) if (_prog.Runtime.TryGetValue(f, out Func? root)) _parser.Refer(root);
         _parser.ResolveFallbacks();
+        List<(string Name, Func Fn)> exports = Exported();
         _parser.ReadReferenced();
 
         // Lowering finds what is reachable, in one order whatever happens later.
@@ -316,7 +321,7 @@ public sealed partial class Compiler
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
         return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
-            Gui = _o.WindowsGui,
+            Gui = _o.WindowsGui, Reactor = _o.Reactor, Exports = exports,
             Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) { Names = _parser, Cxx = _cxx } : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
         });
     }
@@ -380,6 +385,7 @@ public sealed partial class Compiler
         foreach (string f in BackEnd.Current.Roots) Reach(_prog.Runtime[f]);
         foreach (string v in BackEnd.Current.RootVars) ReachVar(v);
         _listed.ForEach(Reach);
+        _exported.ForEach(Reach);
         foreach (string f in Guard) Reach(_prog.Runtime[f]);
     }
 
@@ -402,7 +408,7 @@ public sealed partial class Compiler
 
     private void Reach(in CodeReloc r)
     {
-        if (r.Fn != null) Reach(r.Fn);
+        if (r.Fn != null) { r.Fn.Resolved.Outside = true; Reach(r.Fn); }
         if (r.Sym != null) { _gates.Written(r.Sym.Resolved); r.Sym.Resolved.InAsm = true; ReachVar(r.Sym); }
     }
 

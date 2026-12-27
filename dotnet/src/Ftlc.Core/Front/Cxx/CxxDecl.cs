@@ -1573,6 +1573,7 @@ public sealed partial class Parser
             X = new FuncInfo { Name = name, Scope = scope, Cls = cls, Constexpr = s.Constexpr || _lib, Consteval = s.Consteval, Explicit = s.Explicit, ExplicitAt = s.ExplicitAt, Access = cls != null ? _access : (byte)0 },
         };
         _prog.Funcs.Add(f);
+        NameOutside(f, s.A);
         return f;
     }
 
@@ -1676,6 +1677,8 @@ public sealed partial class Parser
         o.NoInline |= d.A.NoInline;
         o.AlwaysInline |= d.A.AlwaysInline;
         o.NoReturn |= d.A.NoReturn;
+        NameOutside(o, s.A);
+        NameOutside(o, d.A);
         MoreDefaults(o, d);
         TakeContracts(o, d, false);
         if (o.X!.AutoRet || HasAuto(d.ParamScope == null ? o.Ty.Base! : o.Ty.Base!)) { }
@@ -1707,6 +1710,7 @@ public sealed partial class Parser
         f.NoInline |= d.A.NoInline;
         f.AlwaysInline |= d.A.AlwaysInline;
         f.NoReturn |= d.A.NoReturn;
+        NameOutside(f, d.A);
         f.Align = Math.Max(f.Align, d.A.Align);
         if (x.Cls != null && !x.Static && !x.Xobj)
         {

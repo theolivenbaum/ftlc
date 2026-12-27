@@ -6,8 +6,12 @@ namespace Ftlc.Backend;
 /// <summary>The runtime's functions in ARM64 machine code.</summary>
 public static class A64MachineCode
 {
-    public static bool Is(Func f, Os os) => f.Runtime && (f.Name is "setjmp" or "longjmp" or "sigsetjmp" or "__ftl_fnptr_raw" or "memcpy" or "memmove" or "memset"
-        || (os == Os.MacOS ? f.Name == "__ftl_host_entry" || !f.HasBody && f.Name.StartsWith("__darwin_", StringComparison.Ordinal)
+    /// <summary>The library and the name of what macOS defines; the library "env": libSystem.</summary>
+    public static (string Module, string Name)? Import(Func f) => f.HasBody || Target.Current.Os != Os.MacOS ? null
+        : f.Name.StartsWith("__darwin_", StringComparison.Ordinal) ? ("env", f.Name["__darwin_".Length..]) : HostNames.Import(f);
+
+    public static bool Is(Func f, Os os) => Import(f) != null || f.Runtime && (f.Name is "setjmp" or "longjmp" or "sigsetjmp" or "__ftl_fnptr_raw" or "memcpy" or "memmove" or "memset"
+        || (os == Os.MacOS ? f.Name == "__ftl_host_entry"
             : f.Name is "__ftl_sig_tramp" or "__ftl_vdso_call" or "__ftl_clone" or "__ftl_spawn_clone"));
 
     public static string[] Callees(Func f, Os os) => f.Name switch
@@ -19,7 +23,7 @@ public static class A64MachineCode
 
     public static FuncCode? Make(Func f, Os os, Func<string, Func> runtime)
     {
-        if (f.Name.StartsWith("__darwin_", StringComparison.Ordinal)) return null;
+        if (Import(f) != null) return null;
         var a = new A64Assembler();
         string[] callees = Callees(f, os);
         void Call(int k) => a.Call(runtime(callees[k]));

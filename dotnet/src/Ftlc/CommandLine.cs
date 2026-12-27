@@ -43,6 +43,8 @@ public sealed class CommandLine
     public string DefaultOutput => For.Os == Os.Windows ? "a.exe" : "a.out";
     /// <summary>-Wl,--max-memory=N, in bytes; 0: no limit.</summary>
     public long MaxMemory { get; private set; }
+    public bool Reactor { get; private set; }
+    public List<string> Exports { get; } = [];
     public bool WindowsGui { get; private set; }
     /// <summary>--help, --version and others that answer a question: the text to print, and nothing else is done.</summary>
     public Func<bool, string>? Answer { get; private set; }
@@ -248,8 +250,7 @@ public sealed class CommandLine
                 case "-fhardened": Hardened = true; continue;
                 case "-ftrapv": Sanitize |= Checks.SignedOverflow; SanitizeAborts |= Checks.SignedOverflow; continue;
                 case "-fshort-enums" or "-fpack-struct": throw new UsageError($"FTLC does not support '{a}'");
-                case "-mexec-model=command" when For.Arch == Arch.Wasm: continue;
-                case "-mexec-model=reactor" when For.Arch == Arch.Wasm: throw new UsageError("FTLC does not support -mexec-model=reactor yet (C# port)");
+                case "-mexec-model=command" or "-mexec-model=reactor" when For.Arch == Arch.Wasm: Reactor = a.EndsWith("reactor", StringComparison.Ordinal); continue;
                 case "-mexec-model=reactor" or "-mexec-model=command": throw new UsageError($"'{a}' is a WebAssembly option: this ftlc does not write WebAssembly");
                 case "-fx87-long-double" or "-fstrict-std" or "-fopenmp-simd" or "-fno-openmp-simd": continue;
                 case "-fno-x87-long-double": throw new UsageError("FTLC does not support -fno-x87-long-double yet (C# port)");
@@ -413,8 +414,8 @@ public sealed class CommandLine
     {
         for (int k = 0; k < w.Length; k++)
         {
-            if (Starts(w[k], "--export=")) throw new UsageError("FTLC does not support -Wl,--export yet (C# port)");
-            if (Starts(w[k], "--max-memory="))
+            if (Starts(w[k], "--export=")) Exports.Add(w[k][9..]);
+            else if (Starts(w[k], "--max-memory="))
             {
                 if (!long.TryParse(w[k].AsSpan(13), System.Globalization.NumberStyles.None, null, out long n) || n == 0 || n % 65536 != 0 || (For.PtrSize == 4 && n > 1L << 32))
                     throw new UsageError($"'{a}': the size must be a multiple of 65536 bytes{(For.PtrSize == 4 ? ", at most 4 GiB" : "")}", 1);

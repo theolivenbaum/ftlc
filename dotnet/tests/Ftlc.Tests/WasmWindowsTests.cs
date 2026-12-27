@@ -8,9 +8,9 @@ namespace Ftlc.Tests;
 public sealed class WasmWindowsTests
 {
     private static readonly string Corpus = Path.Combine(AppContext.BaseDirectory, "corpus");
-    private static readonly string? Node = Find("node");
-    private static readonly string? Wine = Find("wine64") ?? (File.Exists("/usr/lib/wine/wine64") ? "/usr/lib/wine/wine64" : null);
-    private static readonly string WinePrefix = Path.Combine(Path.GetTempPath(), "ftlc-test-wine");
+    internal static readonly string? Node = Find("node");
+    internal static readonly string? Wine = Find("wine64") ?? (File.Exists("/usr/lib/wine/wine64") ? "/usr/lib/wine/wine64" : null);
+    internal static readonly string WinePrefix = Path.Combine(Path.GetTempPath(), "ftlc-test-wine");
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there; rounding modes.</summary>
@@ -35,7 +35,7 @@ public sealed class WasmWindowsTests
 
     private static string? Find(string program) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':').Select(d => Path.Combine(d, program)).FirstOrDefault(File.Exists);
 
-    private static async Task<string> CompileAsync(string target, string source, params string[] options)
+    internal static async Task<string> CompileAsync(string target, string source, params string[] options)
     {
         string exe = Path.Combine(Path.GetTempPath(), "ftlc-test-" + Guid.NewGuid().ToString("N") + ".exe");
         Outcome c = await Proc.RunAsync(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",

@@ -7,7 +7,7 @@ namespace Ftlc.Tests;
 public sealed class CrossTests
 {
     private static readonly string Corpus = Path.Combine(AppContext.BaseDirectory, "corpus");
-    private static readonly string? Qemu = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':')
+    internal static readonly string? Qemu = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':')
         .Select(d => Path.Combine(d, "qemu-aarch64")).FirstOrDefault(File.Exists);
 
     /// <summary>They print the bits, or the digits, of an 80-bit long double.</summary>
@@ -62,7 +62,7 @@ public sealed class CrossTests
         await RunAsync("a64-macos", name, level, name + (name == "convert" ? ".a64.expected" : ".expected"), loader!);
     }
 
-    private static readonly Lazy<Task<string?>> Loader = new(async () =>
+    internal static readonly Lazy<Task<string?>> Loader = new(async () =>
     {
         string exe = Path.Combine(AppContext.BaseDirectory, "macho-loader");
         try

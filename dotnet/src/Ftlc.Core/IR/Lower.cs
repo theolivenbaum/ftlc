@@ -1390,7 +1390,7 @@ public sealed partial class Lower
     {
         f = Target(f, pos);
         // A weak function that nobody defines: null.
-        if (!f.HasBody && !Backend.MachineCode.Is(f)) return I64(0);
+        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) return I64(0);
         Inst i = Emit(Op.FuncAddr, Ty.I64);
         i.Fn = f;
         return i;

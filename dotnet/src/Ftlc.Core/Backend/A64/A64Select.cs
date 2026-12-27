@@ -511,7 +511,7 @@ public sealed partial class A64Codegen
         {
             _a.Call(i.Fn);
             // The system's functions leave the upper half of an int as it was.
-            if (i.Ty == Ty.I32 && !i.Fn.HasBody && i.Fn.Name.StartsWith("__darwin_", StringComparison.Ordinal)) _a.Put(MovR(false, 0, 0));
+            if (i.Ty == Ty.I32 && A64MachineCode.Import(i.Fn) != null) _a.Put(MovR(false, 0, 0));
         }
         if (i.Uses == 0) return;
         if (IsF(i)) DoneF(i, 0); else Done(i, 0);

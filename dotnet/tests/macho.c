@@ -121,8 +121,37 @@ static int m_create(long* t, const long* a, long f, void* arg) {
   return pthread_create((pthread_t*)t, &x, (void* (*)(void*))f, arg);
 }
 
+static uint64_t uleb(const uint8_t** p) {
+  uint64_t v = 0;
+  for (int s = 0;; s += 7) { uint8_t b = *(*p)++; v |= (uint64_t)(b & 127) << s; if (b < 128) return v; }
+}
+
+// dlsym finds what the program exports, in its tree of names.
+static const uint8_t* exports;
+static char* image;
+static void* m_dlopen(const char* name, int mode) { return image; }
+static void* m_dlsym(void* handle, const char* name) {
+  if (!exports) return 0;
+  char full[256];
+  snprintf(full, sizeof full, "_%s", name);
+  const uint8_t* p = exports;
+  for (const char* n = full;;) {
+    uint64_t size = uleb(&p);
+    if (!*n) { if (!size) return 0; if (uleb(&p)) die("export flags"); return image + uleb(&p); }
+    p += size;
+    int k = *p++;
+    for (; k; k--) {
+      const char* edge = (const char*)p;
+      p += strlen(edge) + 1;
+      uint64_t next = uleb(&p);
+      if (!strncmp(n, edge, strlen(edge))) { n += strlen(edge), p = exports + next; break; }
+    }
+    if (!k) return 0;
+  }
+}
+
 static const struct { const char* name; void* f; } library[] = {
-  {"___error", m_error}, {"___ulock_wait", m_ulock_wait}, {"___ulock_wake", m_ulock_wake}, {"__exit", _exit}, {"_clock_gettime", m_clock_gettime},
+  {"_abs", abs}, {"_dlopen", m_dlopen}, {"_dlsym", m_dlsym}, {"_qsort", qsort}, {"___error", m_error}, {"___ulock_wait", m_ulock_wait}, {"___ulock_wake", m_ulock_wake}, {"__exit", _exit}, {"_clock_gettime", m_clock_gettime},
   {"_getpid", getpid}, {"_isatty", m_isatty}, {"_lseek", m_lseek}, {"_madvise", m_madvise}, {"_mmap", m_mmap}, {"_munmap", m_munmap},
   {"_pthread_attr_destroy", m_attr_init}, {"_pthread_attr_init", m_attr_init}, {"_pthread_attr_setdetachstate", m_attr_detach},
   {"_pthread_attr_setstacksize", m_attr_size}, {"_pthread_create", m_create}, {"_pthread_exit", pthread_exit},
@@ -132,11 +161,6 @@ static const struct { const char* name; void* f; } library[] = {
   {"_sched_yield", sched_yield}, {"_sigaction", m_sigaction}, {"_sigaltstack", m_sigaltstack}, {"_write", m_write},
 };
 static void missing(void) { die("the program called a function of libSystem that this loader does not have"); }
-
-static uint64_t uleb(const uint8_t** p) {
-  uint64_t v = 0;
-  for (int s = 0;; s += 7) { uint8_t b = *(*p)++; v |= (uint64_t)(b & 127) << s; if (b < 128) return v; }
-}
 
 int main(int argc, char** argv, char** envp) {
   if (argc < 2) die("no program given");
@@ -201,6 +225,8 @@ int main(int argc, char** argv, char** envp) {
     if (seg[k].size) mprotect((void*)seg[k].at, seg[k].size, (int)seg[k].prot & 7);
     __builtin___clear_cache((char*)seg[k].at, (char*)seg[k].at + seg[k].size);
   }
+  if (info[11]) exports = file + info[10];
+  image = (char*)seg[1].at;
   main_thread = pthread_self();
   ((void (*)(int, char**, char**))(seg[1].at + entry[2]))(argc - 1, argv + 1, envp);
   die("the entry returned");

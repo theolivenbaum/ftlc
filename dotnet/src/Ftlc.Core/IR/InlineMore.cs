@@ -38,7 +38,7 @@ public sealed partial class Inliner
         foreach (Function f in functions)
         {
             // Those that the system or the runtime's own code calls have callers that are not seen.
-            if (!f.Source.Static || f.Source.Runtime || other.Contains(f.Source) || !known.TryGetValue(f.Source, out Inst?[]? k)) continue;
+            if (!f.Source.Static || f.Source.Runtime || f.Source.Outside || other.Contains(f.Source) || !known.TryGetValue(f.Source, out Inst?[]? k)) continue;
             bool any = false;
             foreach (Inst i in f.Entry.Insts)
                 if (i.Op == Op.Arg && k[(int)i.Imm] is { Op: not Op.Arg } c)

@@ -117,6 +117,41 @@ public static class Win64
         a.Bytes([0xC9, 0xC3]);
     }
 
+    /// <summary>What GetProcAddress finds for an exported function.</summary>
+    public static void Export(Assembler a, Func f, Func attach)
+    {
+        CType[] p = f.Ty.Params;
+        int room = (p.Length * 8 + 15) & ~15, ints = 0, vectors = 0, stack = 0;
+        a.Push(R.Rbp);
+        a.MovRR(R.Rbp, R.Rsp);
+        a.Push(R.Rdi);
+        a.Push(R.Rsi);
+        a.AluRI(5, R.Rsp, room + 160, true);
+        a.AluRI(4, R.Rsp, -16, true);
+        for (int k = 0; k < 10; k++) a.VexRM(1, 0, 0x11, 6 + k, 0, new MemRef(R.Rsp, room + 16 * k));
+        MemRef Home(int k) => new(R.Rbp, 16 + 8 * k);
+        for (int k = 0; k < Math.Min(p.Length, 4); k++)
+            if (IsFloat(p[k])) MovSd(a, true, k, Home(k));
+            else a.RM(0x89, Ints[k], Home(k), true);
+        a.AluMI(7, ThreadPointer, 0, true);
+        a.Bytes([0x75, 0x05]);
+        a.Call(attach);
+        for (int k = 0; k < p.Length; k++)
+        {
+            if (IsFloat(p[k]) && vectors < 8) { MovSd(a, false, vectors++, Home(k)); continue; }
+            int r = !IsFloat(p[k]) && ints < 6 ? UserInts[ints++] : R.Rax;
+            // The caller leaves the upper part of a small value undefined.
+            if (p[k] is { Size: 1 or 2, IsInteger: true } t) a.RM((t.IsUnsigned || t.Kind == TypeKind.Bool ? 0x0FB6 : 0x0FBE) + (t.Size == 2 ? 1 : 0), r, Home(k), false);
+            else a.RM(0x8B, r, Home(k), p[k].Size == 8);
+            if (r == R.Rax) { a.RM(0x89, r, new MemRef(R.Rsp, stack), true); stack += 8; }
+        }
+        a.Call(f);
+        for (int k = 0; k < 10; k++) a.VexRM(1, 0, 0x10, 6 + k, 0, new MemRef(R.Rsp, room + 16 * k));
+        a.RM(0x8B, R.Rdi, new MemRef(R.Rbp, -8), true);
+        a.RM(0x8B, R.Rsi, new MemRef(R.Rbp, -16), true);
+        a.Bytes([0xC9, 0xC3]);
+    }
+
     /// <summary>Goes in front of a callback that the runtime puts between two instructions of a thread: keeps everything.</summary>
     private static void Interrupted(Assembler a)
     {
@@ -170,6 +205,7 @@ public static class Win64
     public static (string Library, string Name)? Import(Func f)
     {
         if (f.HasBody) return null;
+        if (HostNames.Import(f) is { } i) return i.Module == "env" ? ("KERNEL32.dll", i.Name) : i;
         foreach (var (prefix, library) in (ReadOnlySpan<(string, string)>)[("__k32_", "KERNEL32.dll"), ("__nt_", "ntdll.dll"),
             ("__sync_", "api-ms-win-core-synch-l1-2-0.dll"), ("__ws2_", "WS2_32.dll"), ("__adv_", "ADVAPI32.dll")])
             if (f.Name.StartsWith(prefix, StringComparison.Ordinal)) return (library, f.Name[prefix.Length..]);

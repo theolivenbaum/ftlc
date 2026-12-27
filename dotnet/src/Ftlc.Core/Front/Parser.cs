@@ -18,6 +18,7 @@ public sealed class Program
     /// <summary>What the runtime asks about the whole program: whether a variable is ever written, whether there are threads, or
     /// long doubles. The answer is a variable of its own until everything that is reachable is known.</summary>
     public Dictionary<object, Var> Gates = [];
+    public HashSet<Func> HostNamed = [];    // imported or exported under a name
 
     public Var Gate(object of)
     {

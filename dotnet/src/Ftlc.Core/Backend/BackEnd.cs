@@ -15,6 +15,10 @@ public sealed record LinkInput(IReadOnlyList<FuncCode> Code, Func Main, Func Exi
 {
     public Dwarf? Debug { get; init; }
     public bool Gui { get; init; }
+    /// <summary>A WebAssembly module without main: the entry only initializes.</summary>
+    public bool Reactor { get; init; }
+    /// <summary>What the host finds by name, in order.</summary>
+    public IReadOnlyList<(string Name, Func Fn)> Exports { get; init; } = [];
     /// <summary>A function that the entry code calls first.</summary>
     public Func? First { get; init; }
 }

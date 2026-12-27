@@ -339,7 +339,9 @@ public sealed class Func
     public int Unit;                // the file it is from
     public int Ctor, Dtor;          // the priority + 1; 0: neither
     public Func? AliasTo;
-    public Func Resolved => AliasTo != null ? AliasTo.Resolved : !HasBody && Fallback != null ? Fallback.Resolved : this;
+    public Backend.HostNames? OuterNames; // its names outside of the program
+    public bool Outside;            // called from where no pass looks: asm, the system
+    public Func Resolved => AliasTo != null ? AliasTo.Resolved : !HasBody && Fallback != null && OuterNames is not { Module: not null } and not { Name: not null } ? Fallback.Resolved : this;
 }
 
 public enum ExprKind : byte

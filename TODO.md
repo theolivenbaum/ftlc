@@ -35,8 +35,9 @@
 - [x] ARM64: loops and straight code use NEON; the SIMD intrinsics are those of x86 only (no `<arm_neon.h>`)
 - [ ] ARM64: runtime of `_Float128`, LSE instructions without a check of the processor (ARMv8.1 is required, as in the original)
 - [x] `wasm64-wasi`, `wasm32-wasi`: the corpus passes under node; loops and straight code use `simd128`, without
-      a switch to turn it off; no `import_module`/`export_name` attributes
-- [x] `x64-windows`: the corpus passes under wine, never run on Windows; no `dllimport`/`dllexport`
+      a switch to turn it off; commands and reactors, imports and exports by name
+- [x] `x64-windows`: the corpus passes under wine, never run on Windows; `dllexport` exports, `dllimport` alone names no DLL:
+      `import_module` does, as in the original
 
 ## 3. Around the compiler
 
@@ -47,7 +48,7 @@
 - [x] Plugins: `__load` with JSON, CSV and TOML (`dotnet/PLUGINS.md`)
 - [ ] Plugins of C++: tagged literals, `__import`, `__collect`
 - [ ] `ftlc upgrade` (it installs releases of the original), `--pgo-train`; `-Os` is `-O2`
-- [ ] `-S` for ARM64 Linux, `-Wl,--export` and `-mexec-model=reactor` for WebAssembly
+- [ ] `-S` for ARM64 Linux
 
 ## 3a. C++ (x86-64 Linux; see `dotnet/CXX.md` for what is open)
 

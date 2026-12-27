@@ -147,10 +147,16 @@ public sealed class WasmModule
             Address(s, value);
         }
         Section(6);
-        s.Uleb(2);
-        s.Name("_start");
+        s.Uleb(2 + p.Exports.Count);
+        s.Name(p.Reactor ? "_initialize" : "_start");
         s.Byte(0);
         s.Uleb(imports.Count);
+        foreach (var (name, f) in p.Exports)
+        {
+            s.Name(name);
+            s.Byte(0);
+            s.Uleb(IndexOf(f));
+        }
         s.Name("memory");
         s.Append([2, 0]);
         Section(7);
@@ -367,6 +373,12 @@ public sealed class WasmModule
         bool wide = PtrSize == 8, jumps = p.Code.Any(x => x.Name == "longjmp");
         c.Byte(0);
         Call(p.Runtime("__ftl_wasi_init"));
+        if (p.Reactor)
+        {
+            Call(p.Main);
+            c.Byte(Wop.End);
+            return new WasmCode { Name = "_initialize", Sig = ">", Code = c.Bytes.ToArray(), Relocs = [.. relocs] };
+        }
         if (jumps)
         {
             c.Append([Wop.Block, Wop.TypeOf(WasmSig.Address), Wop.TryTable, Wop.Empty, 1, 0, 0, 0]);
