@@ -742,8 +742,8 @@ public sealed class Lower
     /// <summary>An I32 to the canonical form of a type of at most 32 bits.</summary>
     private Inst Narrow(Inst v, CType to) => to.Kind switch
     {
+        TypeKind.UChar or TypeKind.Char when to.IsUnsigned => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Char or TypeKind.SChar => Emit(Op.SExt8, Ty.I32, v),
-        TypeKind.UChar => Emit(Op.ZExt8, Ty.I32, v),
         TypeKind.Short => Emit(Op.SExt16, Ty.I32, v),
         TypeKind.UShort => Emit(Op.ZExt16, Ty.I32, v),
         _ => v,
