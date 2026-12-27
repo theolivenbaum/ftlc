@@ -90,7 +90,7 @@ Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
     instead of including `<coroutine>` is rejected, by the port too. Promises aligned to more than 16 bytes are misplaced
     in the frame; GCC 14 does that as well, the port does not.
 
-12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8;
+12. `_Complex int` is computed as `_Complex double` (its size is 16); `_BitInt(65)` to `_BitInt(128)` are aligned to 16 bytes, not 8 (on ARM64 16 is right: the port does that there);
     `_Generic(1.0f64x, long double: 1, default: 0)` is 1; `#pragma scalar_storage_order` is ignored without a word.
 13. `++` and `+=` on `_Atomic _Complex` and some `_Atomic _Float16` are not atomic. x87 constraints `t` and `u` are rejected.
 14. A `struct` declared in the condition of an `if` stays visible after it (`gcc.dg/c90-scope-1.c`); wrong results in

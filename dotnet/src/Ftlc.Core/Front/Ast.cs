@@ -137,7 +137,7 @@ public sealed class CType
             if (BitInts.TryGetValue(key, out CType? t)) return t;
             CType c = bits <= 8 ? unsigned ? UChar : SChar : bits <= 16 ? unsigned ? UShort : Short : bits <= 32 ? unsigned ? UInt : Int
                 : bits <= 64 ? unsigned ? ULong : Long : unsigned ? UInt128 : Int128;
-            return BitInts[key] = new CType(c.Kind, (int)c.Size, Math.Min((int)c.Size, 8)) { Bits = bits };
+            return BitInts[key] = new CType(c.Kind, (int)c.Size, Math.Min((int)c.Size, Target.Current.Arch == Arch.A64 ? 16 : 8)) { Bits = bits };
         }
     }
 
