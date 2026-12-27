@@ -56,7 +56,8 @@ public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
     {
         string work = Work(worker), source = Path.Combine(work, "p" + _ext);
         await File.WriteAllTextAsync(source, program.ToString(), ct);
-        var (expected, why) = await JudgeAsync(source, work, ct);
+        // C++ takes the judges seconds: Clang is asked only when GCC and the port differ.
+        var (expected, why) = cxx ? await TryAsync(Gcc, source, work, ct) is { Ok: true } g ? (g.Text, null) : (null, "gcc failed") : await JudgeAsync(source, work, ct);
         if (expected == null) return new Report(why, []);
         var l = new List<Failure>();
         foreach (Tool t in tools)
@@ -65,6 +66,7 @@ public sealed class Checker(IReadOnlyList<Tool> tools, bool cxx = false)
             if (!o.Ok) l.Add(new Failure(t, o.Text.Length > 300 ? o.Text[..300] : o.Text));
             else if (o.Text != expected) l.Add(new Failure(t, Difference(expected, o.Text)));
         }
+        if (cxx && l.Count > 0 && await TryAsync(Clang, source, work, ct) is var c && (!c.Ok || c.Text != expected)) return new Report("gcc and clang differ: " + Difference(expected, c.Text), []);
         // Undefined behaviour would be the generator's mistake, not the compiler's.
         if (l.Count > 0 && await TryAsync(Sanitized, source, work, ct) is { Ok: false } u) return new Report("undefined: " + u.Text, []);
         return new Report(null, l);

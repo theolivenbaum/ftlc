@@ -153,6 +153,7 @@ public sealed class FieldInfo
     public Src Init;
     public int Pos, Align;
     public bool IsVptr, Packed;
+    public long Wide;                  // of a bit-field wider than its type: its width
     public string? Unnamed;             // the unnamed bit-fields before it
 }
 

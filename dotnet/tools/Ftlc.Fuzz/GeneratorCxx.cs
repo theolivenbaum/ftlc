@@ -7,7 +7,7 @@ namespace Ftlc.Fuzz;
 /// differ: two operands with effects in one expression, a local returned by name, a copy of a thrown object, and how
 /// often a container copies its elements.
 /// </summary>
-public sealed class GeneratorCxx(int seed)
+public sealed partial class GeneratorCxx(int seed)
 {
     private readonly Random _r = new(seed);
     private readonly List<Node> _program = [];
@@ -25,6 +25,7 @@ public sealed class GeneratorCxx(int seed)
         public List<Class> Members = [];
         /// <summary>Where each ancestor's object is: "!B" is the one object of a virtual base, "C/A" is the A in the C.</summary>
         public Dictionary<Class, string> Ancestors = [];
+        public List<Virtual> Own = [];                      // those it says something about
         public List<Virtual> Virtuals = [];                 // those it can be asked
         public bool Throws, Copies = true;
         /// <summary>Whether making one can throw.</summary>
@@ -59,6 +60,18 @@ public sealed class GeneratorCxx(int seed)
 
     public const string Prelude = """
         #include <algorithm>
+        #include <array>
+        #include <bitset>
+        #include <charconv>
+        #include <format>
+        #include <list>
+        #include <memory_resource>
+        #include <numeric>
+        #include <queue>
+        #include <ranges>
+        #include <span>
+        #include <sstream>
+        #include <string_view>
         #include <cstdio>
         #include <cstdlib>
         #include <deque>
@@ -262,6 +275,7 @@ public sealed class GeneratorCxx(int seed)
 
         void Method(Virtual f, bool over)
         {
+            c.Own.Add(f);
             var s = new Scope { Ints = ["x", a0], Writable = [a0], This = c, Virtuals = f.Index, Functions = 0, Value = true };
             for (int k = 0; k < c.Members.Count; k++) s.Objects.Add(($"m{c.Index}_{k}", c.Members[k], false));
             _depth = 2;
@@ -333,7 +347,7 @@ public sealed class GeneratorCxx(int seed)
     {
         for (; ; )
         {
-            int k = _r.Next(32);
+            int k = _r.Next(40);
             switch (k)
             {
                 case 0 or 1: { string n = New("n"); Node e = Effect(s); s.Ints.Add(n); s.Writable.Add(n); return St($"u32 {n} = ", e, ";"); }
@@ -360,6 +374,7 @@ public sealed class GeneratorCxx(int seed)
                 case 19 or 20: return Lambda(s);
                 case 21 or 22: return Pointers(s);
                 case 23 or 24 or 25 or 26: return Library(s);
+                case > 31: return Feature(s);
                 case 27: return St($"{{ constexpr u32 k = {Pick(_constants)}({_r.Next(9)}); {Ev("k")} volatile u32 v = {_r.Next(9)}; {Ev($"{Pick(_constants)}(v)")} }}");
                 case 28 when _depth < 4:
                 {
@@ -456,8 +471,8 @@ public sealed class GeneratorCxx(int seed)
         if (how == "=") { if (s.Objects.Exists(o => !o.C.Copies)) how = "&"; else { t.Objects = [.. t.Objects.Select(o => (o.Name, o.C, true))]; t.Writable.Clear(); } }
         // Which captured objects are copied depends on what is named: by reference only, so that no copy is in doubt.
         if (how == "=") { t.Objects.Clear(); t.Calls.Clear(); }
-        t.Ints.Add("q");
-        t.Writable.Add("q");
+        t.Ints.Add("arg");
+        t.Writable.Add("arg");
         t.InLoop = false;
         t.Value = true;
         t.Returns = null;
@@ -466,7 +481,7 @@ public sealed class GeneratorCxx(int seed)
         s.Calls.Add(n);
         bool f = Chance(0.3);
         string self = s.This != null ? (how == "=" ? "=, this" : "&") : how;
-        return St($"{(f ? "std::function<u32(u32)>" : "auto")} {n} = [{self}](u32 q) {(Chance(0.3) ? "mutable " : "")}-> u32 {{\n", body, "return ", r, ";\n};");
+        return St($"{(f ? "std::function<u32(u32)>" : "auto")} {n} = [{self}](u32 arg) {(Chance(0.3) ? "mutable " : "")}-> u32 {{\n", body, "return ", r, ";\n};");
     }
 
     private Node Pointers(Scope s)

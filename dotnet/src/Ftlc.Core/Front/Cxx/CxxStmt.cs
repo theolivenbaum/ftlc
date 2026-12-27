@@ -167,7 +167,7 @@ public sealed partial class Parser
                         Advance();
                         TParam[] ps = TemplateHead(out Src req);
                         if (ps.Length != t.Params.Length || req.Has != t.HeadReq.Has || req.Has && HeadKey(req, ps) != HeadKey(t.HeadReq, t.Params)) return false;
-                        for (int k = 0; k < ps.Length; k++) if (ps[k].Kind != t.Params[k].Kind || ps[k].Pack != t.Params[k].Pack || ps[k].ConceptAt.Has != t.Params[k].ConceptAt.Has) return false;
+                        for (int k = 0; k < ps.Length; k++) if (ps[k].Kind != t.Params[k].Kind || ps[k].Pack != t.Params[k].Pack || ps[k].ConceptAt.Has != t.Params[k].ConceptAt.Has || ps[k].Kind == 1 && ps[k].TypeAt.Has && t.Params[k].TypeAt.Has && ValueTypeKey(ps, k) != ValueTypeKey(t.Params, k) && c.OutDefs.Count(q => q.Name == o.Name) > 1) return false;
                         var m = new Template { Kind = TK.Func, Name = t.Name, Params = ps, Scope = at };
                         _scope = Bind(m, g.X.Args!);
                         return TakeOutside(g, t.Params.Length > 0);

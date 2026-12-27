@@ -202,11 +202,18 @@ public sealed partial class Parser
             if (ab != ba) return ab ? 1 : -1;
         }
         FuncInfo p = a.F.X!, q = b.F.X!;
-        if (p.Ctor && q.Ctor && p.Cls != q.Cls && p.Synth == Synth.InheritCtor != (q.Synth == Synth.InheritCtor)) return p.Synth == Synth.InheritCtor ? -1 : 1;
+        if (p.Ctor && q.Ctor && p.Synth == Synth.InheritCtor != (q.Synth == Synth.InheritCtor) && SameParams(a.F, b.F, a.Convs.Count(c => c is not { Object: true }))) return p.Synth == Synth.InheritCtor ? -1 : 1;
         if (a.Rewritten != b.Rewritten) return a.Rewritten ? -1 : 1;
         if (a.Reversed != b.Reversed) return a.Reversed ? -1 : 1;
         if (a.Order != b.Order) return a.Order < b.Order ? 1 : -1;
         return 0;
+    }
+
+    /// <summary>Whether the parameters for the first arguments have the same types.</summary>
+    private static bool SameParams(Func f, Func g, int count)
+    {
+        for (int k = 0; k < Math.Min(count, Math.Min(f.Ty.Params.Length, g.Ty.Params.Length)); k++) if (!SameType(f.Ty.Params[k], g.Ty.Params[k])) return false;
+        return true;
     }
 
     private bool ReqOk(Func f)

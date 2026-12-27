@@ -570,9 +570,32 @@ public sealed partial class Parser
         if (a.ThisQ != b.ThisQ || a.ThisRef != b.ThisRef) return false;
         for (int k = 0; k < a.Params.Length; k++) if (a.Params[k].Kind != b.Params[k].Kind || a.Params[k].Pack != b.Params[k].Pack || a.Params[k].ConceptAt.Has != b.Params[k].ConceptAt.Has || !SameInner(a.Params[k].Inner, b.Params[k].Inner)) return false;
         for (int k = 0; k < a.ParamPats.Length; k++) if (!SameType(a.ParamPats[k], b.ParamPats[k])) return false;
+        for (int k = 0; k < a.Params.Length; k++) if (a.Params[k] is { Kind: 1, TypeAt.Has: true } && b.Params[k].TypeAt.Has && ValueTypeKey(a.Params, k) != ValueTypeKey(b.Params, k) && (ValueType(a, k) is var x && (IsDependent(x) || !SameType(x, ValueType(b, k))))) return false;
         if (a.RetPat != null && b.RetPat != null && !SameType(a.RetPat, b.RetPat)) return false;
         if (a.HeadReq.Has != b.HeadReq.Has || a.TrailReq.Has != b.TrailReq.Has) return false;
         return Constraints(a) == Constraints(b);
+    }
+
+    /// <summary>The type of a value parameter, as a pattern.</summary>
+    private CType ValueType(Template t, int k) => At(t.Params[k].TypeAt, PatternScope(t), () => { _pat = true; XSpec q = XSpecifiers(typeOnly: true); return XDeclarator(q.Ty, new XDecl()); });
+
+    /// <summary>The text of that type, with the template's parameters by number.</summary>
+    private string ValueTypeKey(TParam[] ps, int of)
+    {
+        (Token[]? t, int i) = (ps[of].TypeAt.T, ps[of].TypeAt.I);
+        var b = new System.Text.StringBuilder();
+        for (int depth = 0; ; i++)
+        {
+            Token x = t![i];
+            if (x.Kind is Tok.LParen or Tok.LBrace or Tok.LBracket or Tok.Lt) depth++;
+            else if (depth == 0 && x.Kind is Tok.Comma or Tok.Gt or Tok.Shr or Tok.Assign or Tok.Eof) return b.ToString();
+            else if (x.Kind is Tok.RParen or Tok.RBrace or Tok.RBracket or Tok.Gt) depth--;
+            else if (x.Kind == Tok.Shr) { if (depth == 1) return b.ToString(); depth -= 2; }
+            if (x.Kind != Tok.Ident) { b.Append(x.Kind is Tok.Num or Tok.Str or Tok.Char ? _names.Name(x.Sym) : System.Text.Encoding.UTF8.GetString(Lexer.Spelling(x.Kind))).Append(' '); continue; }
+            if (x.Sym == ps[of].Name && depth == 0) continue;
+            int n = Array.FindIndex(ps, p => p.Name == x.Sym);
+            b.Append(n >= 0 ? "$" + n : _names.Name(x.Sym)).Append(' ');
+        }
     }
 
     private static bool SameHidden(Template a, Template b)

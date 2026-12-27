@@ -545,7 +545,18 @@ public sealed partial class Parser
 
     private bool Satisfied(Template c, TArg[] given, int pos)
     {
-        TArg[] args = FixArgs(c, given, pos);
+        TArg[] args;
+        if (given.Length >= c.Params.Length) args = FixArgs(c, given, pos);
+        else
+        {
+            // A default argument that does not exist for this type: not satisfied, as in the original, whose library relies on it.
+            Spot p = Save();
+            int at = _i;
+            _sfinae++;
+            try { args = FixArgs(c, given, pos); }
+            catch (CompileError e) when (!e.Fatal) { Restore(p); _i = at; return false; }
+            finally { _sfinae--; }
+        }
         c.Sat ??= new(TArgs.Eq);
         if (c.Sat.TryGetValue(args, out bool r)) return r;
         if (!c.Insts.TryAdd(args, Busy)) throw Err(pos, $"satisfaction of concept '{_names.Name(c.Name)}' depends on itself");

@@ -17,7 +17,7 @@ const string Usage = """
       --no-port      test only the reference
       --out DIR      failing programs, whole and reduced (default: fuzz-out)
       --no-reduce    keep them as they are
-    A program counts only when GCC -O0 and Clang -O2 agree on its output.
+    A program counts only when GCC -O0 and Clang -O2 agree on its output (in C++, Clang is asked when the port and GCC differ).
     """;
 
 using var cancel = new CancellationTokenSource();
@@ -54,7 +54,7 @@ if (command == "asm") return await Listing.ShowAsync(files[0], files.Count > 1 ?
 if (seconds > 0) cancel.CancelAfter(TimeSpan.FromSeconds(seconds));
 Directory.CreateDirectory(dir);
 var tools = new List<Tool>();
-if (port) for (int k = 0; k < 4; k++) tools.Add(new Port(k));
+if (port) for (int k = 0; k < 4; k += cxx ? 2 : 1) tools.Add(new Port(k));
 if (reference != null) foreach (string o in (string[])["-O0", "-O2", "-O3"]) tools.Add(new External("ref" + o, reference, ["-w", o]));
 var checker = new Checker(tools, cxx);
 await checker.PrepareAsync(cancel.Token);

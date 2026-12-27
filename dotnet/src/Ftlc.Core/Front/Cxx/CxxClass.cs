@@ -366,7 +366,7 @@ public sealed partial class Parser
             long w = XConstInt();
             if (!t.IsInteger || w <= 0) throw Err(d.Pos, "an invalid bit-field");
             f.BitWidth = (int)Math.Min(w, t.Size * 8);
-            if (w > t.Size * 8) throw Unsupported(d.Pos, "a bit-field wider than its type yet (C# port)");
+            if (w > t.Size * 8) f.X!.Wide = w;
         }
         if (K is Tok.Assign or Tok.LBrace)
         {
@@ -732,6 +732,17 @@ public sealed partial class Parser
                 long unit = ft.Size * 8;
                 if (f.BitWidth < 0) { bits = (bits + unit - 1) / unit * unit; continue; }
                 empty = false;
+                if (f.X is { Wide: > 0 and var wide })
+                {
+                    // Aligned as the largest integer that is not wider; the value is at the start and the rest is padding.
+                    int by = packed ? 1 : wide >= 128 ? 16 : wide >= 64 ? 8 : wide >= 32 ? 4 : wide >= 16 ? 2 : 1;
+                    if (pack > 0) by = Math.Min(by, pack);
+                    f.Offset = bits = (bits + by * 8 - 1) / (by * 8) * (by * 8);
+                    bits += wide;
+                    align = Math.Max(align, by);
+                    max = Math.Max(max, (bits + 7) / 8);
+                    continue;
+                }
                 if (!packed && pack == 0) { if (bits / unit != (bits + f.BitWidth - 1) / unit) bits = (bits + unit - 1) / unit * unit; }
                 f.Offset = bits;
                 bits += f.BitWidth;

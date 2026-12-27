@@ -164,6 +164,7 @@ public sealed partial class Preprocessor : IMacroTrace
     /// <summary>_Pragma("..."): the directive that the string spells.</summary>
     private void PragmaOperator(List<Token> arg, int pos)
     {
+        if (arg is not [{ Kind: Tok.Str }]) arg = [.. ExpandList(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(arg))];
         if (arg is not [{ Kind: Tok.Str } s]) throw _map.Error(pos, "_Pragma takes a parenthesized string literal");
         Token[] line = Lexer.Lex(new SourceFile("<pragma>", Encoding.UTF8.GetBytes("#pragma " + Literal(s)), 1), _names, _map);
         for (int k = 0; k < line.Length; k++) line[k].Pos = pos;

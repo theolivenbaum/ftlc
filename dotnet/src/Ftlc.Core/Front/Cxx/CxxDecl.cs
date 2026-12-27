@@ -651,8 +651,8 @@ public sealed partial class Parser
         if (u.Kind is Tok.Star or Tok.Amp or Tok.AndAnd) { int m = Matching(end); return _t[m + 1].Kind is Tok.LParen or Tok.LBracket; }
         if (u.Kind == Tok.RParen) return _t[end + 2].Kind is Tok.RParen or Tok.Comma && _t[end + 3].Kind is not (Tok.Num or Tok.Str or Tok.Char);
         int save2 = _i;
-        _i = end + 1;
-        bool r = XStartsType();
+        _i = end;
+        bool r = XStartsType(1) && LooksLikeParameters(ofClass);
         _i = save2;
         return r && _t[Matching(end) + 1].Kind is Tok.RParen or Tok.Comma && _t[Matching(_i) + 1].Kind != Tok.Semi;
     }
