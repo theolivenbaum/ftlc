@@ -74,8 +74,9 @@ public sealed class WasmWindowsTests
         string path = Path.Combine(Corpus, name);
         await RunAsync(await CompileAsync(target, path + ".c", $"-O{level}"), path + ".expected",
             "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + WinePrefix, "WINEPREFIX=" + WinePrefix, "WINEDEBUG=-all",
-            // Wine's server outlives the program and would hold a pipe open.
-            "/bin/sh", "-c", "\"$0\" \"$1\" > \"$1.txt\" 2>&1; r=$?; cat \"$1.txt\"; rm \"$1.txt\"; exit $r", Wine!);
+            // Wine's server outlives the program and would hold a pipe open. Its helpers write errors of their own to stderr,
+            // which counts only when the program fails; a fault in the program is an exit code.
+            "/bin/sh", "-c", "\"$0\" \"$1\" > \"$1.txt\" 2> \"$1.err\"; r=$?; cat \"$1.txt\"; [ $r = 0 ] || cat \"$1.err\"; rm \"$1.txt\" \"$1.err\"; exit $r", Wine!);
     }
 
     [Theory, InlineData("wasm64-wasi"), InlineData("wasm32-wasi"), InlineData("x64-windows")]
