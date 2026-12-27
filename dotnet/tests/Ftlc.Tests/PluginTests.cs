@@ -76,6 +76,14 @@ public sealed class PluginTests
         int main(void) { printf("%s %g %zu %d\n", m.currency, m.rates[1].v, sizeof m.rates / sizeof *m.rates, _Generic(m.int_, long: 1, default: 0)); return 0; }
         """, "d.json", """{"currency": "EUR", "rates": [{"v": 1}, {"v": 1.08}, {"v": 0.86}], "int": 3}"""));
 
+    // More bits than a double has, and a larger range.
+    [Fact]
+    public async Task ALongDoubleHasAllItsBits() => Assert.Equal("1 1 1 1 1 1.1e+4000\n", await RunAsync("""
+        #include <stdio.h>
+        static struct { long double a, b, c, d, e, f; } v = __load("d.toml");
+        int main(void) { printf("%d %d %d %d %d %Lg\n", v.a == 0.1L, v.b == -2.7e-3L, v.c == 9223372036854775807, v.d == -v.e, v.e > 1e4000L, v.f); return 0; }
+        """, "d.toml", "a = 0.1\nb = -2.7e-3\nc = 9_223_372_036_854_775_807\nd = -inf\ne = +inf\nf = 1.1e4_000\n"));
+
     [Theory]
     [InlineData("d.json", """{"c": "gren"}""", "d.json:1:7: error: in v.c: 'gren' is not an enumerator; did you mean 'RED'?")]
     [InlineData("d.json", """{"c": 0, "n": 1, "b": 7}""", "d.json:1:1: error: in v.f: missing key 'f'")]

@@ -133,6 +133,12 @@ public sealed partial class Parser
             else _o!.Append('(').Append(NameOf(t)).Append(')').Append(v).Append("ULL");
         }
 
+        private void WriteFloat(CType t, string literal)
+        {
+            _typed = false;
+            _o!.Append('(').Append(NameOf(t)).Append(')').Append(literal);
+        }
+
         private void WriteFloat(CType t, double d)
         {
             _typed = false;

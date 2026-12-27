@@ -73,7 +73,7 @@ public sealed partial class Re
         private int StateOf(List<int> leaves, bool bol)
         {
             if (leaves.Count == 0) return -1;
-            // The start of a text only matters in what ends there too, as $^ does. (The original forgets it: any_bol in re.cpp.)
+            // The start of a text only matters in what ends there too, as $^ does.
             bol = bol && leaves.Exists(pc => nfa.Insts[pc].Op == Op.Eol && EndsAt(pc, true) && !EndsAt(pc, false));
             if (kind != DfaKind.First) leaves = [.. leaves.Distinct().Order()];
             string key = Key(leaves) + (bol ? "b" : "");

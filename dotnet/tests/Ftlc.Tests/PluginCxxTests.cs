@@ -58,12 +58,24 @@ public sealed class PluginCxxTests
     public async Task PatternsMatchAsInTheOriginal() => Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Dir, "regex.expected"), TestContext.Current.CancellationToken),
         await RunAsync(Build(await File.ReadAllTextAsync(Path.Combine(Dir, "regex.cpp"), TestContext.Current.CancellationToken))));
 
-    /// <summary>The original does not match the empty text with the first two.</summary>
     [Fact]
     public async Task AnEmptyTextStartsAndEnds() => Assert.Equal("1 1 1 0\n", await RunAsync(Build("""
         #include <cstdio>
         int main() { std::printf("%d %d %d %d\n", re`$^`.match(""), re`$^`.search("").found, re`^$`.match(""), re`$^`.match("a")); }
         """)));
+
+    /// <summary>What -E prints of literals compiles, without macros and plugins, to the same program.</summary>
+    [Fact]
+    public async Task PreprocessedLiteralsCompile()
+    {
+        CompileResult r = Compiler.Build([new Source("p.cpp", """
+            #include <cstdio>
+            #define T "ab"
+            int main() { int n = 3; std::printf("%d %s\n", re`a+b`.match(T), `x${n + sizeof(T)}y`.c_str()); }
+            """u8.ToArray())], new CompileOptions(), Stage.Preprocess);
+        Assert.DoesNotContain("`", r.Text);
+        Assert.Equal("1 x6y\n", await RunAsync(Build(r.Text!)));
+    }
 
     [Fact]
     public async Task AFileDeclaresStructs() => Assert.Equal("2 Tea none 1.5 1\nsn 7 1\n", await RunAsync(Build("""

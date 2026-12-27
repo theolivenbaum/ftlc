@@ -76,4 +76,3 @@ A plugin must be a function of its input, or builds stop being reproducible.
 
 - The hooks derive, check, emit (`--plugin-out` is accepted and has nothing to write) and explain, and call sites in a collector's
   view: `src/plugin/plugin.h` has them, `docs/plugins.md` does not, and no plugin in the repository uses them.
-- In the output of `-E` a literal is already the code that it stands for (the original prints both, which does not compile).
