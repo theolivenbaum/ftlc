@@ -1,0 +1,71 @@
+$ ftlc -c e.cpp
+e.cpp:3:15: error: unknown type name 'foo'
+  3 │ namespace n { foo bar; int good() { return bar + 1; } }
+    │               ^^^
+    note: 1 follow-on error suppressed
+
+e.cpp:8:11: error: expected primary-expression before 'return'
+  8 │ int f3( { return 1; }
+    │           ^^^^^^
+    note: 1 follow-on error suppressed
+
+e.cpp:6:14: error: cannot declare variable to be of abstract type 'V'
+  6 │ int f1() { V v; return 1; }
+    │              ^
+
+e.cpp:7:60: error: 'std::vector<int, std::allocator<int> >' has no member named 'push_bak'
+  7 │ void f2() { twice(std::string("a")); std::vector<int> v; v.push_bak(1); }
+    │                                                            ^^^^^^^^
+
+e.cpp:11:12: error: 'unknown' was not declared in this scope
+ 11 │   auto w = unknown(3);
+    │            ^^^^^^^
+    note: 1 follow-on error suppressed
+
+e.cpp:13:12: error: expected ';'
+ 13 │   int k = 3
+    │            ^ add ';' here
+
+e.cpp:15:13: error: cannot convert 'const char [2]' to 'int'
+ 15 │   try { int q = "s"; } catch (int) { zork(); }
+    │             ^
+
+e.cpp:15:38: error: 'zork' was not declared in this scope
+ 15 │   try { int q = "s"; } catch (int) { zork(); }
+    │                                      ^^^^
+
+e.cpp:16:14: error: 'kk' was not declared in this scope
+ 16 │   return k + kk;
+    │              ^^
+
+e.cpp:4:44: error: no match for 'operator*' (operand type 'std::basic_string<char, std::char_traits<char>, std::allocator<char> >')
+  4 │ template <class T> T twice(T t) { return t * 2; }
+    │                                            ^
+
+10 errors; ftlc --fix fixes 1
+exit 1
+$ ftlc -std=c++26 -fcontract-evaluation-semantic=observe -c a.cpp
+$ ftlc -std=c++26 -fcontract-evaluation-semantic=observe -c b.cpp
+$ ftlc -std=c++26 -fcontract-evaluation-semantic=observe -c c.cpp
+$ ftlc a.o b.o c.o -o p
+$ ./p
+x > 0
+r > 3
+exit 3
+$ ftlc -std=c++23 b.cpp
+b.cpp:1:14: error: contract assertions are a C++26 feature: compile with -std=c++26 or -fcontracts
+  1 │ int f(int x) pre(x > 0) post(r: r > 3) { return x + 3; }
+    │              ^^^
+
+1 error
+exit 1
+$ ftlc -std=c++26 -fcontract-evaluation-semantic=maybe b.cpp
+ftlc: error: '-fcontract-evaluation-semantic=maybe': unknown contract evaluation semantic
+exit 2
+$ ftlc m.cpp
+m.cpp:1:1: error: FTLC does not support modules (only 'import std;' and 'import std.compat;')
+  1 │ import foo;
+    │ ^^^^^^
+
+1 error
+exit 1

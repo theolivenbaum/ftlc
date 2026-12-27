@@ -32,7 +32,7 @@ public sealed partial class Parser
         {
             if (Accept(Tok.Semi)) continue;
             if (K == Tok.RBrace) throw Err("expected a declaration before '}'");
-            TopDecl();
+            GuardedX(null);
         }
         Drain();
         _cxx = false;

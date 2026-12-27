@@ -40,7 +40,7 @@ public sealed partial class Parser
         {
             any = true;
             if (f.X!.Broken) continue;
-            BodyNow(f);
+            GuardedBody(f);
         }
         return any;
     }
@@ -52,7 +52,7 @@ public sealed partial class Parser
         if (x.Parsing || f.Body != null || f.Runtime) return;
         if (!x.Body.Has && x.Make == null) { FindBody(f); if (!x.Body.Has) return; }
         Spot p = Save();
-        int lives = _lives, sf = _sfinae, noabs = _noAbstract, noacc = _noAccess;
+        int lives = _lives, sf = _sfinae, trial = _trial, noabs = _noAbstract, noacc = _noAccess;
         bool cxx = _cxx;
         byte access = _access;
         var vla = _pendingVla;
@@ -63,6 +63,7 @@ public sealed partial class Parser
         try
         {
             _cxx = true;
+            _trial += _sfinae;
             _sfinae = 0; _noAbstract = 0; _noAccess = 0;
             _runtime = false; _pat = false; _noGt = false; _unevaluated = 0; _loops = 0; _lives = 0; _pendingVla = null; _autoAt = -1; _access = 0; _cLinkage = false; _externBlock = false;
             _fn = f;
@@ -83,7 +84,7 @@ public sealed partial class Parser
             }
             if (f.Name == "main" && x.Scope.Space.Root && x.Cls == null) _prog.Main = f;
             FinishReturns(f, x);
-            foreach (LabelDef l in _state.Labels.Values) if (!l.Defined) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
+            foreach (LabelDef l in _state.Labels.Values) if (!l.Defined && !(Engine is { Errors: > 0 })) throw Err(l.Pos, $"label '{l.Name}' used but not defined");
             ok = true;
         }
         catch (CompileError e) when (Instantiated(f, e)) { throw; }
@@ -93,7 +94,7 @@ public sealed partial class Parser
             if (!ok) { x.Body = body; f.Body = null; x.Broken = true; }
             _nest--;
             Restore(p);
-            (_lives, _sfinae, _noAbstract, _noAccess, _cxx, _access, _pendingVla) = (lives, sf, noabs, noacc, cxx, access, vla);
+            (_lives, _sfinae, _trial, _noAbstract, _noAccess, _cxx, _access, _pendingVla) = (lives, sf, trial, noabs, noacc, cxx, access, vla);
         }
     }
 
@@ -232,7 +233,7 @@ public sealed partial class Parser
         while (K != Tok.RBrace)
         {
             if (K == Tok.Eof) throw Err(b.Pos, "this '{' has no '}'");
-            XItem(b);
+            GuardedX(b);
         }
         _scope = outer;
         _localLabels = labels;

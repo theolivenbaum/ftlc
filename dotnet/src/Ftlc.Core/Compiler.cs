@@ -227,6 +227,7 @@ public sealed partial class Compiler
             _parser.ParseUser(t);
             if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
+        if (_engine is { Errors: > 0 } && sources.Any(IsCxx)) throw new Parser.TooManyErrors();
         _parser.FinishCxx();
         _parser.WrapMain();
     }

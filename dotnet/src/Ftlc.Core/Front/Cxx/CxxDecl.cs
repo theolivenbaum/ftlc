@@ -1246,7 +1246,7 @@ public sealed partial class Parser
                 _cLinkage = c;
                 if (Accept(Tok.LBrace))
                 {
-                    while (K != Tok.RBrace) { if (K == Tok.Eof) throw Err("expected '}'"); TopDecl(); }
+                    while (K != Tok.RBrace) { if (K == Tok.Eof) throw Err("expected '}'"); GuardedX(null); }
                     Advance();
                 }
                 else { _externBlock = true; TopDecl(); _externBlock = false; }
@@ -1293,7 +1293,7 @@ public sealed partial class Parser
             Advance();
         }
         Expect(Tok.LBrace);
-        while (K != Tok.RBrace) { if (K == Tok.Eof) throw Err("expected '}'"); TopDecl(); }
+        while (K != Tok.RBrace) { if (K == Tok.Eof) throw Err("expected '}'"); GuardedX(null); }
         Advance();
         _scope = at;
     }
