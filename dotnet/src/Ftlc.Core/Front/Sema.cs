@@ -148,7 +148,7 @@ public sealed partial class Parser
         if (e.Kind == ExprKind.Int && !from.Is128)
         {
             if ((to.IsInteger && !to.Is128) || to.IsPtr) return new Expr(ExprKind.Int, to, e.Pos) { I = Wrap(e.I, to) };
-            if (to.IsFloat && !to.IsX87 && to.Kind != TypeKind.Float) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
+            if (to.Kind is TypeKind.Double or TypeKind.LDouble && !to.IsX87) return FloatLit(from.IsUnsigned ? (ulong)e.I : e.I, to, e.Pos);
             if (to.Kind == TypeKind.Float) return FloatLit(from.IsUnsigned ? (float)(ulong)e.I : (float)e.I, to, e.Pos);
         }
         return to.IsPtr ? new Expr(ExprKind.Cast, to, e.Pos) { A = e } : Fold(new Expr(ExprKind.Cast, to, e.Pos) { A = e });

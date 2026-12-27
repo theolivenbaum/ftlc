@@ -1139,8 +1139,7 @@ public sealed partial class Parser
             case TypeKind.LDouble when !t.IsX87: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
             case TypeKind.Float: BinaryPrimitives.WriteSingleLittleEndian(to, (float)c.F); break;
             case TypeKind.Double: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
-            case TypeKind.LDouble when t.IsX87: c.L.Write(to); break;
-            case TypeKind.LDouble: BinaryPrimitives.WriteDoubleLittleEndian(to, c.F); break;
+            case TypeKind.LDouble: c.L.Write(to); break;
             case TypeKind.Int128 or TypeKind.UInt128 or TypeKind.Float128:
                 BinaryPrimitives.WriteInt64LittleEndian(to, c.I);
                 BinaryPrimitives.WriteInt64LittleEndian(to[8..], c.Hi);

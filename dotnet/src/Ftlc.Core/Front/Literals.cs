@@ -196,11 +196,11 @@ public static class Literals
             if (t[0] == '\\') c = Escape(ref t, out _);
             else if (prefix is 'L' or 'u' or 'U') c = Utf8(ref t);
             else { c = t[0]; t = t[1..]; }
-            v = prefix is 'L' or 'u' or 'U' ? (int)c : count == 0 ? Target.Current.CharSigned ? (sbyte)c : (byte)c : v << 8 | (byte)c;
+            v = prefix is 'L' or 'u' or 'U' ? (int)c : v << 8 | (byte)c;
             count++;
         }
         // One character has the sign of char.
-        return count == 1 && prefix == '\0' ? (sbyte)v : v;
+        return count == 1 && prefix == '\0' && Target.Current.CharSigned ? (sbyte)v : v;
     }
 
     private static uint Utf8(ref ReadOnlySpan<byte> t)

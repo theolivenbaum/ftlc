@@ -18,5 +18,5 @@ int main(void){
   static _Complex double z = (1.0+2.0i)/(__builtin_nan("")+1.0i); printf("%d\n", __real__ z != __real__ z);
   puts("\x{41}\o{102}"); printf("%x\n", (unsigned char)"\u{e9}"[1]); int caf\u00e9 = 3; printf("%d\n", café);
   <% int a<:3:> = <%1,2,3%>; printf("%d\n", a[2]); %>
-  printf("%d %d\n", '\377', 'ab');
+  printf("%d %d %d\n", (char)'\377' == '\377', 'ab', '\377a');
 }
