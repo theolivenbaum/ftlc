@@ -790,9 +790,8 @@ public sealed partial class Parser
         {
             if (v.Data != null && !wasWeak) throw Err(d.Pos, $"redefinition of '{name}'");
             v.Defined = true;
-            if (auto) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty; StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
-            else StaticInitializer(v);
-            if (s.Constexpr) RememberConstant(d.Name, v);
+            if (auto) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
+            else StaticInitializer(v, s.Constexpr);
         }
         else if (!s.Extern)
         {
@@ -802,24 +801,16 @@ public sealed partial class Parser
         }
     }
 
-    /// <summary>A constexpr scalar's name means its value in constant expressions.</summary>
-    private void RememberConstant(int name, Var v)
-    {
-        if (v.Ty.IsInteger && !v.Ty.Is128 && v.Data is { } b)
-        {
-            long x = b.Length switch { 1 => b[0], 2 => BinaryPrimitives.ReadUInt16LittleEndian(b), 4 => BinaryPrimitives.ReadUInt32LittleEndian(b), _ => BinaryPrimitives.ReadInt64LittleEndian(b) };
-            Bind(name, new Symbol { Kind = SymKind.EnumConst, Value = Wrap(x, v.Ty), Ty = v.Ty.Unq });
-        }
-    }
-
     // ---- initializers ----
 
-    private void StaticInitializer(Var v)
+    private void StaticInitializer(Var v, bool constant = false)
     {
         var items = new List<InitItem>();
         long n = Initializer(v.Ty, items);
         if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = CType.ArrayOf(v.Ty.Base!, n);
         StaticInit(v, items);
+        v.IsConstexpr = constant;
+        if (constant) RememberConstant(v, items);
     }
 
     /// <summary>One initializer for a <paramref name="ty"/>; for an array, the number of elements it has.</summary>

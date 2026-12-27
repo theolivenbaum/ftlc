@@ -229,6 +229,9 @@ public sealed class Var
     public bool AddrTaken;
     public bool Promoted;           // a float parameter that callers without a prototype pass as a double
     public int Align;               // 0: the type's
+    public bool IsConstexpr;
+    public Expr? Value;             // of a constexpr scalar
+    public Var? Shadow;             // what holds the bytes of a constexpr object that is not static
     public byte[]? Data;            // a global's initial bytes; null: zeros
     public List<Reloc> Relocs = [];
     public int GlobalIndex = -1;    // in the module

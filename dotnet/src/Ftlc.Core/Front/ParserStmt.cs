@@ -121,8 +121,7 @@ public sealed partial class Parser
             return;
         }
         bool label = K == Tok.Ident && Peek() == Tok.Colon;
-        bool attributeOnly = K == Tok.LBracket;
-        if (attributeOnly)
+        if (K == Tok.LBracket || CurKw == Kw.Attribute)
         {
             var a = new Attrs();
             int at = _i;
@@ -187,9 +186,8 @@ public sealed partial class Parser
                 Bind(d.Name, new Symbol { Kind = SymKind.Var, V = v });
                 if (Accept(Tok.Assign))
                 {
-                    if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty; StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
-                    else StaticInitializer(v);
-                    if (s.Constexpr) RememberConstant(d.Name, v);
+                    if (s.AutoType) { Expr e = Rvalue(Assignment()); v.Ty = e.Ty.With(s.Ty.Q); StaticInit(v, [new InitItem(0, e.Ty, null, e)]); }
+                    else StaticInitializer(v, s.Constexpr);
                 }
                 else if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
                 if (_warn && !s.Constexpr) NoteLocal(v, d, true);
@@ -232,6 +230,7 @@ public sealed partial class Parser
                     var items = new List<InitItem>();
                     long n = Initializer(t, items);
                     if (t.Kind == TypeKind.Array && t.Count < 0) v.Ty = t = CType.ArrayOf(t.Base!, n);
+                    if (s.Constexpr) RememberConstant(v, items);
                     st.E = items is [{ Offset: 0, Value.Ty.Kind: TypeKind.Struct } one] && CType.Same(one.Value.Ty, t) ? one.Value
                         : new Expr(ExprKind.Init, t, d.Pos) { Items = items };
                 }
@@ -240,8 +239,7 @@ public sealed partial class Parser
                     var items = new List<InitItem>();
                     Initializer(t, items);
                     st.E = items[0].Value;
-                    if (s.Constexpr && t.IsInteger && !t.Is128 && TryConstInt(st.E, out long cv))
-                        Bind(d.Name, new Symbol { Kind = SymKind.EnumConst, Value = cv, Ty = t.Unq });
+                    if (s.Constexpr) RememberConstant(v, items);
                 }
             }
             if (!t.IsComplete) throw Err(d.Pos, $"variable has incomplete type '{t}'");
@@ -500,6 +498,13 @@ public sealed partial class Parser
     private Stmt Labelled()
     {
         if (K == Tok.RBrace) return new Stmt(StmtKind.Empty, P);
+        if (K == Tok.LBracket || CurKw == Kw.Attribute)
+        {
+            var a = new Attrs();
+            int at = _i;
+            Attributes(ref a);
+            if (K != Tok.Semi && StartsType()) _i = at;
+        }
         if (!(K == Tok.Ident && Peek() == Tok.Colon) && StartsType())
         {
             var b = new Stmt(StmtKind.Block, P) { Items = [] };

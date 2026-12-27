@@ -71,6 +71,7 @@ public sealed partial class Parser
     private Expr Rvalue(Expr e)
     {
         if (e.Ty.Kind == TypeKind.Array) return new Expr(ExprKind.Decay, e.Ty.Base!.Ptr, e.Pos) { A = e };
+        if ((e.Ty.Q & Quals.Const) != 0 && e.IsLvalue && ConstexprValue(e) is { } known) return known;
         if (e.Ty.Q != 0 && IsLockedAtomic(e)) return AtomicRead(e);
         if (e is { Kind: ExprKind.CompoundLit, Ty: { IsVector: true } or { IsComplex: true } }) return ConstantLiteral(e) ?? e;
         if (e.Ty.Kind == TypeKind.Func) return e.Kind == ExprKind.Deref ? e.A! : FuncPtr(e.Fn!, e.Pos);
