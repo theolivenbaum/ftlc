@@ -20,7 +20,7 @@ int main(){
  auto f=[](M m){return m.s;}; auto tt=std::make_tuple(M("t")); printf("%s\n", std::apply(f,std::move(tt)).c_str()); printf("%s\n", std::get<0>(tt).s.c_str());
  M arr[3]={"1","2","3"}; std::rotate(arr,arr+1,arr+3); for(auto&m:arr)printf("%s ",m.s.c_str()); puts("");
  std::vector<M> z(std::make_move_iterator(arr),std::make_move_iterator(arr+3)); printf("%s %s\n",arr[0].s.c_str(),z[2].s.c_str());
- auto b=std::bind_front(f,M("bf")); printf("%s %s\n", b().c_str(), std::move(b)().c_str());
+ auto b=std::bind_front(f,M("bf")); printf("%s ", b().c_str()); puts(std::move(b)().c_str());
  auto p=std::make_pair(M("x"),1); auto [c,d]=std::move(p); printf("%s %s %d\n",c.s.c_str(),p.first.s.c_str(),d);
  std::array<M,2> am{"i","j"}; auto [i,j]=std::move(am); printf("%s %s\n",i.s.c_str(),am[1].s.c_str());
 }
