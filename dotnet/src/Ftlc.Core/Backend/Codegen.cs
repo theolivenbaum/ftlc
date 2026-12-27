@@ -50,6 +50,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
     public FuncCode Run(Function f, bool optimize)
     {
         _f = f;
+        _optimize = optimize;
         _a.Reset();
         _jumps.Clear();
         _tables.Clear();
@@ -665,7 +666,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                     Parallel(moves);
                 }
                 LoadHomes(b, to);
-                Jump(_final[to.Order], next);
+                if (Repeats(b, _final[to.Order], next)) Repeat(_final[to.Order], next); else Jump(_final[to.Order], next);
                 break;
             }
             case Op.CondBr:

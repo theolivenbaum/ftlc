@@ -160,19 +160,26 @@ public sealed class Simplify(Function f)
         if (from > 4 * Limit) return uint.MaxValue;
         all.Add(phi);
         uint max = 0;
+        bool bits = false;
         for (int k = from; k < all.Count && max <= 0xFFFF; k++)
-            foreach (Inst x in all[k].Args!)
+        {
+            // What a loop gathers bit by bit is no wider than its parts.
+            Inst at = all[k];
+            int count = at.Op == Op.Phi ? at.Args!.Length : 2;
+            bits |= at.Op != Op.Phi;
+            for (int n = 0; n < count; n++)
             {
-                Inst a = x.Resolve();
-                if (a.Op != Op.Phi) max = Math.Max(max, Max(a, depth));
+                Inst a = (at.Op == Op.Phi ? at.Args![n] : n == 0 ? at.A! : at.B!).Resolve();
+                if (a.Op is not (Op.Phi or Op.Or or Op.Xor)) max = Math.Max(max, Max(a, depth));
                 else if (all.IndexOf(a, from) < 0)
                 {
                     if (all.Count - from == Limit) max = uint.MaxValue; else all.Add(a);
                 }
                 if (max > 0xFFFF) break;        // (Not worth the search; the rest was not looked at.)
             }
+        }
         all.RemoveRange(from, all.Count - from);
-        return max > 0xFFFF ? uint.MaxValue : max;
+        return max > 0xFFFF ? uint.MaxValue : bits ? Fill(max) : max;
     }
 
     [ThreadStatic] private static List<Inst>? _phis;
@@ -554,6 +561,7 @@ public sealed class Simplify(Function f)
         if (eq && c == 0 && (a.IsCmp || a.Op is Op.FEq or Op.FNe))
             return i.Op == Op.Ne ? a : Become(i, Invert(a.Op), a.A, a.B);
         if (i.Op == Op.Ne && c == 0 && a.IsFCmp) return a;
+        if (i.Op == Op.Ne && c == 0 && a is { Ty: Ty.I32, Op: Op.Or or Op.Xor or Op.And or Op.Select or Op.Phi } && Max(a) <= 1) return a;
         if (eq && c is 1 && Max32(a) <= 1) return Become(i, i.Op == Op.Eq ? Op.Ne : Op.Eq, a, C(a.Ty, 0));
         if (a.Op is Op.SExt)
         {
