@@ -1062,6 +1062,7 @@ class Lowerer {
         if (dbg_) [[unlikely]] {
             u32 decl = (src->def_loc.line ? src->def_loc : src->loc).line;
             f->decl_line = decl;
+            f->end_line = src->end_line;
             mark_line(decl);
         }
         if (!src->fp_table.empty()) {
@@ -2723,7 +2724,12 @@ class Lowerer {
     static bool ub_signed_int(const Type* t) {
         return t->is_integer() && !t->is_unsigned() && !t->bitw && t->kind != TypeKind::Bool && t->size >= 4;
     }
-    void ub_binary(Expr* e, Inst* a, Inst* b) {
+    // The front end makes a shift count an int; the check looks at all of it.
+    static Expr* wide_count(const Expr* e) {
+        Expr* c = (e->kind == ExprKind::Shl || e->kind == ExprKind::Shr) && e->b->kind == ExprKind::Cast && e->b->in_union ? e->b->a : nullptr;
+        return c && c->ty->is_integer() && !c->ty->bitw && c->ty->size == 8 ? c : nullptr;
+    }
+    void ub_binary(Expr* e, Inst* a, Inst* b, const Type* bt) {
         const Type* t = e->ty;
         if (!t->is_integer() || t->bitw || t->size < 4) return;
         Ty ty = value_ty(t);
@@ -2740,7 +2746,6 @@ class Lowerer {
             return;
         }
         if (e->kind != ExprKind::Shl && e->kind != ExprKind::Shr) return;
-        const Type* bt = e->b->ty;
         if (!bt->is_integer() || bt->bitw) return;
         i64 w = t->size * 8;
         Inst* valid = nullptr;
@@ -2884,11 +2889,13 @@ class Lowerer {
             case ExprKind::BitOr:
             case ExprKind::BitXor: {
                 Inst* a = value(e->a);
-                Inst* b = value(e->b);
-                Ty ty = value_ty(e->ty);
                 bool ub = ub_ && !e->vec_elem;
+                Expr* count = ub ? wide_count(e) : nullptr;
+                Inst* b = value(count ? count : e->b);
+                Ty ty = value_ty(e->ty);
                 if (ub) [[unlikely]]
-                    ub_binary(e, a, b);
+                    ub_binary(e, a, b, count ? count->ty : e->b->ty);
+                if (count) b = convert(b, count->ty, e->b->ty);
                 if ((e->kind == ExprKind::Shl || e->kind == ExprKind::Shr) && b->ty != ty)
                     b = convert(b, e->b->ty, e->a->ty);
                 if (e->kind == ExprKind::Rem && !e->ty->is_unsigned() && b->is_const(-1)) return iconst(0, ty);

@@ -27,6 +27,7 @@ constexpr i64 dependent_value_mark = value_param_base - 0x10000;
 constexpr i64 value_param(usize i) { return value_param_base - i64(i); }
 constexpr bool is_value_param(i64 v) { return v <= value_param_base && v > dependent_value_mark; }
 constexpr usize value_param_index(i64 v) { return usize(value_param_base - v); }
+bool expr_mentions(const Expr* e, const Var* v);
 inline bool is_pack_param(const Type* t) { return t && t->kind == TypeKind::TParam && t->pack && t->count >= 0; }
 [[gnu::always_inline]] inline bool is_arg_pack(const Type* t) {
     return t && t->kind == TypeKind::TParam && t->pack && t->count == Type::unknown_count;
@@ -4079,11 +4080,13 @@ class Parser {
             && (x->bit_width < bits || (x->bit_width == bits && x->ty->is_unsigned() == to->is_unsigned()));
     }
     Expr* decay(Expr* e) {
-        bool slow = e->kind == ExprKind::FuncRef || e->ty->kind == TypeKind::Array || e->ty->kind == TypeKind::Func;
+        bool slow = e->kind == ExprKind::FuncRef || e->ty->kind == TypeKind::Array || e->ty->kind == TypeKind::Func
+            || e->ty->atomic;
         return slow ? decay_slow(e) : e;
     }
     Expr* decay_slow(Expr* e);
     static bool same_type(Type* a, Type* b);
+    static bool c_conflicting(const Type* f, const Type* g);
     static bool same_visible_params(const Func* f, Type* fty);
     bool iter_member(const Func* f);
     Expr* this_base_obj(Type* base, SrcLoc loc);
@@ -4361,6 +4364,12 @@ class Parser {
     Type* unqualified_type(Type* t, bool atomic);
     Expr* asm_expr(AsmOp o, i64 width, const Vec<Expr*>& args, SrcLoc loc);
     Expr* atomic_rmw(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc loc);
+    Expr* atomic_value(Expr* e) { return e->ty->atomic ? atomic_value_slow(e) : e; }
+    Expr* atomic_value_slow(Expr* e);
+    bool wide_atomic(const Expr* e);
+    Expr* atomic_read(Expr* p, Var* o, SrcLoc loc);
+    Expr* atomic_write(Expr* l, Expr* r);
+    Expr* atomic_locked(Var* p, Expr* body, SrcLoc loc);
     Expr* atomic_cas_loop(ExprKind op, Expr* l, Expr* r, bool old, SrcLoc loc);
     UnorderedMap<Var*, Expr*> param_size_effects_;
     UnorderedMap<u32, Type*> runtime_tags_;
@@ -4374,7 +4383,9 @@ class Parser {
     Expr* fold_max0(Expr* v, SrcLoc loc);
     Expr* ub_index(Expr* base, Expr* idx, SrcLoc loc);
     static bool has_vla(Type* t) { return t->kind == TypeKind::Array && (t->vla || has_vla(t->base)); }
-    Expr* freeze_vla_bounds(Type* ty, SrcLoc loc);
+    Expr* freeze_vla_bounds(Type* ty, SrcLoc loc, bool effects_only = false);
+    Expr* type_name_effects(Type* ty, SrcLoc loc) { return cxx() || !fn_ ? nullptr : freeze_vla_bounds(ty, loc, true); }
+    Type* evaluated_with_size(Type* t, Expr* e);
     Expr* size_expr(Type* t);
     static Expr* unchecked(Expr* e);
     Expr* ptr_offset(ExprKind op, Expr* p, Expr* idx);
@@ -5104,6 +5115,15 @@ class Parser {
     bool elides(Type* st, Expr* e);
     bool ctor_slot(Type* st);
     void apply_desig(Type* ty, Expr* r, Expr* d, Vec<Expr*>* L = nullptr, usize* li = nullptr);
+    void fill_whole(Type* ty, Expr* r, Vec<Expr*>& L, bool paren = false);
+    Expr* slot_list(Expr* r, usize i, Type* st, SrcLoc loc);
+    Expr* evaluate_once(Expr* v);
+    void bind_range_values(Expr* r);
+    Vec<Pair<Var*, Expr*>> range_values_;
+    u32 init_depth_ = 0;
+    bool stack_register(const Var* v) const;
+    Expr* stack_register_value(Type* t, SrcLoc loc);
+    bool asm_operand_name_ = false;
     Expr* finish_slots(Type* ty, Expr* r);
     Expr* elem_init(Type* st, Expr* e, bool paren = false);
     i64 init_count(Type* ty, Expr* list);

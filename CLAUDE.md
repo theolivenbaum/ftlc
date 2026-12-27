@@ -2,7 +2,7 @@
 
 `src/` is FTLC, a C23/C++23 compiler in C++ (about 175k lines of compiler, plus 72k lines of target runtime and
 library in `src/rt`). `dotnet/` is a port of it to C# on .NET 11. The C++ tree is the reference: do not edit it as
-part of port work.
+part of port work. Fixes of its own bugs (listed in `dotnet/REVIEW.md`) go in commits of their own.
 
 ## Scope of the port
 

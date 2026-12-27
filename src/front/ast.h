@@ -629,6 +629,7 @@ struct Func {
     u32 req_pos = 0;
     u32 use_pos = 0;
     u32 exc_first = 0;
+    u32 end_line = 0;
     i32 id = -1;
     i32 vslot = -1;
     u32 drop_mask = 0;

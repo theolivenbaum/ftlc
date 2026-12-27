@@ -978,7 +978,6 @@ void Parser::check_infinite_recursion(Func* f, Stmt* body) {
     warning(Warn::InfiniteRecursion, f->loc, "'{}' calls itself on every path and never returns", n);
 }
 
-namespace {
 bool expr_mentions(const Expr* e, const Var* v) {
     if (!e) return false;
     if (e->kind == ExprKind::Var && e->var == v) return true;
@@ -986,6 +985,8 @@ bool expr_mentions(const Expr* e, const Var* v) {
     if (expr_mentions(e->a, v) || expr_mentions(e->b, v) || expr_mentions(e->third(), v)) return true;
     return any_of(e->cargs(), [&](const Expr* a) { return expr_mentions(a, v); });
 }
+
+namespace {
 bool stmt_mentions(const Stmt* s, const Var* v) {
     if (!s) return false;
     if (s->kind == StmtKind::Label || s->kind == StmtKind::Case || s->kind == StmtKind::Goto) return true;

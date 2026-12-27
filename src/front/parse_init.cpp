@@ -366,8 +366,7 @@ void Parser::fill_aggregate(Type* ty, Expr* r, Vec<Expr*>& L, usize& li, bool br
                 continue;
             }
         if (!paren && elides(st, e)) {
-            Expr* old = cur < r->args().size() ? r->args()[cur] : nullptr;
-            Expr* sub = old && old->kind == ExprKind::InitList ? old : mk(ExprKind::InitList, st, e->loc);
+            Expr* sub = slot_list(r, cur, st, e->loc);
             usize before = li;
             fill_aggregate(st, sub, L, li, false);
             if (li == before && cxx() && st->is_class())
@@ -431,30 +430,83 @@ bool Parser::elides(Type* st, Expr* e) {
              && converts_by_function(e, st));
 }
 
+Expr* Parser::slot_list(Expr* r, usize i, Type* st, SrcLoc loc) {
+    Expr* old = i < r->args().size() ? r->args()[i] : nullptr;
+    if (old && old->kind == ExprKind::InitList && old->ty != void_type) return old;
+    Expr* sub = mk(ExprKind::InitList, st, loc);
+    if (old && old->kind == ExprKind::Str && st->kind == TypeKind::Array && st->base->size == 1) {
+        const String& bytes = lx_.strings[old->ival];
+        usize n = st->count >= 0 ? min(bytes.size(), usize(st->count)) : bytes.size() + 1;
+        for (usize k = 0; k < n; ++k)
+            set_slot(sub, k, check_init(st->base, int_lit(k < bytes.size() ? u8(bytes[k]) : 0, int_type, old->loc)));
+    }
+    return sub;
+}
+
+// The value of a range with the parts that have effects in temporaries, which bind_range_values() sets.
+Expr* Parser::evaluate_once(Expr* v) {
+    if (v->kind == ExprKind::Desig) {
+        Expr* a = evaluate_once(v->a);
+        if (a == v->a) return v;
+        Expr* c = mk(ExprKind::Desig, v->ty, v->loc);
+        *c = *v;
+        c->a = a;
+        return c;
+    }
+    if (v->kind == ExprKind::InitList) {
+        Expr* c = nullptr;
+        for (usize i = 0; i < v->args().size(); ++i) {
+            Expr* a = evaluate_once(v->args()[i]);
+            if (a == v->args()[i]) continue;
+            if (!c) *(c = mk(ExprKind::InitList, v->ty, v->loc)) = *v;
+            c->args()[i] = a;
+        }
+        return c ? c : v;
+    }
+    if (!has_effects(v)) return v;
+    Expr* x = rvalue(v);
+    Var* t = new_temp(x->ty, v->loc);
+    range_values_.push_back({t, assign(var_ref(t, v->loc), x)});
+    return var_ref(t, v->loc);
+}
+
+// Sets each temporary of evaluate_once() at its first use; a value that later designators replaced everywhere is dropped.
+void Parser::bind_range_values(Expr* r) {
+    for (Expr*& a : r->args()) {
+        if (!a) continue;
+        if (a->kind == ExprKind::InitList) {
+            bind_range_values(a);
+            continue;
+        }
+        for (auto& [t, set] : range_values_)
+            if (set && expr_mentions(a, t)) a = comma(set, a), set = nullptr;
+    }
+}
+
+void Parser::fill_whole(Type* ty, Expr* r, Vec<Expr*>& L, bool paren) {
+    usize li = 0;
+    {
+        Override inner(init_depth_, init_depth_ + 1);
+        fill_aggregate(ty, r, L, li, true, 0, paren);
+    }
+    if (init_depth_ || range_values_.empty()) return;
+    bind_range_values(r);
+    range_values_.clear();
+}
+
 void Parser::apply_desig(Type* ty, Expr* r, Expr* d, Vec<Expr*>* L, usize* li) {
     if (d->b && !is_field_desig(d)) {
         Expr one = *d;
         one.b = nullptr;
-        Expr* v = d->a;
-        while (v->kind == ExprKind::Desig) v = v->a;
-        Expr* pre = nullptr;
-        if (fn_ && v->kind != ExprKind::InitList && (value_temp(v->ty) || !cxx()) && has_effects(v)) {
-            Var* t = new_temp(v->ty, v->loc);
-            pre = assign(var_ref(t, v->loc), rvalue(v));
-            v = var_ref(t, v->loc);
+        if (fn_) one.a = evaluate_once(d->a);
+        const Expr* leaf = one.a;
+        while (leaf->kind == ExprKind::Desig) leaf = leaf->a;
+        for (one.ival = d->ival; one.ival < d->b->ival; ++one.ival) {
+            Vec<Expr*> L1{const_cast<Expr*>(leaf)};
+            usize li1 = 0;
+            apply_desig(ty, r, &one, L ? &L1 : nullptr, &li1);
         }
-        auto with = [&](auto& self, Expr* e, Expr* leaf) -> Expr* {
-            if (e->kind != ExprKind::Desig) return leaf;
-            Expr* c = mk(ExprKind::Desig, e->ty, e->loc);
-            *c = *e;
-            c->a = self(self, e->a, leaf);
-            return c;
-        };
-        for (i64 k = d->ival; k <= d->b->ival; ++k) {
-            one.ival = k;
-            if (pre) one.a = with(with, d->a, k == d->ival ? comma(pre, v) : v);
-            apply_desig(ty, r, &one);
-        }
+        apply_desig(ty, r, &one, L, li);
         return;
     }
     if (ty->kind != TypeKind::Array && !ty->is_class()) fatal(d->loc, "designator in a scalar initializer");
@@ -474,15 +526,7 @@ void Parser::apply_desig(Type* ty, Expr* r, Expr* d, Vec<Expr*>* L, usize* li) {
     }
     Type* st = slot_type(ty, i);
     if (d->a->kind == ExprKind::Desig) {
-        Expr* old = i < r->args().size() ? r->args()[i] : nullptr;
-        bool keep = old && old->kind == ExprKind::InitList && old->ty != void_type;
-        Expr* sub = keep ? old : mk(ExprKind::InitList, st, d->loc);
-        if (old && old->kind == ExprKind::Str && st->kind == TypeKind::Array && st->base->size == 1) {
-            const String& bytes = lx_.strings[old->ival];
-            usize n = st->count >= 0 ? min(bytes.size(), usize(st->count)) : bytes.size() + 1;
-            for (usize k = 0; k < n; ++k)
-                set_slot(sub, k, check_init(st->base, int_lit(k < bytes.size() ? u8(bytes[k]) : 0, int_type, old->loc)));
-        }
+        Expr* sub = slot_list(r, i, st, d->loc);
         apply_desig(st, sub, d->a, L, li);
         set_slot(r, i, sub);
         return;
@@ -492,7 +536,7 @@ void Parser::apply_desig(Type* ty, Expr* r, Expr* d, Vec<Expr*>* L, usize* li) {
         Expr* top = (*L)[*li];
         (*L)[*li] = d->a;
         usize before = *li;
-        Expr* sub = mk(ExprKind::InitList, st, d->loc);
+        Expr* sub = slot_list(r, i, st, d->loc);
         fill_aggregate(st, sub, *L, *li, false);
         (*L)[before] = top;
         if (*li == before) fatal(d->a->loc, "too many initializers");
@@ -522,10 +566,9 @@ i64 Parser::init_count(Type* ty, Expr* list) {
             if (elided_init(ty->base, list, i), i == first) break;
         return n;
     }
-    usize li = 0;
     Type* probe = array(ty->base, 1 << 30);
     Expr* r = mk(ExprKind::InitList, probe, list->loc);
-    fill_aggregate(probe, r, list->args(), li, true);
+    fill_whole(probe, r, list->args());
     count_probe_ = {list, r};
     count_probe_static_ = static_init_;
     return i64(r->args().size());
@@ -619,6 +662,7 @@ void Parser::c_constexpr_exact_check(Type* ty, Expr* init) {
 }
 
 Expr* Parser::check_init(Type* ty, Expr* init, InitKind k) {
+    init = atomic_value(init);
     if (!cxx() && fold_wide() && init->kind == ExprKind::Var) {
         Vec<u64> l;
         f64 re, im;
@@ -635,8 +679,7 @@ Expr* Parser::check_init(Type* ty, Expr* init, InitKind k) {
     complete_grown(ty);
     auto filled = [&] {
         Expr* r = mk(ExprKind::InitList, ty, init->loc);
-        usize li = 0;
-        fill_aggregate(ty, r, init->args(), li, true, 0, init->lv_comma);
+        fill_whole(ty, r, init->args(), init->lv_comma);
         return finish_slots(ty, r);
     };
     if (ty->kind == TypeKind::Array) {

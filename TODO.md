@@ -67,7 +67,7 @@
 - [x] Corpus of C programs, expected output agreed on by GCC and Clang
 - [x] Fuzzer: random programs (`--loops`, `--types`), N-way comparison, assembly side by side, reduction
 - [x] GCC's own execution tests and Csmith, by hand (GPL: not in this repository)
-- [ ] Fix the bugs found in the original, in `src/`
+- [~] Fix the bugs found in the original, in `src/`: `dotnet/REVIEW.md` says which are left
 - [x] Fuzzer: unions, pointers between structs, `goto` in and out of loops, `long double` library calls, `_BitInt`, GNU vectors
 
 ## 5. Measurements

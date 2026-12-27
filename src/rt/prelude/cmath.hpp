@@ -70,7 +70,8 @@ template <class T> requires is_integral_v<T> double scalbln(T x, long e) { retur
   inline long double N(long double x, long double y) { return N##l(x, y); } \
   template <class A, class B> requires(is_arithmetic_v<A> && is_arithmetic_v<B>) __ftl_fp2_t<A, B> N(A x, B y) { \
     using R = __ftl_fp2_t<A, B>; \
-    return N(R(x), R(y)); \
+    using W = conditional_t<sizeof(R) <= 4, float, conditional_t<sizeof(R) == 8, double, long double>>; \
+    return (R)N(W(x), W(y)); \
   }
 #define __FTL_MATH2(N) inline float N(float x, float y) { return N##f(x, y); } __FTL_MATH2L(N)
 #define __FTL_MATH2D(N) inline float N(float x, float y) { return (float)N((double)x, (double)y); } __FTL_MATH2L(N)
