@@ -54,7 +54,8 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 
 Checked with 0.4.25; the results are the same at `-O0` and `-O2`.
 
-1. Wrong value: a plain element after a range drops the rest of that element.
+1. Wrong value: a plain value for an element or member that has members itself drops what was set in it before. No range is
+   needed: `int m[2][2] = { [1][1] = 5, [1] = 7 };` gives `{7,0}` for `m[1]`, where GCC and Clang give `{7,5}`.
 
    ```c
    int a[3][2][2] = { [0 ... 2][0 ... 1][1] = 1, [1] = 2 };   // a[1] is {2,1,0,1}; FTLC: {2,0,0,0}
