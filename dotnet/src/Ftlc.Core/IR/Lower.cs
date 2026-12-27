@@ -296,7 +296,7 @@ public sealed partial class Lower
         if (v is { Defined: false, Data: null, Weak: true }) return I64(0);
         if (!v.Defined && v.Data == null) UndefinedVars.TryAdd(v, (_src, _f.Pos));
         Inst i = Emit(v.Tls ? Op.TlsAddr : Op.GlobalAddr, Ty.I64);
-        i.Sym = v;
+        i.Sym = v.Resolved;
         return i;
     }
 
@@ -1478,6 +1478,7 @@ public sealed partial class Lower
         Inst call = Emit(Op.Call, ret.IsMemory ? Ty.None : TyOf(ret), callee);
         call.Fn = direct;
         call.Args = [.. a];
+        if (e.A is { Kind: ExprKind.Deref, Fn: { } slot }) (_f.Virtual ??= []).Add((call, slot, null));
         if (e.Throws) CheckExc(call, direct is { NoReturn: true });
         if (direct is { NoReturn: true })
         {

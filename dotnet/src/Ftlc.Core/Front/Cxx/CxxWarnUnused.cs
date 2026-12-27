@@ -11,7 +11,7 @@ public sealed partial class Parser
     private readonly HashSet<int> _discarded = [];      // names in what 'if constexpr' leaves out
 
     /// <summary>Whether the callers of functions are to be told apart, for <see cref="UnusedFunctions"/>.</summary>
-    public bool FollowUsers { set => _onlyUser = value ? [] : null; }
+    public bool FollowUsers { get => _onlyUser != null; set => _onlyUser = value ? [] : null; }
 
     private void NoteUser(Func f)
     {

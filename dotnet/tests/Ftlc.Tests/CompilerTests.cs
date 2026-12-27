@@ -50,7 +50,7 @@ public sealed class CompilerTests
         string path = Path.Combine(Corpus, name);
         Outcome o = await RunAsync(Compile(path, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), level));
         Assert.True(o.Ok, o.Text);
-        Assert.Equal(await File.ReadAllTextAsync(Path.ChangeExtension(path, ".expected"), TestContext.Current.CancellationToken), o.Text);
+        Assert.Equal(await File.ReadAllTextAsync(Path.ChangeExtension(path, ".expected"), System.Text.Encoding.Latin1, TestContext.Current.CancellationToken), o.Text);
     }
 
     /// <summary>Random programs print the same at every level. (The fuzzer itself also asks GCC and Clang.)</summary>

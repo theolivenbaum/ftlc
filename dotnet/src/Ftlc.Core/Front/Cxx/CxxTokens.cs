@@ -118,6 +118,32 @@ internal static class CxxHeaders
     private static readonly string[] Streams =
         ["iostream", "sstream", "fstream", "iomanip", "ostream", "istream", "ios", "streambuf", "locale", "iterator", "filesystem", "syncstream", "spanstream"];
 
+    // What programs take from a header that only happens to have it.
+    private static readonly (string Gives, string[] From, string[] Words)[] Through =
+    [
+        ("algorithm", ["iostream", "ostream", "istream", "sstream", "fstream", "format", "print", "iomanip", "syncstream", "spanstream", "chrono", "thread", "regex", "complex", "valarray", "filesystem"],
+            ["adjacent_find", "all_of", "any_of", "binary_search", "clamp", "copy_if", "count", "count_if", "equal_range", "find", "find_end", "find_first_of", "find_if", "find_if_not", "for_each",
+            "generate", "generate_n", "includes", "inplace_merge", "is_heap", "is_heap_until", "is_partitioned", "is_permutation", "is_sorted", "is_sorted_until", "lexicographical_compare_three_way",
+            "lower_bound", "make_heap", "max_element", "merge", "min_element", "minmax", "minmax_element", "next_permutation", "none_of", "nth_element", "partial_sort", "partial_sort_copy",
+            "partition_copy", "partition_point", "pop_heap", "prev_permutation", "push_heap", "remove", "remove_copy", "remove_copy_if", "remove_if", "replace", "replace_copy", "replace_copy_if",
+            "replace_if", "reverse_copy", "rotate", "rotate_copy", "sample", "search", "search_n", "set_difference", "set_intersection", "set_symmetric_difference", "set_union", "shuffle", "sort_heap",
+            "transform", "unique", "unique_copy", "upper_bound"]),
+        ("deque", ["regex"], ["deque"]),
+        ("@wregex", ["regex"], ["basic_regex", "wregex", "regex_iterator", "wcregex_iterator", "wsregex_iterator", "regex_token_iterator", "wcregex_token_iterator", "wsregex_token_iterator", "wcmatch",
+            "wsmatch", "wcsub_match", "wssub_match", "match_results", "pmr"]),
+        ("memory", ["thread", "barrier", "stop_token"], ["unique_ptr", "make_unique", "make_unique_for_overwrite"]),
+        ("memory", ["future", "condition_variable", "chrono", "filesystem", "regex"], ["unique_ptr", "make_unique", "shared_ptr", "make_shared", "weak_ptr", "shared_from_this", "enable_shared_from_this",
+            "make_unique_for_overwrite", "make_shared_for_overwrite", "allocate_shared"]),
+    ];
+
+    /// <summary>Whether the program has a name with any of these in it.</summary>
+    private static bool Mentions(HashSet<int> used, Interner names, params ReadOnlySpan<string> parts)
+    {
+        foreach (int n in used)
+            foreach (string p in parts) if (names.Name(n).Contains(p, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
     public static HashSet<string> Wanted(HashSet<string> included, Token[] tokens, Interner names)
     {
         var h = new HashSet<string>(included);
@@ -142,7 +168,12 @@ internal static class CxxHeaders
         if (any("string_view", "span", "iterator", "memory", "generator", "vector", "string", "deque", "list", "forward_list", "map", "set", "unordered_map", "unordered_set") && has("ranges")) h.Add("ranges");
         if (any("iostream", "istream", "ostream") && has("rdbuf")) h.Add("streambuf");
         if (any("chrono") && has("format")) h.Add("format");
-        if (any("memory") && has("atomic")) h.Add("atomic");
+        if (any("chrono") && !any("print") && has("formatter")) h.Add("format");
+        if (any("memory") && Mentions(used, names, "atomic", "memory_order")) h.Add("atomic");
+        if (any("ios", "iostream", "istream", "ostream", "sstream", "streambuf") && Mentions(used, names, "error_c", "io_errc", "iostream_category")) h.Add("system_error");
+        if (any("functional") && !any("unordered_map", "unordered_set") && Mentions(used, names, "unordered_", "boyer_moore")) h.Add("unordered_map");
+        foreach ((string gives, string[] from, string[] words) in Through)
+            if (!h.Contains(gives) && Array.Exists(from, h.Contains) && Array.Exists(words, has)) h.Add(gives);
         bool wide = false, file = false, prim = false;
         if (all || any(Streams))
             for (int i = 0; i < tokens.Length; i++)
@@ -171,10 +202,16 @@ internal static class CxxHeaders
         if (wide) h.Add("&wide");
         if (file) h.Add("&wfile");
         if ((all || any("format", "print", "chrono")) && (wideText || has("wchar_t") || has("wstring") || has("wformat_context"))) h.Add("&wfmt");
-        if (has("pmr") || has("allocator_arg") || has("uses_allocator") || has("allocator_arg_t")) h.Add("@alloc");
+        if (has("pmr") || has("allocator_arg") || has("allocator_arg_t") || Mentions(used, names, "uses_allocator", "using_allocator")) h.Add("@alloc");
         return h;
     }
 
     private static bool OfChar(Token[] t, int i, Interner names) =>
-        t[i].Kind != Tok.Lt || (t[i + 1].Kind == Tok.Ident && names.Bytes(t[i + 1].Sym).SequenceEqual("char"u8) && t[i + 2].Kind is Tok.Gt or Tok.Comma);
+        t[i].Kind != Tok.Lt || (t[i + 1].Kind == Tok.Ident && names.Bytes(t[i + 1].Sym).SequenceEqual("char"u8) && (t[i + 2].Kind == Tok.Gt || (t[i + 2].Kind == Tok.Comma && UsualTraits(t, i + 3, names))));
+
+    private static bool UsualTraits(Token[] t, int i, Interner names)
+    {
+        if (t[i].Kind == Tok.Ident && t[i + 1].Kind == Tok.ColonColon) i += 2;
+        return t[i].Kind == Tok.Ident && names.Bytes(t[i].Sym).SequenceEqual("char_traits"u8);
+    }
 }

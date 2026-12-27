@@ -16,17 +16,6 @@ public sealed partial class Parser
         return e.Ty.Count;
     }
 
-    /// <summary>At the first number of a long embedded file that is all of a braced list: its bytes, as a string without the
-    /// zero at its end. Short files come as numbers in C++.</summary>
-    private Expr? Embedded(int pos)
-    {
-        if (Kind(_i + 2) != Tok.EmbedData) return null;
-        if (K != Tok.Num || Kind(_i + 3) != Tok.Comma || Kind(_i + 4) != Tok.Num || Kind(_i + 5) != Tok.RBrace) throw Unsupported(pos, "#embed of a long file other than as all of an array of characters, in C++");
-        byte[] data = [byte.Parse(_names.Bytes(_t[_i].Sym), CultureInfo.InvariantCulture), .. _names.Bytes(_t[_i + 2].Sym), byte.Parse(_names.Bytes(_t[_i + 4].Sym), CultureInfo.InvariantCulture)];
-        _i += 5;
-        return MakeString(data, CType.Char, pos);
-    }
-
     /// <summary>Puts the numbers and commas that the current token stands for in its place.</summary>
     private void ExpandEmbed()
     {
