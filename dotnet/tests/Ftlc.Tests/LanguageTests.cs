@@ -8,7 +8,9 @@ namespace Ftlc.Tests;
 /// <summary>What GCC and Clang of the test machine cannot both judge: programs that check themselves and return 0.</summary>
 public sealed class LanguageTests
 {
-    private static async Task RunAsync(string text, params (string Name, byte[] Data)[] files)
+    private static Task RunAsync(string text, params (string Name, byte[] Data)[] files) => RunAsync(text, null, files);
+
+    private static async Task RunAsync(string text, string? output, params (string Name, byte[] Data)[] files)
     {
         CancellationToken stop = TestContext.Current.CancellationToken;
         string dir = Directory.CreateTempSubdirectory("ftlc-test-").FullName;
@@ -22,6 +24,7 @@ public sealed class LanguageTests
                 File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 Outcome r = await Proc.RunAsync(exe, [], 30, stop);
                 Assert.True(r.Ok, $"-O{o}: {r.Text}");
+                if (output != null) Assert.Equal(output, r.Text);
             }
         }
         finally { Directory.Delete(dir, true); }
@@ -68,6 +71,33 @@ public sealed class LanguageTests
             }
             """, ("data.bin", data), ("empty.bin", []));
     }
+
+    /// <summary>Constant objects of any type; GCC 14 does not have their members in constant expressions.</summary>
+    [Fact]
+    public Task Constexpr() => RunAsync("""
+        #include <stdio.h>
+        struct P { int x; short y[3]; double d; void* p; unsigned b : 3; };
+        constexpr struct P p = {1, {2, 3, 4}, 2.5, nullptr, 5};
+        constexpr int tab[] = {4, 5, 6}; constexpr char str[] = "hey"; constexpr float f = 1.5f; constexpr long double ld = 1.25L; constexpr __int128 big = (__int128)1 << 100;
+        static_assert(p.y[1] == 3); static_assert(tab[2] == 6 && sizeof tab == 12); static_assert(str[1] == 'e'); static_assert(f * 2 == 3); static_assert(ld == 1.25L); static_assert((int)(big >> 98) == 4); static_assert(p.d == 2.5);
+        int arr[p.x + tab[0]]; constexpr int* np = nullptr; constexpr _Bool bo = 7 > 3; enum { E = tab[1] };
+        static const int* addr(const int* q) { return q + 1; }
+        int main(void) {
+          constexpr int k = 3; constexpr struct P q = {.x = 9, .d = 0.5}; static constexpr unsigned char u = 255; constexpr int loc[2] = {7, 8};
+          int z[k]; const int* a = &k; static int st[loc[1]]; switch (3) { case k: puts("k"); break; case q.x: puts("q"); }
+          printf("%zu %zu %zu %d %d %d %g\n", sizeof arr, sizeof z, sizeof st, *a, *addr(tab), E, q.d); printf("%d %d\n", np == nullptr, _Generic(&k, const int*: 1, int*: 2));
+          for (int i = 0; i < 2; i++) printf("%d ", loc[i]); for (int i = 0; i < 3; i++) printf("%d %d ", tab[i], p.y[i]); printf("%d %d\n", u, p.b);
+          printf("%d\n", (constexpr int){5}); static_assert(sizeof(int[u]) == 1020); auto t = k; t++; printf("%d %Lg %d\n", t, ld, bo);
+        }
+        """, """
+        k
+        20 12 32 3 5 5 0.5
+        1 1
+        7 8 4 2 5 3 6 4 255 5
+        5
+        4 1.25 1
+
+        """);
 
     [Fact]
     public Task Queries() => RunAsync("""
