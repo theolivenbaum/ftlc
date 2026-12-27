@@ -8,7 +8,7 @@ namespace Ftlc.Backend;
 /// <summary>Lays out code and data at fixed addresses, resolves every relocation, and writes a static ELF file.</summary>
 public class Linker
 {
-    private const long Base = 0x400000;
+    protected const long Base = 0x400000;
 
     protected virtual long Page => 4096;
     protected virtual int Machine => 62;
@@ -23,9 +23,12 @@ public class Linker
         foreach (FuncCode c in code) if (c.Fn != null) _code[c.Fn] = c;
         List<Var> globals = Reachable(code, extra);
 
+        foreach (FuncCode c in code)
+            foreach (ref readonly CodeReloc r in c.Relocs.AsSpan()) if (r.Kind == RelocKind.Import) Imported.Add(r.Fn!);
+
         // Code.
         FuncCode start = Start(main, exit, globals);
-        long at = Base + 64 + 4 * 56;
+        long at = Base + HeaderSize;
         long textStart = Base;
         foreach (FuncCode c in code.Prepend(start))
         {
@@ -36,8 +39,7 @@ public class Linker
         long textEnd = at;
 
         // Read-only data: tables, constants, then variables.
-        long roStart = Align(at, Page) + textEnd % Page;
-        if (textEnd % Page == 0) roStart = at;
+        long roStart = NextSegment(textEnd);
         at = Align(roStart, 16);
         var tables = new Dictionary<(FuncCode, int), long>();
         foreach (FuncCode c in code)
@@ -51,9 +53,8 @@ public class Linker
         foreach (Var v in globals) if (ReadOnly(v)) Place(v, ref at);
         long roEnd = at;
 
-        long rwStart = Align(at, Page) + roEnd % Page;
-        if (roEnd % Page == 0) rwStart = at;
-        at = rwStart;
+        long rwStart = NextSegment(roEnd);
+        at = Reserve(rwStart);
         foreach (Var v in globals) if (!ReadOnly(v) && !v.Tls && !IsZero(v)) Place(v, ref at);
         int tlsAlign = 64;
         foreach (Var v in globals) if (v.Tls) tlsAlign = Math.Max(tlsAlign, AlignOf(v));
@@ -96,6 +97,7 @@ public class Linker
                     >= RelocKind.Branch26 => Relocate(o, r, r.Fn != null ? AddressOf(r.Fn) : r.Sym == null ? _tcb : _at[r.Sym.Resolved], c.Address + r.At, _tcb),
                     RelocKind.Call => AddressOf(r.Fn!) - (c.Address + r.At + 4),
                     RelocKind.FuncAbs => AddressOf(r.Fn!) + r.Addend,
+                    RelocKind.Import => ImportAddress(r.Fn!) - (c.Address + r.At + 4),
                     RelocKind.VarAbs => r.Sym == null ? _tcb : _at[r.Sym.Resolved] + r.Addend,
                     RelocKind.TlsOff => _at[r.Sym!.Resolved] + r.Addend - _tcb,
                     RelocKind.PoolAbs => _pool[r.Addend],
@@ -133,11 +135,31 @@ public class Linker
         BinaryPrimitives.WriteInt64LittleEndian(file.AsSpan((int)Off(_tcb)), _tcb);
         if (tlsInit > 0) file.AsSpan((int)Off(_tcb - tlsInit), (int)tlsInit).CopyTo(file.AsSpan((int)Off(_tcb + 64)));
 
+        return Finish(file, start, code, new Layout(textStart, textEnd, roOff, roStart, roEnd, rwOff, rwStart, rwEnd, bssEnd), symbols);
+    }
+
+    protected readonly record struct Layout(long TextStart, long TextEnd, long RoOff, long RoStart, long RoEnd, long RwOff, long RwStart, long RwEnd, long BssEnd);
+
+    protected virtual long HeaderSize => 64 + 4 * 56;
+
+    /// <summary>Where the next segment starts: on a page of its own, at the page offset it has in the file.</summary>
+    protected virtual long NextSegment(long end) => end % Page == 0 ? end : Align(end, Page) + end % Page;
+
+    /// <summary>Takes room at the start of the writable data.</summary>
+    protected virtual long Reserve(long at) => at;
+    /// <summary>The functions of the system that the code calls, in the order of the code.</summary>
+    protected List<Func> Imported { get; } = [];
+
+    protected virtual long ImportAddress(Func f) => throw new InvalidOperationException(f.Name);
+
+    /// <summary>Makes the file from the segments: here, writes the headers into the room left for them.</summary>
+    protected virtual byte[] Finish(byte[] file, FuncCode start, IReadOnlyList<FuncCode> code, Layout s, bool symbols)
+    {
         Headers(file, start.Address,
         [
-            (1, 5, 0, textStart, textEnd - textStart, textEnd - textStart, Page),
-            (1, 4, roOff, roStart, roEnd - roStart, roEnd - roStart, Page),
-            (1, 6, rwOff, rwStart, rwEnd - rwStart, bssEnd - rwStart, Page),
+            (1, 5, 0, s.TextStart, s.TextEnd - s.TextStart, s.TextEnd - s.TextStart, Page),
+            (1, 4, s.RoOff, s.RoStart, s.RoEnd - s.RoStart, s.RoEnd - s.RoStart, Page),
+            (1, 6, s.RwOff, s.RwStart, s.RwEnd - s.RwStart, s.BssEnd - s.RwStart, Page),
             (0x6474E551, 6, 0, 0, 0, 0, 16),
         ]);
         return symbols ? AddSymbols(file, code.Prepend(start)) : file;

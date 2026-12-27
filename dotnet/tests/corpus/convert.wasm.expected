@@ -1,0 +1,33 @@
+i8                           46364b6942bc20d6
+u8                           4a6d31b8fda7d50e
+i16                          2f3e057f154dc117
+u16                          82c15e8695d18a86
+i32                          21a1b96b98285087
+u32                          b0e694fbca6b2d22
+i64                          4cbd4a2bfba99b10
+u64                          4cbd4a2bfba99b10
+i128                         4cbd4a2bfba99b10
+u128                         4cbd4a2bfba99b10
+float from i8                c5b471ae1675a7f0
+float from u8                ed5acec58ff5a850
+float from i16               e5def0d7f8b4a86b
+float from u16               88de97b1116b75b5
+float from i32               b409aa7171701d22
+float from u32               34313c03ffe09242
+float from i64               18f6c653462d2e62
+float from u64               8d0da2c03d13c7a0
+float from i128              8d0da2c03d13c7a0
+float from u128              8d0da2c03d13c7a0
+wide                         52808e76c4087f9e
+i8 from float                36da7226f7aaf0e3
+u8 from float                9e81884a2dd944c7
+i16 from float               36da7226f7aaf0e3
+u16 from float               9e81884a2dd944c7
+i32 from float               36da7226f7aaf0e3
+u32 from float               9e81884a2dd944c7
+i64 from float               36da7226f7aaf0e3
+u64 from float               9e81884a2dd944c7
+i128 from float              36da7226f7aaf0e3
+u128 from float              9e81884a2dd944c7
+large                        5cc4c3a3641b9c51
+between floats               0cefcf61b34e3d51

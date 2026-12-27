@@ -539,6 +539,9 @@ public sealed partial class Lower
         {
             case ExprKind.Int: Go(c.I != 0 ? t : f); return;
             case ExprKind.LogNot: Branch(c.A!, f, t); return;
+            case ExprKind.LogAnd or ExprKind.LogOr when c.A!.Kind == ExprKind.Int:
+                if (c.A.I != 0 == (c.Kind == ExprKind.LogAnd)) Branch(c.B!, t, f); else Go(c.A.I != 0 ? t : f);
+                return;
             case ExprKind.LogAnd:
             {
                 Block m = NewBlock();
@@ -1119,10 +1122,13 @@ public sealed partial class Lower
 
     // ---- calls ----
 
+    /// <summary>For --whole-runtime: a call of what this system does not have ends the program.</summary>
+    public bool MissingAborts;
+
     private Func Target(Func f, int pos)
     {
         if (!f.HasBody && f.Fallback != null) f = f.Fallback;
-        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) throw _map.Error(pos, $"undefined function '{f.Name}'");
+        if (!f.HasBody && !Backend.BackEnd.Current.Provides(f)) return MissingAborts ? _runtime("abort") : throw _map.Error(pos, AbsentFunctions.Message(f.Name));
         return f;
     }
 
@@ -1265,6 +1271,11 @@ public sealed partial class Lower
             case "sqrt": return Emit(Op.FSqrt, ty, Value(x[0]));
             case "copysign": { Inst a = Value(x[0]); return Emit(Op.FCopysign, ty, a, Value(x[1])); }
             case "round": return Emit(Op.FRound, ty, Value(x[0]), imm: e.I);
+            case "fma" when !Ftlc.Target.Current.FusedMultiply:
+            {
+                Inst a = Value(x[0]), b = Value(x[1]);
+                return CallRuntime(ty == Ty.F64 ? "__ftl_fma_soft" : "fmaf", a, b, Value(x[2]))!;
+            }
             case "fma": { Inst a = Value(x[0]), b = Value(x[1]); return Emit(Op.Fma, ty, a, b, Value(x[2])); }
             case "bits": return Emit(Op.FBits, ty, Value(x[0]));
             case "frombits": return Emit(Op.BitsF, ty, Value(x[0]));

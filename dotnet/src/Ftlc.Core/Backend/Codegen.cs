@@ -7,7 +7,7 @@ using Ftlc.Support;
 namespace Ftlc.Backend;
 
 /// <summary>The machine code of one function. Addresses in it are relocations.</summary>
-public sealed class FuncCode
+public class FuncCode
 {
     public required string Name;
     public Func? Fn;
@@ -125,11 +125,11 @@ public sealed class Codegen : ICodeGen
         if (_realign)
         {
             _a.MovRR(S1, R.Rsp);
-            _a.AluRI(5, R.Rsp, _frame, true);
+            Windows.Win64.Grow(_a, _frame);
             _a.AluRI(4, R.Rsp, -_align, true);
             _a.RM(0x89, S1, new MemRef(R.Rsp, _saveAt), true);
         }
-        else if (_frame > 0) _a.AluRI(5, R.Rsp, _frame, true);
+        else if (_frame > 0) Windows.Win64.Grow(_a, _frame);
         // Arguments go to where the allocator put them; those on the stack last.
         var moves = new List<Move>();
         foreach (Inst i in _f.Entry.Insts)
@@ -207,7 +207,7 @@ public sealed class Codegen : ICodeGen
             case Op.LabelAddr: _a.MovRAddr(r, RelocKind.LabelAbs, null, null, v.Imm); break;
             case Op.Alloca: _a.Lea(r, new MemRef(R.Rsp, _allocaAt[v])); break;
             case Op.TlsAddr:
-                _a.RM(0x8B, r, new MemRef(R.None) { Tls = true }, true);
+                _a.RM(0x8B, r, Windows.Win64.ThreadPointer, true);
                 _a.Lea(r, new MemRef(r) { HasReloc = true, Kind = RelocKind.TlsOff, Sym = v.Sym, Disp = v.Imm });
                 break;
             case Op.Load: Load(v, r); break;
@@ -279,7 +279,7 @@ public sealed class Codegen : ICodeGen
                         (m.HasReloc, m.Kind, m.Sym) = (true, RelocKind.VarAbs, x.Sym);
                         m.Disp += x.Imm;
                         return;
-                    case Op.TlsAddr when !m.HasReloc && x == p:
+                    case Op.TlsAddr when !m.HasReloc && x == p && Target.Current.Os != Os.Windows:
                         (m.HasReloc, m.Kind, m.Sym, m.Tls) = (true, RelocKind.TlsOff, x.Sym, true);
                         m.Disp += x.Imm;
                         return;
