@@ -33,16 +33,21 @@ public static class Optimizer
 
     public static void Early(Function f)
     {
+        if (Calls.Run(f)) Verify(f, "calls");
         Clean(f);
         if (Passes.TailRecursion(f)) { Verify(f, "tailrec"); Clean(f); }
     }
 
     public static void Late(Function f)
     {
+        if (Calls.Run(f)) { Verify(f, "calls"); Promote.Run(f); Tidy(f, "promote"); }
         if (Threading.Decided(f)) Tidy(f, "decided");
         if (Threading.Run(f)) { Verify(f, "threading"); if (Threading.Decided(f)) Verify(f, "decided"); Tidy(f, "threading"); }
+        if (Chains.Run(f)) Tidy(f, "chains");
+        if (Bytes.Run(f)) Tidy(f, "bytes");
         if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
+        if (Unswitch.Run(f)) Tidy(f, "unswitch");
         if (Unroll.Full(f)) Tidy(f, "unroll");
         if (LoopPasses.Registers(f)) { Verify(f, "registers"); Promote.Run(f); Tidy(f, "promote"); }
         if (Widen.Run(f)) Tidy(f, "widen");

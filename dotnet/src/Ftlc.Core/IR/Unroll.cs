@@ -118,7 +118,7 @@ public sealed class Unroll
     }
 
     /// <summary>Whether a loop can be copied at all, and what that costs.</summary>
-    private static int Size(Loop l)
+    public static int Size(Loop l)
     {
         int n = 0;
         foreach (Block b in l.Body)
