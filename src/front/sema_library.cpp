@@ -3026,7 +3026,7 @@ Expr* Parser::c_atomic(StringView name, SrcLoc loc) {
     Expr* seq = assign(var_ref(pv, loc), p);
     Type* t = p->ty->base;
     for (Type* u = nullptr; u != t;) u = t, t = Types::unqual(unqualified_type(unqualified_type(t, true), false));
-    auto obj = [&]() { return deref(cast(var_ref(pv, loc), ptr(t)), loc); };
+    auto obj = [&]() { return un(ExprKind::Deref, t, cast(var_ref(pv, loc), ptr(t))); };
     if (kind == TestAndSet || kind == Clear) t = char_type;
     Type* vt = t;
     if (t->is_float() && kind != FetchOp && kind != OpFetch) t = t->size == 4 ? int_type : long_type;
