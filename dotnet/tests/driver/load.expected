@@ -1,0 +1,105 @@
+$ ftlc -Iinc -MMD -c a.c
+$ ftlc a.o -o a
+$ ./a
+5 5 ab\
+c 6 one two 9 six inc bb\
+c 196
+$ ftlc -fsyntax-only b.c
+b.c:1:22: error: the file has 2 bytes, 'unsigned char[3]' holds 3
+  1 │ unsigned char a[3] = __load("two");
+    │                      ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:13: error: the file has 8 bytes, 'char[3]' holds 3
+  1 │ char a[3] = __load("j.json"); int b = __load("j.json"); int c = __load("two");
+    │             ^^^^^^
+
+b.c:1:39: error: no plugin of this ftlc reads '.json' files: without one a file loads only as bytes, not as 'int' (FTLC built with plugins reads .json, .csv and .toml)
+  1 │ char a[3] = __load("j.json"); int b = __load("j.json"); int c = __load("two");
+    │                                       ^^^^^^
+
+b.c:1:65: error: a binary file loads into a byte array, std::array / std::span of bytes or std::string_view, not 'int'
+  1 │ char a[3] = __load("j.json"); int b = __load("j.json"); int c = __load("two");
+    │                                                                 ^^^^^^
+
+3 errors
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:19: error: 'none' file not found
+  1 │ char a[] = __load("none");
+    │                   ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:19: error: '*.none' matches no file
+  1 │ char a[] = __load("*.none");
+    │                   ^^^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:26: error: '__load' can only initialize a variable (as the whole initializer)
+  1 │ char a[] = __load("two") + 1;
+    │                          ^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:27: error: '__load' can only initialize a variable (as the whole initializer)
+  1 │ void f(void) { int x; x = __load("two"); }
+    │                           ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:19: error: __load expects a string literal (the path)
+  1 │ char a[] = __load(2);
+    │                   ^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:24: error: __load takes one argument: a string literal
+  1 │ char a[] = __load("two", 1);
+    │                        ^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:10: error: auto: a C __load of a binary file needs a declared type (unsigned char[])
+  1 │ auto a = __load("two");
+    │          ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:10: error: a path pattern loads one element per file: declare the type (T[], std::array<T, N> or std::span<const T>)
+  1 │ auto a = __load("tw*");
+    │          ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:9: error: a path pattern loads one element per file: 'int' is not an array (T[], std::array<T, N> or std::span<const T>)
+  1 │ int a = __load("tw*");
+    │         ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:22: error: a union cannot be loaded ('union <anonymous>')
+  1 │ union { int a; } a = __load("j.json");
+    │                      ^^^^^^
+
+1 error
+exit 1
+$ ftlc -fsyntax-only b.c
+b.c:1:24: error: in a.a: a pointer other than 'const char*' cannot be loaded ('int*')
+  1 │ struct { int *a; } a = __load("j.json");
+    │                        ^^^^^^
+
+1 error
+exit 1

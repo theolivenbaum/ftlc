@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ftlc-bench</AssemblyName>
+    <RootNamespace>Ftlc.Bench</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Ftlc.Core/Ftlc.Core.csproj" />
+    <EmbeddedResource Include="kernels.c" LogicalName="kernels.c" />
+  </ItemGroup>
+</Project>

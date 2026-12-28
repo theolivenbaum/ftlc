@@ -1,0 +1,6 @@
+V3 A(2) B(3) C(4) 
+3 5 6 7 1
+~C ~B(3) ~A(2) ~V 
+V3 A(2) B(3) C(4) caught 4 ~C ~B(3) ~A(2) ~V 
+V3 A(2) B(3) C(4) ~C ~B(3) ~A(2) ~V caught pointer 
+2 3 4

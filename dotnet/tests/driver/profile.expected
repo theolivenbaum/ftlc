@@ -1,0 +1,54 @@
+$ ftlc -fprofile-generate p.c -o p
+$ ./p
+6666699999 672999 
+exit 3
+FTLPROF1 3 21
+$ ftlc -fprofile-use p.c -o p
+ftlc: profile DIR/p.ftlprof: used
+$ ./p used
+6666699999 672999 used
+exit 3
+$ ftlc -fprofile-use=p.ftlprof -DX p.c -o p
+ftlc: profile DIR/p.ftlprof: used
+$ ftlc -fprofile-use=p.ftlprof one.c -o one
+ftlc: profile DIR/p.ftlprof: ignored (not this program's)
+ftlc: warning: -fprofile-use: p.ftlprof: the profile does not match this program (its source or the compiler changed since it was recorded): ignored; record it again with -fprofile-generate
+$ ftlc -fprofile-use=none one.c -o one
+ftlc: profile DIR/none: absent
+ftlc: warning: -fprofile-use: none: no profile: the result is the plain build
+$ ftlc -w -fprofile-use=none one.c -o one
+ftlc: profile DIR/none: absent
+$ ./one
+one
+$ ftlc -fprofile-generate=sub/x one.c -o one
+$ ./one
+one
+$ ./one
+one
+one
+one.c
+other
+p
+p.c
+p.ftlprof
+$ ftlc --pgo-train={exe} "a b" p.c -o it's
+6666699999 672999 a b
+ftlc: profile EXE.ftlprof: used
+$ ./it's x
+6666699999 672999 x
+exit 3
+$ ftlc --pgo-train {exe} 1 2 p.c -o p
+ftlc: warning: --pgo-train: the training run wrote no profile (exit 9; did the program end with _exit?): the result is the plain build
+$ ftlc --pgo-train=false p.c -o p
+ftlc: warning: --pgo-train: the training run wrote no profile (exit 1; did the program end with _exit?): the result is the plain build
+$ ./p
+6666699999 672999 
+exit 3
+{"pgo_gen": N, "pgo_train": N, "pgo_use": N, "pgo_total": N}
+$ ftlc --pgo-train={exe} bad.c -o one
+ftlc: error: cannot open 'bad.c': No such file or directory
+
+1 error
+exit 1
+$ ftlc --pgo-train={exe} -c one.c
+ftlc: warning: --pgo-train has no effect: nothing is linked

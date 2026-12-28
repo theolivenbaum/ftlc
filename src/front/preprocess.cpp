@@ -1389,7 +1389,8 @@ struct Preprocessor {
                       "CMSG_FIRSTHDR(m) ((m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr*)(m)->msg_control : (struct cmsghdr*)0)\n"
                       "CMSG_NXTHDR(m, c) __ftl_cmsg_nxthdr(m, c)\n");
         if (lex_options.cxx) define_inttypes_macros();
-        for (const char* n : {"__extension__", "_Noreturn"}) macros[interner().intern(n)] = Macro{};
+        macros[interner().intern("__extension__")] = Macro{};
+        if (lex_options.cxx) macros[interner().intern("_Noreturn")] = Macro{};
         if (lex_options.cxx) text_macros("__decltype decltype\n");
         if (lex_options.cxx) text_macros(alt_token_macros);
         text_macros("__restrict __ftl_restrict\n__restrict__ __ftl_restrict\n");
@@ -1483,10 +1484,7 @@ struct Preprocessor {
         int_macro("__STDC_UTF_16__", 1);
         int_macro("__STDC_UTF_32__", 1);
         int_macro("__STDC_ISO_10646__", 201706, true);
-        if (!lex_options.cxx) {
-            int_macro("__bool_true_false_are_defined", 1);
-            text_macros("_Noreturn __attribute__((noreturn))\n");
-        }
+        if (!lex_options.cxx) int_macro("__bool_true_false_are_defined", 1);
         if (lex_options.cxx) {
             int_macro("__GNUG__", 16);
             int_macro("__EXCEPTIONS", 1);
@@ -2295,7 +2293,10 @@ struct Preprocessor {
         t.line = loc.line;
         t.col = loc.col;
         t.line_start = false;
-        if (!dst->empty() && dst->back().kind == Tok::LBrace && in[i].kind == Tok::RBrace && suffix.empty()) {
+        // One token for all bytes: C++ reads it for arrays only, "a[] = {" or "a[]{".
+        auto before = [&](usize k) { return dst->size() > k ? (*dst)[dst->size() - 1 - k].kind : Tok::Eof; };
+        bool array = !lex_options.cxx || before(before(1) == Tok::Assign ? 2 : 1) == Tok::RBrack;
+        if (before(0) == Tok::LBrace && array && in[i].kind == Tok::RBrace && suffix.empty()) {
             t.kind = Tok::EmbedLit;
             t.str = u32(lx.strings.size());
             lx.strings.push_back(std::move(bytes));
@@ -2678,6 +2679,13 @@ struct Preprocessor {
                 lx.weak_vars.insert(u64(unit_at) << 32 | in[i + 1].sym);
             } else {
                 if (!at_line_end() && in[i].kind == Tok::Ident && in[i].sym == sym_gcc) ++i;
+                StringView word = !at_line_end() && in[i].kind == Tok::Ident ? interner().name(in[i].sym) : "";
+                auto off = [&](StringView v) {
+                    return in[i + 1].kind == Tok::Ident && !in[i + 1].line_start && interner().name(in[i + 1].sym) == v;
+                };
+                if (word == "scalar_storage_order" && in[i + 1].kind != Tok::KwDefault && !off("little"))
+                    fatal_unsupported(loc, Unsupported::scalar_storage_order);
+                if (word == "ms_struct" && !off("off") && !off("reset")) fatal_unsupported(loc, Unsupported::ms_struct);
                 if (!at_line_end() && in[i].kind == Tok::Ident && in[i].sym == sym_unroll
                     && in[i + 1].kind == Tok::IntLit && !in[i + 1].line_start)
                     pragma_operator(in[i], "unroll " + std::to_string(in[i + 1].ival));

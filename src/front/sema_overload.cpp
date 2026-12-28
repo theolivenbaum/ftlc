@@ -473,6 +473,23 @@ static bool replaces_library(const Type* lib, const Type* own) {
     return lib->base->kind == TypeKind::Void || own->base->kind == TypeKind::Void || kind(lib->base) == kind(own->base);
 }
 
+// Two C declarations of one function that differ beyond doubt: in arithmetic types, the number of parameters or "...".
+bool Parser::c_conflicting(const Type* f, const Type* g) {
+    auto differ = [](Type* a, Type* b) {
+        while (a->kind == TypeKind::Ptr && b->kind == TypeKind::Ptr) a = a->base, b = b->base;
+        a = Types::unqual(a), b = Types::unqual(b);
+        auto plain = [](const Type* t) { return t->kind == TypeKind::Void || (t->is_arith() && !t->is_enum && !t->bitw); };
+        if (a->kind == TypeKind::Ptr || b->kind == TypeKind::Ptr) return plain(a) || plain(b);
+        return plain(a) && plain(b) && !same_type(a, b);
+    };
+    if (differ(f->base, g->base)) return true;
+    if (f->noproto || g->noproto) return false;
+    if (f->params.size() != g->params.size() || f->variadic != g->variadic) return true;
+    for (usize i = 0; i < f->params.size(); ++i)
+        if (differ(f->params[i], g->params[i])) return true;
+    return false;
+}
+
 Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
     note_overload_decl(name);
     if (!in_runtime() && ty && ty->kind == TypeKind::Func) {
@@ -648,6 +665,12 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                     c_view_first_[nf] = first != c_view_first_.end() ? first->second : f;
                     const_cast<Entry*>(e)->p = nf, forget_lookup(name);
                     return nf;
+                }
+                if (!cxx() && !in_runtime() && !f->runtime && (!tu_main_lines_ || tu_funcs_.contains(f))
+                    && c_conflicting(f->ty, ty)) {
+                    diag_note_at(f->loc, "previous declaration of '{}'", interner().name(name));
+                    fatal(loc, "conflicting types for '{}' ('{}', declared before as '{}')", interner().name(name),
+                          Types::display(ty), Types::display(f->ty));
                 }
                 if (!cxx() && !f->body && f->ty->params.size() == f->hidden && !f->ty->variadic
                     && ty->params.size() > hidden && same_type(f->ty->base, ty->base))
@@ -1827,6 +1850,19 @@ class_ref:
                     Func* f = nullptr;
                     softly([&] { return (f = instantiate_func(td, bound)) != nullptr; }, true);
                     if (!f || f->is_explicit) continue;
+                }
+                // A "const It<!C>&" whose C has a default shows only now what it is.
+                if (Type* p0 = td->pattern && td->pattern->kind == TypeKind::Func && !td->pattern->params.empty()
+                        ? unref(td->pattern->params[0]) : nullptr;
+                    p0 && p0->vkind() == TypeKind::Dep && !at->is_class() && conv_ctor_depth_ <= 3) {
+                    Func* f = nullptr;
+                    softly([&] { return (f = instantiate_func(td, bound)) != nullptr; }, true);
+                    usize first = f ? (f->ty->base->kind == TypeKind::Void ? 0 : sret_count(f)) + 1 : 0;
+                    if (!f || f->ty->params.size() <= first) continue;
+                    ++conv_ctor_depth_;
+                    bool std = conv_seq(nullptr, f->ty->params[first], a, false, true).kind == ConvSeq::Standard;
+                    --conv_ctor_depth_;
+                    if (!std) continue;
                 }
                 return seq(ConvSeq::User, ConvSeq::Exact);
             }

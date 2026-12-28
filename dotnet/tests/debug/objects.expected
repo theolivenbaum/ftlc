@@ -1,0 +1,59 @@
+Breakpoint 1 at 0x?: file objects.cpp, line 14.
+Breakpoint 2 at 0x?: file objects.cpp, line 47.
+Breakpoint 3 at 0x?: file objects.cpp, line 21.
+Breakpoint 4 at 0x?: file objects.cpp, line 41.
+
+Breakpoint 1, D::operator+= (this=0x?, k=4) at objects.cpp:14
+14	    d += k;
+this = 0x?
+k = 4
+#0  D::operator+= (this=0x?, k=4) at objects.cpp:14
+#1  0x? in main () at objects.cpp:57
+15	    return *this;
+main () at objects.cpp:58
+58	  int z = d.f() + arr.sum();
+$1 = 7
+$2 = Green
+
+Breakpoint 3, Arr<int, 3>::sum (this=0x?) at objects.cpp:21
+21	    T s = 0;
+
+Breakpoint 2, (anonymous namespace)::use (r=..., val=..., rr=..., s=...) at objects.cpp:47
+47	  int total = r.d + val.d;
+$3 = 7
+$4 = 2
+
+Breakpoint 4, gen (n=3) at objects.cpp:41
+41	    int sq = i * i;
+n = 3
+$5 = 0
+$6 = 3
+
+Breakpoint 4, gen (n=3) at objects.cpp:41
+41	    int sq = i * i;
+$7 = 1
+$8 = 3
+Breakpoint 5 at 0x?: file objects.cpp, line 69.
+
+Breakpoint 5, main () at objects.cpp:69
+69	  std::printf("%d %d\n", z, (int)c);
+d = {<A> = {a = 1}, <B2> = {b = 2}, d = 7, name = {<std::__ftl_str_members<char>> = {__p = 0x? <error: Cannot access memory at address 0x?>, __n = 0, __cap = 216172782113783808}, <No data fields>}}
+c = Green
+arr = {t = {1, 2, 3}}
+z = 38
+g = {h = {__p = 0x?}}
+e = 37
+All functions matching regular expression "D::":
+
+File objects.cpp:
+10:	int D::f(D*);
+13:	D &D::operator+=(D*, int);
+7:	static void D::D(D*);
+7:	static void D::~D(D*);
+type = struct D : public A, public B2 {
+    int d;
+    std::basic_string<char, std::char_traits<char>, std::allocator<char> > name;
+}
+type = struct Arr<int, 3> {
+    int t[3];
+}

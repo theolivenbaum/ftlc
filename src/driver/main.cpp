@@ -3134,6 +3134,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         if (!plan.taken.empty()) plan.include_graph(main_text, h_files, h_edges);
         if (h_files.empty()) h_files.push_back({opt.input, std::move(main_text), false});
         include_report(h_files, h_edges, user_map, cxx);
+        if (diag_errors()) diag_finish();
     }
     front_end_cache_group(false);
     auto t2 = stamp();

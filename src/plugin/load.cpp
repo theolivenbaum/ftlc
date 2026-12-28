@@ -518,6 +518,7 @@ struct Loader {
                 break;
             default: type_fail("type '" + Types::display(t) + "' cannot be loaded");
         }
+        if (Parser::is_ld(t)) return TC::Float;
         StructDef* sd = t->sd;
         if (sd->str_view) return TC::StrView;
         if (std_class(t, "array")) return TC::StdArray;
@@ -655,9 +656,27 @@ struct Loader {
         }
         return b;
     }
+    bool put_long_double(u32 off, StringView text) {
+        String digits;
+        for (char c : text)
+            if (c != '_') digits += c;
+        const bool neg = !digits.empty() && digits[0] == '-', special = digits.find('n') != String::npos;
+        if (neg || digits[0] == '+') digits.erase(0, 1);
+        SfBits b;
+        if (special) b = sf_from_double(std::strtod(digits.c_str(), nullptr), sf_formats[0]);
+        else if (!sf_from_text(digits, sf_formats[0], &b)) return false;
+        const bool inf = b.hi == 0x7fff, zero = !b.lo;
+        if (neg) b.hi |= 0x8000;
+        std::memcpy(img->data.data() + off, &b, 10);
+        return float_in_range(text, inf, zero);
+    }
     void put_integer(u32 off, Type* t, const Field* bf, bool neg, u64 mag, u32 pos, StringView num) {
         t = Types::unqual(t);
         TC c = classify(t);
+        if (c == TC::Float && Parser::is_ld(t)) {
+            put_long_double(off, (neg ? "-" : "") + std::to_string(mag));
+            return;
+        }
         if (c == TC::Float) {
             f64 d = t->size == 4 ? f64(f32(mag)) : f64(mag);
             if (neg) d = -d;
@@ -704,6 +723,8 @@ struct Loader {
                 f32 f = 0;
                 in_range = parse_float(num, &f);
                 std::memcpy(img->data.data() + off, &f, 4);
+            } else if (Parser::is_ld(t)) {
+                in_range = put_long_double(off, num);
             } else {
                 parser.write_float_const(img->data.data() + off, t, d);
             }

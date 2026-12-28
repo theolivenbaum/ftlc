@@ -1,0 +1,10 @@
+// Variadic functions: types mixed, many arguments, va_copy, passing a va_list on.
+#include "common.h"
+#include <stdarg.h>
+struct P { int x; double y; char z; }; struct T { char c[3]; };
+static NI double mix(const char* f, ...) { va_list a; va_start(a, f); double s = 0; for (; *f; f++) switch (*f) { case 'i': s = s * 3 + va_arg(a, int); break; case 'l': s = s * 3 + (double)va_arg(a, long); break; case 'd': s = s * 3 + va_arg(a, double); break; case 'L': s = s * 3 + (double)va_arg(a, long double); break; case 's': s += (double)strlen(va_arg(a, char*)); break;
+  case 'p': { struct P p = va_arg(a, struct P); s = s * 3 + p.x + p.y + p.z; break; } case 't': { struct T p = va_arg(a, struct T); s = s * 3 + p.c[0] + p.c[2]; break; } case 'u': s = s * 3 + va_arg(a, unsigned); break; } va_end(a); return s; }
+static NI int vsum(int n, va_list a) { int s = 0; while (n--) s = s * 2 + va_arg(a, int); return s; } static NI int twice(int n, ...) { va_list a, b; va_start(a, n); va_copy(b, a); int r = vsum(n, a) * 1000 + vsum(n - 1, b); va_end(a); va_end(b); return r; }
+static NI int out(char* b, const char* f, ...) { va_list a; va_start(a, f); int r = vsnprintf(b, 200, f, a); va_end(a); return r; } static NI long later(int a, double b, long c, double d, int e, int f, int g, int i, ...) { va_list v; va_start(v, i); long r = va_arg(v, long) + va_arg(v, long); double q = va_arg(v, double); va_end(v); return r + (long)q + a + (long)b + c + (long)d + e + f + g + i; }
+int main(void) { printf("%.10g\n", mix("ildLspitud", -5, 1L << 40, 2.5, 3.25L, "hello", (struct P){1, 2.5, 'a'}, 7, (struct T){{1, 2, 3}}, 4000000000u, 1e-3)); printf("%.10g\n", mix("iiiiiiiiiidddddddddd", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1.0)); char c = -3; short s = -300; float f = 1.5f; printf("%.10g\n", mix("iid", c, s, f));
+  printf("%d %ld\n", twice(5, 1, 2, 3, 4, 5), later(1, 2, 3, 4, 5, 6, 7, 8, 100L, 200L, 50.5)); char b[200]; int r = out(b, "%d|%5.2f|%s|%c|%lx|%Lg", 42, 3.14159, "str", 'q', 0xabcdefL, 2.75L); printf("%d %s\n", r, b); return 0; }

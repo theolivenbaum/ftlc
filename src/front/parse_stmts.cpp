@@ -254,6 +254,7 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
             }
             String con = lx_.strings[expect(Tok::StrLit).str];
             expect(Tok::LParen);
+            Override name_only(asm_operand_name_, is(Tok::Ident) && peek(1).kind == Tok::RParen);
             Expr* e = expression();
             expect(Tok::RParen);
             v.push_back({con, e, name});
@@ -579,12 +580,17 @@ Stmt* Parser::asm_blob(
         if (!c.empty() && c.size() <= 2 && c.find_first_not_of("0123456789") == String::npos) {
             usize n = 0;
             for (char d : c) n = n * 10 + usize(d - '0');
-            if (n >= ops.size() || (ops[n].kind != 'r' && ops[n].kind != 'x' && ops[n].kind != 'k')) unsupported("matching constraint \"" + o.con + "\"");
+            if (n >= ops.size() || StringView("rxkt").find(ops[n].kind) == StringView::npos) unsupported("matching constraint \"" + o.con + "\"");
             x.kind = ops[n].kind, x.match = int(n);
             return x;
         }
         bool gpr = false, mem = false, imm = false, xmm = false;
-        if (c == "t" || c == "u") fatal(loc, "FTLC does not support the x87 asm constraints 't' and 'u'");
+        if (c == "t" || c == "u") {
+            const Type* ty = Types::unqual(o.e->ty);
+            if (!ty->is_float() && !is_ld(ty)) unsupported("constraint \"" + o.con + "\" for an operand of type '" + Types::display(o.e->ty) + "'");
+            x.kind = 't', x.reg = c == "u";
+            return x;
+        }
         for (usize k = 0; k < c.size(); ++k) switch (c[k]) {
                 case 'a': x.reg = 0; break;
                 case 'c': x.reg = 1; break;
@@ -675,6 +681,7 @@ Stmt* Parser::asm_blob(
         if (x.kind == 'k' && x.reg < 0) x.reg = take({1, 2, 3, 4, 5, 6, 7}, used_k);
         x.slot = nslots;
         u32 size = x.kind == 'x' ? x.o->e->ty->size : 8;
+        if (x.kind == 't') size = x.o->e->ty->size;
         if (x.kind == 'x' && size != 4 && size != 8 && size != 16 && size != 32 && size != 64) unsupported("a vector operand of " + std::to_string(size) + " bytes");
         nslots += (size + 7) / 8;
     }
@@ -722,10 +729,17 @@ Stmt* Parser::asm_blob(
     };
     for (const Op& x : ops) {
         if (direct) break;
-        if (x.kind == 'm' || (x.kind == 'r' && x.in)) text += "movq " + at(x.slot, base) + ", " + reg64(x.reg) + "\n";
+        if (x.kind == 'm' || (x.kind == 'r' && x.in && x.reg != 4)) text += "movq " + at(x.slot, base) + ", " + reg64(x.reg) + "\n";
         if (x.kind == 'x' && x.in) text += xmm_move(x, true);
         if (x.kind == 'k' && x.in) text += "kmovq " + at(x.slot, base) + ", %k" + std::to_string(x.reg) + "\n";
     }
+    auto x87_move = [&](const Op& x, bool load) {
+        const Type* ty = x.o->e->ty;
+        return String(load ? "fld" : "fstp") + (!ty->is_float() ? "t " : ty->size == 4 ? "s " : "l ") + at(x.slot, base) + "\n";
+    };
+    for (int r : {1, 0})
+        for (const Op& x : ops)
+            if (x.kind == 't' && x.in && x.reg == r) text += x87_move(x, true);
     auto print = [&](const Op& x, char mod) -> String {
         u32 size = x.o->e->ty->kind == TypeKind::Array ? 8 : x.o->e->ty->size;
         if (mod == 'z') return size == 1 ? "b" : size == 2 ? "w" : size == 4 ? "l" : "q";
@@ -740,6 +754,7 @@ Stmt* Parser::asm_blob(
                 return (mod == 'g' || (!mod && size == 64) ? "%zmm" : mod == 't' || (mod != 'x' && size >= 32) ? "%ymm" : "%xmm")
                     + std::to_string(x.reg);
             case 'k': return "%k" + std::to_string(x.reg);
+            case 't': return x.reg ? "%st(1)" : "%st";
             case 'm': return (mod == 'H' ? "8(" : "(") + reg64(x.reg) + ")";
             case 'i':
                 return (mod == 'c' || mod == 'P' || mod == 'a' || mod == 'n' ? "" : "$")
@@ -806,6 +821,14 @@ Stmt* Parser::asm_blob(
         for (usize k = 0; k < labels.size(); ++k)
             text += ".Lftl_goto" + std::to_string(k) + ": movq $" + std::to_string(k + 1) + ", " + at(goto_slot, base) + "\njmp .Lftl_out\n";
         text += ".Lftl_out:\n";
+    }
+    for (int r : {0, 1}) {    // what is left on the x87 stack: the outputs, and the inputs that the assembly does not clobber
+        const Op* out = nullptr;
+        bool in = false;
+        for (const Op& x : ops)
+            if (x.kind == 't' && x.reg == r) x.out ? void(out = &x) : void(in = true);
+        if (out) text += x87_move(*out, false);
+        else if (in && !contains(clobbers, r ? "st(1)" : "st") && (r || !contains(clobbers, "st(0)"))) text += "fstp %st(0)\n";
     }
     if (direct && direct_out && direct_out->reg != 0) text += "movq " + reg64(direct_out->reg) + ", %rax\n";
     for (const Op& x : ops) {
@@ -874,7 +897,7 @@ Stmt* Parser::asm_blob(
             seq = comma(seq, assign(slot(x.slot), cast(addr_of(e), long_type)));
         } else if ((x.kind == 'r' || x.kind == 'k') && x.in) {
             seq = comma(seq, assign(slot(x.slot), cast(decay(e), long_type)));
-        } else if (x.kind == 'x' && x.in) {
+        } else if ((x.kind == 'x' || x.kind == 't') && x.in) {
             seq = comma(seq, assign(slot_as(x.slot, e->ty), e));
         }
     }
@@ -889,7 +912,7 @@ Stmt* Parser::asm_blob(
         if (!x.out || x.kind == 'm' || x.kind == 'i') continue;
         if (!e->is_lvalue()) fatal(loc, "an asm output operand must be an lvalue");
         if (x.kind == 'r' || x.kind == 'k') seq = comma(seq, assign(e, out_value(slot(x.slot), e->ty)));
-        if (x.kind == 'x') seq = comma(seq, assign(e, slot_as(x.slot, e->ty)));
+        if (x.kind == 'x' || x.kind == 't') seq = comma(seq, assign(e, slot_as(x.slot, e->ty)));
     }
     Stmt* s = expr_stmt(cast(seq, void_type), loc);
     if (labels.empty()) return s;
@@ -1035,6 +1058,7 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
 Stmt* Parser::asm_defined_body(Func* f, usize code) {
     Type* rt = f->ty->base;
     if (rt->is_vector()) fatal(f->loc, "a function defined by asm cannot return a vector");
+    if (f->ty->variadic) fatal_unsupported(f->loc, Unsupported::variadic_asm);
     for (Type* p : f->ty->params)
         if (p->kind == TypeKind::Ref && p->copy_in)
             fatal(f->loc, "a function defined by asm cannot take a class by value");
@@ -1369,6 +1393,23 @@ void Parser::emit_destroys(u32 above, bool pop, Vec<Stmt*>& out) {
     if (!pop) live_.insert(live_.end(), dying.begin(), dying.end());
 }
 
+// "register unsigned long sp asm("rsp");": the variable is the stack pointer itself.
+bool Parser::stack_register(const Var* v) const {
+    if (!target_is_x64 || !fn_ || !v->ty->is_scalar()) return false;
+    auto it = lx_.asm_regs.find(u64{v->name} << 32 | v->loc.line);
+    if (it == lx_.asm_regs.end()) return false;
+    String r = it->second;
+    ascii_lower(r);
+    return r == "rsp" || r == "%rsp" || r == "esp" || r == "%esp";
+}
+
+Expr* Parser::stack_register_value(Type* t, SrcLoc loc) {
+    Expr* e = mk(ExprKind::Syscall, long_type, loc);
+    e->ival = asm_imm(AsmOp::Blob, i64(lx_.strings.size()));
+    lx_.strings.push_back("\x48\x89\xE0");    // mov rax, rsp
+    return cast(e, t);
+}
+
 Var* Parser::add_local(u32 name, Type* ty, SrcLoc loc) {
     Var* v = self_decl_ && self_decl_->name == name && self_decl_fn_ == fn_ && self_decl_depth_ == depth()
         ? self_decl_
@@ -1671,10 +1712,10 @@ Expr* Parser::sb_array_copy(Var* hidden, Expr* init, bool copy_init, SrcLoc loc)
     return seq;
 }
 
-Expr* Parser::freeze_vla_bounds(Type* ty, SrcLoc loc) {
+Expr* Parser::freeze_vla_bounds(Type* ty, SrcLoc loc, bool effects_only) {
     Expr* pre = nullptr;
     for (Type* t = ty; t->is_ptr() || t->kind == TypeKind::Array; t = t->base)
-        if (t->kind == TypeKind::Array && t->vla && t->vla->kind != ExprKind::Int
+        if (t->kind == TypeKind::Array && t->vla && t->vla->kind != ExprKind::Int && (!effects_only || has_effects(t->vla))
             && !(t->vla->kind == ExprKind::Var && t->vla->var->is_temp)) {
             Var* b = new_temp(long_type, loc);
             pre = comma(pre, assign(var_ref(b, loc), cast(t->vla, long_type)));
@@ -3106,7 +3147,12 @@ Stmt* Parser::statement_scoped() {
     usize mark = temps_.size();
     usize saved_mark = stmt_temp_mark_;
     stmt_temp_mark_ = mark;
+    // Since C99 a tag declared in the condition of a statement is local to the statement.
+    Tok k = peek().kind;
+    bool own = !cxx() && c_stdc_version >= 199901 && (k == Tok::KwIf || k == Tok::KwWhile || k == Tok::KwDo || k == Tok::KwSwitch);
+    if (own) push_scope();
     Stmt* s = statement_inner();
+    if (own) s = close_scope_after(s, s->loc);
     stmt_temp_mark_ = saved_mark;
     Var* keep = nullptr;
     if (stmt_expr_level_ == int(nest_depth_) && s->kind == StmtKind::Expr && s->expr
@@ -3248,6 +3294,7 @@ Stmt* Parser::return_stmt(SrcLoc loc) {
 
 Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
     auto [loc, e_from, parens, id_var] = syntax;
+    if (e) e = atomic_value(e);
     Stmt* s = mk_stmt(StmtKind::Return, loc);
     Stmt* value_stmt = nullptr;
     Var* nrvo_cand = nullptr;
@@ -3261,6 +3308,7 @@ Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
         if (cxx() && fn_->ty->base && fn_->ty->base->is_scalar() && e->kind != ExprKind::InitList)
             brace_narrowing(e, fn_->ty->base);
     }
+    if (fn_->ty->base == decltype_auto_ret_ && e) unfold_arms(e, e->ty);
     if (cxx() && fn_->ty->base == decltype_auto_ret_ && e && e->kind != ExprKind::InitList && !e->is_lvalue()
         && !comma_last(e)->xvalue
         && !(e->kind == ExprKind::Assign && e->ty->is_class()) && !(comma_last(e)->kind == ExprKind::Var && (comma_last(e)->var->prvalue || comma_last(e)->var->is_temp))
@@ -3764,7 +3812,7 @@ Stmt* Parser::statement_inner() {
             }
             Type* cty = Types::unqual(c->ty);
             if (!cty->is_integer() && !cty->is_enum && !is_i128(cty) && !in_template_code() && !in_runtime())
-                warning(Warn::SwitchNonInteger, c->loc, "switch condition has type '{}', not an integer or enumeration type",
+                permerror(Warn::SwitchNonInteger, c->loc, "switch condition has type '{}', not an integer or enumeration type",
                         shown_type(cty));
             Var* big_cond = is_i128(cty) ? new_temp(cty, loc) : nullptr;
             if (big_cond) bigint_switch_ty_[s] = cty;

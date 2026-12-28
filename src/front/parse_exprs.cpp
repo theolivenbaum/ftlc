@@ -33,6 +33,11 @@ Expr* Parser::expression() {
     return e;
 }
 
+static bool has_const_member(const Type* t) {
+    while (t->kind == TypeKind::Array) t = t->base;
+    return t->is_struct() && t->sd && any_of(t->sd->fields, [](const Field& f) { return f.is_const || has_const_member(f.ty); });
+}
+
 void Parser::c_check_read_only(const Expr* l, const char* what) {
     if (l->kind == ExprKind::Deref && !in_runtime()) {
         const Expr* q = l->a->kind == ExprKind::Add || l->a->kind == ExprKind::Sub ? l->a->a : l->a;
@@ -46,15 +51,22 @@ void Parser::c_check_read_only(const Expr* l, const char* what) {
                 if (f.offset == u32(l->ival) && f.ty == l->ty)
                     fatal(l->loc, "{} of member '{}' in read-only object", what, String(interner().name(f.name)));
     }
+    if (l->ty->is_struct() && !in_runtime() && has_const_member(l->ty)) {
+        if (l->kind == ExprKind::Var)
+            permerror(Warn::ReadOnlyAssignment, l->loc, "{} of variable '{}' with read-only member", what,
+                      String(interner().name(l->var->name)));
+        else permerror(Warn::ReadOnlyAssignment, l->loc, "{} of location with read-only member", what);
+        return;
+    }
     if (in_runtime() || !c_const_obj(l)) return;
     if (!l->ty->is_ptr() && !is_sf(l->ty)) {
         if (l->kind == ExprKind::Var)
-            warning(Warn::ReadOnlyAssignment, l->loc, "{} of read-only variable '{}'", what,
+            permerror(Warn::ReadOnlyAssignment, l->loc, "{} of read-only variable '{}'", what,
                     String(interner().name(l->var->name)));
         else if (l->kind == ExprKind::Member && l->a->ty->is_struct() && l->a->ty->sd)
             for (const Field& f : l->a->ty->sd->fields)
                 if (f.is_const && f.offset == u32(l->ival) && f.ty == l->ty) {
-                    warning(Warn::ReadOnlyAssignment, l->loc, "{} of read-only member '{}'", what,
+                    permerror(Warn::ReadOnlyAssignment, l->loc, "{} of read-only member '{}'", what,
                             String(interner().name(f.name)));
                     break;
                 }
@@ -779,7 +791,7 @@ Expr* Parser::finish_cond(Expr* c, Expr* a, Expr* b, const CondSyntax& syntax) {
     if (any_string && !a->ty->is_class() && !b->ty->is_class()) return string_result();
     if (cxx() && a->ty->is_class() && same_type(a->ty, b->ty)
         && (full_dtor(a->ty) || !trivial_temp_type(a->ty) || deleted_ctor_classes_.contains(a->ty->sd))) {
-        Type* ct = a->ty;
+        Type* ct = obj_const(a) || obj_const(b) ? qual(a->ty, Type::cv_const) : a->ty;
         Var* tv = prvalue_temp(ct, c->loc);
         auto into = [&](Expr* x) -> Expr* {
             if (Expr* m = elide_into(var_ref(tv, c->loc), x)) return m;
@@ -1732,9 +1744,13 @@ Expr* Parser::unary_full() {
                         return postfix(finish_class_cast(t, list->args(), list, false, loc));
                     }
                     bool clit_const = type_name_const_ && !cxx();
-                    return postfix(finish_compound_literal(t, initializer(), {loc, clit_const, clit_static}));
+                    Expr* sizes = type_name_effects(t, loc);
+                    Expr* lit = finish_compound_literal(t, initializer(), {loc, clit_const, clit_static});
+                    if (sizes && lit->kind == ExprKind::Comma) lit->a = comma(sizes, lit->a);
+                    return postfix(lit);
                 }
-                return finish_cast(t, unary(), loc);
+                Expr* sizes = type_name_effects(t, loc);
+                return comma(sizes, finish_cast(t, unary(), loc));
             }
             break;
         case Tok::Ident:
@@ -1798,6 +1814,7 @@ Expr* Parser::unary_full() {
 
 Expr* Parser::finish_unary(Tok op, Expr* a, const UnarySyntax& syntax) {
     SrcLoc loc = syntax.loc;
+    if (op == Tok::Minus || op == Tok::Tilde || op == Tok::Bang) a = atomic_value(a);
     switch (op) {
         case Tok::Minus: {
             if (a->ty->bf_of) [[unlikely]]
@@ -3900,6 +3917,8 @@ Expr* Parser::var_value(Var* v, SrcLoc loc, i64 entry_value) {
             fatal(loc, "'{}' is not captured", String(interner().name(v->name)));
     }
     if (in_contract()) [[unlikely]] return contract_var(v, loc);
+    if (!lx_.asm_regs.empty() && !asm_operand_name_ && stack_register(v)) [[unlikely]]
+        return stack_register_value(v->ty, loc);
     Expr* r = use_var(v, loc);
     if (entry_value == ref_nttp_const && r->kind == ExprKind::Var) r->ty = Types::qual(r->ty, r->ty->cv | Type::cv_const);
     return r;
@@ -4992,6 +5011,8 @@ Expr* Parser::primary_full() {
         if (!methods.empty())
             fatal(loc, "invalid use of non-static member function '{}'", Types::signature(methods[0]));
     }
+    if (name == "__ftl_co_run" && prog_.has_coroutines)
+        fatal(loc, "a coroutine needs '#include <coroutine>': FTLC does not support a program's own std::coroutine_handle");
     if (const UnsupportedFeature* np = diag_quiet() ? nullptr : unsupported_name(name)) fatal_unsupported(loc, *np);
     if (const AbsentFacility* what = diag_quiet() ? nullptr : absent_facility(name)) fatal_absent(loc, name, *what, nullptr);
     if (!diag_quiet()) suggest_identifier(name);

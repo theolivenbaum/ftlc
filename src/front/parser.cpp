@@ -614,6 +614,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         if (sym >= special.size()) special.resize(sym + 1, 0);
         special[sym] = 1;
     }
+    if (!cxx) special.resize(max<usize>(special.size(), S__Noreturn + 1)), special[S__Noreturn] = 1;
     u32 sym_ft = interner().intern("fallthrough"), sym_ft2 = interner().intern("__fallthrough__");
     auto mark_fallthrough = [&](usize a, usize b) {
         if (b < t.size() && t[b].kind == Tok::Semi)
@@ -854,6 +855,11 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             packed_mark.sym = 0;
             continue;
         }
+        if (!cxx && t[i].kind == Tok::Ident && t[i].sym == S__Noreturn) {
+            lx.attrs.push_back({.at = u32(w), .fn = FnAttr::NoReturn});
+            ++i;
+            continue;
+        }
         if (t[i].kind == Tok::Ident
             && (t[i].sym == sym_attr || t[i].sym == sym_attr2
                 || (cxx && (t[i].sym == sym_alignas || t[i].sym == sym_alignas2)))
@@ -953,6 +959,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "hardbool") fatal_unsupported(t[i].loc(), Unsupported::hardbool);
                     if (a == "ms_abi") fatal_unsupported(t[i].loc(), Unsupported::ms_abi);
                     if (a == "scalar_storage_order") fatal_unsupported(t[i].loc(), Unsupported::scalar_storage_order);
+                    if (a == "ms_struct") fatal_unsupported(t[i].loc(), Unsupported::ms_struct);
                     if (a == "strub") fatal_unsupported(t[i].loc(), Unsupported::strub);
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
@@ -1224,6 +1231,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     lx.may_alias |= is_may_alias(sym);
                     if (sym == sym_ai || sym == sym_ai2) fattrs |= FnAttr::AlwaysInline;
                     if (a == "ms_abi") fatal_unsupported(t[k].loc(), Unsupported::ms_abi);
+                    if (a == "ms_struct") fatal_unsupported(t[k].loc(), Unsupported::ms_struct);
                     nua |= sym == sym_nua;
                     if (a == "deprecated") fattrs |= FnAttr::Deprecated;
                     if (k + 2 < j && t[k + 2].kind == Tok::StrLit) {

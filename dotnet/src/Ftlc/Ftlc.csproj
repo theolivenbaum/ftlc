@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ftlc</AssemblyName>
+    <RootNamespace>Ftlc.Cli</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
+    <StripSymbols>true</StripSymbols>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredCompilation>true</TieredCompilation>
+  </PropertyGroup>
+  <!-- With -p:Plugins=true: a compiler with the plugins of dotnet/plugins (see PLUGINS.md). -->
+  <PropertyGroup Condition="'$(Plugins)' == 'true'"><DefineConstants>$(DefineConstants);PLUGINS</DefineConstants></PropertyGroup>
+  <!-- The collector: most compilations end before its first run (gen0size, hexadecimal, is what may be allocated until then).
+       Those of large programs keep nearly everything they make, and one thread that copies it would take a third of the time:
+       so the collector for servers, with four threads at most, which does not start with one and a small budget (adaptation). -->
+  <PropertyGroup><ServerGarbageCollection>true</ServerGarbageCollection><GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode></PropertyGroup>
+  <ItemGroup>
+    <IlcArg Include="--runtimeopt:GCgen0size=20000000" />
+    <IlcArg Include="--runtimeopt:GCHeapCount=4" />
+    <IlcArg Include="--runtimeopt:GCNoAffinitize=1" />
+  </ItemGroup>
+  <!-- The runtime and the C++ library, lexed when the driver is built (Prepared.cs). -->
+  <ItemGroup>
+    <ProjectReference Include="../../tools/Ftlc.Image/Ftlc.Image.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" OutputItemType="ImageTool" />
+  </ItemGroup>
+  <Target Name="MakeImage" AfterTargets="ResolveProjectReferences" BeforeTargets="SplitResourcesByCulture;AssignTargetPaths" DependsOnTargets="ResolveProjectReferences">
+    <PropertyGroup><ImageDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)image/</ImageDir></PropertyGroup>
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec &quot;@(ImageTool)&quot; &quot;$(ImageDir)&quot;" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(ImageDir)runtime" LogicalName="runtime" WithCulture="false" Type="Non-Resx" />
+      <EmbeddedResource Include="$(ImageDir)library" LogicalName="library" WithCulture="false" Type="Non-Resx" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="../Ftlc.Core/Ftlc.Core.csproj" />
+    <ProjectReference Include="../../plugins/Ftlc.Plugins.csproj" Condition="'$(Plugins)' == 'true'" />
+  </ItemGroup>
+</Project>

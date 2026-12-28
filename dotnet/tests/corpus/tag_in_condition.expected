@@ -1,0 +1,9 @@
+if 4 100
+after if 9 100
+while 8 100
+while 8 100
+after while 9 100
+switch 9 5
+after switch 9 100
+after do 9 100
+after bodies 9 100

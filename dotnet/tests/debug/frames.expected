@@ -1,0 +1,59 @@
+Breakpoint 1 at 0x?: file frames.h, line 3.
+Breakpoint 2 at 0x?: file frames.c, line 19.
+
+Breakpoint 2, f (b=..., n=5, a3=3, a4=4, a5=5, a6=6, a7=7, a8=8) at frames.c:19
+19	    return s + vla[n] + inh(n);
+local = {5, 0, 0, 0}
+vla = 0x?
+s = 15
+i = 4
+s = 77
+b = {v = {1, 2, 3, 4}}
+n = 5
+a3 = 3
+a4 = 4
+a5 = 5
+a6 = 6
+a7 = 7
+a8 = 8
+$1 = {0, 0, 0, 0, 0, 8}
+
+Breakpoint 1, inh (q=5) at frames.h:3
+3	    int twice = q * 2;
+#0  inh (q=5) at frames.h:3
+#1  0x? in f (b=..., n=5, a3=3, a4=4, a5=5, a6=6, a7=7, a8=8) at frames.c:19
+#2  0x? in main () at frames.c:25
+#1  0x? in f (b=..., n=5, a3=3, a4=4, a5=5, a6=6, a7=7, a8=8) at frames.c:19
+19	    return s + vla[n] + inh(n);
+local = {5, 0, 0, 0}
+vla = 0x?
+s = 15
+i = 4
+s = 77
+b = {v = {1, 2, 3, 4}}
+n = 5
+a3 = 3
+a4 = 4
+a5 = 5
+a6 = 6
+a7 = 7
+a8 = 8
+$2 = {anon = 0, {inner = 0}, fn = 0x?}
+$3 = true
+$4 = 5
+$5 = 3 + 0i
+$6 = 2.5
+$7 = -1
+$8 = {{1, 2, 3}, {4, 5, 6}}
+$9 = ANON_A
+$10 = (struct fwd *) 0x?
+type = struct {
+    int anon;
+    struct {
+        long inner;
+    };
+    void *fn;
+}
+type = struct {
+    int v[4];
+}

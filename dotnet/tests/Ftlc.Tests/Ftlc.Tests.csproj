@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>false</IsAotCompatible>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit.v3" Version="3.0.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1" />
+    <ProjectReference Include="../../src/Ftlc.Core/Ftlc.Core.csproj" />
+    <ProjectReference Include="../../tools/Ftlc.Fuzz/Ftlc.Fuzz.csproj" />
+    <!-- Run as a program: a process compiles for one target. -->
+    <ProjectReference Include="../../src/Ftlc/Ftlc.csproj" />
+    <ProjectReference Include="../../plugins/Ftlc.Plugins.csproj" />
+    <Content Include="../debug/**" LinkBase="debug" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../driver/**" LinkBase="driver" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../plugins/**" LinkBase="plugins" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../hosts/**" LinkBase="hosts" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../wasi.mjs" Link="wasi.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../macho.c" Link="macho.c" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../corpus/**" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

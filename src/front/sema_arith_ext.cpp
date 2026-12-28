@@ -391,6 +391,7 @@ Type* Parser::bitint_type(u32 n, bool uns) {
         t->ptr_cache = nullptr;
         t->unq = t->quals = nullptr;
         t->bitw = u16(n);
+        if (n > 64) t->align = target_wide_bitint_align;
     }
     return t;
 }
@@ -993,6 +994,7 @@ void Parser::open_punned_fields(const StructDef* a, const StructDef* b) {
 }
 
 Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
+    e = atomic_value(e);
     if (to->kind == TypeKind::Void && (e->ty == to || (e->ty->is_scalar() && e->kind != ExprKind::FuncRef)))
         return e->ty == to ? e : un(ExprKind::Cast, to, e);
     if (e->ty->bf_of && e->ty != to && same_type(e->ty, to)) [[unlikely]]
@@ -1307,6 +1309,7 @@ bool Parser::lvalue_operand(const Expr* e) {
 }
 
 Expr* Parser::convert_arg(Expr* e, Type* to) {
+    e = atomic_value(e);
     if (comma_func_ref(e)) [[unlikely]]
         return comma(e->a, convert_arg(e->b, to));
     if (sfinae_ && fp_down(e->ty, unref(to))) return sfinae_fails(), e;
@@ -1437,6 +1440,7 @@ Expr* Parser::convert_arg(Expr* e, Type* to) {
             return comma(init, addr_of(var_ref(t, e->loc)));
         }
         if (base->is_aggregate() && !e->is_lvalue()) return addr_of(materialize(e));
+        if (!to->copy_in) unfold_arms(e, base);
         if (cxx() && !to->copy_in && !e->is_lvalue() && base->is_scalar() && same_type(e->ty, base)
             && designates_lvalue(e))
             return addr_of(e);
@@ -1453,7 +1457,7 @@ Expr* Parser::convert_arg(Expr* e, Type* to) {
                     || (cxx() && !to->copy_in && (to->rref || ((to->pcv | base->cv) & Type::cv_const)) && !same_type(e->ty, base))))
             || (cxx() && arith && e->ty->is_scalar() && e->ty->kind != base->kind
                 && !(e->ty->is_integer() || e->ty->kind == TypeKind::Float || e->ty->kind == TypeKind::Double));
-        if (Var* v = convert ? nullptr : folded_object(e); v && same_type(Types::unqual(base), Types::unqual(v->ty)))
+        if (Var* v = convert ? nullptr : folded_object(e); v && same_type(Types::unqual(base), Types::unqual(unref(v->ty))))
             return addr_of(use_var(v, e->loc));
         if (!e->is_lvalue() || convert) {
             Var* t = new_temp(base, e->loc);
@@ -1482,14 +1486,25 @@ Expr* Parser::promote_vararg(Expr* e) {
 
 Var* Parser::folded_object(Expr* e) {
     Var* v = e->kind == ExprKind::Int ? e->var : nullptr;
-    if (!cxx() || !v || !v->const_init || v->is_temp || !same_type(Types::unqual(e->ty), Types::unqual(v->ty)))
+    if (!cxx() || !v || !v->const_init || v->is_temp || !same_type(Types::unqual(e->ty), Types::unqual(unref(v->ty))))
         return nullptr;
     if (v->global) return v->has_init ? v : nullptr;
     if (fn_ && contains(fn_->locals, v)) return v;
     return fn_ && !lambdas_.empty() && fn_ == lambdas_.back()->fn && can_capture(v, lambdas_.size() - 1) ? v : nullptr;
 }
 
+void Parser::unfold_arms(Expr* e, Type* bound) {
+    if (!cxx() || e->kind != ExprKind::Cond || in_runtime() || !same_type(Types::unqual(e->b->ty), Types::unqual(e->c->ty))
+        || !same_type(Types::unqual(e->ty), Types::unqual(bound)))
+        return;
+    Var *b = folded_object(e->b), *c = folded_object(e->c);
+    if (!(b || designates_lvalue(e->b)) || !(c || designates_lvalue(e->c))) return;
+    if (b) e->b = use_var(b, e->b->loc);
+    if (c) e->c = use_var(c, e->c->loc);
+}
+
 Expr* Parser::materialize(Expr* e) {
+    unfold_arms(e, e->ty);
     Expr* last = comma_last(e);
     if (last->is_lvalue() || (last->kind == ExprKind::Str && cxx()))
         return e;
@@ -1510,6 +1525,7 @@ Expr* Parser::materialize(Expr* e) {
 }
 
 Expr* Parser::condition(Expr* e) {
+    e = atomic_value(e);
     if (is_cplx(e->ty))
         return cplx_binary(ExprKind::Ne, e, int_lit(0, int_type, e->loc), e->loc);
     if (is_sf(e->ty)) return sf_binary(ExprKind::Ne, e, sf_const(e->ty, {}, e->loc), e->loc);

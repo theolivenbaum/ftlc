@@ -1,0 +1,16 @@
+A1
+copy 11 1
+in 11
+~A11 0
+~A1 0
+A2
+in 2
+~A2 0
+~Thrower 2
+~Thrower 1
+~Thrower 0
+caught 5
+A7
+~Del
+~A7 1
+caught 1
