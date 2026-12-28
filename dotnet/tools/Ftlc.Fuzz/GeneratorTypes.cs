@@ -17,9 +17,9 @@ public sealed partial class Generator
 
     private bool _types;
 
-    private Node Extra(Scope s) => _r.Next(_c23 ? 13 : 10) switch
+    private Node Extra(Scope s) => _r.Next(_c23 ? 15 : 12) switch
     {
-        0 => Union(s), 1 => Links(s), 2 => Labels(s), 3 => LongDouble(s), 4 or 5 => Vectors(s), 6 or 7 => Guards(s), 8 or 9 => Recursion(s), _ => BitInts(s),
+        0 => Union(s), 1 => Links(s), 2 => Labels(s), 3 => LongDouble(s), 4 or 5 => Vectors(s), 6 or 7 => Guards(s), 8 or 9 => Recursion(s), 10 or 11 => Pressure(s), _ => BitInts(s),
     };
 
     private Node Block(string head, int steps, Func<Node> step, string tail)

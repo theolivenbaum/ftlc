@@ -191,7 +191,7 @@ public sealed class Simplify(Function f)
         Op.And when depth < 4 => Zeros(i.A!, depth + 1) | Zeros(i.B!, depth + 1),
         Op.Or or Op.Xor when depth < 4 => Zeros(i.A!, depth + 1) & Zeros(i.B!, depth + 1),
         Op.Shl when i.B!.IsConst => (1ul << (int)(i.B.Imm & (i.Ty == Ty.I64 ? 63 : 31))) - 1,
-        _ => i.Ty == Ty.I32 ? ~(ulong)Max(i) : 0,
+        _ => i.Ty == Ty.I32 ? ~(ulong)Fill(Max(i)) : 0,       // (a bound, not a mask: 6 can be 1)
     };
 
     /// <summary>A value that agrees with this one in some bits, and takes less to compute.</summary>
