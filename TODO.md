@@ -12,8 +12,10 @@
   unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
   a function after every pass
 - [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`, `reassoc`,
-  `narrow`, math functions of constants, profiles, alignment of loops. Against the original, `nqueens` lacks values that are saved
-  only around the inner loops (the allocator reloads, it does not move spills outwards)
+  `narrow`, math functions of constants, profiles. Alignment of loops was tried and brought nothing. Against the original, `nqueens`
+  lacks values that are saved only around the inner loops (a value in a slot is stored where it is made)
+- [x] Registers for parts of a value's life, estimated block frequencies, rare blocks behind the rest, tail calls (x86-64)
+- [ ] Tail calls and registers for parts of a life on ARM64; parsing in parallel
 - [x] Sums and products of recursive calls as loops, constants of loops in registers, ranges of counters from the exit test
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
