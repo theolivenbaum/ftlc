@@ -24,17 +24,38 @@ public sealed partial class Parser
 
     private NameRef PeekName(bool typename = false)
     {
-        int save = _i;
+        if (Peeked(typename)) { if (!_peeked.Same) _dummies++; return _peeked.R!; }
+        int save = _i, dummies = _dummies;
         bool peeking = _peeking;
         _peeking = true;
         try
         {
             NameRef r = ReadName(true, typename);
             // A variable or function hides the class of the same name.
-            if (!typename && r.S is { Tag: not null, Kind: not (SK.Type or SK.Tag or SK.Template) }) r.Ty = null;
+            bool hides = !typename && r.S is { Tag: not null, Kind: not (SK.Type or SK.Tag or SK.Template) };
+            if (hides) r.Ty = null;
+            _peeked = (_t, save, typename, _pat, _noGt, _scope, Sym.Changes, !hides && _dummies == dummies, r);
             return r;
         }
         finally { _i = save; _peeking = peeking; }
+    }
+
+    /// <summary>The name that was looked at last. Without it, each level of nested template arguments would be read several times: to tell
+    /// what it is, and then for good.</summary>
+    private (Token[]? T, int I, bool Typename, bool Pat, bool NoGt, Scope? In, int Changes, bool Same, NameRef? R) _peeked;
+    private int _dummies;
+
+    private bool Peeked(bool typename) => _peeked.I == _i && _peeked.T == _t && _peeked.Typename == typename && _peeked.Pat == _pat && _peeked.NoGt == _noGt && _peeked.In == _scope && _peeked.Changes == Sym.Changes;
+
+    /// <summary>ReadName(true), right after a look at the name.</summary>
+    private NameRef ReadTypeName(bool typename = false)
+    {
+        if (!Peeked(typename) || !(_peeked.Same || _peeking)) return ReadName(true, typename);
+        if (!_peeked.Same) _dummies++;
+        NameRef r = _peeked.R!;
+        _peeked = default;
+        _i = r.End;
+        return r;
     }
 
     // Looking ahead: a pack that is not expanded is no error yet.
@@ -46,7 +67,7 @@ public sealed partial class Parser
     private Sym Element(Sym s)
     {
         if (s.Kind != SK.Pack) return s;
-        if (s.Cur < 0) { if (_pat) return s; if (_peeking) return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = CType.Void, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
+        if (s.Cur < 0) { if (_pat) return s; if (_peeking) { _dummies++; return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = CType.Void, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; } throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
         if (s.SElems != null) return s.SElems[s.Cur];
         if (s.VElems != null) return new Sym { Kind = SK.Var, V = s.VElems[s.Cur], Name = s.Name, Owner = s.Owner, User = true };
         return ArgSym(s.Elems![s.Cur], s);
@@ -119,7 +140,7 @@ public sealed partial class Parser
                 Advance();
                 r.Dtor = true;
                 r.Name = K == Tok.Ident ? _t[_i].Sym : 0;
-                if (XKw == Kw.Decltype || cls == null || !IsClass(cls)) { NameRef q = ReadName(true); r.ConvTy = q.Ty; }
+                if (XKw == Kw.Decltype || cls == null || !IsClass(cls)) { NameRef q = ReadTypeName(); r.ConvTy = q.Ty; }
                 else { Advance(); if (K == Tok.Lt) { _i = SkipAngles(_i) - 1; Advance(); } }
                 r.In = at;
                 r.Name = N("~");

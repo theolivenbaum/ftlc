@@ -43,7 +43,7 @@ public sealed partial class Inliner
             foreach (Inst i in f.Entry.Insts)
                 if (i.Op == Op.Arg && k[(int)i.Imm] is { Op: not Op.Arg } c)
                 {
-                    (i.Op, i.Imm, i.Fn) = (c.Op, c.Imm, c.Fn);
+                    (i.Op, i.Imm, i.Fn, i.Nsw, i.Mem, i.Signed) = (c.Op, c.Imm, c.Fn, false, default, false);
                     any = true;
                 }
             if (any) Optimizer.Clean(f);
@@ -83,17 +83,20 @@ public sealed partial class Inliner
     private void Itself(Function f)
     {
         if (f.Source.NoInline || f.Source.Runtime || f.NoPromote || f.HasLabels) return;
-        for (int round = 0; round < 2; round++)
+        for (int round = 0; round < 3; round++)
         {
             int size = Size(f);
-            if (size > SelfLimit) return;
+            if (size > (round < 2 ? SelfLimit : SelfGrown)) return;
             var self = new List<Inst>();
+            bool plain = true;          // computes only: nothing that could be done once is done again at each level
             foreach (Block b in f.Blocks)
                 foreach (Inst i in b.Insts)
                     if (i.Op == Op.Alloca) return;
+                    else if (i.Op is Op.Load or Op.Store || i.Op == Op.Call && i.Fn != f.Source || i.WritesMemory && i.Op != Op.Call) plain = false;
                     else if (i.Op == Op.Call && i.Fn == f.Source && Matches(i, f)) self.Add(i);
-            if (self.Count is 0 or > 2 || size * (1 + self.Count) > SelfGrown) return;
+            if (self.Count is 0 or > 2 || size * (1 + self.Count) > (plain && self.Count == 1 ? 2 * SelfGrown : SelfGrown) || round == 2 && !(plain && self.Count == 1)) return;
             Function g = Copy(f);
+            Number(g);
             foreach (Inst c in self) Expand(f, c, g);
             f.ResolveAll();
             f.Rebuild();
@@ -109,12 +112,14 @@ public sealed partial class Inliner
     private void Guards(Function f)
     {
         if (f.HasLabels) return;
-        List<(Inst Call, int Side)>? sites = null;
+        List<(Inst Call, int Side)> sites = [], easy = [];
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Call && i.Fn is { NoInline: false } fn && _by.TryGetValue(fn, out Function? g) && Matches(i, g) && Guard(g) is >= 0 and var side)
-                    (sites ??= []).Add((i, side));
-        if (sites == null || sites.Count > 8) return;
+                if (i.Op == Op.Call && i.Fn is { NoInline: false } fn && _by.TryGetValue(fn, out Function? g) && (g == f || Done(g, f)) && Matches(i, g) && Guard(g, out int length) is >= 0 and var side)
+                    (length <= 1 ? easy : sites).Add((i, side));
+        // (A comparison with zero, as free() begins, is hardly longer than the call.)
+        if (sites.Count > 8) sites = easy; else sites.AddRange(easy);
+        if (sites.Count == 0 || sites.Count > 100) return;
         // Copied first: the function may be the one that calls.
         var shapes = new Dictionary<Func, Function>();
         foreach (var (c, _) in sites) if (!shapes.ContainsKey(c.Fn!)) shapes[c.Fn!] = c.Fn == f.Source ? Copy(f) : _by[c.Fn!];
@@ -177,13 +182,14 @@ public sealed partial class Inliner
     }
 
     /// <summary>The side of the first test on which the function returns at once; -1: there is none.</summary>
-    private static int Guard(Function g)
+    private static int Guard(Function g, out int all)
     {
+        all = 0;
         if (g.NoPromote || g.HasLabels || g.Entry.Term is not { Op: Op.CondBr } t || !Plain(g.Entry, out int n) || n > GuardSize) return -1;
         for (int side = 0; side < 2; side++)
         {
             Block b = t.Targets![side];
-            int all = n;
+            all = n;
             for (int steps = 0; steps < 4 && Plain(b, out int m); steps++)
             {
                 if ((all += m) > GuardSize) break;
@@ -199,7 +205,7 @@ public sealed partial class Inliner
             n = 0;
             foreach (Inst i in b.Insts)
             {
-                if (i.Op is Op.Const or Op.FConst or Op.Arg or Op.Phi || i.IsTerm) continue;
+                if (i.Op is Op.Const or Op.FConst or Op.GlobalAddr or Op.FuncAddr or Op.Arg or Op.Phi || i.IsTerm) continue;
                 if (!i.IsPure && !(i.Op == Op.Load && !i.Volatile)) return false;
                 n++;
             }

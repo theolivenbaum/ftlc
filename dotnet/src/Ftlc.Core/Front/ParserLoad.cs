@@ -186,7 +186,7 @@ public sealed partial class Parser
             v.Ty = t;
             v.Data = _data;
             v.Relocs.Clear();
-            v.Relocs.AddRange(_relocs);
+            v.NewRelocs.AddRange(_relocs);
         }
 
         /// <summary>One element for each file.</summary>

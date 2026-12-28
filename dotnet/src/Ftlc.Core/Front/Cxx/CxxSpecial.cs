@@ -513,7 +513,7 @@ public sealed partial class Parser
         v.Runtime = false;
         v.Data = d;
         tables[key] = v;
-        v.Relocs.Add(new Reloc(8, TypeInfoOf(c, pos), null, 0));
+        v.NewRelocs.Add(new Reloc(8, TypeInfoOf(c, pos), null, 0));
         for (int k = 0; k < slots.Count; k++)
         {
             var (f, at) = Overrider(c, s, off, slots[k], full, start);
@@ -522,7 +522,7 @@ public sealed partial class Parser
             else if (f.X.Pure && !f.X.Body.Has && !f.HasBody) { t = LibFunc("__ftl_pure_virtual", pos); at = off; }
             else t = f;
             t = Thunk(t, at - off, f.X.Dtor || t != f ? null : RetFix(slots[k], f), pos);
-            v.Relocs.Add(new Reloc(16 + 8 * k, null, t, 0, Slot: SlotKey(s, k)));
+            v.NewRelocs.Add(new Reloc(16 + 8 * k, null, t, 0, Slot: SlotKey(s, k)));
         }
         return v;
     }
@@ -638,9 +638,9 @@ public sealed partial class Parser
         {
             var (s, off, vb) = slots[k];
             long real = vb == null ? at + off : VOffset(fx, vb) + off - VOffset(x, vb);
-            v.Relocs.Add(new Reloc(8 * k, TableOf(cls, s, real, pos, full, at), null, 16));
+            v.NewRelocs.Add(new Reloc(8 * k, TableOf(cls, s, real, pos, full, at), null, 16));
         }
-        for (int k = 0; k < more.Count; k++) v.Relocs.Add(new Reloc(8 * (slots.Count + k), PartList(full, more[k].Ty, at + more[k].Offset, pos), null, 0));
+        for (int k = 0; k < more.Count; k++) v.NewRelocs.Add(new Reloc(8 * (slots.Count + k), PartList(full, more[k].Ty, at + more[k].Offset, pos), null, 0));
         return v;
     }
 
@@ -715,10 +715,10 @@ public sealed partial class Parser
         BitConverter.TryWriteBytes(d.AsSpan(16), (long)e.Count);
         Var s = MakeString([.. System.Text.Encoding.UTF8.GetBytes(name), 0], CType.Char, pos).V!;
         s.Used = true;
-        v.Relocs.Add(new Reloc(0, s, null, 0));
+        v.NewRelocs.Add(new Reloc(0, s, null, 0));
         for (int k = 0; k < e.Count; k++)
         {
-            v.Relocs.Add(new Reloc(24 + 24 * k, e[k].T, null, 0));
+            v.NewRelocs.Add(new Reloc(24 + 24 * k, e[k].T, null, 0));
             BitConverter.TryWriteBytes(d.AsSpan(24 + 24 * k + 8), e[k].Off);
             BitConverter.TryWriteBytes(d.AsSpan(24 + 24 * k + 16), e[k].Flags);
         }

@@ -120,6 +120,7 @@ public static class LoopPasses
                 }
             }
         }
+        alias.Done();
         return any;
     }
 
@@ -221,6 +222,7 @@ public static class LoopPasses
         if (!any) return false;
         f.Rebuild();
         foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
+        alias.Done();
         return any;
     }
 

@@ -26,8 +26,8 @@ public sealed class Alias
 
     private int[] _cls;                     // by Id; 0: could be anything
     private long[] _off;            // from the start of the object; Unknown
-    private readonly List<byte> _escapes = [Escapes];
-    private readonly List<Inst?> _base = [null];
+    private List<byte> _escapes;
+    private List<Inst?> _base;
 
     /// <summary>With <paramref name="args"/> every pointer parameter counts as an object of its own, to see what happens to it.</summary>
     public Alias(Function f, bool args = false)
@@ -36,8 +36,10 @@ public sealed class Alias
         int n = 0;
         foreach (Block b in f.Blocks) n += b.Insts.Count;
         _count = n;
-        (_cls, _off) = _spare is { } old && old.Cls.Length >= n ? old : (new int[n + n / 4], new long[n + n / 4]);
+        (_cls, _off, _escapes, _base) = _spare ?? ([], [], [], []);
+        if (_cls.Length < n) (_cls, _off) = (new int[n + n / 4], new long[n + n / 4]);
         _spare = null;
+        if (_base.Count == 0) { _escapes.Add(Escapes); _base.Add(null); }
         bool[]? diff = null, notClass = null;
         var phis = new List<Inst>();
         Dictionary<Var, int>? globals = null;
@@ -125,14 +127,14 @@ public sealed class Alias
     }
 
     // Of an earlier one on this thread.
-    [ThreadStatic] private static (int[] Cls, long[] Off)? _spare;
+    [ThreadStatic] private static (int[] Cls, long[] Off, List<byte> Escapes, List<Inst?> Base)? _spare;
     private readonly int _count;
 
     /// <summary>For one that is not used any more: the next one takes its arrays.</summary>
     public void Done()
     {
-        _spare = (_cls, _off);
-        (_cls, _off) = ([], []);
+        _spare = (_cls, _off, _escapes, _base);
+        (_cls, _off, _escapes, _base) = ([], [], [], []);
     }
 
     private int New(Inst b, byte escapes)

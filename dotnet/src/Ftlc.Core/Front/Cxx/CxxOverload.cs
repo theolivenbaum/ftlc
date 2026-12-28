@@ -238,8 +238,6 @@ public sealed partial class Parser
         if (f.X.AutoRet) throw Err(P, $"use of '{Pretty(f)}' before deduction of 'auto'");
     }
 
-    public static string PrettyName(Func f) => f.X?.Pretty ?? f.Name;
-
     private string Pretty(Func f)
     {
         FuncInfo? x = f.X;

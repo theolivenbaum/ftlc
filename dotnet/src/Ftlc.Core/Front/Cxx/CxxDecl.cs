@@ -98,7 +98,7 @@ public sealed partial class Parser
                 if (TypeBuiltin(_i) is > 0 and int tb) { ty = BuiltinType(tb, pos); continue; }
                 if (!typeOnly && IsConstructorName(member)) { s.NoType = true; break; }
                 int at = _i;
-                NameRef r = ReadName(true);
+                NameRef r = ReadTypeName();
                 if (r.IsConcept && (XKw == Kw.Auto || XKw == Kw.Decltype))
                 {
                     // Concept auto
@@ -203,7 +203,7 @@ public sealed partial class Parser
                 {
                     if (have) goto done;
                     Advance();
-                    NameRef r = ReadName(true, typename: true);
+                    NameRef r = ReadTypeName(typename: true);
                     if (r.CtadOf != null) { s.Ctad = r.CtadOf; ty = new CType(TypeKind.Auto) { X = new CxxType { Tmpl = r.CtadOf } }; s.Auto = true; continue; }
                     ty = r.Ty ?? throw Err(pos, $"no type named '{_names.Name(r.Name)}'" + (r.In != null ? $" in '{ScopeText(r.In).TrimEnd(':')}'" : ""));
                     continue;
@@ -362,6 +362,7 @@ public sealed partial class Parser
     private CType TypeId()
     {
         XSpec s = XSpecifiers(typeOnly: true);
+        if (K is Tok.Gt or Tok.Comma or Tok.RParen or Tok.Ellipsis or Tok.Semi) return s.Ty;        // (Nearly always.)
         var d = new XDecl { Abstract = true };
         Scope at = _scope;
         CType t = XDeclarator(s.Ty, d);
@@ -1602,7 +1603,7 @@ public sealed partial class Parser
     private List<Var> MakeParams(Func f, XDecl d)
     {
         var l = new List<Var>();
-        Dictionary<int, Sym>? map = d.ParamScope!.Map;
+        SymMap? map = d.ParamScope!.Map;
         var at = new Dictionary<int, int>();
         foreach (XParam p in d.Params!)
         {
@@ -1684,7 +1685,7 @@ public sealed partial class Parser
                 o.Inline = s.Inline || s.Constexpr;
                 o.Static = s.Static;
                 Redeclare(o, s, d);
-                if (!s.Static && !InAnonymous(to)) o.X.Pretty = LinkName(o, to, c);
+                if (!s.Static && !InAnonymous(to)) o.X.PrettyIn = to;
                 return o;
             }
         Func f = NewFn(d.Name, t, d.Pos, s, _scope, null);
@@ -1699,14 +1700,16 @@ public sealed partial class Parser
         if (!_lib) { y.User = true; y.Hidden = false; }
         visible?.Put(d.Name, y);
         if (c || to.Root || _lib) { if (_prog.Runtime.TryGetValue(f.Name, out Func? r) && !s.Static) { if (c || SameC(r.Ty, t)) f.Fallback = r; if (f.Fallback is { NoReturn: true }) f.NoReturn = true; } }
-        if (!s.Static && !InAnonymous(to)) x.Pretty = LinkName(f, to, c);
-        if (to.Root && !_lib && f.Name == "main") { x.Pretty = "main"; }
+        if (!s.Static && !InAnonymous(to)) x.PrettyIn = to;
+        if (to.Root && !_lib && f.Name == "main") x.PrettyIn = null;
         return f;
     }
 
     private static bool InAnonymous(Scope? s) { for (; s != null; s = s.Parent) if (s.Kind == ScopeKind.Namespace && !s.Root && s.Name.Length == 0) return true; return false; }
 
-    private string LinkName(Func f, Scope to, bool c) => c ? f.Name : ScopeText(to) + f.Name + "(" + string.Join(",", f.Ty.Params.Select(TypeText)) + (f.Ty.Variadic ? "..." : "") + ")";
+    /// <summary>With its scope and parameters, if another file could name it.</summary>
+    public static string PrettyName(Func f) => f.X is not { PrettyIn: { } to } x || x.CLinkage ? f.Name
+        : ScopeText(to) + f.Name + "(" + string.Join(",", f.Ty.Params.Select(TypeText)) + (f.Ty.Variadic ? "..." : "") + ")" + (x.Args != null ? ArgsText(x.Args) : "");
 
     /// <summary>The same function as far as C tells: wchar_t is an int there.</summary>
     private static bool SameC(CType a, CType b)

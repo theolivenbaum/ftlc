@@ -158,7 +158,7 @@ public sealed partial class Parser
             foreach (var (name, s) in outer.Map)
                 if (s.Kind == SK.Var && s.V != null) inner.Put(name, new Sym { Kind = SK.Var, V = Copy(s.V), User = s.User });
                 else if (s.VElems != null) inner.Put(name, new Sym { Kind = SK.Pack, VElems = [.. s.VElems.Select(Copy)], User = s.User });
-                else (inner.Map ??= [])[name] = s;
+                else (inner.Map ??= new())[name] = s;
         FnState state = _state!;
         var co = new CoState { P = promise, Actor = actor, H = h, Promise = InFrame(at, promise), Body = user, Params = inner };
         List<Var> ps = f.Params;

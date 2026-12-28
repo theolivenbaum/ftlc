@@ -199,5 +199,15 @@ public sealed class Assembler
         Int32(0);
     }
 
+    /// <summary>To another function, which returns to the caller of this one.</summary>
+    public void Jump(Front.Func f)
+    {
+        Byte(0xE9);
+        Relocs.Add(new CodeReloc { At = Pos, Kind = RelocKind.Call, Fn = f });
+        Int32(0);
+    }
+
+    public void JumpR(int r) { Rex(false, 0, 0, r); Byte(0xFF); Byte(0xE0 | r & 7); }
+
     public void CallR(int r) { Rex(false, 0, 0, r); Byte(0xFF); Byte(0xD0 | r & 7); }
 }

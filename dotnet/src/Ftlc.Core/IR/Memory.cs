@@ -66,6 +66,7 @@ public static class Memory
                 (dead ??= []).Add(p);
             }
         }
+        alias.Done();
         return any;
     }
 

@@ -146,8 +146,43 @@ public sealed class Simplify(Function f)
         Op.Or or Op.Xor when i.Ty == Ty.I32 && depth < 4 => Fill(Max(i.A!, depth + 1) | Max(i.B!, depth + 1)),
         Op.Shr when i.Ty == Ty.I32 && i.B!.IsConst => uint.MaxValue >> (int)(i.B.Imm & 31),
         Op.Select when i.Ty == Ty.I32 && depth < 4 => Math.Max(Max(i.B!, depth + 1), Max(i.C!, depth + 1)),
+        Op.Arg when i.Extended && !i.Signed => i.Mem == Mem.I8 ? 0xFFu : 0xFFFF,
+        Op.Phi when i.Ty == Ty.I32 && depth < 3 => Joined(i, depth + 1),
         _ => uint.MaxValue,
     };
+
+    /// <summary>The bound of all that phis which lead to each other are given from outside.</summary>
+    private static uint Joined(Inst phi, int depth)
+    {
+        const int Limit = 12;
+        List<Inst> all = _phis ??= [];
+        int from = all.Count;
+        if (from > 4 * Limit) return uint.MaxValue;
+        all.Add(phi);
+        uint max = 0;
+        bool bits = false;
+        for (int k = from; k < all.Count && max <= 0xFFFF; k++)
+        {
+            // What a loop gathers bit by bit is no wider than its parts.
+            Inst at = all[k];
+            int count = at.Op == Op.Phi ? at.Args!.Length : 2;
+            bits |= at.Op != Op.Phi;
+            for (int n = 0; n < count; n++)
+            {
+                Inst a = (at.Op == Op.Phi ? at.Args![n] : n == 0 ? at.A! : at.B!).Resolve();
+                if (a.Op is not (Op.Phi or Op.Or or Op.Xor)) max = Math.Max(max, Max(a, depth));
+                else if (all.IndexOf(a, from) < 0)
+                {
+                    if (all.Count - from == Limit) max = uint.MaxValue; else all.Add(a);
+                }
+                if (max > 0xFFFF) break;        // (Not worth the search; the rest was not looked at.)
+            }
+        }
+        all.RemoveRange(from, all.Count - from);
+        return max > 0xFFFF ? uint.MaxValue : bits ? Fill(max) : max;
+    }
+
+    [ThreadStatic] private static List<Inst>? _phis;
 
     /// <summary>Bits that are zero for sure.</summary>
     private static ulong Zeros(Inst i, int depth = 0) => i.Op switch
@@ -191,6 +226,7 @@ public sealed class Simplify(Function f)
             Op.SExt8 => bits >= 8,
             Op.SExt16 => bits >= 16,
             Op.Load when i.Signed => i.Mem == Mem.I8 ? bits >= 8 : i.Mem == Mem.I16 && bits >= 16,
+            Op.Arg when i.Extended && i.Signed => bits >= (i.Mem == Mem.I8 ? 8 : 16),
             _ => Max(i) < 1u << (bits - 1),
         };
 
@@ -448,6 +484,7 @@ public sealed class Simplify(Function f)
             case Op.Load: return Load(i, a!);
             case Op.Store:
                 if (a is { Op: Op.Add, B.IsConst: true } && Fits(i.Imm + a.B!.Imm)) { i.A = a.A; i.Imm += a.B.Imm; _changed = true; }
+                Offset(i);
                 // The low bits are all that is stored.
                 if (i.Mem is Mem.I8 && b!.Op is Op.SExt8 or Op.ZExt8 or Op.SExt16 or Op.ZExt16) { i.B = b.A; _changed = true; }
                 if (i.Mem is Mem.I16 && b!.Op is Op.SExt16 or Op.ZExt16) { i.B = b.A; _changed = true; }
@@ -524,6 +561,7 @@ public sealed class Simplify(Function f)
         if (eq && c == 0 && (a.IsCmp || a.Op is Op.FEq or Op.FNe))
             return i.Op == Op.Ne ? a : Become(i, Invert(a.Op), a.A, a.B);
         if (i.Op == Op.Ne && c == 0 && a.IsFCmp) return a;
+        if (i.Op == Op.Ne && c == 0 && a is { Ty: Ty.I32, Op: Op.Or or Op.Xor or Op.And or Op.Select or Op.Phi } && Max(a) <= 1) return a;
         if (eq && c is 1 && Max32(a) <= 1) return Become(i, i.Op == Op.Eq ? Op.Ne : Op.Eq, a, C(a.Ty, 0));
         if (a.Op is Op.SExt)
         {
@@ -708,6 +746,21 @@ public sealed class Simplify(Function f)
 
     // ---- memory, control ----
 
+    /// <summary>x[n + 1]: the 1 belongs to the offset.</summary>
+    private void Offset(Inst i)
+    {
+        if (!Late || i.A is not { Op: Op.Add } a) return;
+        for (int side = 0; side < 2; side++)
+        {
+            var (p, q) = side == 0 ? (a.A!, a.B!) : (a.B!, a.A!);
+            if (q is not { Op: Op.Shl, B: { IsConst: true, Imm: >= 1 and <= 3 and var k }, A: { Op: Op.Add, B: { IsConst: true, Imm: var c } } n } || !Fits(c) || !Fits(i.Imm + (c << (int)k))) continue;
+            i.A = New(Op.Add, Ty.I64, p, New(Op.Shl, Ty.I64, n.A, q.B));
+            i.Imm += c << (int)k;
+            _changed = true;
+            return;
+        }
+    }
+
     private Inst Load(Inst i, Inst a)
     {
         if (a is { Op: Op.Add, B.IsConst: true } && Fits(i.Imm + a.B!.Imm))
@@ -716,6 +769,7 @@ public sealed class Simplify(Function f)
             i.A = a.A;
             _changed = true;
         }
+        Offset(i);
         if (i.A!.Op == Op.GlobalAddr && Summaries.Read(i) is { } v)
         {
             v.Block = _b;

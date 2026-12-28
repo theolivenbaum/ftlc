@@ -8,7 +8,7 @@ namespace Ftlc.IR;
 public static class Summaries
 {
     /// <summary>A function's effects as its callers see them; its callees come first, else they are taken for the worst.</summary>
-    public static void Of(Function f)
+    public static Summary Of(Function f)
     {
         var s = new Summary { Writes = false, Reads = false, Ends = true };
         var alias = new Alias(f, args: true);
@@ -47,7 +47,8 @@ public static class Summaries
                         }
                         break;
                 }
-        f.Source.Sum = s;
+        alias.Done();
+        return s;
 
         void Read(Inst? p)
         {

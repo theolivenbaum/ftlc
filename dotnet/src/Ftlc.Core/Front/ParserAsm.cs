@@ -817,7 +817,7 @@ public sealed partial class Parser
                 {
                     if (r.Section.Place == null) continue;
                     if (r.Kind != 'q') throw Unsupported(t.Pos, $"a reference to '{r.Name}' in data that is not 8 bytes");
-                    ((Var)r.Section.Place).Relocs.Add(new Reloc(r.At, to as Var, to as Func, add));
+                    ((Var)r.Section.Place).NewRelocs.Add(new Reloc(r.At, to as Var, to as Func, add));
                     continue;
                 }
                 relocs.Add(new CodeReloc

@@ -146,10 +146,6 @@ public sealed class Profile
         }
     }
 
-    /// <summary>How often a block runs, for each time that the function does: measured, or guessed from the loops around it.</summary>
-    public static double Frequency(Function f, Block b) => f.Profiled && b.Count >= 0 && f.Entry.Count > 0
-        ? Math.Max((double)b.Count / f.Entry.Count, 1.0 / 64) : Math.Pow(8, Math.Min(b.LoopDepth, 8));
-
     /// <summary>Puts what never ran behind the rest. After <see cref="Function.Dominators"/>; the order stays one in which what dominates comes first.</summary>
     public static void ColdLast(Function f)
     {

@@ -15,26 +15,37 @@ public enum Quals : byte { None = 0, Const = 1, Volatile = 2, Atomic = 4, Restri
 
 public sealed class CType
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Var? VlaCount;
+        public EnumDef? Enum;
+        public CType? RefTy;
+        public CType? RRefTy;
+        public int OwnAlign;
+        public CType? Ptr, Complex;
+        public CType?[]? Quals;
+        public Dictionary<long, CType>? Vectors;
+    }
+    private Rest? _more;
     public TypeKind Kind;
     public Quals Q;
     private readonly int _size, _align;
     public CType? Base;             // pointee, element, result
     public long Count = -1;         // of an array; -1: not known (yet)
-    public Var? VlaCount;           // of a variable-length array: a local that holds the element count
+    public Var? VlaCount { get => _more != null ? _more.VlaCount : default; set { if (_more != null || value != null) (_more ??= new()).VlaCount = value; } }           // of a variable-length array: a local that holds the element count
     public CType[] Params = [];
     public bool Variadic, NoProto;
     public bool OldStyle;           // of a definition f(a, b) int a, b; {...}: calls convert nothing, as without a prototype
     public StructDef? Struct;
-    public EnumDef? Enum;
+    public EnumDef? Enum { get => _more != null ? _more.Enum : default; set { if (_more != null || value != null) (_more ??= new()).Enum = value; } }
     public CType Unq;               // without qualifiers
     public CxxType? X;              // what only C++ types have
-    internal CType? RefTy, RRefTy;
+    internal CType? RefTy { get => _more != null ? _more.RefTy : default; set { if (_more != null || value != null) (_more ??= new()).RefTy = value; } }
+    internal CType? RRefTy { get => _more != null ? _more.RRefTy : default; set { if (_more != null || value != null) (_more ??= new()).RRefTy = value; } }
     public int Bits;                // of a _BitInt; 0: another type
     public byte Variant;            // 1: _Float32, _Float32x or _Float64x; 2: _Float64; 0: the type without that name
-    public int OwnAlign;            // of a typedef with an alignment of its own; 0: the kind's
-    private CType? _ptr, _complex;
-    private CType?[]? _quals;
-    private Dictionary<long, CType>? _vectors;
+    public int OwnAlign { get => _more != null ? _more.OwnAlign : default; set { if (_more != null || value != 0) (_more ??= new()).OwnAlign = value; } }            // of a typedef with an alignment of its own; 0: the kind's
 
     public CType(TypeKind kind, int size = 0, int align = 1) { Kind = kind; _size = size; _align = align; Unq = this; }
 
@@ -83,7 +94,7 @@ public sealed class CType
     public bool Const => (Q & Quals.Const) != 0;
     public bool Volatile => (Q & Quals.Volatile) != 0;
 
-    public CType Ptr => _ptr ??= new CType(TypeKind.Ptr, Target.Current.PtrSize, Target.Current.PtrSize) { Base = this };
+    public CType Ptr => _more?.Ptr ?? ((_more ??= new()).Ptr = new CType(TypeKind.Ptr, Target.Current.PtrSize, Target.Current.PtrSize) { Base = this });
 
     public CType With(Quals q)
     {
@@ -94,8 +105,8 @@ public sealed class CType
         if (Kind == TypeKind.Func) return this;
         if (OwnAlign != 0 && Kind != TypeKind.Array) return Unq.With(q).WithAlign(OwnAlign);
         CType u = Unq;
-        u._quals ??= new CType?[16];
-        return u._quals[(int)q] ??= new CType(Kind, _size, _align)
+        CType?[] quals = (u._more ??= new()).Quals ??= new CType?[16];
+        return quals[(int)q] ??= new CType(Kind, _size, _align)
         {
             Base = u.Base, Count = u.Count, Params = u.Params, Variadic = u.Variadic, Struct = u.Struct, Enum = u.Enum, X = u.X, Q = q, Unq = u, Bits = u.Bits, Variant = u.Variant,
         };
@@ -114,17 +125,17 @@ public sealed class CType
     }
 
     /// <summary>The complex type of this real one.</summary>
-    public CType Complex => Unq._complex ??= new CType(TypeKind.Complex, 2 * (int)Size, Unq.Align) { Base = Unq };
+    public CType Complex => (Unq._more ??= new()).Complex ??= new CType(TypeKind.Complex, 2 * (int)Size, Unq.Align) { Base = Unq };
 
     public CType VectorOf(long n)
     {
         CType e = Unq;
         lock (e)
         {
-            e._vectors ??= [];
-            if (e._vectors.TryGetValue(n, out CType? t)) return t;
+            Dictionary<long, CType> vectors = (e._more ??= new()).Vectors ??= [];
+            if (vectors.TryGetValue(n, out CType? t)) return t;
             int size = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(e.Size * n));
-            return e._vectors[n] = new CType(TypeKind.Vector, size, size) { Base = e, Count = n };
+            return vectors[n] = new CType(TypeKind.Vector, size, size) { Base = e, Count = n };
         }
     }
 
@@ -250,36 +261,62 @@ public sealed class EnumDef { public string Name = "<anonymous>"; public CType U
 
 public sealed class Var
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public int Align;
+        public Expr? Init;
+        public Expr? Value;
+        public Var? Shadow;
+        public byte[]? Data;
+        public Var? Fallback;
+        public object? Gate;
+        public Expr? Place;
+        public string? Label;
+        public string? AliasName;
+        public string? Section;
+        public Var? AliasTo;
+        public Var? Host;
+        public long HostAt;
+    }
+    private Rest? _more;
     public required string Name;
     public required CType Ty;
     public int Pos;
     public bool Global, Tls, Defined, Static, Runtime, Used, IsString, MaybeUnused, Common;
     public bool AddrTaken;
     public bool Library;            // of the C++ library
-    public int Align;               // 0: the type's
+    public int Align { get => _more != null ? _more.Align : default; set { if (_more != null || value != 0) (_more ??= new()).Align = value; } }               // 0: the type's
     public bool StackPointer;       // register long sp asm("rsp")
-    public Expr? Init;              // of a const local scalar: what static initializers may take for it
+    public Expr? Init { get => _more != null ? _more.Init : default; set { if (_more != null || value != null) (_more ??= new()).Init = value; } }              // of a const local scalar: what static initializers may take for it
     public bool IsConstexpr;
-    public Expr? Value;             // of a constexpr scalar
-    public Var? Shadow;             // what holds the bytes of a constexpr object that is not static
-    public byte[]? Data;            // a global's initial bytes; null: zeros
-    public List<Reloc> Relocs = [];
+    public Expr? Value { get => _more != null ? _more.Value : default; set { if (_more != null || value != null) (_more ??= new()).Value = value; } }             // of a constexpr scalar
+    public Var? Shadow { get => _more != null ? _more.Shadow : default; set { if (_more != null || value != null) (_more ??= new()).Shadow = value; } }             // what holds the bytes of a constexpr object that is not static
+    public byte[]? Data { get => _more != null ? _more.Data : default; set { if (_more != null || value != null) (_more ??= new()).Data = value; } }            // a global's initial bytes; null: zeros
+    /// <summary>The addresses in its bytes. To add one, <see cref="NewRelocs"/>: this may be the empty list that all share.</summary>
+    public List<Reloc> Relocs { get => _relocs ?? NoRelocs; set => _relocs = value; }
+    public List<Reloc> NewRelocs => _relocs ??= [];
+    private List<Reloc>? _relocs;
+    internal static readonly List<Reloc> NoRelocs = [];
     public int GlobalIndex = -1;    // in the module
     public IR.Inst? Slot;           // a local's
     public bool Hidden;             // no pointer to it exists: all accesses name it (found by the optimizer)
     public bool ReadOnly;           // never written
     public bool InAsm;              // inline asm names it
-    public Var? Fallback;           // the runtime's variable that a declaration without a definition means
+    public Var? Fallback { get => _more != null ? _more.Fallback : default; set { if (_more != null || value != null) (_more ??= new()).Fallback = value; } }           // the runtime's variable that a declaration without a definition means
     public bool Written;           // something else than a load uses its address
-    public object? Gate;           // what a question of the runtime about the program is about, see Gates; not a variable then
+    public object? Gate { get => _more != null ? _more.Gate : default; set { if (_more != null || value != null) (_more ??= new()).Gate = value; } }           // what a question of the runtime about the program is about, see Gates; not a variable then
     public VarInfo? X;              // C++
-    public Expr? Place;             // C++: a temporary that is part of another object: that lvalue
+    public Expr? Place { get => _more != null ? _more.Place : default; set { if (_more != null || value != null) (_more ??= new()).Place = value; } }             // C++: a temporary that is part of another object: that lvalue
     public bool Weak, WeakRef;
-    public string? Label, AliasName, Section;   // its name for the linker; what it is an alias of
+    public string? Label { get => _more != null ? _more.Label : default; set { if (_more != null || value != null) (_more ??= new()).Label = value; } }   // its name for the linker; what it is an alias of
+    public string? AliasName { get => _more != null ? _more.AliasName : default; set { if (_more != null || value != null) (_more ??= new()).AliasName = value; } }
+    public string? Section { get => _more != null ? _more.Section : default; set { if (_more != null || value != null) (_more ??= new()).Section = value; } }
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
-    public Var? AliasTo, Host;      // Host: the asm data that it is a part of
-    public long HostAt;
+    public Var? AliasTo { get => _more != null ? _more.AliasTo : default; set { if (_more != null || value != null) (_more ??= new()).AliasTo = value; } }
+    public Var? Host { get => _more != null ? _more.Host : default; set { if (_more != null || value != null) (_more ??= new()).Host = value; } }              // the asm data that it is a part of
+    public long HostAt { get => _more != null ? _more.HostAt : default; set { if (_more != null || value != 0) (_more ??= new()).HostAt = value; } }
     /// <summary>
     /// Its declared type says that its initial bytes never change. A C++ constant that code initializes or destroys is
     /// written then, and a mutable member at any time.
@@ -310,43 +347,67 @@ public readonly record struct Reloc(long Offset, Var? Target, Func? Fn, long Add
 
 public sealed class Func
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public (IR.Ty[] Params, IR.Ty Ret)? Passed;
+        public int Align;
+        public AsmCode? Asm;
+        public Func? Host;
+        public int HostAt;
+        public Token[]? LazyTokens;
+        public int[] ParamNames = [];
+        public Var? VaPtr;
+        public Func? Fallback;
+        public ulong Nonnull;
+        public string? Label;
+        public string? AliasName;
+        public int Ctor;
+        public int Dtor;
+        public Func? AliasTo;
+        public Backend.HostNames? OuterNames;
+    }
+    private Rest? _more;
     /// <summary>Set by lowering: how its parameters and its result are passed.</summary>
-    public (IR.Ty[] Params, IR.Ty Ret)? Passed;
+    public (IR.Ty[] Params, IR.Ty Ret)? Passed { get => _more != null ? _more.Passed : default; set { if (_more != null || value != null) (_more ??= new()).Passed = value; } }
     public required string Name;
     public required CType Ty;
     public int Pos;
     public int End;                 // of the body: its closing brace
-    public int Align;               // of its code, when an attribute asks for more
+    public int Align { get => _more != null ? _more.Align : default; set { if (_more != null || value != 0) (_more ??= new()).Align = value; } }               // of its code, when an attribute asks for more
     public bool Runtime, Static, Inline, NoInline, AlwaysInline, NoReturn, Referenced;
     public bool HasBody => Body != null || LazyStart >= 0 || Asm != null || Host != null;
-    public AsmCode? Asm;            // its code, when it is written in assembly
-    public Func? Host;              // whose code it is part of, when file-scope asm defines it
-    public int HostAt;
+    public AsmCode? Asm { get => _more != null ? _more.Asm : default; set { if (_more != null || value != null) (_more ??= new()).Asm = value; } }            // its code, when it is written in assembly
+    public Func? Host { get => _more != null ? _more.Host : default; set { if (_more != null || value != null) (_more ??= new()).Host = value; } }              // whose code it is part of, when file-scope asm defines it
+    public int HostAt { get => _more != null ? _more.HostAt : default; set { if (_more != null || value != 0) (_more ??= new()).HostAt = value; } }
     public List<Var> Params = [];
     public List<Var> Locals = [];
     public Stmt? Body;
-    public Token[]? LazyTokens;
+    public Token[]? LazyTokens { get => _more != null ? _more.LazyTokens : default; set { if (_more != null || value != null) (_more ??= new()).LazyTokens = value; } }
     public int LazyStart = -1;      // the token of the body's '{', until it is parsed
-    public int[] ParamNames = [];
-    public Var? VaPtr;              // the hidden parameter of a variadic function: its arguments' slots
+    public int[] ParamNames { get => _more != null ? _more.ParamNames : []; set { if (_more != null || value.Length != 0) (_more ??= new()).ParamNames = value; } }
+    public Var? VaPtr { get => _more != null ? _more.VaPtr : default; set { if (_more != null || value != null) (_more ??= new()).VaPtr = value; } }              // the hidden parameter of a variadic function: its arguments' slots
     public IR.Summary? Sum;         // what its callers may assume (found by the optimizer)
     public bool Allocates;          // returns memory that nothing else points to
     public bool UsesVla, UsesAlloca, CallsSetjmp, HasLabelAddr;
-    public List<LabelDef> AddrLabels = [];  // those whose address is taken, by AddrId
-    public Func? Fallback;          // the runtime's function that a declaration without a definition means
+    private List<LabelDef>? _labels;
+    public List<LabelDef> AddrLabels { get => _labels ??= []; set => _labels = value; }  // those whose address is taken, by AddrId
+    public Func? Fallback { get => _more != null ? _more.Fallback : default; set { if (_more != null || value != null) (_more ??= new()).Fallback = value; } }          // the runtime's function that a declaration without a definition means
     public FuncInfo? X;             // C++
     public bool NoSanitize, ReturnsNonnull;
-    public ulong Nonnull;           // the parameters that an attribute says are not null; with checks
+    public ulong Nonnull { get => _more != null ? _more.Nonnull : default; set { if (_more != null || value != 0) (_more ??= new()).Nonnull = value; } }           // the parameters that an attribute says are not null; with checks
     public bool GnuOnly;            // its body is an extern inline one, which another may replace
     public bool Exported;           // declared once other than as inline alone: its body is for all files
     public bool Weak, WeakRef, HasCleanup;
-    public string? Label, AliasName;    // its name for the linker; what it is an alias of
+    public string? Label { get => _more != null ? _more.Label : default; set { if (_more != null || value != null) (_more ??= new()).Label = value; } }    // its name for the linker; what it is an alias of
+    public string? AliasName { get => _more != null ? _more.AliasName : default; set { if (_more != null || value != null) (_more ??= new()).AliasName = value; } }
     public string Signature => $"{Name}({(Ty.NoProto ? "" : string.Join(", ", Ty.Params.Select(p => p.ToString())) + (Ty.Variadic ? ", ..." : ""))})";
     public string LinkName => Label ?? Name;
     public int Unit;                // the file it is from
-    public int Ctor, Dtor;          // the priority + 1; 0: neither
-    public Func? AliasTo;
-    public Backend.HostNames? OuterNames; // its names outside of the program
+    public int Ctor { get => _more != null ? _more.Ctor : default; set { if (_more != null || value != 0) (_more ??= new()).Ctor = value; } }          // the priority + 1; 0: neither
+    public int Dtor { get => _more != null ? _more.Dtor : default; set { if (_more != null || value != 0) (_more ??= new()).Dtor = value; } }
+    public Func? AliasTo { get => _more != null ? _more.AliasTo : default; set { if (_more != null || value != null) (_more ??= new()).AliasTo = value; } }
+    public Backend.HostNames? OuterNames { get => _more != null ? _more.OuterNames : default; set { if (_more != null || value != null) (_more ??= new()).OuterNames = value; } } // its names outside of the program
     public bool Outside;            // called from where no pass looks: asm, the system
     public Func Resolved => AliasTo != null ? AliasTo.Resolved : !HasBody && Fallback != null && OuterNames is not { Module: not null } and not { Name: not null } ? Fallback.Resolved : this;
 }
@@ -368,28 +429,44 @@ public enum ExprKind : byte
 [DebuggerDisplay("{Kind} {Ty}")]
 public sealed class Expr(ExprKind kind, CType ty, int pos)
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Expr? C;
+        public long Hi;
+        public double F;
+        public Ld80 L;
+        public CType? Calc;
+        public Stmt? Body;
+        public List<InitItem>? Items;
+        public string Name = "";
+        public LabelDef? Label;
+        public ExprInfo? X;
+    }
+    private Rest? _more;
     public ExprKind Kind = kind;
     public CType Ty = ty;
     public int Pos = pos;
     public ExprKind Op;             // AssignOp: the operation
-    public Expr? A, B, C;
+    public Expr? A, B;
+    public Expr? C { get => _more != null ? _more.C : default; set { if (_more != null || value != null) (_more ??= new()).C = value; } }
     public Expr[] Args = [];
-    public long Hi;                 // Int of 128 bits, in C++: the high half
+    public long Hi { get => _more != null ? _more.Hi : default; set { if (_more != null || value != 0) (_more ??= new()).Hi = value; } }                 // Int of 128 bits, in C++: the high half
     public long I;                  // Int: the value (sign- or zero-extended from its type); IncDec: the step
     public bool Post;               // IncDec: the value before; a float comparison: quiet, a NaN raises nothing; Add: of &a[i], where i
                                     // may be the number of elements; Call: the arguments after the first I from right to left
-    public double F;
-    public Ld80 L;
-    public CType? Calc;             // AssignOp, IncDec: the type to compute in; Add: the array of a[i], with checks
+    public double F { get => _more != null ? _more.F : default; set { if (_more != null || BitConverter.DoubleToInt64Bits(value) != 0) (_more ??= new()).F = value; } }
+    public Ld80 L { get => _more != null ? _more.L : default; set { if (_more != null || !value.Equals(default)) (_more ??= new()).L = value; } }
+    public CType? Calc { get => _more != null ? _more.Calc : default; set { if (_more != null || value != null) (_more ??= new()).Calc = value; } }             // AssignOp, IncDec: the type to compute in; Add: the array of a[i], with checks
     public Var? V;
     public Func? Fn;
     public Field? Fld;
-    public Stmt? Body;
-    public List<InitItem>? Items;   // Init, Make (a complex number or vector of its parts)
-    public string Name = "";        // Builtin
-    public LabelDef? Label;         // LabelAddr
+    public Stmt? Body { get => _more != null ? _more.Body : default; set { if (_more != null || value != null) (_more ??= new()).Body = value; } }
+    public List<InitItem>? Items { get => _more != null ? _more.Items : default; set { if (_more != null || value != null) (_more ??= new()).Items = value; } }   // Init, Make (a complex number or vector of its parts)
+    public string Name { get => _more != null ? _more.Name : ""; set { if (_more != null || value.Length != 0) (_more ??= new()).Name = value; } }        // Builtin
+    public LabelDef? Label { get => _more != null ? _more.Label : default; set { if (_more != null || value != null) (_more ??= new()).Label = value; } }         // LabelAddr
     public bool XVal, Throws;       // C++: an xvalue; a call after which the exception flag is tested
-    public ExprInfo? X;             // C++
+    public ExprInfo? X { get => _more != null ? _more.X : default; set { if (_more != null || value != null) (_more ??= new()).X = value; } }             // C++
 
     /// <summary>The bits of a quad constant.</summary>
     public UInt128 Quad { get => new(L.M, (ulong)I); set { I = (long)(ulong)value; L = new Ld80((ulong)(value >> 64), 0); } }
@@ -410,17 +487,38 @@ public sealed class LabelDef { public string Name = ""; public bool Defined; pub
 
 public sealed class Stmt(StmtKind kind, int pos)
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Expr? Step;
+        public Expr? Cleanup;
+        public Stmt? Init;
+        public Stmt? Else;
+        public long Lo;
+        public long Hi;
+        public LabelDef? Label;
+        public List<Stmt>? Cases;
+        public IR.Block? Block;
+        public Stmt? Due;
+        public Expr? Drop;
+    }
+    private Rest? _more;
     public StmtKind Kind = kind;
     public int Pos = pos;
-    public Expr? E, Step, Cleanup;  // Cleanup, of a Decl: what runs when its block is left
-    public Stmt? Init, Body, Else;
+    public Expr? E;
+    public Expr? Step { get => _more != null ? _more.Step : default; set { if (_more != null || value != null) (_more ??= new()).Step = value; } }
+    public Expr? Cleanup { get => _more != null ? _more.Cleanup : default; set { if (_more != null || value != null) (_more ??= new()).Cleanup = value; } }     // of a Decl: what runs when its block is left
+    public Stmt? Body;
+    public Stmt? Init { get => _more != null ? _more.Init : default; set { if (_more != null || value != null) (_more ??= new()).Init = value; } }
+    public Stmt? Else { get => _more != null ? _more.Else : default; set { if (_more != null || value != null) (_more ??= new()).Else = value; } }
     public List<Stmt>? Items;
     public Var? V;
-    public long Lo, Hi;             // Case
-    public LabelDef? Label;
+    public long Lo { get => _more != null ? _more.Lo : default; set { if (_more != null || value != 0) (_more ??= new()).Lo = value; } }             // Case
+    public long Hi { get => _more != null ? _more.Hi : default; set { if (_more != null || value != 0) (_more ??= new()).Hi = value; } }
+    public LabelDef? Label { get => _more != null ? _more.Label : default; set { if (_more != null || value != null) (_more ??= new()).Label = value; } }
     public bool HasVla;             // Block: declares a variable-length array, or something with a cleanup
-    public List<Stmt>? Cases;       // Switch: its Case and Default statements
-    public IR.Block? Block;         // Case, Default: where it starts
-    public Stmt? Due;               // C++: the innermost cleanup that is due here (Goto, Cleanup, Decl)
-    public Expr? Drop;              // Decl: destroys the variable
+    public List<Stmt>? Cases { get => _more != null ? _more.Cases : default; set { if (_more != null || value != null) (_more ??= new()).Cases = value; } }       // Switch: its Case and Default statements
+    public IR.Block? Block { get => _more != null ? _more.Block : default; set { if (_more != null || value != null) (_more ??= new()).Block = value; } }         // Case, Default: where it starts
+    public Stmt? Due { get => _more != null ? _more.Due : default; set { if (_more != null || value != null) (_more ??= new()).Due = value; } }               // C++: the innermost cleanup that is due here (Goto, Cleanup, Decl)
+    public Expr? Drop { get => _more != null ? _more.Drop : default; set { if (_more != null || value != null) (_more ??= new()).Drop = value; } }              // Decl: destroys the variable
 }

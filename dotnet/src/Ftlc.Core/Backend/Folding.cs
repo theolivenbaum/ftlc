@@ -73,13 +73,13 @@ public class Folding
                 if (i.Op is Op.Load or Op.Store or Op.VMaskLoad or Op.VMaskStore) asAddress[i.A!.Id]++;
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Add && i.Uses > 0 && asAddress[i.Id] == i.Uses && (!i.B!.IsConst || i.B.Imm is >= int.MinValue / 2 and <= int.MaxValue / 2) && !BothSpecial(i))
+                if (i.Op == Op.Add && i.Uses > 0 && asAddress[i.Id] == i.Uses && (!i.B!.IsConst || i.B.Imm is >= int.MinValue / 2 and <= int.MaxValue / 2) && (!BothSpecial(i) || Threads(i)))
                     _folded[i.Id] = true;
         // Scaled indexes that only such sums use.
         var asIndex = new int[_folded.Length];
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Op == Op.Add && _folded[i.Id])
+                if (i.Op == Op.Add && (_folded[i.Id] || Sum(i)))
                 {
                     if (Scaled(i.B!)) asIndex[i.B!.Id]++;
                     else if (Scaled(i.A!)) asIndex[i.A!.Id]++;
@@ -128,7 +128,7 @@ public class Folding
             else if (v.Op is Op.Neg or Op.Not && Same(v.A)) x = v.A!;
             else if (v.Op == Op.Shl && Same(v.A) && v.B!.IsConst && s.Mem >= Mem.I32) x = v.A!;
             else continue;
-            if (v.Op == Op.And && _folded[v.B!.Id] && !Remat(v.B)) continue;
+            if (v.Op is Op.And or Op.Add && _folded[v.B!.Id] && !Remat(v.B)) continue;
             int j = k - 1;
             while (j >= 0 && l[j] != x && !l[j].WritesMemory) j--;
             if (j >= 0 && l[j] == x) _folded[v.Id] = _folded[x.Id] = true;
@@ -172,9 +172,17 @@ public class Folding
         }
     }
 
-    private static bool Scaled(Inst i) => i is { Op: Op.Shl, Ty: Ty.I64, B: { IsConst: true, Imm: >= 1 and <= 3 } };
+    /// <summary>Whether x + (y &lt;&lt; n) can be one instruction that is not an address.</summary>
+    private static bool Sum(Inst i) => i.Uses > 0 && !(Scaled(i.A!) && Remat(i.B!) && !Fits32(i.B!)) && !BothSpecial(i) && !(i.Ty == Ty.I32 && (Remat(i.A!) || Remat(i.B!)));
+
+    private bool HasScaled(Inst i) => i.Op == Op.Add && (_folded[i.A!.Id] && Scaled(i.A!) || _folded[i.B!.Id] && Scaled(i.B!));
+
+    private static bool Scaled(Inst i) => i is { Op: Op.Shl, B: { IsConst: true, Imm: >= 1 and <= 3 } };
 
     // An address of two symbols has no encoding.
+    // A place in an array of the thread: the segment has its address.
+    private static bool Threads(Inst i) => Target.Current.Os == Os.Linux && (i.A!.Op == Op.TlsAddr && !Remat(i.B!) || i.B!.Op == Op.TlsAddr && !Remat(i.A!));
+
     private static bool BothSpecial(Inst i) => Remat(i.A!) && Remat(i.B!) && !i.B!.IsConst || i.A!.Op is Op.TlsAddr or Op.FuncAddr or Op.LabelAddr || i.B!.Op is Op.TlsAddr or Op.FuncAddr or Op.LabelAddr;
 
     /// <summary>Loads used once, by an instruction that takes a memory operand, with nothing written in between.</summary>
@@ -184,16 +192,18 @@ public class Folding
         for (int k = l.Count - 1; k >= 0; k--)
         {
             Inst u = l[k];
-            if (_folded[u.Id] && !(u.IsCmp || u.IsFCmp)) continue;
-            Inst? x = Candidate(u);
-            if (x == null) continue;
+            if (_folded[u.Id] && !(u.IsCmp || u.IsFCmp || u.Op == Op.And)) continue;
+            Inst? x = u.Op == Op.And && _folded[u.Id] ? null : Candidate(u);
+            if (x == null && u.Op != Op.And) continue;
+            // A comparison happens at its user, and the test that is its operand too.
             int end = k;
-            if (_folded[u.Id])
+            for (Inst v = u; end < l.Count && _folded[v.Id]; v = l[end])
             {
-                // The comparison happens at its user.
-                do end++; while (end < l.Count && l[end].A != u);
-                if (end == l.Count) continue;
+                do end++; while (end < l.Count && l[end].A != v);
+                if (end == l.Count) break;
+                if (v.Op == Op.And) x = l[end].IsCmp ? Tested(v, l[end].Op is Op.Eq or Op.Ne) : null;
             }
+            if (end == l.Count || x == null) continue;
             bool ok = false;
             for (int j = end - 1; j >= 0; j--)
             {
@@ -204,17 +214,41 @@ public class Folding
         }
     }
 
+    /// <summary>The operand of a test that can stay in memory: of a narrow one the low byte is looked at.</summary>
+    private static Inst? Tested(Inst t, bool equal)
+    {
+        static bool Can(Inst? x, Inst t) => x is { Op: Op.Load, Uses: 1, Volatile: false } && x.Block == t.Block;
+        if (t.B!.IsConst) return Can(t.A, t) && (t.A!.Mem == Vec.MemOf(t.Ty) ? Fits32(t.B) : Narrow(t.A) && equal && t.B.Imm is >= 0 and <= 255) ? t.A : null;
+        return Can(t.A, t) && t.A!.Mem == Vec.MemOf(t.Ty) ? t.A : Can(t.B, t) && t.B.Mem == Vec.MemOf(t.Ty) ? t.B : null;
+    }
+
+    public static bool Narrow(Inst x) => x is { Op: Op.Load, Mem: Mem.I8 or Mem.I16, Ty: Ty.I32 or Ty.I64 };
+
+    /// <summary>Whether a comparison of a byte or two in memory says the same as that of the extended value.</summary>
+    private static bool Narrow(Inst u, Inst a, Inst b)
+    {
+        if (!Narrow(a) || a is not { Uses: 1, Volatile: false } || a.Block != u.Block) return false;
+        if (b.IsConst) return a.Signed ? b.Imm is >= -128 and <= 127 : b.Imm is >= 0 && b.Imm <= (a.Mem == Mem.I8 ? 255 : 127);
+        return b.Op == Op.Load && b != a && b.Mem == a.Mem && b.Signed == a.Signed;
+    }
+
     private Inst? Candidate(Inst u)
     {
         bool Can(Inst? x, Ty t) => x is { Op: Op.Load, Uses: 1, Volatile: false } && x.Block == u.Block && x.Ty == t
             && x.Mem == Vec.MemOf(t);
         switch (u.Op)
         {
+            case Op.Add when HasScaled(u): return null;
             case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.FAdd or Op.FMul:
                 if (Can(u.B, u.Ty)) return u.B;
                 if (Can(u.A, u.Ty) && !_folded[u.B!.Id]) { (u.A, u.B) = (u.B, u.A); return u.B; }
                 return null;
             case Op.Sub or Op.FSub or Op.FDiv: return Can(u.B, u.Ty) ? u.B : null;
+            case Op.CondBr: return Narrow(u.A!) && u.A is { Uses: 1, Volatile: false } && u.A.Block == u.Block || Can(u.A, u.A!.Ty) ? u.A : null;
+            case >= Op.Eq and <= Op.Uge when Narrow(u, u.A!, u.B!): return u.A;
+            case >= Op.Eq and <= Op.Uge when Narrow(u, u.B!, u.A!):
+                (u.A, u.B, u.Op) = (u.B, u.A, Simplify.Mirror(u.Op));
+                return u.A;
             case >= Op.Eq and <= Op.Uge when Can(u.A, u.A!.Ty) && !Can(u.B, u.B!.Ty) && !_folded[u.B!.Id] && Value(u.B) == u.B:
                 (u.A, u.B, u.Op) = (u.B, u.A, Simplify.Mirror(u.Op));
                 return u.B;

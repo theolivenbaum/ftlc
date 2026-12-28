@@ -219,19 +219,25 @@ Compiling at `-O2` as a process, on a quiet machine: wall time, processor time a
 | | Port | Original |
 | --- | --- | --- |
 | hello in C | 9 ms, 11 ms | 3 ms, 3 ms |
-| hello with `<iostream>` (GCC: 255 ms) | 27 ms, 31 ms | 6 ms, 6 ms |
+| hello with `<iostream>` (GCC: 255 ms) | 23 ms, 29 ms | 6 ms, 6 ms |
 | `println("hello")` | 19 ms, 22 ms | 4 ms, 4 ms |
-| `cxx/lib-ranges` | 0.59 s, 0.69 s, 489 MB | 0.12 s, 0.19 s, 95 MB |
-| `cxx/lib-format` | 0.46 s, 0.71 s, 371 MB | 0.12 s, 0.34 s, 120 MB |
-| `cxx/lib-algorithms` | 0.36 s, 0.47 s, 245 MB | 0.05 s, 0.12 s, 72 MB |
-| FTLC itself (`unity.cpp`) | 40.6 s, 51.4 s, 4.1 GB | 4.2 s, 12.0 s, 1.5 GB |
+| `cxx/lib-ranges` | 0.40 s, 0.53 s, 289 MB | 0.12 s, 0.19 s, 95 MB |
+| `cxx/lib-format` | 0.34 s, 0.66 s, 258 MB | 0.12 s, 0.34 s, 120 MB |
+| `cxx/lib-algorithms` | 0.30 s, 0.46 s, 181 MB | 0.05 s, 0.12 s, 72 MB |
+| FTLC itself (`unity.cpp`) | 16.9 s, 41.7 s, 3.6 GB | 4.2 s, 12.0 s, 1.5 GB |
 
-The port uses little more than one processor for the last one, the original nearly three.
+Both use nearly three processors for the last one. What the port does there one thing at a time is preprocessing, parsing and part
+of the lowering (about 6 of the 17 s); the inliner works on the levels of the call graph in parallel, and gives the same bytes with
+any number of threads. `FTLC_TIMES=1` prints wall and processor time, collections and memory by phase.
 
-Time of the generated code against `gcc -O2`, geometric mean of 13 kernels on a quiet machine: port `-O2` 0.71 times, `-O3` 0.71,
-original 0.81, GCC without vectorizing 1.47, Clang 0.96. Slower than the original: `trees` (26 %), `strings` and `nqueens` (18 %),
-`sort` (3 %). A large program tells more: FTLC built by the port at `-O2` compiles itself in 13.4 s of processor time, built by the
-original in 11.9 s, so there the port's code is 13 % slower.
+Time of the generated code against `gcc -O2`, geometric mean of 13 kernels on a quiet machine: port `-O2` 0.69 times, `-O3` 0.70,
+original 0.80, GCC without vectorizing 1.47, Clang 0.96. Slower than the original: `nqueens` (17 %), `strings` (12 %).
+A large program tells more: FTLC built by the port at `-O2` compiles itself in 12.3 s of processor time, built by the original in 11.9 s:
+3 % slower (it was 13 %). Counted by callgrind, which has no noise, it executes 2 % more instructions at `-O0` and 6 % more at `-O2`.
+What brought that: `Homes.cs` (a value in a slot gets a register for the blocks where one is left), tests of bytes in memory, locals
+that are used whole and in parts, counters that go on alike, `Pointed.cs` (`std::max` gives an address: loads go to where it is known),
+arguments that arrive extended, thread-local arrays as operands, loop tests made again at the bottom, `CodegenTail.cs`.
+Tried and left out: alignment of inner loops to 16 bytes (`strings` 4 % faster, `interp` 13 % and `sieve` 6 % slower, FTLC the same).
 
 Profiles (`--pgo-train`): a program of branches and calls takes 0.552 s without one, 0.538 s with one; the original's 0.400 s. The
 corpus gives the same output when trained and rebuilt on x86-64 (256 programs), ARM64 Linux (238) and WebAssembly (224).
@@ -245,7 +251,7 @@ known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpre
 read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
 
 Size of the executables at `-O2`, average over `tests/corpus`: 26.5 KB for 100 C programs (original 25.6), 39.6 KB for 127 C++
-programs (original 40.5); FTLC itself 27.8 MB (original 26.1). Hello world has 1.7 KB in C, 3.2 KB with `<iostream>`, as the original's.
+programs (original 40.5); FTLC itself 27.8 MB (original 26.1). (The averages are from before these passes.) Hello world has 1.7 KB in C, 3.2 KB with `<iostream>`, as the original's.
 What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and
 functions dropped once more after the last passes.
 

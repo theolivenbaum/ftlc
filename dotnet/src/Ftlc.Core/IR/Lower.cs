@@ -222,6 +222,11 @@ public sealed partial class Lower
         Inst? va = src.VaPtr != null ? Arg(Ty.I64) : null;
         var args = new List<Inst[]>();
         foreach (Var p in src.Params) args.Add(PartsOf(p.Ty) is { } parts ? Array.ConvertAll(parts, x => Arg(TyOf(Held(x.Ty)))) : [Arg(TyOf(p.Ty))]);
+        // Whoever calls passes chars and shorts extended: so do the conventions of these systems, or all compilers for them. (The
+        // runtime is also called from here, with ints.)
+        if (!src.Runtime && !src.Ty.OldStyle && !src.Ty.NoProto && Ftlc.Target.Current is { Os: Os.Linux or Os.MacOS } to && (to.Arch == Arch.X64 || to.Os == Os.MacOS || src.Static))
+            for (int k = 0; k < args.Count; k++)
+                if (src.Params[k].Ty is { IsInteger: true, Bits: 0, Size: 1 or 2 } t && args[k] is [{ Ty: Ty.I32 } x]) (x.Nsw, x.Mem, x.Signed) = (true, MemOf(t), !t.IsUnsigned);
         for (int k = 0; k < args.Count; k++)
         {
             Var p = src.Params[k];

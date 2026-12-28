@@ -237,7 +237,9 @@ public sealed partial class Compiler
             bool cxx = IsCxx(s);
             _cxx |= cxx;
             Preprocessor pp = NewPreprocessor(s, false);
+            PhaseTimes.Mark("start");
             Token[] t = Tokens(pp, s);
+            PhaseTimes.Mark("preprocess");
             foreach (HeaderPart h in HeaderPart.Of(pp.Included))
                 if (_parts.Add(h)) _parser.ParseRuntimePart(h.Tokens(_names, _map));
             _parser.Included = pp.Included;
@@ -255,6 +257,7 @@ public sealed partial class Compiler
         if (_o.Reactor) _parser.MakeReactor();
         _parser.FinishCxx();
         _parser.WrapMain();
+        PhaseTimes.Mark("parse");
     }
 
     private bool _cxx;              // one of the files is C++
@@ -306,6 +309,7 @@ public sealed partial class Compiler
             _gates.Follow(ir);
             _virtuals.Follow();
         }
+        PhaseTimes.Mark("lower");
         _gates.Decide(functions, _vars);
         _virtuals.Decide(functions, _vars, _o.Level > 0);
 
@@ -313,14 +317,19 @@ public sealed partial class Compiler
         Exceptions.Prune(functions);
         UndefinedVars(lower);
         LetGo();
+        // Of a large program most of what is alive was the syntax trees: gone now, before the passes add theirs.
+        if (GC.GetTotalMemory(false) > 1L << 30) GC.Collect();
+        PhaseTimes.Mark("let go");
         Profile(functions, main);
         if (_o.Level > 0)
         {
             Each(functions, Optimizer.Early);
             Summaries.Globals(functions, _vars);
-            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level, _o.ForSize).Run();
+            PhaseTimes.Mark("early");
+            if (_o.Level > 1) new Inliner(functions, _vars, _o.Level, _o.ForSize, Math.Max(1, _o.Threads)).Run();
             functions = Live(functions, main, exit);
             Summaries.Globals(functions, _vars);
+            PhaseTimes.Mark("inline");
             Each(functions, f => Optimizer.Late(f, _o.Level, _o.ForSize));
             functions = Live(functions, main, exit);
         }
@@ -331,10 +340,12 @@ public sealed partial class Compiler
         Each(functions, back.Prepare);
         if (_o.Dump != null) foreach (Function f in functions) _o.Dump(f);
 
+        PhaseTimes.Mark("late");
         // Code, in the order of the list.
         var code = new FuncCode[functions.Count];
         var options = new CodeOptions(_o.Debug, _o.FramePointer, _o.StackProtector, _o.StackProtector != 0 ? _prog.Runtime["__stack_chk_fail"] : null, new VectorPool());
         ForEach(functions.Count, () => back.NewGenerator(options), (k, gen) => { code[k] = gen.Run(functions[k], _o.Level > 0); if (!keeps) functions[k] = null!; });
+        PhaseTimes.Mark("code");
         _o.Facts?.Invoke(FactsText(functions, code));
         var all = new List<FuncCode>(code);
         foreach (Func f in _order)
@@ -343,11 +354,14 @@ public sealed partial class Compiler
         if (_o.Listing) _shown = [.. functions.Where(f => !f.Source.Runtime).Select(f => f.Name)];
         if (_o.Listing) foreach (Func f in _order) if (Missing(f)) all.Add(new FuncCode { Name = f.Name, Fn = f, Code = Target.Current.Arch == Arch.X64 ? [0x0F, 0x0B] : [0, 0, 0, 0] });
         Var[] extra = [.. _vars.Where(v => back.RootVars.Contains(v.Name) && v.Runtime)];
-        return back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
+        PhaseTimes.Mark("collect");
+        return Timed(back.Link(new LinkInput(all, main, exit, n => _prog.Runtime[n], extra, _o.Symbols || _o.Listing || _o.Debug, _o.OutputName, _o.MaxMemory)
         {
             Gui = _o.WindowsGui, Packed = _o.ForSize, Reactor = _o.Reactor, Exports = exports,
             Debug = _o.Debug ? new Dwarf(_map, _names.Name, _input) { Names = _parser, Cxx = _cxx } : null, First = _o.StackProtector != 0 ? _prog.Runtime["__ftl_ssp_init"] : null,
-        });
+        }));
+
+        static byte[] Timed(byte[] image) { PhaseTimes.Mark("link"); return image; }
     }
 
     private ParallelOptions Parallelism => new() { MaxDegreeOfParallelism = Math.Max(1, _o.Threads) };

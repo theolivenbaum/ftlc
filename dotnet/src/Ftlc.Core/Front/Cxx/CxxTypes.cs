@@ -27,24 +27,40 @@ public enum SK : byte { Var, Func, Type, Tag, Value, Template, Namespace, Field,
 /// <summary>What a name means in one scope.</summary>
 public sealed class Sym
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Expr? Val;
+        public Template? T;
+        public Scope? Ns;
+        public CType? InClass;
+        public TArg[]? Elems;
+        public Var[]? VElems;
+        public Sym[]? SElems;
+        public CType? Tag;
+    }
+    private Rest? _more;
     public SK Kind;
     public int Name;
     public Scope Owner = null!;
     public Var? V;
     public CType? Ty;                   // Type, Tag; of an enumerator its type
-    public Expr? Val;                   // Value: an enumerator or a non-type template argument
+    public Expr? Val { get => _more != null ? _more.Val : default; set { if (_more != null || value != null) (_more ??= new()).Val = value; } }                   // Value: an enumerator or a non-type template argument
     public List<Func>? Fns;             // Func: the overload set
     public List<Template>? Tmpls;       // Func: its templates
-    public Template? T;                 // Template: of a class, an alias, a variable, or a concept
-    public Scope? Ns;
+    public Template? T { get => _more != null ? _more.T : default; set { if (_more != null || value != null) (_more ??= new()).T = value; } }                 // Template: of a class, an alias, a variable, or a concept
+    public Scope? Ns { get => _more != null ? _more.Ns : default; set { if (_more != null || value != null) (_more ??= new()).Ns = value; } }
     public Field? Fld;
-    public CType? InClass;              // Field: the class that has it (anonymous unions inside included)
-    public TArg[]? Elems;               // Pack of template arguments
+    public CType? InClass { get => _more != null ? _more.InClass : default; set { if (_more != null || value != null) (_more ??= new()).InClass = value; } }              // Field: the class that has it (anonymous unions inside included)
+    public TArg[]? Elems { get => _more != null ? _more.Elems : default; set { if (_more != null || value != null) (_more ??= new()).Elems = value; Changes++; } }               // Pack of template arguments
     public bool Types;                  // Pack: of types, also when it is empty
-    public Var[]? VElems;               // Pack of function parameters
-    public Sym[]? SElems;               // Pack: structured bindings, init-captures
-    public int Cur = -1;                // Pack: the element an expansion is at
-    public CType? Tag;                  // a class or enumeration that this name hides
+    public Var[]? VElems { get => _more != null ? _more.VElems : default; set { if (_more != null || value != null) (_more ??= new()).VElems = value; } }               // Pack of function parameters
+    public Sym[]? SElems { get => _more != null ? _more.SElems : default; set { if (_more != null || value != null) (_more ??= new()).SElems = value; } }               // Pack: structured bindings, init-captures
+    private int _cur = -1;
+    public int Cur { get => _cur; set { if (_cur == value) return; _cur = value; Changes++; } }     // Pack: the element an expansion is at
+    /// <summary>Counts what can give a name another meaning.</summary>
+    [ThreadStatic] internal static int Changes;
+    public CType? Tag { get => _more != null ? _more.Tag : default; set { if (_more != null || value != null) (_more ??= new()).Tag = value; } }                  // a class or enumeration that this name hides
     public byte Access;                 // 0: public, 1: protected, 2: private
     public bool Using;                  // from a using-declaration
     public bool User;                   // declared by the program, not by the library
@@ -60,7 +76,7 @@ public sealed class Scope(ScopeKind kind, Scope? parent)
 {
     public readonly ScopeKind Kind = kind;
     public Scope? Parent = parent;
-    public Dictionary<int, Sym>? Map;
+    public SymMap? Map;
     public CType? Cls;                  // Class
     public string Name = "";
     public bool Inline, Root;           // Root: the global namespace
@@ -77,7 +93,7 @@ public sealed class Scope(ScopeKind kind, Scope? parent)
     {
         s.Name = name;
         s.Owner = this;
-        (Map ??= [])[name] = s;
+        (Map ??= new())[name] = s;
         return s;
     }
 
@@ -95,59 +111,98 @@ public enum Synth : byte { None, DefaultCtor, CopyCtor, MoveCtor, CopyAssign, Mo
 /// <summary>What C++ knows about a function.</summary>
 public sealed class FuncInfo
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Src[]? Defaults;
+        public Src ExplicitAt;
+        public Src ReqAt;
+        public Constraint? Normal;
+        public CType? RetWant;
+        public Func? Of;
+        public long Adjust;
+        public CType? RetAdjust;
+        public Scope? PrettyIn;
+        public Stmt? BodyMaker;
+        public Contracts? Contracts;
+        public Stmt? Post;
+        public Var? Result;
+        public List<(Var V, long At)>? InFrame;
+    }
+    private Rest? _more;
     public CType? Cls;                  // the class it is a member of
     public Scope Scope = null!;         // where its declarator and body are read
     public Scope? ParamScope;           // with the parameters' names
     public Src Body;                    // at '{', ':' or 'try'; not parsed yet when it Has
-    public Src[]? Defaults;             // default arguments, by parameter
-    public Src NoexceptAt, ExplicitAt, ReqAt;
+    public Src[]? Defaults { get => _more != null ? _more.Defaults : default; set { if (_more != null || value != null) (_more ??= new()).Defaults = value; } }             // default arguments, by parameter
+    public Src NoexceptAt;
+    public Src ExplicitAt { get => _more != null ? _more.ExplicitAt : default; set { if (_more != null || !value.Equals(default)) (_more ??= new()).ExplicitAt = value; } }
+    public Src ReqAt { get => _more != null ? _more.ReqAt : default; set { if (_more != null || !value.Equals(default)) (_more ??= new()).ReqAt = value; } }
     public bool Ctor, Dtor, Virtual, Pure, Override, Final, Explicit, Deleted, Defaulted, Constexpr, Consteval, Static, Conv;
     public bool AutoRet, Friend, Parsing, InClass, NoThrowKnown, TrivialBody, Xobj, UserProvided, CLinkage, Lib, ReqChecked, ReqOk, Broken, WasAuto, Actor;           // Actor: of the coroutine Of
-    public Constraint? Normal;          // of ReqAt, when it was asked for
-    public CType? RetWant;              // the result as declared, with 'auto'
+    public Constraint? Normal { get => _more != null ? _more.Normal : default; set { if (_more != null || value != null) (_more ??= new()).Normal = value; } }          // of ReqAt, when it was asked for
+    public CType? RetWant { get => _more != null ? _more.RetWant : default; set { if (_more != null || value != null) (_more ??= new()).RetWant = value; } }              // the result as declared, with 'auto'
     public byte Access;
     public int Name;                    // the interned name; of an operator its spelling
     public int VSlot = -1;
     public Template? Tmpl;              // instantiated from
     public TArg[]? Args;
     public Synth Synth;
-    public Func? Of;                    // Thunk: the target; InheritCtor: the base's constructor
-    public long Adjust;                 // Thunk
-    public CType? RetAdjust;            // Thunk: of a covariant result
+    public Func? Of { get => _more != null ? _more.Of : default; set { if (_more != null || value != null) (_more ??= new()).Of = value; } }                    // Thunk: the target; InheritCtor: the base's constructor
+    public long Adjust { get => _more != null ? _more.Adjust : default; set { if (_more != null || value != 0) (_more ??= new()).Adjust = value; } }                 // Thunk
+    public CType? RetAdjust { get => _more != null ? _more.RetAdjust : default; set { if (_more != null || value != null) (_more ??= new()).RetAdjust = value; } }            // Thunk: of a covariant result
     public CType? CallTy;               // with 'this' among the parameters
     public Var? This;
-    public string? Pretty;
-    public Stmt? BodyMaker;
+    public Scope? PrettyIn { get => _more != null ? _more.PrettyIn : default; set { if (_more != null || value != null) (_more ??= new()).PrettyIn = value; } }
+    public Stmt? BodyMaker { get => _more != null ? _more.BodyMaker : default; set { if (_more != null || value != null) (_more ??= new()).BodyMaker = value; } }
     public Action<Func>? Make;          // builds the body of a synthesized function
     public Scope? DefaultScope;
     public int Seq;                     // when it was declared, among templates and functions
     public int Sees;                    // of an instance: up to when what its template can name was declared
-    public Contracts? Contracts;
-    public Stmt? Post;                  // postconditions: run at each return, with the result here
-    public Var? Result;
-    public List<(Var V, long At)>? InFrame;    // Actor: the parameters, for a debugger
+    public Contracts? Contracts { get => _more != null ? _more.Contracts : default; set { if (_more != null || value != null) (_more ??= new()).Contracts = value; } }
+    public Stmt? Post { get => _more != null ? _more.Post : default; set { if (_more != null || value != null) (_more ??= new()).Post = value; } }                  // postconditions: run at each return, with the result here
+    public Var? Result { get => _more != null ? _more.Result : default; set { if (_more != null || value != null) (_more ??= new()).Result = value; } }
+    public List<(Var V, long At)>? InFrame { get => _more != null ? _more.InFrame : default; set { if (_more != null || value != null) (_more ??= new()).InFrame = value; } }    // Actor: the parameters, for a debugger
 }
 
 public sealed class VarInfo
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Expr? Const;
+        public int Priority;
+        public Src Init;
+        public Scope? Scope;
+        public CType? Cls;
+        public Scope? Home;
+        public CObj? CVal;
+        public Var? Guard;
+        public Func? TlsInit;
+        public Template? CtadOf;
+        public Template? Tmpl;
+        public TArg[]? Args;
+        public Spec2? Decl;
+    }
+    private Rest? _more;
     public Expr? Alias;                 // the lvalue the name stands for: a reference's referent, a returned object, a capture
-    public Expr? Const;                 // the value in constant expressions
-    public int Priority;                // init_priority
+    public Expr? Const { get => _more != null ? _more.Const : default; set { if (_more != null || value != null) (_more ??= new()).Const = value; } }                 // the value in constant expressions
+    public int Priority { get => _more != null ? _more.Priority : default; set { if (_more != null || value != 0) (_more ??= new()).Priority = value; } }                // init_priority
     public bool Constexpr, Inline, LazyInit, Initing, DynInit, Kept, Extern, NeedsInit;           // Kept: a temporary that lives as long as what refers to it
-    public Src Init;
-    public Scope? Scope;
-    public CType? Cls;                  // a static data member
-    public Scope? Home;                 // the namespace it is a member of
+    public Src Init { get => _more != null ? _more.Init : default; set { if (_more != null || !value.Equals(default)) (_more ??= new()).Init = value; } }
+    public Scope? Scope { get => _more != null ? _more.Scope : default; set { if (_more != null || value != null) (_more ??= new()).Scope = value; } }
+    public CType? Cls { get => _more != null ? _more.Cls : default; set { if (_more != null || value != null) (_more ??= new()).Cls = value; } }                  // a static data member
+    public Scope? Home { get => _more != null ? _more.Home : default; set { if (_more != null || value != null) (_more ??= new()).Home = value; } }                 // the namespace it is a member of
     public Func? Owner;                 // a local's function
-    public CObj? CVal;                  // what the constant evaluator holds
-    public Var? Guard;
-    public Func? TlsInit;               // thread_local: runs the initializer when this thread has not yet
+    public CObj? CVal { get => _more != null ? _more.CVal : default; set { if (_more != null || value != null) (_more ??= new()).CVal = value; } }                  // what the constant evaluator holds
+    public Var? Guard { get => _more != null ? _more.Guard : default; set { if (_more != null || value != null) (_more ??= new()).Guard = value; } }
+    public Func? TlsInit { get => _more != null ? _more.TlsInit : default; set { if (_more != null || value != null) (_more ??= new()).TlsInit = value; } }               // thread_local: runs the initializer when this thread has not yet
     public bool RefConst, Param;
     public CType? Declared;             // what decltype says of it, where the type is another
-    public Template? CtadOf;
-    public Template? Tmpl;
-    public TArg[]? Args;
-    public Spec2? Decl;
+    public Template? CtadOf { get => _more != null ? _more.CtadOf : default; set { if (_more != null || value != null) (_more ??= new()).CtadOf = value; } }
+    public Template? Tmpl { get => _more != null ? _more.Tmpl : default; set { if (_more != null || value != null) (_more ??= new()).Tmpl = value; } }
+    public TArg[]? Args { get => _more != null ? _more.Args : default; set { if (_more != null || value != null) (_more ??= new()).Args = value; } }
+    public Spec2? Decl { get => _more != null ? _more.Decl : default; set { if (_more != null || value != null) (_more ??= new()).Decl = value; } }
 }
 
 public sealed class Spec2 { public CType Ty = null!; }
@@ -228,28 +283,41 @@ public readonly record struct ClassPath(CType Of, long Offset);
 
 public sealed class ExprInfo
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Expr? Drop;
+        public (Expr C, Expr A, Expr B)? Bits;
+        public CType? Named;
+        public int[]? Desig;
+        public CType? DtorOf;
+        public CType? MemberOf;
+        public Func? Conv;
+        public List<Stmt>? Pre;
+    }
+    private Rest? _more;
     public List<Func>? Fns;             // Ovl
     public List<Template>? Tmpls;
     public Expr? Obj;                   // Ovl: the object of a member
-    public Expr? Drop;                  // Ovl: the object before a static member, only evaluated
+    public Expr? Drop { get => _more != null ? _more.Drop : default; set { if (_more != null || value != null) (_more ??= new()).Drop = value; } }                  // Ovl: the object before a static member, only evaluated
     public Expr? Value;                 // of a captured constant: reading it is still constant
-    public (Expr C, Expr A, Expr B)? Bits;  // the value of ?: between bit-fields, which can also be assigned to
-    public CType? Named;                // Ovl: the class it was found in
+    public (Expr C, Expr A, Expr B)? Bits { get => _more != null ? _more.Bits : default; set { if (_more != null || value != null) (_more ??= new()).Bits = value; } }  // the value of ?: between bit-fields, which can also be assigned to
+    public CType? Named { get => _more != null ? _more.Named : default; set { if (_more != null || value != null) (_more ??= new()).Named = value; } }                // Ovl: the class it was found in
     public TArg[]? Targs;               // Ovl: explicit template arguments
     public bool Qualified, NoAdl, Implicit;
     public int Name;
     public bool Embed;                  // Str: bytes of #embed
-    public int[]? Desig;                // List: the designators, or null
-    public CType? DtorOf;               // Pseudo
+    public int[]? Desig { get => _more != null ? _more.Desig : default; set { if (_more != null || value != null) (_more ??= new()).Desig = value; } }                // List: the designators, or null
+    public CType? DtorOf { get => _more != null ? _more.DtorOf : default; set { if (_more != null || value != null) (_more ??= new()).DtorOf = value; } }               // Pseudo
     public Var? Temp;                   // Obj: where it goes when nobody says otherwise
     public bool Dtor;                   // Obj: must be destroyed if it stays a temporary
     public CType? RefTy;                // the reference type an expression had (decltype)
     public bool Paren, Direct, IdExpr, NullLit, StrLit, FromList;
     public bool Lv;                     // an assignment, ?: or comma whose result is the lvalue that Lvalued() makes of it
     public bool IsThrow, Addressed;
-    public CType? MemberOf;             // C::m, which '&' makes a pointer to member of C
-    public Func? Conv;
-    public List<Stmt>? Pre;
+    public CType? MemberOf { get => _more != null ? _more.MemberOf : default; set { if (_more != null || value != null) (_more ??= new()).MemberOf = value; } }             // C::m, which '&' makes a pointer to member of C
+    public Func? Conv { get => _more != null ? _more.Conv : default; set { if (_more != null || value != null) (_more ??= new()).Conv = value; } }
+    public List<Stmt>? Pre { get => _more != null ? _more.Pre : default; set { if (_more != null || value != null) (_more ??= new()).Pre = value; } }
 }
 
 public sealed record ClassAttrs(int Align, bool Packed);
@@ -333,13 +401,24 @@ public sealed class Constraint
 /// <summary>A template argument: a type, a value, a template, or a pack of them.</summary>
 public sealed class TArg
 {
+    // What few of them have is in an object of its own.
+    private sealed class Rest
+    {
+        public Template? T;
+        public TArg[]? Pack;
+        public CType? VTy;
+        public Const C;
+        public Expr? Raw;
+        public CType? Pat;
+    }
+    private Rest? _more;
     public CType? Ty;
-    public Template? T;
-    public TArg[]? Pack;
-    public CType? VTy;                  // a value: its type
-    public Const C;                     // a value
-    public Expr? Raw;                   // as written, not converted to the parameter's type yet
-    public CType? Pat;                  // a value that depends on a parameter: a TParam or a Dep
+    public Template? T { get => _more != null ? _more.T : default; set { if (_more != null || value != null) (_more ??= new()).T = value; } }
+    public TArg[]? Pack { get => _more != null ? _more.Pack : default; set { if (_more != null || value != null) (_more ??= new()).Pack = value; } }
+    public CType? VTy { get => _more != null ? _more.VTy : default; set { if (_more != null || value != null) (_more ??= new()).VTy = value; } }                  // a value: its type
+    public Const C { get => _more != null ? _more.C : default; set { if (_more != null || true) (_more ??= new()).C = value; } }                     // a value
+    public Expr? Raw { get => _more != null ? _more.Raw : default; set { if (_more != null || value != null) (_more ??= new()).Raw = value; } }                   // as written, not converted to the parameter's type yet
+    public CType? Pat { get => _more != null ? _more.Pat : default; set { if (_more != null || value != null) (_more ??= new()).Pat = value; } }                  // a value that depends on a parameter: a TParam or a Dep
     public bool IsValue => VTy != null || Pat != null;
 
     public static TArg Of(CType t) => new() { Ty = t };

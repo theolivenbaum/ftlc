@@ -13,8 +13,12 @@ public sealed class Gvn
     private readonly int[] _from;                   // by block: where its part begins
     private readonly List<Inst>?[] _phis;           // to insert
     private readonly List<Inst> _entry = [];        // constants found elsewhere
-    private int[] _heads, _next = new int[64];
-    private Inst[] _items = new Inst[64];
+    private int[] _heads;
+    private int _mask;
+    private int[] _next;
+    private Inst[] _items;
+    // Of an earlier one on this thread.
+    [ThreadStatic] private static (Inst[] Mem, int[] From, int[] Heads, int[] Next, Inst[] Items)? _old;
     private int _count;
     private bool _any;
 
@@ -24,18 +28,22 @@ public sealed class Gvn
         f.Dominators();
         _alias = new Alias(f);      // (Numbers the instructions. Hashes use that: those of new ones are all the same.)
         int blocks = f.Blocks.Count;
-        _from = new int[blocks + 1];
+        (_mem, _from, _heads, _next, _items) = _old ?? ([], [], [], new int[64], new Inst[64]);
+        _old = null;
+        if (_from.Length <= blocks) _from = new int[blocks + blocks / 4 + 1];
         _phis = new List<Inst>?[blocks];
         int n = 16;
         while (n < f.Entry.Insts.Count + 8 * blocks) n *= 2;
-        _heads = new int[n];
+        Heads(n);
     }
 
     public static bool Run(Function f)
     {
         var g = new Gvn(f);
+        g.Twins();
         g.Number();
         g._alias.Done();
+        _old = (g._mem, g._from, g._heads, g._next, g._items);
         return g._any;
     }
 
@@ -45,13 +53,13 @@ public sealed class Gvn
 
     private void Number()
     {
-        int count = 0;
+        int count = _from[0] = 0;
         foreach (Block b in _f.Blocks)
         {
             foreach (Inst i in b.Insts) if (Touches(i)) count++;
             _from[b.Order + 1] = count;
         }
-        _mem = new Inst[count];
+        if (_mem.Length < count) _mem = new Inst[count + count / 4];
         count = 0;
         foreach (Block b in _f.Blocks) foreach (Inst i in b.Insts) if (Touches(i)) _mem[count++] = i;
         foreach (Block b in _f.Blocks)
@@ -91,6 +99,52 @@ public sealed class Gvn
         if (_any) _f.ResolveAll();
     }
 
+    // ---- phis that are always equal ----
+
+    private const int Steps = 40;
+    private readonly List<(Inst A, Inst B)> _equal = [];
+    private int _steps;
+
+    /// <summary>Counters that start and go on alike are one: two phis are equal if that follows from their being equal.</summary>
+    private void Twins()
+    {
+        foreach (Block b in _f.Blocks)
+        {
+            List<Inst> l = b.Insts;
+            for (int k = 1; k < l.Count && l[k].Op == Op.Phi && k < 48; k++)
+                for (int j = 0; j < k; j++)
+                {
+                    Inst p = l[j], q = l[k];
+                    if (p.Fwd != null || p.Ty != q.Ty || p.Args!.Length == 0 || p.Args[0].Resolve() != q.Args![0].Resolve() && p.Args[^1].Resolve() != q.Args[^1].Resolve()) continue;
+                    _equal.Clear();
+                    _steps = 0;
+                    if (!Alike(p, q)) continue;
+                    q.Fwd = p;
+                    _any = true;
+                    break;
+                }
+        }
+        if (_any) foreach (Block b in _f.Blocks) b.Insts.RemoveAll(i => i is { Op: Op.Phi, Fwd: not null });
+    }
+
+    private bool Alike(Inst x, Inst y)
+    {
+        (x, y) = (x.Resolve(), y.Resolve());
+        if (x == y || _equal.Contains((x, y))) return true;
+        if (x.Op != y.Op || x.Ty != y.Ty || ++_steps > Steps) return false;
+        if (x.Op == Op.Phi)
+        {
+            if (x.Block != y.Block) return false;
+            _equal.Add((x, y));
+            for (int k = 0; k < x.Args!.Length; k++) if (!Alike(x.Args[k], y.Args![k])) return false;
+            return true;
+        }
+        if (!x.IsPure || x.Args != null || y.Args != null || x.Imm != y.Imm || x.Sym != y.Sym || x.Fn != y.Fn || x.Signed != y.Signed || x.Mem != y.Mem || !Equals(x.Bits, y.Bits)) return false;
+        return Both(x.A, y.A) && Both(x.B, y.B) && Both(x.C, y.C);
+
+        bool Both(Inst? a, Inst? b) => a == null || b == null ? a == b : Alike(a, b);
+    }
+
     // ---- pure values ----
 
     private static bool Commutes(Op o) => o is Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor or Op.Eq or Op.Ne or Op.MulHS or Op.MulHU or Op.FAdd or Op.FMul or Op.FEq or Op.FNe;
@@ -116,7 +170,7 @@ public sealed class Gvn
     private Inst? Find(Inst i, Block b)
     {
         // An instruction made here has no number of its own yet: it is compared all the same.
-        int h = Hash(i) & (_heads.Length - 1);
+        int h = Hash(i) & _mask;
         bool floats = Floats(i);
         int tries = 100;            // among equal ones in blocks that do not lead here
         for (int k = _heads[h]; k != 0; k = _next[k])
@@ -127,19 +181,25 @@ public sealed class Gvn
             if (--tries == 0) break;
         }
         if (++_count == _items.Length) { Array.Resize(ref _items, 2 * _count); Array.Resize(ref _next, 2 * _count); }
-        if (_count > 2 * _heads.Length) { Grow(); h = Hash(i) & (_heads.Length - 1); }
+        if (_count > 2 * (_mask + 1)) { Grow(); h = Hash(i) & _mask; }
         _items[_count] = i;
         _next[_count] = _heads[h];
         _heads[h] = _count;
         return null;
     }
 
+    private void Heads(int n)
+    {
+        _mask = n - 1;
+        if (_heads.Length < n) _heads = new int[n]; else Array.Clear(_heads, 0, n);
+    }
+
     private void Grow()
     {
-        _heads = new int[4 * _heads.Length];
+        Heads(4 * (_mask + 1));
         for (int k = 1; k < _count; k++)
         {
-            int h = Hash(_items[k]) & (_heads.Length - 1);
+            int h = Hash(_items[k]) & _mask;
             _next[k] = _heads[h];
             _heads[h] = k;
         }
