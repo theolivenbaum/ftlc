@@ -550,6 +550,14 @@ public sealed partial class Parser
         // A declaration of one of these is an ordinary declaration.
         switch (n)
         {
+            case "assert_site":
+            {
+                // The file's name, and after its end that of the function: __ftl_assert_fail wants both there.
+                Expr e = Args(1, pos)[0];
+                while (e.Kind is ExprKind.Decay or ExprKind.Cast) e = e.A!;
+                string f = _fn == null ? "" : _cxx ? AssertIn() : _fn.Name.StartsWith("__ftl_", StringComparison.Ordinal) ? "" : _fn.Name;
+                return new Expr(ExprKind.Decay, CType.Char.With(Quals.Const).Ptr, pos) { A = MakeString([.. e.V!.Data!, .. System.Text.Encoding.UTF8.GetBytes(f), 0], CType.Char.With(Quals.Const), pos) };
+            }
             case "asm":
             {
                 List<Expr> a = Args(1, pos, true);

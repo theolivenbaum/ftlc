@@ -355,8 +355,9 @@ public sealed class Template
     public Src PatternAt;
     public Dictionary<TArg[], object> Insts = new(TArgs.Eq);
     public List<Template>? OutDefs;     // members defined outside the class
+    public int[] Path = [];             // such a member: the nested classes that it is in
     public CType? Owner;                // the class it is a member of
-    public bool Union, Ctor, Static, Conv, Friend, Lambda, Lib, Deleted, IsExtern, User;
+    public bool Union, Ctor, Static, Conv, Friend, Lambda, Lib, Deleted, User;
     public byte Access;
     // Func: read once, as patterns
     public bool SigDone;

@@ -56,6 +56,7 @@ public sealed partial class Parser
             if (r.Target != null) UseVar(r.Target);
         }
         if (v.Fallback != null) UseVar(v.Fallback);
+        if (v.AliasTo != null) UseVar(v.AliasTo);
     }
 
     private Expr FuncPtr(Func f, int pos)

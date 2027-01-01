@@ -77,11 +77,23 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 | C++: `s.append((size_t)-1, 'x')` shortened a string, `s.append(p, (size_t)-1)` crashed: the sum with the size wrapped around | against the original | `cxx/string_length_wraps` |
 | `__load` read a `long double` through a `double` | by hand | `PluginTests.ALongDoubleHasAllItsBits` |
+| C++, several files: the conversion functions of a class were one function to what binds the files: `operator string_view` ran `operator bool` | simdjson | `cxx/conversions_in_two_files` |
+| C++: constructor, conversion and explicitly specialized templates of classes, defined outside, were errors; `explicit` was lost | simdjson | `cxx/constructor_template_outside`, `cxx/conversion_template_outside`, `cxx/explicit_template_outside` |
+| C++: members of classes nested in class templates, defined outside, were errors or not found | Eigen, snappy | `cxx/nested_members_outside_template` |
+| C++, several files: a body that binding the files made necessary was not read: undefined functions | double-conversion | `cxx/inline_body_read_when_linked` |
+| C++: friends of a class template's instance that nothing had completed were not found; `alloca` needed its header | Eigen | `cxx/friend_of_unread_instance`, `cxx/alloca_from_stdlib` |
+| C++: where both operands convert to pointers, the built-in `==` won against a user's that takes its object as it is | pugixml | `cxx/operator_against_conversions` |
+| C++: `std::string` could be compared with and added to what converts to a pointer or character: `s == 0` counted as valid | Catch2 | `cxx/string_operators_deduce`, `cxx/wide_string_operators` |
+| C++: packs of template template parameters in partial specializations matched single arguments only | Catch2 | `cxx/template_template_packs` |
+| C++: `f(enable_if_t<D, U>*)` and `f(enable_if_t<!D, U>*)` with `D` of the class around were one template | Catch2 | `cxx/member_templates_by_class_argument` |
+| C++ and C: a class without members of more than 16 bytes, given to a function of a C file, where it takes no bytes: the arguments after it were wrong | GCC tests | `driver/units` |
+| A failed `assert` did not say in which function | simdjson | `driver/assert` |
 | A name of the program's own (`REG_NEWLINE`, `EPERM`) was taken for a constant of a header that was not included | projects | `own_names` |
 | Two files that include `<immintrin.h>` did not link; GNU `inline` functions of several files, and what sources need from archives | projects | `driver/units` |
 | An undeclared function of the library was accepted when it was named but not called: `configure` found what is not there | projects | `driver/diagnostics` |
 | C++: an implicit destructor was `noexcept` although a member's or base's is `noexcept(false)`: the program ended | work on the original | `cxx/implicit_destructor_noexcept`, `cxx/destructors_that_throw` |
 | C++: an array member without an initializer in an aggregate was not destroyed when a later member's constructor threw | work on the original | `cxx/throw_after_array_member`, `cxx/throw_in_each_subobject` |
+| No wrong result, but slow: `float` values that C computes in `double` (`sqrt(f)`, `f * 2.0`) were converted to `double` and back; products in loops waited for each other | by hand | `floats_by_double`, `chains_reordered` |
 | No wrong result, but 49 times GCC's time: every computed `goto` stored what any label needs | Lua, QuickJS | `goto_interpreter` |
 | No wrong result, but slow: values of `<immintrin.h>` were split into words; 128-bit sums without `adc`; structs of 16 bytes copied with one load right after two stores | QuickJS, libsodium | `carry_chains` |
 
@@ -210,7 +222,8 @@ left to right at first, which was no error but made the FTLC it compiles differ 
 
 GCC 14 also computed a chain of `_BitInt(33)` products wrongly at `-O0` in one large program of `--types` (seed 5000595; exact
 arithmetic, Clang and the port agree; alone, the loop is right), and GCC 13 stops on some `(_Bool)` of `unsigned __int128` remainders.
-GCC 13 folds `0.0 - (double)u` (and `0.0f - (float)i`) to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
+GCC 13 folds `0.0 - (double)u` (and `0.0f - (float)i`) to `-(double)u`, which gives `-0.0` for 0. It also folds `(float)x - (float)x` to 0
+for an `unsigned __int128` whose value is infinite as a `float`, where NaN is right. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and
 Clang needs minutes for a `long double` constant with 11,000 digits.
 

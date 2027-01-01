@@ -121,8 +121,7 @@ public sealed partial class Parser
             if (x.Spec == null) { if (x.Tmpl.Lib) x.Tmpl.Scope.Space.Lazy?.LoadAll(this, x.Tmpl.Scope.Space, x.Tmpl.Name);
                 if (x.Laid || x.Completing) return;
                 if (x.Explicit) { Complete(t, soft); return; }
-                 SelectSpec(t);
-                if (!x.Body.Has && x.Tmpl.Owner is { } owner) { BodyOutside(x, owner); if (x.Body.Has) goto Later; } }
+                 SelectSpec(t); }
             if (!x.Body.Has) { x.Spec = null; if (soft) return; throw Err(P, $"invalid use of incomplete type '{TypeText(t)}'"); }
             Spot p = Save();
             byte access = _access;
@@ -139,8 +138,6 @@ public sealed partial class Parser
             finally { Restore(p); _access = access; _nest--; _sfinae = sf; }
             return;
         }
-        if (x is { Tmpl: null, Body.Has: false, Outer: { } outer }) BodyOutside(x, outer);
-    Later:
         if (x is { Body.Has: true, LazyAttrs: { } la })
         {
             Spot p = Save();
@@ -159,54 +156,8 @@ public sealed partial class Parser
             return;
         }
         if (_lib && x.Scope?.Space is { Lazy: { } lazy } home && lazy.LoadAll(this, home, N(t.Struct!.Name)) && (x.Laid || x.Completing)) return;
+        if (x.Outer != null && x.Name != 0 && !x.Explicit && ClassOutside(x)) { Complete(t, soft); return; }
         if (!soft) throw Err(P, $"invalid use of incomplete type '{TypeText(t)}'");
-    }
-
-    /// <summary>The templates that have the definitions outside of a class of its members, and its name there: 0, or a nested class's in A&lt;T&gt;.</summary>
-    private static IEnumerable<(Template T, TArg[] Args, int In)> OutsideOf(ClassInfo x)
-    {
-        int name = 0;
-        if (x.Tmpl == null) { name = x.Name; while (x.Tmpl == null) { if (x.Outer == null) yield break; x = Info(x.Outer); } }
-        TArg[] args = x.SpecArgs ?? x.Args;
-        if (x.Spec?.OutDefs != null) yield return (x.Spec, args, name);
-        if (x.Tmpl != x.Spec && x.Tmpl.OutDefs != null) yield return (x.Tmpl, args, name);
-    }
-
-    /// <summary>
-    /// template &lt;class T&gt; struct A&lt;T&gt;::B { ... }, for a B that A only declares; template &lt;class T&gt; template &lt;class U&gt; struct
-    /// A&lt;T&gt;::B { ... } likewise.
-    /// </summary>
-    private void BodyOutside(ClassInfo x, CType outer)
-    {
-        foreach (var (t, args, at) in OutsideOf(Info(outer)))
-            foreach (Template o in t.OutDefs!)
-            {
-                if (o.Name != x.Name || (o.IsExtern ? o.Depth : 0) != at) continue;
-                Spot p = Save();
-                try
-                {
-                    // The names of the definition's own parameters, in A<T>.
-                    Scope names = Bind(o, args);
-                    names.Parent = x.Scope.Parent;
-                    GoTo(o.Decl, names);
-                    if (x.Tmpl != null != IsX(Kw.Template)) continue;
-                    if (x.Tmpl != null)
-                    {
-                        Advance();
-                        TParam[] ps = TemplateHead(out _);
-                        if (ps.Length != x.Tmpl.Params.Length) continue;
-                        names = Bind(new Template { Name = x.Name, Params = ps, Scope = names }, x.Args);
-                    }
-                    if (XKw is not (Kw.Struct or Kw.Class or Kw.Union)) continue;
-                    int k = _i;
-                    while (_t[k].Kind is not (Tok.LBrace or Tok.Colon or Tok.Semi)) k = _t[k].Kind == Tok.Lt ? SkipAngles(k) : _t[k].Kind == Tok.LParen ? Matching(k) + 1 : k + 1;
-                    if (_t[k].Kind == Tok.Semi) continue;
-                    (x.Final, x.PrivateFirst, x.LazyAttrs) = (_names.Name(_t[k - 1].Sym) == "final", XKw == Kw.Class, ClassAttributes(new Template { Decl = Here }));
-                    (x.Body, x.ArgScope, x.Scope.Parent) = (new Src(_t, k), names, names);
-                    return;
-                }
-                finally { Restore(p); }
-            }
     }
 
     /// <summary>alignas and packed on a class template.</summary>

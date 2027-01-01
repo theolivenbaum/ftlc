@@ -298,16 +298,6 @@ public sealed partial class Parser
     private bool IsAfterName() => _t[_i - 1].Kind == Tok.Ident && _t[_i - 1].Sym >= (int)Kw.CxxCount;
 
     /// <summary>What follows 'operator': the interned name; for a conversion its type.</summary>
-    /// <summary>A class's scope with the parameters of the template being declared: template &lt;class T&gt; A::operator T().</summary>
-    private Scope Inside(Scope cls)
-    {
-        if (_scope.Kind != ScopeKind.Template) return cls;
-        var s = new Scope(ScopeKind.Template, cls);
-        for (Scope? t = _scope; t is { Kind: ScopeKind.Template }; t = t.Parent)
-            foreach (var (n, y) in t.Map?.AsEnumerable() ?? []) if (s.Find(n) == null) (s.Map ??= new())[n] = y;
-        return s;
-    }
-
     private int OperatorId(NameRef r, Scope? at, bool skip = false)
     {
         string s;
@@ -339,7 +329,7 @@ public sealed partial class Parser
         {
             if (skip) { _i = CloseOf(Tok.LParen); r.ConvTy = CType.Void; return N("operator conversion"); }
             Scope old = _scope;
-            if (at is { Kind: ScopeKind.Class }) _scope = Inside(at);
+            if (at is { Kind: ScopeKind.Class }) _scope = Under(_scope, at);
             XSpec q = XSpecifiers(typeOnly: true);
             CType c = q.Ty;
             while (true)
