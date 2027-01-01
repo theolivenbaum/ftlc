@@ -186,6 +186,9 @@ GCC accepts: `ifunc`, constants computed by calls of the math library, overflow 
 
 ## Differences that are not bugs of FTLC
 
+**Ranges without inner braces.** In `struct { int p, q; } z[2] = {[0 ... 1] = 1, 2}` the 2 belongs to `z[1]` alone for GCC and the
+original, to both elements for Clang and the port. GNU's manual does not say; with braces (`= {1, 2}`) all agree.
+
 **Order of arguments.** The language leaves it open. On x86-64 the original, GCC and the port evaluate the arguments of a call
 from right to left when at least two of them have effects (or one has and another reads memory). In C++ the original and the port go
 from left to right if more than one argument builds an object or an argument is of a class with effects, where GCC still goes from
