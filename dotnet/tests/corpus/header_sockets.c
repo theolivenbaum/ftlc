@@ -36,7 +36,7 @@ static void pass(void) {
 int main(void) {
   addresses(); pass();
   char name[40]; snprintf(name, sizeof name, "/tmp/nod%d", (int)getpid()); struct stat t;
-  int a = mknod(name, S_IFIFO | 0600, 0), b = mknod(name, S_IFREG | 0600, 0), e = errno; stat(name, &t); unlink(name);
+  int a = mknod(name, S_IFIFO | 0600, 0), b = mknod(name, S_IFIFO | 0600, 0), e = errno; stat(name, &t); unlink(name);
   printf("%d %d %d %d %d\n", a, b, e == EEXIST, S_ISFIFO(t.st_mode), IFNAMSIZ);
   int64_t n; printf("%d\n", sscanf("101", "%" SCNd64, &n));
 }
