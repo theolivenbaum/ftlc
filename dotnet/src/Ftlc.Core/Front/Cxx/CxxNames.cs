@@ -106,9 +106,9 @@ public sealed partial class Parser
             return new Expr(ExprKind.Cast, t.Unq, pos) { A = new Expr(ExprKind.AddrOf, v.Ty.Ptr, pos) { A = e } };
         }
         CType u = t.Unq;
-        if (u.Kind == TypeKind.LDouble) return Literal(a.C, u, pos);
+        if (u.Kind == TypeKind.LDouble || u.Is128) return Literal(a.C, u, pos);
         if (u.IsFloat) return FloatLit(a.C.F, u, pos);
-        return u.Is128 ? new Expr(ExprKind.Int, u, pos) { I = a.C.I, Hi = a.C.Hi, Post = true } : IntLit(a.C.I, pos, u);
+        return IntLit(a.C.I, pos, u);
     }
 
     /// <summary>Reads a name with its qualifiers and template arguments. <paramref name="types"/>: where a type is expected, so that a
@@ -226,6 +226,8 @@ public sealed partial class Parser
                     if (K == Tok.Lt)
                     {
                         TArg[] a = ReadArgs();
+                        // template <class, class = void> class P: the default is the parameter's, whatever the template has.
+                        if (s.Head is { } head && a.Length < head.Length && a.Length < t.Params.Length && head[a.Length].Default.Has) a = FixArgs(new Template { Kind = TK.Param, Name = t.Name, Scope = s.Owner, Params = head }, a, pos, _pat);
                         r.Args = a;
                         if (t.Kind == TK.Class) { if (declarator && K == Tok.ColonColon && _pat) { r.InT = t; r.InArgs = a; } r.Ty = InstClass(t, a, pos); }
                         else if (t.Kind == TK.Alias) r.Ty = InstAlias(t, a, pos);
@@ -296,6 +298,16 @@ public sealed partial class Parser
     private bool IsAfterName() => _t[_i - 1].Kind == Tok.Ident && _t[_i - 1].Sym >= (int)Kw.CxxCount;
 
     /// <summary>What follows 'operator': the interned name; for a conversion its type.</summary>
+    /// <summary>A class's scope with the parameters of the template being declared: template &lt;class T&gt; A::operator T().</summary>
+    private Scope Inside(Scope cls)
+    {
+        if (_scope.Kind != ScopeKind.Template) return cls;
+        var s = new Scope(ScopeKind.Template, cls);
+        for (Scope? t = _scope; t is { Kind: ScopeKind.Template }; t = t.Parent)
+            foreach (var (n, y) in t.Map?.AsEnumerable() ?? []) if (s.Find(n) == null) (s.Map ??= new())[n] = y;
+        return s;
+    }
+
     private int OperatorId(NameRef r, Scope? at, bool skip = false)
     {
         string s;
@@ -327,7 +339,7 @@ public sealed partial class Parser
         {
             if (skip) { _i = CloseOf(Tok.LParen); r.ConvTy = CType.Void; return N("operator conversion"); }
             Scope old = _scope;
-            if (at is { Kind: ScopeKind.Class }) _scope = at;
+            if (at is { Kind: ScopeKind.Class }) _scope = Inside(at);
             XSpec q = XSpecifiers(typeOnly: true);
             CType c = q.Ty;
             while (true)

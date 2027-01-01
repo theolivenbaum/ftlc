@@ -29,7 +29,8 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
   original answers in the compiler: `std::invoke`, `swap`, `visit`, `function` …); after it `vector.hpp`, `string.hpp`, `view.hpp`
   (`basic_string_view`), `more.hpp` (what libstdc++'s tests ask beyond the original).
   `//@replace NAME…` drops the prelude's own declarations of a name, and a function with a body here wins over one with the
-  same signature there (which often only calls itself). `//@drop TEXT` drops one declaration.
+  same signature there (which often only calls itself). `//@drop TEXT` drops one declaration. `//@change A ==> B` changes the
+  prelude's text.
   `std::ranges::x` is `std::__ranges_x`, `std::views::x` is `std::__views_x` (`Scope.Prefix`).
   A library name that the user's headers do not show gives way to the program's own declaration in `std` (`Sym.Soft`).
 - **What is linked**: a function in a table of virtual functions (`Reloc.Slot`, named by the function that introduced it) counts

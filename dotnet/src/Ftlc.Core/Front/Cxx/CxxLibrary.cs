@@ -98,12 +98,14 @@ public sealed class Library
         var text = new StringBuilder();
         var dropped = new HashSet<string>();
         var lines = new List<string>();
+        var changes = new List<string[]>();
         var parts = new List<(string Name, string Text)>();
         void Own(string f)
         {
             string own = Encoding.UTF8.GetString(Resource.Bytes("cxx/" + f));
             foreach (string l in own.Split('\n'))
                 if (l.StartsWith("//@drop ", StringComparison.Ordinal)) lines.Add(l[8..]);
+                else if (l.StartsWith("//@change ", StringComparison.Ordinal)) changes.Add(l[10..].Split(" ==> "));
                 else if (l.StartsWith("//@replace ", StringComparison.Ordinal)) foreach (string w in l[11..].Split(' ', StringSplitOptions.RemoveEmptyEntries)) dropped.Add(w);
             parts.Add(("port/" + f, own));
         }
@@ -123,6 +125,12 @@ public sealed class Library
         Own("vector.hpp");
         Own("string.hpp");
         Own("more.hpp");
+        foreach (string[] c in changes)
+        {
+            int k = parts.FindIndex(p => !p.Name.StartsWith("port/", StringComparison.Ordinal) && p.Text.Contains(c[0], StringComparison.Ordinal));
+            if (k < 0) throw new InvalidDataException("the library has no text " + c[0]);
+            parts[k] = (parts[k].Name, parts[k].Text.Replace(c[0], c[1], StringComparison.Ordinal));
+        }
         var pp = new Preprocessor(Names, Map, new Embedded(), []) { Cxx = true };
         pp.DefineHeaderMacros(generic: false);
         var files = new List<SourceFile>();
@@ -139,7 +147,7 @@ public sealed class Library
                 at += k + 10;
                 int e = b[at..].IndexOf((byte)'\n');
                 string line = Encoding.UTF8.GetString(b.Slice(at, e));
-                bool c = line.StartsWith("-c", StringComparison.Ordinal);
+                bool c = line.StartsWith("-c", StringComparison.Ordinal) || line == " elf.h link.h";
                 if (c) line = line[(line.IndexOf(' ') + 1)..];
                 _starts.Add((file.Base + at, Sections.Count, c));
                 Sections.Add(line.Split(' ', StringSplitOptions.RemoveEmptyEntries));
@@ -555,6 +563,20 @@ public sealed partial class Parser
             o[n++] = y;
         }
         return o;
+    }
+
+    private readonly Dictionary<Scope, HashSet<string>> _wanted = [];       // by unit: the headers it includes
+    private Scope? _libraryOf;                                              // the unit whose headers say what is hidden
+
+    /// <summary>A body that is read after its file: the library is again as that file sees it.</summary>
+    private void LibraryFor(Scope? s)
+    {
+        while (s != null && !_wanted.ContainsKey(s)) s = s.Parent;
+        if (s == null || s == _libraryOf) return;
+        _libraryOf = s;
+        Spot p = Save();
+        StartLibrary(_wanted[s]);
+        Restore(p);
     }
 
     private void StartLibrary(HashSet<string> headers)

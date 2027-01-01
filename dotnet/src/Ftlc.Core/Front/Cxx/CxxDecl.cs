@@ -1181,6 +1181,7 @@ public sealed partial class Parser
         long v = -1, min = 0;
         ulong max = 0;
         CType last = e.Fixed ? e.Under : CType.Int;
+        Const? wide = null;
         var made = new List<Sym>();
         Scope outer = _scope;
         _scope = e.Members!;
@@ -1191,12 +1192,15 @@ public sealed partial class Parser
             Attributes(ref a);
             v = unchecked(v + 1);
             CType vt = last;
+            if (wide != null && K != Tok.Assign) throw Unsupported(P, "an enumerator without a value after one of more than 64 bits");
+            wide = null;
             if (Accept(Tok.Assign))
             {
                 Expr x = XRvalue(XConditional());
                 if (IsClass(x.Ty)) x = XRvalue(ImplicitTo(x, e.Under, pos));
                 if (!ConstEval(x, out Const c)) throw Err(x.Pos, "an enumerator's value must be a constant");
                 v = c.I;
+                if (x.Ty.Is128 && c.Hi != (x.Ty.IsUnsigned ? 0 : v >> 63)) wide = c;
                 vt = x.Ty.Enum != null ? x.Ty.Enum.Under : x.Ty.Unq;
             }
             bool negative = v < 0 && !vt.IsUnsigned;
@@ -1204,7 +1208,7 @@ public sealed partial class Parser
             CType et = e.Fixed ? e.Under : negative ? (v >= int.MinValue ? CType.Int : CType.Long)
                 : (ulong)v <= int.MaxValue ? CType.Int : (ulong)v <= uint.MaxValue ? CType.UInt : (ulong)v <= long.MaxValue ? CType.Long : CType.ULong;
             last = et;
-            var y = new Sym { Kind = SK.Value, Ty = et, Val = IntLit(v, pos, et), User = !_lib };
+            var y = new Sym { Kind = SK.Value, Ty = et, Val = wide is { } w ? Literal(w, et, pos) : IntLit(v, pos, et), User = !_lib };
             made.Add(y);
             e.Members!.Put(n, y);
             if (!Accept(Tok.Comma)) break;
@@ -1230,7 +1234,7 @@ public sealed partial class Parser
         foreach (Sym y in made)
         {
             y.Ty = t;
-            y.Val = IntLit(Wrap(y.Val!.I, e.Under), pos, t);
+            y.Val = y.Val!.Kind == ExprKind.Quad ? Literal(new Const { I = y.Val.I, Hi = (long)y.Val.L.M }, t, pos) : IntLit(Wrap(y.Val.I, e.Under), pos, t);
             e.Values.Add((_names.Name(y.Name), y.Val.I));
             if (!e.Scoped)
             {

@@ -124,11 +124,24 @@ public sealed partial class Parser
             bool copy = o.ListCtor && n == 1 && args[0].Kind == ExprKind.List && x.Ctor && NoRef(ps[0]).Struct is { } ps0 && ps0 == o.Class!.Struct;
             Ics? s = Implicit(args[k], ps[k + skip], !o.NoUser && !copy);
             if (s == null && f.Runtime) s = CConv(args[k], ps[k + skip]);
+            if (s?.User is { X.Lib: false } && AsTemplate(x, ps[k + skip], k > 0 && c.Convs[at - 1]!.User != null)) return null;
             _cCall = cc;
             if (s == null) return null;
             c.Convs[at++] = s;
         }
         return c;
+    }
+
+    /// <summary>
+    /// A friend of a library's string or container, which the standard has as a template outside: std::operator==(const
+    /// basic_string&lt;C, T, A&gt;&amp;, ...). Its parameters take no conversions by a program's function; of two string_views, one does.
+    /// </summary>
+    private bool AsTemplate(FuncInfo x, CType p, bool second)
+    {
+        if (!x.Lib || !(x.Friend || x.Tmpl?.Friend == true)) return false;
+        if (NoRef(p).Struct?.X is { } c) return c.Tmpl is { Lib: true } t && (second || _names.Name(t.Name) != "basic_string_view");
+        for (Scope? s = x.Scope; s != null; s = s.Parent) if (s.Kind == ScopeKind.Class) return Info(s.Cls!).Tmpl != null;
+        return false;
     }
 
     /// <summary>What C's functions take besides: pointers to integers of the same size.</summary>
@@ -680,12 +693,24 @@ public sealed partial class Parser
             throw Err(pos, $"no matching function for call to '{full}({ArgTexts(args)})'");
         }
         Func f = c.F;
+        if (f.Runtime && Classify(f.Name, args, pos) is { } test) return test;
         if (f.X!.Cls != null)
         {
             CheckAccess(f.X.Cls, f.X.Access, callee.Pos, f, x.Obj?.Ty ?? x.Named);
             if (!f.X.Static && obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
         }
         return FromRight(BuildCall(f, obj, args, pos, x.Qualified));
+    }
+
+    /// <summary>The runtime has isnan and the like for double only: C's are macros, those of C++ take every type.</summary>
+    private Expr? Classify(string n, List<Expr> args, int pos)
+    {
+        if (n is not ("isnan" or "isinf" or "isfinite" or "isnormal" or "signbit" or "fpclassify" or "isgreater" or "isgreaterequal" or "isless" or "islessequal" or "islessgreater" or "isunordered")) return null;
+        List<Expr> a = args.ConvertAll(XRvalue);
+        if (!a.TrueForAll(e => e.Ty.IsFloat || e.Ty.IsInteger)) return null;
+        if (n != "fpclassify") return XCast(FloatTest(n, null, a, pos), CType.Bool, pos);
+        // FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO
+        return FloatTest(n, null, [IntLit(0, pos), IntLit(1, pos), IntLit(4, pos), IntLit(3, pos), IntLit(2, pos), a[0]], pos);
     }
 
     /// <summary>Why the only function there is does not take these arguments.</summary>
@@ -794,7 +819,7 @@ public sealed partial class Parser
         if (amb) { if (!cls) return null; if (WhyOn && _sfinae == 0) foreach (Cand k in l) Console.Error.WriteLine($"candidate {Pretty(k.F)} at {_map.Describe(k.F.Pos)}"); throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }
         // Among enumerations and numbers the built-in operator competes: it promotes exactly the enumerations.
         if (!cls && Array.Exists(c!.Convs, x => x!.Rank > 0)) return null;
-        if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && BuiltinFits(args) && op is not ("=" or "[]" or "->" or ",")) return null;
+        if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && BuiltinFits(args, args.Count == 2 && op[^1] == '=' && op is not ("==" or "!=" or "<=" or ">=")) && op is not ("=" or "[]" or "->" or ",")) return null;
         Func f = c!.F;
         if (c.Reversed) args = [args[1], args[0]];
         bool assigns = args.Count == 2 && op[^1] == '=' && op is not ("==" or "!=" or "<=" or ">=");
@@ -845,7 +870,7 @@ public sealed partial class Parser
     }
 
     /// <summary>Whether the operands convert to numbers or pointers with no more than a conversion function.</summary>
-    private bool BuiltinFits(List<Expr> args)
+    private bool BuiltinFits(List<Expr> args, bool assigns = false)
     {
         foreach (Expr a in args)
         {
@@ -853,7 +878,7 @@ public sealed partial class Parser
             if (!IsClass(a.Ty)) continue;
             var fns = new List<Func>();
             Conversions(a.Ty, fns, []);
-            if (!fns.Exists(f => !f.X!.Explicit && NoRef(f.Ty.Base!).IsScalar)) return false;
+            if (!fns.Exists(f => !f.X!.Explicit && NoRef(f.Ty.Base!).IsScalar && (!assigns || a != args[0] || f.Ty.Base!.Kind == TypeKind.Ref))) return false;
         }
         return true;
     }
