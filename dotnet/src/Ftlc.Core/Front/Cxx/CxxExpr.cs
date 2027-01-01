@@ -1154,6 +1154,8 @@ public sealed partial class Parser
                     if (l.Count > 0 || s.Tmpls is { Count: > 0 }) x.Fns = l;
                 }
                 else if (_sees != int.MaxValue && s.Fns is [{ X: { } x0 }] && x0.Seq > _sees && s.Tmpls is { Count: > 0 }) x.Fns = null;
+                if (_sees != int.MaxValue && s.Owner.Kind == ScopeKind.Namespace && x.Tmpls is { } ts && ts.Exists(Later) && (x.Fns is { Count: > 0 } || !ts.TrueForAll(Later))) x.Tmpls = ts.FindAll(t => !Later(t));
+                bool Later(Template t) => !t.Lib && t.Seq > _sees;
                 return new Expr(ExprKind.Ovl, OvlTy, pos) { X = x };
             }
             case SK.Namespace: throw Err(pos, $"expected primary-expression; '{_names.Name(r.Name)}' is a namespace");

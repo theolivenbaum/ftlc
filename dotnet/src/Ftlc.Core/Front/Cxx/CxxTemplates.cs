@@ -7,7 +7,7 @@ namespace Ftlc.Front;
 public sealed partial class Parser
 {
     private int _sfinae;                    // errors are caught: something else is tried
-    private int _templateSeq;
+    private int _templateSeq = 2;
 
     // ---- template <...> ----
 

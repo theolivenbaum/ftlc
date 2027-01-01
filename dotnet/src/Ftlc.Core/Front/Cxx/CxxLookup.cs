@@ -53,7 +53,7 @@ public sealed partial class Parser
         _sees = int.MaxValue;
     }
 
-    // In an instance of a template: functions declared after this are found by their arguments only.
+    // Functions declared after this are found by their arguments only, and that only in an instance of a template.
     private int _sees = int.MaxValue;
 
     private static int SeesUpTo(Func f)

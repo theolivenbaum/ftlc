@@ -573,7 +573,7 @@ public sealed partial class Parser
     {
         while (s != null && !_wanted.ContainsKey(s)) s = s.Parent;
         if (s == null || s == _libraryOf) return;
-        _libraryOf = s;
+        _libraryOf = _global = s;               // (where "::" looks)
         Spot p = Save();
         StartLibrary(_wanted[s]);
         Restore(p);

@@ -1572,6 +1572,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         x.Body = Here;
+        if (!_lib && x.Sees == 0 && x.Tmpl == null && (x.Cls == null || Info(x.Cls) is { Lambda: false, Tmpl: null })) x.Sees = _templateSeq - 1;
         x.ParamScope = d.ParamScope;
         x.Scope = d.ParamScope!.Parent!;
         d.ParamScope.Fn = f;

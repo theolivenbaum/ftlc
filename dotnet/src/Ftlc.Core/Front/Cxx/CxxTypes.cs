@@ -615,7 +615,7 @@ public sealed partial class Parser
 
     private static string ClassText(CType t)
     {
-        if (t.Struct!.X is not { } x) return t.Struct.Name;
+        if (t.Struct!.X is not { Scope: not null } x) return t.Struct.Name;
         if (x.Text != null && LinkKeys.On == null) return x.Text;
         string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name + LinkKeys.On?.Of(t, x);
         if (x.Tmpl == null) return s;
