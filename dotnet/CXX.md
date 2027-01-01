@@ -162,6 +162,8 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 - `std::filesystem` on Windows and WebAssembly is checked only in part; the library's programs that need threads, files or random
   devices do not run in the loader that stands in for macOS.
 - A variadic virtual function of a second base; VLAs of class type.
+- `x | std::views::reverse` of a program's class whose `begin` and `end` are functions beside it, not members, is an error.
+- `backtrace` of `<execinfo.h>` finds no frames (the original does not declare it for C++ or C; in C it is an error here too).
 - A destructor that throws while a function returns leaks the object already returned; one that throws in an aggregate.
 - Tests that the original passes and the port does not (29). Wrong results of valid programs: `qualttp16` (partial
   specialization on a template template argument), `cv1` (`typeid` of a volatile array), `aggr7-eh/2/3` and `eh/return1` (above),
