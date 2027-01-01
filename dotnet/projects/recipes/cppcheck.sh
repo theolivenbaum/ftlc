@@ -2,7 +2,7 @@
 # language: c++
 S=$SRC/cppcheck
 build() {
-  F="-std=c++17 -I$S/lib -I$S/cli -I$S/frontend -isystem $S/externals/picojson -isystem $S/externals/simplecpp -isystem $S/externals/tinyxml2 -DFILESDIR=\\\"$S\\\""
+  F="-std=c++17 -I$S/lib -I$S/cli -I$S/frontend -isystem $S/externals/picojson -isystem $S/externals/simplecpp -isystem $S/externals/tinyxml2 -DSIMPLECPP_TOKENLIST_ALLOW_PTR=1 -DFILESDIR=\\\"$S\\\""
   objects CXX "$F" $S/lib/*.cpp $S/frontend/*.cpp $S/externals/*/*.cpp $(ls $S/cli/*.cpp | grep -v main.cpp); mv o lib; $CXX $OPT ${F//\\/} $S/cli/main.cpp lib/*.o -o main
   objects CXX "$F" $S/test/*.cpp; $CXX $OPT o/*.o lib/*.o -o testrunner
 }

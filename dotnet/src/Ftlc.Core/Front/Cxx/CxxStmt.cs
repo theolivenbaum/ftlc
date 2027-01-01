@@ -169,13 +169,13 @@ public sealed partial class Parser
     {
         CType cls = g.X!.Cls!;
         ClassInfo x = Info(cls);
-        foreach (Template? c in new[] { x.Spec, x.Tmpl })
+        foreach (var (c, args, inner) in OutsideOf(x))
         {
-            if (c?.OutDefs == null) continue;
-            foreach (Template o in c.OutDefs)
+            foreach (Template o in c.OutDefs!)
             {
+                if ((o.IsExtern ? o.Depth : 0) != inner) continue;
                 if (o.Name != g.X.Name && !(g.X.Dtor && _names.Name(o.Name) == "~") && !(g.X.Conv && _names.Name(o.Name).StartsWith("operator", StringComparison.Ordinal))) continue;
-                Scope at = Bind(o, x.SpecArgs ?? x.Args);
+                Scope at = Bind(o, args);
                 bool ok;
                 try
                 {
@@ -196,7 +196,6 @@ public sealed partial class Parser
                 catch (CompileError e) when (!e.Fatal && c.OutDefs.Count(q => q.Name == o.Name) > 1) { ok = false; }
                 if (ok) { g.X.Sees = o.Seq; return; }
             }
-            if (c == x.Tmpl) break;
         }
     }
 

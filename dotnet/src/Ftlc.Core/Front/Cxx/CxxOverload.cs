@@ -124,7 +124,7 @@ public sealed partial class Parser
             bool copy = o.ListCtor && n == 1 && args[0].Kind == ExprKind.List && x.Ctor && NoRef(ps[0]).Struct is { } ps0 && ps0 == o.Class!.Struct;
             Ics? s = Implicit(args[k], ps[k + skip], !o.NoUser && !copy);
             if (s == null && f.Runtime) s = CConv(args[k], ps[k + skip]);
-            if (s?.User != null && AsTemplate(x, ps[k + skip], k > 0 && c.Convs[at - 1]!.User != null)) return null;
+            if (s?.User is { X.Lib: false } && AsTemplate(x, ps[k + skip], k > 0 && c.Convs[at - 1]!.User != null)) return null;
             _cCall = cc;
             if (s == null) return null;
             c.Convs[at++] = s;
@@ -134,7 +134,7 @@ public sealed partial class Parser
 
     /// <summary>
     /// A friend of a library's string or container, which the standard has as a template outside: std::operator==(const
-    /// basic_string&lt;C, T, A&gt;&amp;, ...). Its parameters take no conversions by a user's function; of two string_views, one does.
+    /// basic_string&lt;C, T, A&gt;&amp;, ...). Its parameters take no conversions by a program's function; of two string_views, one does.
     /// </summary>
     private bool AsTemplate(FuncInfo x, CType p, bool second)
     {

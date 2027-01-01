@@ -176,8 +176,16 @@ public sealed partial class Parser
         while (IsX(Kw.Template)) { Advance(); if (Peek() == Tok.Gt) { Advance(); Advance(); } else { TemplateHead(out _); } }
         if (!MemberOutside(out int name, out Template? cls, out TArg[]? args)) throw Err("expected a member of a class template");
         AddOutside(t, cls!, args!, name, at);
-        SkipDeclaration();
+        if (XKw is Kw.Class or Kw.Struct or Kw.Union) SkipClass(); else SkipDeclaration();
         _ = outer;
+    }
+
+    /// <summary>struct A&lt;T&gt;::B : C { ... };</summary>
+    private void SkipClass()
+    {
+        while (K is not (Tok.LBrace or Tok.Semi)) { if (K == Tok.Eof) throw Err("expected ';'"); _i = K == Tok.Lt ? SkipAngles(_i) : K == Tok.LParen ? Matching(_i) + 1 : _i + 1; }
+        if (K == Tok.LBrace) SkipBalanced();
+        Expect(Tok.Semi);
     }
 
     private void AddOutside(Template t, Template cls, TArg[] args, int name, Src at)
@@ -247,7 +255,7 @@ public sealed partial class Parser
         args = FixPattern(cls, r.InArgs!);
         name = KwAt(prev) == Kw.Operator ? OperatorAt(prev) : _t[at].Kind == Tok.Tilde ? N("~") : _t[prev].Sym;
         // A<T>::B::f belongs to the nested class: kept under its name, and found when that is instantiated.
-        if (r.Ty is { Kind: TypeKind.Dep } && r.Name != 0) _outsideOf = r.Name; else _outsideOf = 0;
+        _outsideOf = r.Ty is { Kind: TypeKind.Dep } && _t[at - 2].Kind == Tok.Ident ? _t[at - 2].Sym : 0;
         return true;
     }
 
@@ -366,7 +374,7 @@ public sealed partial class Parser
                 if (!MemberOutside2(out int nm, out Template? cls, out TArg[]? args)) throw Err(pos, "unsupported declaration of a member class");
                 t.Kind = TK.Class;
                 AddOutside(t, cls!, args!, nm, new Src(_t, save));
-                SkipDeclaration();
+                SkipClass();
                 return true;
             }
             if (s == null) throw Err($"'{_names.Name(_t[_i].Sym)}' has not been declared");

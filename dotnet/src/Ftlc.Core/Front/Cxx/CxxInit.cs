@@ -962,15 +962,14 @@ public sealed partial class Parser
     {
         CType cls = v.X!.Cls!;
         ClassInfo x = Info(cls);
-        if (x.Tmpl == null || v.X.Tmpl != null) return;
-        foreach (Template? t in new[] { x.Spec, x.Tmpl })
+        if (v.X.Tmpl != null) return;
+        foreach (var (t, args, inner) in OutsideOf(x))
         {
-            if (t?.OutDefs == null) continue;
-            foreach (Template o in t.OutDefs)
+            foreach (Template o in t.OutDefs!)
             {
-                if (_names.Name(o.Name) != v.Name) continue;
+                if (_names.Name(o.Name) != v.Name || (o.IsExtern ? o.Depth : 0) != inner) continue;
                 v.Defined = true;
-                At(o.Decl, Bind(o, x.SpecArgs ?? x.Args), () =>
+                At(o.Decl, Bind(o, args), () =>
                 {
                     _pat = false; _fn = null; _state = null; _this = null; _unevaluated = 0;
                     XSpec s = MemberSpecs();

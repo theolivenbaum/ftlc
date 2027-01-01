@@ -13,3 +13,5 @@ struct S { operator std::string() const { return "s"; } };
 int main() { J j(1); const std::string s = "a"; std::list<int> l{1};
   printf("%d %d %d %d\n", j == s, s == j, j == l, l == j);
   printf("%d %d\n", Eq<S, std::string>, Eq<S, S>); }
+struct Wide { Wide() { const std::wstring a = L"a", b = a; const wchar_t c[] = L"a"; std::wstring_view v = a; const std::u16string h = u"h";
+  printf("%d%d%d%d%d%d%d%d%d\n", a == b, a == c, c == a, v == a, a == v, L"b" == a, a + c == a, a < c, h == u"h"); } } wide;
