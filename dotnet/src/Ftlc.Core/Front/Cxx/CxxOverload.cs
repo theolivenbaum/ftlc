@@ -794,7 +794,7 @@ public sealed partial class Parser
         if (amb) { if (!cls) return null; if (WhyOn && _sfinae == 0) foreach (Cand k in l) Console.Error.WriteLine($"candidate {Pretty(k.F)} at {_map.Describe(k.F.Pos)}"); throw Err(pos, $"ambiguous overload for 'operator{op}' (operand types are {string.Join(" and ", args.Select(a => $"'{ArgTexts([a])}'"))})"); }
         // Among enumerations and numbers the built-in operator competes: it promotes exactly the enumerations.
         if (!cls && Array.Exists(c!.Convs, x => x!.Rank > 0)) return null;
-        if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && BuiltinFits(args) && op is not ("=" or "[]" or "->" or ",")) return null;
+        if (cls && c!.Convs.Length > 0 && Array.Exists(c.Convs, x => x!.Rank >= 3) && !FitsBetter(c, args) && BuiltinFits(args) && op is not ("=" or "[]" or "->" or ",")) return null;
         Func f = c!.F;
         if (c.Reversed) args = [args[1], args[0]];
         bool assigns = args.Count == 2 && op[^1] == '=' && op is not ("==" or "!=" or "<=" or ">=");
@@ -842,6 +842,18 @@ public sealed partial class Parser
             r = VarRef(v, pos);
         }
         return Before(first, member ? BuildCall(f, args[0], [r], pos) : BuildCall(f, null, [args[0], r], pos));
+    }
+
+    /// <summary>Whether the function takes an object as it is, which the built-in operator would convert, and converts none that the other would not.</summary>
+    private static bool FitsBetter(Cand c, List<Expr> args)
+    {
+        bool better = false;
+        for (int k = 0; k < args.Count && k < c.Convs.Length; k++)
+        {
+            if (IsClass(args[k].Ty)) better |= c.Convs[k]!.Rank < 3;
+            else if (c.Convs[k]!.Rank >= 3) return false;
+        }
+        return better;
     }
 
     /// <summary>Whether the operands convert to numbers or pointers with no more than a conversion function.</summary>

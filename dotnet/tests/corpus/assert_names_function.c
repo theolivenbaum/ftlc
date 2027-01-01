@@ -16,5 +16,5 @@ int main(void) {
   b[n] = 0;
   wait(&status);
   char* s = strstr(b, ".c:");
-  printf("%d %s", WIFSIGNALED(status), s ? s : "nothing");
+  printf("%d %d %d\n", WIFSIGNALED(status), s && strstr(s, "checked") && !strstr(s, "main"), s && strstr(s, "Assertion `n > 0") != NULL);
 }
