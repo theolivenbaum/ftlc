@@ -1097,6 +1097,9 @@ public sealed partial class Parser
         return s.Ty;
     }
 
+    /// <summary>alloca, which is a macro in C's headers: at the '(' after the name that nothing else has.</summary>
+    private Expr? Alloca() { _i--; return TryBuiltin("alloca", P); }
+
     private Expr IdExpr()
     {
         int pos = P;
@@ -1120,6 +1123,7 @@ public sealed partial class Parser
                     rf.X ??= new FuncInfo { Scope = _root, CLinkage = true, Name = N(rf.Name) };
                     return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = [rf], Name = rf.X.Name, NoAdl = true } };
                 }
+                if (n == "alloca" && K == Tok.LParen && !r.Qualified && Alloca() is { } room) return room;
                 if (!r.Qualified) return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Name = r.Name, Targs = K == Tok.Lt ? ReadArgs() : null } };
             }
             if (r.In is { Kind: ScopeKind.Class } hc) throw Err(pos, $"'{n}' is not a member of '{TypeText(hc.Cls!)}'");

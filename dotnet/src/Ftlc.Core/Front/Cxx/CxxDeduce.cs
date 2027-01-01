@@ -345,9 +345,18 @@ public sealed partial class Parser
             TypeKind.MemPtr => Known(t.Base!) && Known(t.X!.Class!),
             TypeKind.Func => Known(t.Base!) && Array.TrueForAll(t.Params, Known),
             TypeKind.TInst => t.X!.Tmpl!.Kind != TK.Param && Array.TrueForAll(t.X.Args, Known),
-            TypeKind.Dep or TypeKind.Expand or TypeKind.Auto => false,
+            TypeKind.Dep => KnownText(TypeText(t)),
+            TypeKind.Expand or TypeKind.Auto => false,
             _ => true,
         };
+
+        /// <summary>Of typename T::type: whether the parameters that it names have explicit arguments.</summary>
+        private bool KnownText(string text)
+        {
+            for (int k = 0; k < _r.Length; k++)
+                if ((k >= _given || _t.Params[k].Pack) && HasWord(text, _t.Params[k].Name != 0 ? _p._names.Name(_t.Params[k].Name) : "$" + k, k)) return false;
+            return true;
+        }
 
         private bool Known(TArg a) => a.Pack != null ? Array.TrueForAll(a.Pack, Known) : a.Ty != null ? Known(a.Ty) : a.Pat != null ? Known(a.Pat) : a.T is not { Kind: TK.Param };
 

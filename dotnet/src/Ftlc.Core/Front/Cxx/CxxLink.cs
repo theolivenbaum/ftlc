@@ -90,11 +90,12 @@ public sealed partial class Parser
         var defs = new Dictionary<string, Func>();
         var vars = new Dictionary<string, Var>();
         int nf = 0, nv = 0;
-        bool several = _unit > 1;
+        bool several = _unit > 1, bound;
         LinkContracts();
         // What is bound may need more, which is bound in turn.
         do
         {
+            bound = false;
             if (!several) { Wanted(); goto Bind; }
             for (; nf < _prog.Funcs.Count; nf++)
             {
@@ -104,7 +105,7 @@ public sealed partial class Parser
                 if (f.X == null && d.X == null || d == f) continue;
                 if (Single(f) && Single(d)) { Twice(f.Pos, Pretty(f), d.Pos); continue; }
                 f.AliasTo = d;
-                if (f.Referenced) Refer(d);
+                if (f.Referenced) { Refer(d); bound = true; }
             }
         Bind:
             foreach (Func f in _prog.Funcs)
@@ -112,6 +113,7 @@ public sealed partial class Parser
                 {
                     f.Fallback = d;
                     Refer(d);
+                    bound = true;
                 }
             for (; several && nv < _prog.Globals.Count; nv++)
             {
@@ -122,22 +124,22 @@ public sealed partial class Parser
                 if (Single(v) && Single(d)) { Twice(v.Pos, v.Name, d.Pos); continue; }
                 v.AliasTo = d;
                 if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to && ti != to) { ti.AliasTo = to; if (ti.Referenced) Refer(to); }
-                if (v.Used) UseVar(d);
+                if (v.Used) { UseVar(d); bound = true; }
             }
             foreach (Var v in _prog.Globals)
                 if (OpenVar(v) && vars.TryGetValue(keys.Of(v), out Var? d) && d != v)
                 {
                     v.Fallback = d;
-                    if (v.Used) UseVar(d);
+                    if (v.Used) { UseVar(d); bound = true; }
                     if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to) { ti.AliasTo = to; if (ti.Referenced) Refer(to); }
                 }
             Drain();
-        } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count);
+        } while (bound || nf < _prog.Funcs.Count || nv < _prog.Globals.Count);
         if (Engine is { } e) foreach (var (_, x) in _twice.OrderBy(t => t.Pos)) e.Error(x.Diagnostic);
         _twice.Clear();
 
         bool DefinesFunc(Func f) => !(f.Runtime || (f.Static && f.X?.Cls == null) || f.AliasTo != null || !WillHaveBody(f) || (f.X != null && f.X.Scope == null!))
-            && f.X?.Make == null && f.X?.Synth is null or Synth.None or Synth.Body;
+            && (f.X?.Make == null && f.X?.Synth is null or Synth.None or Synth.Body || f.X is { Defaulted: true, UserProvided: true, Cls: not null });
         bool DefinesVar(Var v) => !(v.Runtime || !v.Defined || v.IsString || v.AliasTo != null || v.Name.StartsWith('.') || !OutsideLinkage(v));
         bool OpenFunc(Func f) => !f.Runtime && f.Referenced && f.AliasTo == null && !WillHaveBody(f) && (f.Fallback == null || f.Fallback.Runtime);
         bool OpenVar(Var v) => !v.Runtime && !v.Defined && v.AliasTo == null && (v.Fallback == null || v.Fallback.Runtime) && OutsideLinkage(v);

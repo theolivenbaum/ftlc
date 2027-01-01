@@ -174,16 +174,26 @@ public sealed partial class Parser
     {
         Src at = Here;
         while (IsX(Kw.Template)) { Advance(); if (Peek() == Tok.Gt) { Advance(); Advance(); } else { TemplateHead(out _); } }
+        t.Kind = XKw is Kw.Class or Kw.Struct or Kw.Union && HeadOfClass() ? TK.Class : TK.Func;
         if (!MemberOutside(out int name, out Template? cls, out TArg[]? args)) throw Err("expected a member of a class template");
         AddOutside(t, cls!, args!, name, at);
         SkipDeclaration();
         _ = outer;
     }
 
+    /// <summary>At 'class': whether it defines one, rather than beginning the type of something else.</summary>
+    private bool HeadOfClass()
+    {
+        int i = _i + 1;
+        while (_t[i].Kind is not (Tok.LBrace or Tok.Colon or Tok.Semi or Tok.LParen or Tok.Assign or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Eof)) i = _t[i].Kind == Tok.Lt ? SkipAngles(i) : _t[i].Kind == Tok.LBracket || KwAt(i) is Kw.Attribute or Kw.Alignas && _t[i + 1].Kind == Tok.LParen ? Matching(_t[i].Kind == Tok.LBracket ? i : i + 1) + 1 : i + 1;
+        return _t[i].Kind is Tok.LBrace or Tok.Colon;
+    }
+
     private void AddOutside(Template t, Template cls, TArg[] args, int name, Src at)
     {
         t.Name = name;
         t.Decl = at;
+        t.Path = _outsideOf;
         Template to = cls;
         foreach (Template p in cls.Partials) if (p.Pattern != null && TArgs.Same(p.Pattern, args)) { to = p; break; }
         (to.OutDefs ??= []).Add(t);
@@ -246,12 +256,25 @@ public sealed partial class Parser
         cls = r.InT;
         args = FixPattern(cls, r.InArgs!);
         name = KwAt(prev) == Kw.Operator ? OperatorAt(prev) : _t[at].Kind == Tok.Tilde ? N("~") : _t[prev].Sym;
-        // A<T>::B::f belongs to the nested class: kept under its name, and found when that is instantiated.
-        if (r.Ty is { Kind: TypeKind.Dep } && r.Name != 0) _outsideOf = r.Name; else _outsideOf = 0;
+        _outsideOf = PathOf(s, at, cls);
         return true;
     }
 
-    private int _outsideOf;
+    private int[] _outsideOf = [];      // A<T>::B<U>::f: the classes between the template and the member
+
+    private int[] PathOf(int i, int end, Template cls)
+    {
+        List<int>? l = null;
+        for (bool after = false; i < end; i++)
+        {
+            if (_t[i].Kind != Tok.Ident || KwAt(i) == Kw.Template) continue;
+            if (after) (l ??= []).Add(_t[i].Sym);
+            bool args = _t[i + 1].Kind == Tok.Lt;
+            if (args && _t[i].Sym == cls.Name) after = true;
+            if (args) i = SkipAngles(i + 1) - 1;
+        }
+        return l != null ? [.. l] : [];
+    }
 
     private int OperatorAt(int i)
     {
@@ -326,7 +349,7 @@ public sealed partial class Parser
         if (XKw is Kw.Class or Kw.Struct or Kw.Union && ClassTemplate(t, outer, isFriend)) return;
         if (outer.Kind == ScopeKind.Namespace && MemberOutside(out int member, out Template? cls, out TArg[]? args))
         {
-            if (_outsideOf != 0) { t.IsExtern = true; t.Depth = _outsideOf; }
+            t.Kind = TK.Func;
             AddOutside(t, cls!, args!, member, Here);
             SkipDeclaration();
             return;
@@ -366,6 +389,7 @@ public sealed partial class Parser
                 if (!MemberOutside2(out int nm, out Template? cls, out TArg[]? args)) throw Err(pos, "unsupported declaration of a member class");
                 t.Kind = TK.Class;
                 AddOutside(t, cls!, args!, nm, new Src(_t, save));
+                _i = save;
                 SkipDeclaration();
                 return true;
             }
@@ -461,8 +485,13 @@ public sealed partial class Parser
         NameRef r = At(Here, _scope, () => { _pat = true; return ReadName(true, declarator: true); });
         name = r.Name;
         cls = r.InT;
-        args = cls != null ? FixPattern(cls, r.InArgs!) : null;
-        return cls != null;
+        if (cls == null) { args = null; return false; }
+        args = FixPattern(cls, r.InArgs!);
+        int end = _i;
+        while (_t[end].Kind is not (Tok.LBrace or Tok.Semi or Tok.Eof)) { if (_t[end].Kind == Tok.Colon) break; end = _t[end].Kind == Tok.Lt ? SkipAngles(end) : end + 1; }
+        if (_t[end].Kind != Tok.Semi && _t[end - 1].Kind == Tok.Ident && _t[end - 1].Sym != name) end--;       // final
+        _outsideOf = PathOf(_i, end - 1, cls);
+        return true;
     }
 
     private void FunctionOrVariable(Template t, Scope outer)
@@ -854,7 +883,7 @@ public sealed partial class Parser
                 int save = _i;
                 bool type = true;
                 if (KwAt(_i) == Kw.Decltype && _t[_i + 1].Kind == Tok.LParen && _t[Matching(_i + 1) + 1].Kind == Tok.ColonColon) type = PeekName().IsType;
-                else if (KwAt(_i) is not Kw.CxxCount and not Kw.Decltype && (!IsTypeKeyword(KwAt(_i)) || KwAt(_i) == Kw.Typeof) || _pat) { }
+                else if (KwAt(_i) is not Kw.CxxCount and not Kw.Decltype && (!IsTypeKeyword(KwAt(_i)) || KwAt(_i) == Kw.Typeof)) { }
                 else
                 {
                     // T(...) or T{...} may be a value; T alone, T*, T& and T(args) with types are not.
@@ -863,8 +892,8 @@ public sealed partial class Parser
                     else if (_t[e].Kind == Tok.LParen && !(_t[e + 1].Kind is Tok.RParen or Tok.Star or Tok.Amp or Tok.AndAnd or Tok.Ellipsis)) {
                         // bool(int(x) & 1): what is in the parentheses must go on as a parameter does.
                         _i = e + 1;
-                        type = IsName && Find(_t[_i].Sym) is { Kind: SK.Pack } pack ? IsTypeSym(pack) : XStartsType();
-                        if (type && SkipTypeWords() is var q && _t[q].Kind is Tok.LParen or Tok.LBrace) type = _t[q].Kind == Tok.LParen && _t[Matching(q) + 1].Kind is Tok.Comma or Tok.RParen or Tok.LParen or Tok.LBracket;
+                        type = IsName && Find(_t[_i].Sym) is { Kind: SK.Pack } pack ? IsTypeSym(pack) : XStartsType() && !(_pat && (IsName || K == Tok.ColonColon) && PeekName() is { Dep: true, Qualified: true });
+                        if (type && SkipTypeWords() is var q && _t[q].Kind is Tok.LParen or Tok.LBrace) type = _t[q].Kind == Tok.LParen && _t[q + 1].Kind is not (Tok.Num or Tok.Str or Tok.Minus or Tok.Bang) && _t[Matching(q) + 1].Kind is Tok.Comma or Tok.RParen or Tok.LParen or Tok.LBracket;
                         _i = save;
                         if (!type && IsMemberPointerAt(e + 1)) type = true; }
                     else if (_t[e].Kind == Tok.ColonColon && _t[e + 1].Kind != Tok.Star) type = false;
@@ -1114,7 +1143,7 @@ public sealed partial class Parser
             foreach (var (p, a) in all) if (p != best && MorePartial(p, best)) (best, bestArgs) = (p, a);
             foreach (var (p, _) in all) if (p != best && !MorePartial(best, p)) throw Err(P, $"ambiguous partial specializations for '{TypeText(cls)}'");
         }
-        best ??= t;
+        best ??= t.Body.Has ? t : (t.Def ??= ClassOutside(t)) ?? t;
         bestArgs ??= x.Args;
         x.Spec = best;
         x.ArgScope = Bind(best, bestArgs);

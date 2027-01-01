@@ -961,27 +961,23 @@ public sealed partial class Parser
     private void OutsideVar(Var v)
     {
         CType cls = v.X!.Cls!;
-        ClassInfo x = Info(cls);
-        if (x.Tmpl == null || v.X.Tmpl != null) return;
-        foreach (Template? t in new[] { x.Spec, x.Tmpl })
+        if (v.X.Tmpl != null) return;
+        foreach (Outside o in OutsideOf(cls))
         {
-            if (t?.OutDefs == null) continue;
-            foreach (Template o in t.OutDefs)
+            if (o.T.Kind == TK.Class || _names.Name(o.T.Name) != v.Name) continue;
+            bool found = At(o.T.Decl, Bind(o.T, o.Args), () =>
             {
-                if (_names.Name(o.Name) != v.Name) continue;
+                if (!InnerHeads(o) || IsX(Kw.Template)) return false;
                 v.Defined = true;
-                At(o.Decl, Bind(o, x.SpecArgs ?? x.Args), () =>
-                {
-                    _pat = false; _fn = null; _state = null; _this = null; _unevaluated = 0;
-                    XSpec s = XSpecifiers();
-                    var d = new XDecl { A = s.A };
-                    CType ty = XDeclarator(s.Ty, d);
-                    if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = ty;
-                    InitGlobal(v, null, false, null, 0);
-                    return 0;
-                });
-                return;
-            }
+                _pat = false; _fn = null; _state = null; _this = null; _unevaluated = 0;
+                XSpec s = XSpecifiers();
+                var d = new XDecl { A = s.A };
+                CType ty = XDeclarator(s.Ty, d);
+                if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = ty;
+                InitGlobal(v, null, false, null, 0);
+                return true;
+            });
+            if (found) return;
         }
     }
 

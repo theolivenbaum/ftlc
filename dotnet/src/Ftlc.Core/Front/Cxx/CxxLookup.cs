@@ -255,7 +255,7 @@ public sealed partial class Parser
     private void Associated(CType t, HashSet<Scope> spaces, HashSet<object> seen)
     {
         while (t.Kind is TypeKind.Ptr or TypeKind.Array or TypeKind.Ref or TypeKind.RRef) t = t.Base!;
-        if (t.Enum is { } en) { if (en.Outer is not { } o) return; Add(o.Space); if (o.Kind == ScopeKind.Class) Associated(o.Cls!, spaces, seen); return; }
+        if (t.Enum is { } en) { if (en.Outer is not { } o) return; Add(o.Space); if (o.Kind == ScopeKind.Class) seen.Add(o.Cls!.Struct!); return; }
         switch (t.Kind)
         {
             case TypeKind.Func:
@@ -265,14 +265,16 @@ public sealed partial class Parser
             case TypeKind.MemPtr: Associated(t.X!.Class!, spaces, seen); Associated(t.Base!, spaces, seen); return;
             case TypeKind.Struct:
             {
-                if (!seen.Add(t.Struct!)) return;
+                // (A class that only encloses another counts without its bases, and as far as it is read.)
                 ClassInfo c = Info(t);
+                seen.Add(t.Struct!);
+                if (!seen.Add(c)) return;
                 if (c.Scope == null!) return;
                 if (c.FromC) { spaces.Add(_global); return; }
                 Add(c.Scope.Space);
-                if (c.Body.Has && !c.Completing) Complete(t, soft: true);
+                if ((c.Body.Has || c.Tmpl != null) && !c.Completing) Complete(t, soft: true);
                 foreach (BaseInfo b in c.Bases) Associated(b.Ty, spaces, seen);
-                if (c.Outer != null) Associated(c.Outer, spaces, seen);
+                if (c.Outer != null) seen.Add(c.Outer.Struct!);
                 Args(c.Args);
                 return;
             }

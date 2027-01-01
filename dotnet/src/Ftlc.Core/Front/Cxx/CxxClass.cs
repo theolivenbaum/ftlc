@@ -152,6 +152,7 @@ public sealed partial class Parser
             return;
         }
         if (_lib && x.Scope?.Space is { Lazy: { } lazy } home && lazy.LoadAll(this, home, N(t.Struct!.Name)) && (x.Laid || x.Completing)) return;
+        if (x.Outer != null && x.Name != 0 && !x.Explicit && ClassOutside(x)) { Complete(t, soft); return; }
         if (!soft) throw Err(P, $"invalid use of incomplete type '{TypeText(t)}'");
     }
 
