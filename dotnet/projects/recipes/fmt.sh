@@ -19,6 +19,6 @@ C
   $CXX $OPT -std=c++23 -I$S/include m.cpp lib/*format.cc.o -o main
 }
 check() { while IFS=: read t _; do ./$t-test > $t.log 2>&1 || true; echo $t; passed $t.log; done < tests.list | library; ./main; }
-# Three tests of chrono need what the library of GCC 13 has not.
-library() { grep -v "chrono_test.\(local_system_clock_time_point\|localtime\|utc_clock\) \|PASSED"; }
+# Which of these tests there are depends on the compiler's macros and library.
+library() { grep -v "chrono_test.\(local_system_clock_time_point\|localtime\|utc_clock\)$\|format_test.\(strong_enum\|bitint\)$\|ranges_test.nested_ranges$\|PASSED"; }
 bench() { time_of format './main'; }

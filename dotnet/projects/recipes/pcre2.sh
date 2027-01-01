@@ -5,4 +5,5 @@ build() {
   make -j $JOBS pcre2test pcre2grep > make.log 2>&1 || { grep -m3 error make.log >&2; return 1; }; cp pcre2test main
 }
 check() { srcdir=$S $S/RunTest 1 2 4 5 6 7 8 9 10 11 > t.log 2>&1 || { tail -8 t.log >&2; return 1; }; grep "OK\|passed" t.log | sed 's/ *$//'; }
-bench() { for p in '/\b(\w+)\s+\1\b/g' '/[aeiou]{3,}[^aeiou\s]+(?=,)/g' '/(?:a|e|i|o)+t(?<n>h|r)?.*?;/g'; do :; done; time_of tests 'for i in 1 2 3 4 5; do ./main -q $S/testdata/testinput1 /dev/null; ./main -q $S/testdata/testinput2 /dev/null; done'; time_of grep 'for i in 1 2 3; do ./pcre2grep -c "\\b(\\w+)\\s+\\1\\b|[aeiou]{3,}[^aeiou\\s]+(?=,)" $DATA/text; done'; }
+# (testinput2 has patterns that are errors: the exit code is 1.)
+bench() { time_of tests 'for i in 1 2 3 4 5 6 7 8 9 10; do ./main -q $S/testdata/testinput1 /dev/null; ./main -q $S/testdata/testinput2 /dev/null || [ $? = 1 ]; done'; time_of grep 'for i in 1 2 3; do ./pcre2grep -c "\\b(\\w+)\\s+\\1\\b|[aeiou]{3,}[^aeiou\\s]+(?=,)" $DATA/text; done'; }

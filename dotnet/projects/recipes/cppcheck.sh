@@ -8,4 +8,4 @@ build() {
 }
 # Its tests look for the repository around them, and write into it.
 check() { ln -sfn $S/cfg cfg; ln -sfn $S/platforms platforms; rm -rf repo; cp -r $S repo; (cd repo && ../testrunner -q > ../t.log 2>&1) || true; tail -12 t.log; ./main -q --enable=all --inconclusive --suppress='*:*/externals/*' $S/lib/{utils,mathlib,timer,path}.cpp 2>&1 | sed "s#$S/##g" | sort | sha256sum; }
-bench() { time_of analyze './main -q --enable=all --max-configs=1 $S/lib/mathlib.cpp $S/lib/utils.cpp $S/lib/path.cpp 2> /dev/null'; }
+bench() { time_of analyze './main -q --enable=all --max-configs=1 $S/externals/tinyxml2/tinyxml2.cpp 2> /dev/null'; }

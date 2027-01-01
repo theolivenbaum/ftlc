@@ -167,10 +167,12 @@ def report(a, all_results, comps):
                 cells.append("-" if not t else f"{t:.2f} s" + (f" ({t / ref:.2f})" if ref else ""))
             o.append(f"| {n}: {b} | " + " | ".join(cells) + " |")
     o.append("| **geometric mean** | " + " | ".join(f"**{mean([x for _, x in ratios[k]]):.2f}** ({len(ratios[k])})" if ratios[k] else "-" for k in keys) + " |")
+    every = [(n, b) for n, r in all_results.items() for b in next((v["bench"] for v in r.values() if "bench" in v), {}) if all(r.get(k, {}).get("bench", {}).get(b) for k in keys + [base])]
+    if every: o.append("| **mean of those that all have** | " + " | ".join(f"**{mean([all_results[n][k]['bench'][b] / all_results[n][base]['bench'][b] for n, b in every]):.2f}** ({len(every)})" for k in keys) + " |")
     o += ["", "## Building them", "", "Processor time, and the size of the main program.", "", "| | " + " | ".join(keys) + " |", "| --- |" + " --- |" * len(keys)]
     for n, r in all_results.items():
         o.append(f"| {n} | " + " | ".join("-" if r.get(k, {}).get("build") != "ok" else f"{r[k]['build_cpu']:.1f} s" + (f", {r[k]['size'] / 1024:.0f} KB" if "size" in r[k] else "") for k in keys) + " |")
-    bad = [(n, k, v["why"]) for n, r in all_results.items() for k, v in r.items() if "why" in v]
+    bad = [(n, k, v["why"].replace(a.work + "/src/", "")) for n, r in all_results.items() for k, v in r.items() if "why" in v]
     if bad: o += ["", "## What failed", ""] + [f"- {n}, {k}: `{w.replace('`', chr(39))}`" for n, k, w in bad]
     return "\n".join(o) + "\n"
 
