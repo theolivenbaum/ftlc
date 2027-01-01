@@ -15,7 +15,8 @@
   `narrow`, math functions of constants. Alignment of loops was tried and brought nothing. Against the original, `nqueens`
   lacks values that are saved only around the inner loops (a value in a slot is stored where it is made)
 - [x] Registers for parts of a value's life, estimated block frequencies, rare blocks behind the rest, tail calls (x86-64)
-- [ ] Tail calls and registers for parts of a life on ARM64; parsing in parallel
+- [x] Tail calls on ARM64
+- [ ] Registers for parts of a life on ARM64; parsing in parallel
 - [x] Sums and products of recursive calls as loops, constants of loops in registers, ranges of counters from the exit test
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction

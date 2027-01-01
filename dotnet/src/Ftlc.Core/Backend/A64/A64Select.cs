@@ -489,7 +489,7 @@ public sealed partial class A64Codegen
 
     // ---- calls ----
 
-    private void Call(Inst i)
+    private void Call(Inst i, bool tail = false)
     {
         Inst[] args = i.Args!;
         Span<Ty> tys = args.Length <= 64 ? stackalloc Ty[args.Length] : new Ty[args.Length];
@@ -507,6 +507,12 @@ public sealed partial class A64Codegen
         }
         if (i.Fn == null) moves.Add(Bring(S2, i.A!));
         Parallel(moves);
+        if (tail)
+        {
+            Epilogue(true);
+            if (i.Fn == null) _a.Put(JumpR(S2)); else _a.Reloc(A64.Jump, RelocKind.Branch26, i.Fn, null);
+            return;
+        }
         if (i.Fn == null) _a.Put(JumpR(S2, call: true));
         else
         {

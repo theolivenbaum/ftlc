@@ -70,7 +70,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         if (optimize) _ra.FindHomes();
         _marker = FramePointer || (Debug && !optimize && f.Debug);
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
-        FindTails(optimize);
+        TailJumps.Find(f, _fold, optimize, StackArgs, ref _tails);
         Layout();
         if (_dbg != null && f.Debug) Line(f.Source.Pos);
         _before = main != null ? Before(main) : null;
