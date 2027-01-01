@@ -82,6 +82,7 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | An undeclared function of the library was accepted when it was named but not called: `configure` found what is not there | projects | `driver/diagnostics` |
 | C++: an implicit destructor was `noexcept` although a member's or base's is `noexcept(false)`: the program ended | work on the original | `cxx/implicit_destructor_noexcept`, `cxx/destructors_that_throw` |
 | C++: an array member without an initializer in an aggregate was not destroyed when a later member's constructor threw | work on the original | `cxx/throw_after_array_member`, `cxx/throw_in_each_subobject` |
+| No wrong result, but slow: `float` values that C computes in `double` (`sqrt(f)`, `f * 2.0`) were converted to `double` and back; products in loops waited for each other | by hand | `floats_by_double`, `chains_reordered` |
 | No wrong result, but 49 times GCC's time: every computed `goto` stored what any label needs | Lua, QuickJS | `goto_interpreter` |
 | No wrong result, but slow: values of `<immintrin.h>` were split into words; 128-bit sums without `adc`; structs of 16 bytes copied with one load right after two stores | QuickJS, libsodium | `carry_chains` |
 

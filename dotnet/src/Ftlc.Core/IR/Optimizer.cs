@@ -47,6 +47,7 @@ public static class Optimizer
         if (Threading.Run(f)) { Verify(f, "threading"); if (Threading.Decided(f)) Verify(f, "decided"); Tidy(f, "threading"); }
         if (Chains.Run(f)) Tidy(f, "chains");
         if (Bytes.Run(f)) Tidy(f, "bytes");
+        if (Narrow.Run(f)) Tidy(f, "narrow");
         if (LoopPasses.Licm(f)) { Verify(f, "licm"); Gvn.Run(f); Verify(f, "gvn"); }
         if (level > 1) { f.Dominators(); if (SinkStores.Run(f)) Verify(f, "sink stores"); }
         if (Passes.IfConvert(f)) { Verify(f, "ifconvert"); Passes.Cfg(f); Verify(f, "cfg"); }
