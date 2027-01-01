@@ -372,16 +372,16 @@ int pthread_atfork(void (*pre)(void), void (*parent)(void), void (*child)(void))
   __ftl_mutex_unlock(&__ftl_atfork_mu);
   return 0;
 }
-void __ftl_fork_prepare(void) {
+void __ftl_fork_prepare(int handlers) {
   __ftl_mutex_lock(&__ftl_atfork_mu);
-  for (int i = __ftl_atfork_n; i-- > 0;)
+  for (int i = handlers ? __ftl_atfork_n : 0; i-- > 0;)
     if (__ftl_atfork_recs[i].pre) __ftl_atfork_recs[i].pre();
   __ftl_mutex_lock(&__ftl_out_mu);
   __ftl_mutex_lock(&__ftl_tz_mu);
   __ftl_spin_lock(&__ftl_detached_lock);
   __FTL_SPARE_LOCK();
 }
-void __ftl_fork_after(int child) {
+void __ftl_fork_after(int child, int handlers) {
   __FTL_SPARE_UNLOCK();
   __ftl_spin_unlock(&__ftl_detached_lock);
   if (child) {
@@ -400,7 +400,7 @@ void __ftl_fork_after(int child) {
     __ftl_mutex_unlock(&__ftl_tz_mu);
     __ftl_mutex_unlock(&__ftl_out_mu);
   }
-  int n = __ftl_atfork_n;
+  int n = handlers ? __ftl_atfork_n : 0;
   if (child) __ftl_atfork_mu = 0;
   else __ftl_mutex_unlock(&__ftl_atfork_mu);
   for (int i = 0; i < n; i++) {

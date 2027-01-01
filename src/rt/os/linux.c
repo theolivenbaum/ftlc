@@ -536,26 +536,26 @@ int getgid(void) { return (int)__builtin_syscall(__FTL_NR_getgid); }
 int getegid(void) { return (int)__builtin_syscall(__FTL_NR_getegid); }
 int setpgid(int pid, int pgid) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_setpgid, pid, pgid)); }
 int getpgrp(void) { return (int)__builtin_syscall(__FTL_NR_getpgid, 0); }
-void __ftl_fork_prepare(void);
-void __ftl_fork_after(int child);
-static int __ftl_fork_signal(long sig) {
+void __ftl_fork_prepare(int handlers);
+void __ftl_fork_after(int child, int handlers);
+static int __ftl_fork_signal(long sig, int handlers) {
   int e = errno;
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   __ftl_flush();
   errno = e;
-  __ftl_fork_prepare();
+  __ftl_fork_prepare(handlers);
   long r = __builtin_syscall(__FTL_NR_clone, sig, 0, 0, 0, 0);
-  __ftl_fork_after(r == 0);
+  __ftl_fork_after(r == 0, handlers);
   return (int)__ftl_sysret(r);
 }
-int fork(void) { return __ftl_fork_signal(17); }
+int fork(void) { return __ftl_fork_signal(17, 1); }
 #if !defined(__ftl_host_os__)
 int clone(int (*fn)(void*), void* stack, int flags, void* arg, ...) {
   if (!fn || !stack || (flags & ~0xff)) {
     errno = 22;
     return -1;
   }
-  int r = __ftl_fork_signal(flags);
+  int r = __ftl_fork_signal(flags, 0);
   if (r == 0) _exit(fn(arg));
   return r;
 }
