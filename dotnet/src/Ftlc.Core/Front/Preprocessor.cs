@@ -422,7 +422,7 @@ public sealed partial class Preprocessor
         int ndebug = _names.Intern("NDEBUG");
         DefineAll([_macros.ContainsKey(ndebug)
             ? "assert(...) ((void)0)"
-            : Cxx ? "assert(...) ((__VA_ARGS__) ? (void)0 : (void)__ftl_assert_fail(#__VA_ARGS__, __FILE__, __LINE__))"
+            : Cxx ? "assert(...) ((__VA_ARGS__) ? (void)0 : (void)__ftl_assert_fail(#__VA_ARGS__, __builtin_ftl_assert_site(__FILE__), __LINE__))"
             : TargetMacros.Headers.First(l => l.StartsWith("assert(", StringComparison.Ordinal))]);
     }
 

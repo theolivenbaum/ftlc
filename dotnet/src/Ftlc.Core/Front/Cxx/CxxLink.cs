@@ -53,6 +53,7 @@ public sealed partial class Parser
             LinkKeys? old = On;
             On = this;
             var b = new System.Text.StringBuilder(x.Cls != null ? TypeText(x.Cls.Unq) + "::" : ScopeText(x.Tmpl != null ? x.Tmpl.Scope : x.Scope.Space)).Append(f.Name);
+            if (x.Conv) b.Append(' ').Append(TypeText(f.Ty.Base!));     // operator int and operator bool are two
             if (x.Args != null) b.Append(ArgsText(x.Args));
             b.Append('(').AppendJoin(",", f.Ty.Params.Select(TypeText)).Append(f.Ty.Variadic ? "...)" : ")");
             if (f.Ty.X is { } q && (q.FnQ != 0 || q.FnRef != 0)) b.Append((int)q.FnQ).Append(q.FnRef);
