@@ -11,6 +11,8 @@ public sealed partial class Lower
 {
     private readonly SourceMap _map;
     private readonly Func<string, Func> _runtime;
+    private Block? _jump;       // the computed gotos of the function
+    private Inst? _jumpTo;
     private Function _f = null!;
     private Func _src = null!;
     private Block _b = null!;
@@ -206,6 +208,7 @@ public sealed partial class Lower
         _allocas = 0;
         _sret = _allocaMark = null;
         ResetCxx();
+        (_jump, _jumpTo) = (null, null);
         _b = _f.NewBlock();
         foreach (LabelDef l in src.AddrLabels) _f.LabelBlocks[l.AddrId] = LabelBlock(l);
         var ps = new List<Ty>();
@@ -480,7 +483,20 @@ public sealed partial class Lower
             case StmtKind.GotoPtr:
             {
                 Inst a = Value(s.E!);
-                _b.Add(new Inst(Op.IndirectBr, Ty.None) { A = a, Targets = _f.LabelBlocks! });
+                // One place jumps for all: each label would need the values of each jump otherwise. The code generator
+                // puts a copy of the jump at the end of every block that comes here.
+                _jumpTo ??= Alloca(8, 8);
+                Emit(Op.Store, Ty.None, _jumpTo, a).Mem = Mem.I64;
+                if (_jump == null)
+                {
+                    _jump = NewBlock();
+                    Go(_jump);
+                    Start(_jump);
+                    Inst to = Emit(Op.Load, Ty.I64, _jumpTo);
+                    to.Mem = Mem.I64;
+                    _b.Add(new Inst(Op.IndirectBr, Ty.None) { A = to, Targets = _f.LabelBlocks! });
+                }
+                else Go(_jump);
                 Start(NewBlock());
                 return;
             }

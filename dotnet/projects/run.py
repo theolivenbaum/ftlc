@@ -181,7 +181,7 @@ def main():
     p.add_argument("projects", nargs="*", help="all when none is named")
     p.add_argument("--ftlc", default=os.path.join(HERE, "../out/aot/ftlc"), help="the port's compiler (default: out/aot/ftlc)")
     p.add_argument("--ref", help="the original's compiler, compared as well")
-    p.add_argument("--compilers", default="port,original,gcc,clang", help="which to use (default: those that are there)")
+    p.add_argument("--compilers", help="of port, original, gcc, clang (default: those that are there)")
     p.add_argument("--levels", default="2", help="optimization levels, such as 0,2,3")
     p.add_argument("--base", default="gcc", help="the compiler that times are compared with")
     p.add_argument("--runs", type=int, default=5, help="timed runs of each benchmark; 0 for none")
@@ -202,7 +202,9 @@ def main():
     every = dict(port=dict(cc=os.path.abspath(a.ftlc), cxx=os.path.abspath(a.ftlc)), original=a.ref and dict(cc=os.path.abspath(a.ref), cxx=os.path.abspath(a.ref)),
                  gcc=dict(cc="gcc", cxx="g++"), clang=dict(cc="clang", cxx="clang++"))
     every["gcc-14"] = dict(cc="gcc-14", cxx="g++-14")
-    comps = [dict(every[n], name=n) for n in a.compilers.split(",") if every[n] and shutil.which(every[n]["cc"])]
+    for n in (a.compilers or "").split(","):
+        if n and not (n in every and every[n] and shutil.which(every[n]["cc"])): sys.exit(f"no compiler '{n}'")
+    comps = [dict(every[n], name=n) for n in (a.compilers or "port,original,gcc,clang").split(",") if every[n] and shutil.which(every[n]["cc"])]
     store = a.out + "/results.json"
     saved = json.load(open(store)) if os.path.exists(store) else {}
     if a.command != "report":

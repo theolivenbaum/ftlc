@@ -16,7 +16,7 @@ public static class Split
         List<Inst>? spilled = null;
         foreach (Block b in f.Blocks)
             foreach (Inst i in b.Insts)
-                if (i.Ty is not (Ty.None or >= Ty.V128) && i.Uses > 1 && !Folding.Remat(i) && !fold.IsFolded(i) && ra.Of[i.Num] is { Slot: >= 0 }) (spilled ??= []).Add(i);
+                if (i.Ty is not (Ty.None or >= Ty.V128) && (i.Uses > 1 || Frame(i)) && !Folding.Remat(i) && !fold.IsFolded(i) && ra.Of[i.Num] is { Slot: >= 0 }) (spilled ??= []).Add(i);
         if (spilled == null || spilled.Count > MaxValues) return false;
         foreach (Block b in f.Blocks) foreach (Inst i in b.Insts) i.Mark = false;
         foreach (Inst v in spilled) v.Mark = true;
@@ -45,6 +45,28 @@ public static class Split
         foreach (Inst v in spilled)
         {
             if (!uses.TryGetValue(v, out var at)) continue;
+            if (Frame(v))
+            {
+                // A place in the frame: made again where it is used, rather than kept.
+                Inst? again = null;
+                Block? last = null;
+                foreach (var (b, u) in at)
+                {
+                    bool phi = u.Op == Op.Phi;
+                    if (b == v.Block) continue;
+                    if (phi || last != b || again == null)
+                    {
+                        Inst c = v.Clone();
+                        c.Block = b;
+                        b.Insts.Insert(phi ? b.Insts.Count - 1 : b.Insts.IndexOf(u), c);
+                        if (phi) { Replace(u, v, c, b); any = true; continue; }
+                        (again, last) = (c, b);
+                    }
+                    Replace(u, v, again, b);
+                    any = true;
+                }
+                continue;
+            }
             // Loops, from the outside in: each copies what the one around it has.
             foreach (Loop l in f.Loops)
             {
@@ -82,6 +104,8 @@ public static class Split
         }
         return any;
     }
+
+    private static bool Frame(Inst i) => i.Op == Op.Add && i.A!.Op == Op.Alloca && i.B!.IsConst;
 
     /// <summary>What a user reads now where it read <paramref name="v"/> at first.</summary>
     private static Inst Now(Inst u, Inst v, Block b)

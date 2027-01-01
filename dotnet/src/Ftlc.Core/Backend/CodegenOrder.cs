@@ -32,6 +32,7 @@ public sealed partial class Codegen
     /// of the jump then.</summary>
     private bool Repeats(Block b, Block to, Block? next)
     {
+        if (_optimize && to != b && to.Term.Op == Op.IndirectBr && _dbg == null && to.Insts.TrueForAll(i => i.Op == Op.Phi || i.IsTerm)) return true;
         if (!_optimize || to == next || to == b || to.Order > b.Order || to.Term.Op != Op.CondBr || _dbg != null && _before != null || _before != null && _before[to.Order] != _before[b.Order]) return false;
         int n = 0;
         foreach (Inst i in to.Insts)

@@ -9,6 +9,8 @@ public class Folding
     protected readonly bool[] _folded;
     protected readonly Function _f;
 
+    public void InPlace(Inst i) => _folded[i.Id] = true;
+
     public bool IsFolded(Inst i) => i.Id < _folded.Length && _folded[i.Id];
 
     public static bool Remat(Inst i) => i.Op is Op.Const or Op.FConst or Op.VConst or Op.GlobalAddr or Op.FuncAddr or Op.TlsAddr or Op.LabelAddr or Op.Alloca;

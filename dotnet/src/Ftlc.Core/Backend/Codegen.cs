@@ -110,6 +110,10 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _fold = new Folding(f, optimize);
         _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Copies = copies, Reserved = FramePointer ? 1u << R.Rbp : 0 };
         _ra.Run();
+        // A constant that got no register is as good where it is as in a slot, and need not be put there.
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+                if (i.Op == Op.VConst && !_fold.IsFolded(i) && i.Uses > 0 && _ra.Of[i.Num] is { Slot: >= 0 }) _fold.InPlace(i);
     }
 
     // ---- for debuggers ----
@@ -1041,6 +1045,11 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                     if (w) _a.Lea(d, m); else _a.Lea32(d, m);
                     Done(i, d);
                 }
+                else if (w && a.Op == Op.Alloca && b.IsConst && Folding.Fits32(b) && _fold.IsFolded(a))
+                {
+                    _a.Lea(d, new MemRef(R.Rsp, _allocaAt[a] + b.Imm));
+                    Done(i, d);
+                }
                 else if (w && b.Op == Op.GlobalAddr && _fold.IsFolded(b))
                 {
                     _a.Lea(d, new MemRef(Use(a, S0), b.Imm) { HasReloc = true, Kind = RelocKind.VarAbs, Sym = b.Sym });
@@ -1562,6 +1571,8 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 _a.Byte(0);
             }
         }
+        // A small struct was most often just written word by word: one load of several such words waits until all are in the cache.
+        if (from != null && n <= 32) for (; n - at >= 8; at += 8) Chunk(at, 8);
         for (; n - at >= 32; at += 32) Chunk(at, 32);
         foreach (int size in (ReadOnlySpan<int>)[16, 8, 4, 2, 1])
         {

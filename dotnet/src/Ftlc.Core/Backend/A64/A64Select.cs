@@ -80,6 +80,7 @@ public sealed partial class A64Codegen
                     }
                     Parallel(moves);
                 }
+                if (to.Term.Op == Op.IndirectBr && to.Insts.TrueForAll(x => x.Op == Op.Phi || x.IsTerm)) { _a.Put(JumpR(Use(to.Term.A!, S1))); break; }
                 Jump(_final[to.Order], next);
                 break;
             }
