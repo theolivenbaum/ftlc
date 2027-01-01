@@ -134,7 +134,7 @@ public sealed partial class Parser
 
     /// <summary>
     /// The operators of std::string are templates in the standard: their parameters are deduced, so an operand is a string, a pointer or
-    /// a character itself, and nothing that converts to one (s == 0, s + 65).
+    /// a character itself, and nothing that converts to one (s == 0, s + 65). Of other characters the library takes a pointer as a string.
     /// </summary>
     private bool Deduces(Func f, List<Expr> args)
     {
@@ -143,7 +143,7 @@ public sealed partial class Parser
         {
             if (args[k].Kind is ExprKind.List or ExprKind.Ovl) return false;
             CType p = NoRef(f.Ty.Params[k]), a = Decayed(args[k].Ty);
-            if (p.Kind == TypeKind.Struct ? a.Kind != TypeKind.Struct || !IsOrDerives(a, p) : p.IsPtr ? !a.IsPtr : !SameType(a.Unq, p.Unq)) return false;
+            if (p.Kind == TypeKind.Struct ? !a.IsPtr && (a.Kind != TypeKind.Struct || !IsOrDerives(a, p)) : p.IsPtr ? !a.IsPtr : !SameType(a.Unq, p.Unq)) return false;
         }
         return true;
     }
