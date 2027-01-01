@@ -635,11 +635,16 @@ public sealed partial class Parser
         return "<" + s + (s.EndsWith('>') ? " >" : ">");
     }
 
+    /// <summary>The bytes of a constant object, and what it points to: two objects with the same text are the same value.</summary>
+    private static string Contents(Var v) => "{" + (v.Data == null ? "" : Convert.ToHexString(v.Data))
+        + string.Concat(v.Relocs.Select(r => $",{r.Offset}:{(r.Target != null ? r.Target.Name + (r.Target.IsString ? Contents(r.Target) : "") : r.Fn != null ? PrettyName(r.Fn) : "")}+{r.Addend}")) + "}";
+
     private static string ValueText(TArg a)
     {
         CType t = a.VTy!;
-        if (a.C.Fn != null) return "(& " + a.C.Fn.Name + ")";
-        if (a.C.Base != null) return "(& " + a.C.Base.Name + ")";
+        if (LinkKeys.On is { } keys) return keys.Of(a);
+        if (a.C.Fn != null) return "(& " + PrettyName(a.C.Fn) + ")";
+        if (a.C.Base is { } o) return t.Kind == TypeKind.Struct ? TypeText(t) + Contents(o) : "(& " + o.Name + (a.C.I != 0 ? "+" + a.C.I : "") + ")";
         if (t.Enum is { Members.Map: { } m } en)
             foreach (Sym s in m.Values) if (s.Val is { } v && v.I == a.C.I) return EnumText(en) + "::" + Shared!.Name(s.Name);
         return t.Kind switch

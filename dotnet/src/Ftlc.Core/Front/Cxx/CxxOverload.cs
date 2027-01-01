@@ -680,12 +680,24 @@ public sealed partial class Parser
             throw Err(pos, $"no matching function for call to '{full}({ArgTexts(args)})'");
         }
         Func f = c.F;
+        if (f.Runtime && Classify(f.Name, args, pos) is { } test) return test;
         if (f.X!.Cls != null)
         {
             CheckAccess(f.X.Cls, f.X.Access, callee.Pos, f, x.Obj?.Ty ?? x.Named);
             if (!f.X.Static && obj == null) throw Err(pos, $"cannot call member function '{Pretty(f)}' without object");
         }
         return FromRight(BuildCall(f, obj, args, pos, x.Qualified));
+    }
+
+    /// <summary>The runtime has isnan and the like for double only: C's are macros, those of C++ take every type.</summary>
+    private Expr? Classify(string n, List<Expr> args, int pos)
+    {
+        if (n is not ("isnan" or "isinf" or "isfinite" or "isnormal" or "signbit" or "fpclassify" or "isgreater" or "isgreaterequal" or "isless" or "islessequal" or "islessgreater" or "isunordered")) return null;
+        List<Expr> a = args.ConvertAll(XRvalue);
+        if (!a.TrueForAll(e => e.Ty.IsFloat || e.Ty.IsInteger)) return null;
+        if (n != "fpclassify") return XCast(FloatTest(n, null, a, pos), CType.Bool, pos);
+        // FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO
+        return FloatTest(n, null, [IntLit(0, pos), IntLit(1, pos), IntLit(4, pos), IntLit(3, pos), IntLit(2, pos), a[0]], pos);
     }
 
     /// <summary>Why the only function there is does not take these arguments.</summary>

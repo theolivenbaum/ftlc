@@ -61,6 +61,24 @@ public sealed partial class Parser
             return _funcs[f] = b.ToString();
         }
 
+        /// <summary>A value among template arguments: what two files must agree on, to the last bit.</summary>
+        public string Of(TArg a)
+        {
+            CType t = a.VTy!;
+            string s = a.C.Fn is { } f ? "&" + Of(f) + (f.Static && f.X?.Cls == null ? Of((object)f) : "") + "+" : "";
+            if (a.C.Base is not { } v) return TypeText(t) + s + a.C.I + (t.IsFloat ? ":" + BitConverter.DoubleToInt64Bits(a.C.F).ToString("x", CultureInfo.InvariantCulture) + a.C.L : t.Is128 ? ":" + a.C.Hi : "");
+            return TypeText(t) + (t.Kind == TypeKind.Struct ? Contents(v) : Target(v) + "+" + a.C.I);
+        }
+
+        private string Target(Var v) => v.IsString ? Contents(v) : "&" + Of(v) + (v.Static && v.X?.Cls == null ? Of((object)v) : "");
+
+        private string Contents(Var v)
+        {
+            var b = new System.Text.StringBuilder("{").Append(v.Data == null ? "" : Convert.ToHexString(v.Data));
+            foreach (Reloc r in v.Relocs) b.Append(CultureInfo.InvariantCulture, $",{r.Offset}:").Append(r.Target != null ? Target(r.Target) : r.Fn != null ? "&" + Of(r.Fn) + (r.Fn.Static && r.Fn.X?.Cls == null ? Of((object)r.Fn) : "") : "").Append(CultureInfo.InvariantCulture, $"+{r.Addend}");
+            return b.Append('}').ToString();
+        }
+
         public string Of(Var v)
         {
             if (v.X is not { } x) return v.LinkName;
@@ -137,7 +155,7 @@ public sealed partial class Parser
         _twice.Clear();
 
         bool DefinesFunc(Func f) => !(f.Runtime || (f.Static && f.X?.Cls == null) || f.AliasTo != null || !WillHaveBody(f) || (f.X != null && f.X.Scope == null!))
-            && f.X?.Make == null && f.X?.Synth is null or Synth.None or Synth.Body;
+            && (f.X is null or { Make: null, Synth: Synth.None or Synth.Body } or { UserProvided: true });     // the last: T::~T() = default;
         bool DefinesVar(Var v) => !(v.Runtime || !v.Defined || v.IsString || v.AliasTo != null || v.Name.StartsWith('.') || !OutsideLinkage(v));
         bool OpenFunc(Func f) => !f.Runtime && f.Referenced && f.AliasTo == null && !WillHaveBody(f) && (f.Fallback == null || f.Fallback.Runtime);
         bool OpenVar(Var v) => !v.Runtime && !v.Defined && v.AliasTo == null && (v.Fallback == null || v.Fallback.Runtime) && OutsideLinkage(v);
@@ -186,6 +204,7 @@ public sealed partial class Parser
             return;
         }
         if (home.Kind == ScopeKind.Class && d.Id!.Args == null && home.Find(d.Name)?.Fns?.Find(g => SameSig(g.Ty, t, false)) is { } f) { NeedBody(f); return; }
+        if (home.Kind == ScopeKind.Class && s.NoType && !d.Id!.Dtor && Specialized(d, t, home, out TArg[] ca) is { } ct) { NeedBody(InstFunc(ct, ca, d.Pos)); return; }
         if (home.Kind == ScopeKind.Class && (d.Id!.Dtor || s.NoType)) { NeedMembers(home.Cls!); return; }
         if (Specialized(d, t, home, out TArg[] args) is { } q) NeedBody(InstFunc(q, args, d.Pos));
     }

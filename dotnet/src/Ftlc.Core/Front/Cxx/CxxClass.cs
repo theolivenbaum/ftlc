@@ -11,6 +11,7 @@ public sealed partial class Parser
     private CType ClassSpecifier(bool union, bool isClass, ref XSpec s, out bool defines)
     {
         defines = false;
+        bool used = _i > 0 && (_t[_i - 1].Kind == Tok.Assign || _t[_i - 1].Kind == Tok.Ident && _t[_i - 1].Sym == (int)Kw.New);      // using S = struct s; declares no class
         Advance();
         var a = new Attrs();
         Attributes(ref a);
@@ -36,7 +37,7 @@ public sealed partial class Parser
                 Sym? here = home.Find(name);
                 CType? had = here == null ? null : here.Kind is SK.Tag or SK.Type ? here.Ty : here.Tag;
                 if (had != null && IsClass(had) && (Info(had).Name == name || !body)) t = had;
-                else if (!body && !(K == Tok.Semi && !s.Friend))
+                else if (!body && (K != Tok.Semi || s.Friend || used))
                 {
                     // Mentioned: the one that is visible, else a new one of the nearest namespace.
                     if (Find(name, true) is { } y && (y.Tag ?? (y.Kind is SK.Type or SK.Tag ? y.Ty : null)) is { } f && f.Kind is TypeKind.Struct or TypeKind.TParam) { defines = false; return f; }
@@ -88,7 +89,10 @@ public sealed partial class Parser
                 return t;
             }
         }
+        Scope outer = _scope;
+        if (ci.Scope.Parent is { Kind: ScopeKind.Namespace or ScopeKind.Class } inside) _scope = inside;     // struct N::A : B
         DefineClass(t, isClass, a);
+        _scope = outer;
         return t;
     }
 
@@ -585,7 +589,7 @@ public sealed partial class Parser
         if (ns.Find(d.Name)?.Fns is { } fns)
             foreach (Func o in fns) if (SameSig(o.Ty, t, false) && SameReq(o, d)) { MoreDefaults(o, d); (x.Friends ??= []).Add(o); return o; }
         foreach (Func o in _hiddenFriends.GetValueOrDefault((ns, d.Name)) ?? [])
-            if (SameSig(o.Ty, t, false) && o.X!.Scope == _scope) { (x.Friends ??= []).Add(o); return o; }
+            if (SameSig(o.Ty, t, false) && (o.X!.Scope == _scope || K is not (Tok.LBrace or Tok.Assign) || !WillHaveBody(o))) { (x.Friends ??= []).Add(o); return o; }
         // Declared for argument-dependent lookup only, until the namespace declares it too.
         Func f = NewFn(d.Name, t, d.Pos, s, _scope, null);
         f.X!.Friend = true;

@@ -389,7 +389,7 @@ public sealed partial class Parser
         if (t.Body.Has && !pattern.Has) Displace(at, name);
         Sym? old = isFriend ? (at.Kind == ScopeKind.Class ? at.Space : at).Find(name) : at.Find(name);
         // A qualified name also finds what is in an inline namespace.
-        if (old == null && at != outer && at.Kind == ScopeKind.Namespace && InSpace(at, name) is { Kind: SK.Template } inner) { old = inner; t.Scope = at = inner.T!.Scope; }
+        if (old == null && (at != outer || pattern.Has) && at.Kind == ScopeKind.Namespace && InSpace(at, name) is { Kind: SK.Template } inner) { old = inner; t.Scope = at = inner.T!.Scope; }
         if (old is { Kind: SK.Type, T: not null } && at.Kind == ScopeKind.Class && old.T!.Kind == TK.Class) old = null;
         if (pattern.Has)
         {
@@ -399,7 +399,7 @@ public sealed partial class Parser
             foreach (Template p in prim.Partials)
                 if (TArgs.Same(p.Pattern!, t.Pattern) && p.Params.Length == t.Params.Length && SameHeads(p, t))
                 {
-                    if (t.Body.Has) { p.Body = t.Body; p.Params = t.Params; p.HeadReq = t.HeadReq; }
+                    if (t.Body.Has) (p.Body, p.Params, p.HeadReq, p.Seq) = (t.Body, t.Params, t.HeadReq, t.Seq);
                     goto end;
                 }
             prim.Partials.Add(t);
@@ -419,7 +419,7 @@ public sealed partial class Parser
             {
                 if (prev.Body.Has && _lib) goto end;        // the port's own stands
                 if (prev.Body.Has) throw Err(pos, $"redefinition of '{_names.Name(name)}'");
-                (prev.Body, prev.Params, prev.HeadReq, prev.Static, prev.Union, prev.Decl) = (t.Body, t.Params, t.HeadReq, t.Static, t.Union, t.Decl);
+                (prev.Body, prev.Params, prev.HeadReq, prev.Static, prev.Union, prev.Decl, prev.Seq) = (t.Body, t.Params, t.HeadReq, t.Static, t.Union, t.Decl, t.Seq);
             }
             else for (int k = 0; k < prev.Params.Length && k < t.Params.Length; k++) if (!prev.Params[k].Default.Has && t.Params[k].Default.Has) { prev.Params[k].Default = t.Params[k].Default; prev.Params[k].DefaultScope = PatternNames(t); }
         }
@@ -528,6 +528,19 @@ public sealed partial class Parser
         Scope to = s.Friend ? d.Id?.In is { Kind: ScopeKind.Namespace } named ? named : outer.Space : d.Id?.In is { } home && !s.Friend ? home : outer;
         if (d.Id?.In == to && to.Kind == ScopeKind.Namespace) t.Scope = to = HomeOf(to, t.Name, q => q.Tmpls?.Exists(o => { t.Scope = o.Scope; return SameTemplate(o, t); }) == true) ?? to;
         to.Lazy?.Load(this, to, t.Name);
+        if (to.Kind == ScopeKind.Class && s.NoType && !s.Friend)
+        {
+            // template <class T> A::A(T) { } and A::operator T() { }: they are not among the class's names.
+            ClassInfo c = Info(to.Cls!);
+            bool conv = d.Id?.ConvTy != null;
+            if (DeclaredBy(conv ? c.ConvTmpls : c.CtorTmpls, t) is not { } o) throw Err(d.Pos, $"no declaration matches '{TypeText(to.Cls!)}::{_names.Name(t.Name)}'");
+            if (!body) return;
+            if (o.Body.Has) throw Err(d.Pos, $"redefinition of '{_names.Name(t.Name)}'");
+            t.Ctor = o.Ctor;
+            t.Conv = o.Conv;
+            (o.Def, o.Body, t.HasDefault) = (t, t.Body, o.HasDefault);
+            return;
+        }
         Sym? y = to.Find(t.Name);
         if (y != null && (y.Kind is SK.Tag or SK.Type) && y.T == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, Tag = y.Ty, User = !_lib });
         if (y is { Kind: SK.Template, T.Kind: TK.Class } && s.NoType) { (y.T!.OutGuides ??= []).Add(t); return; }
@@ -535,7 +548,7 @@ public sealed partial class Parser
         if (y?.Tmpls != null)
             foreach (Template o in y.Tmpls)
             {
-                if (!SameTemplate(o, t)) continue;
+                if (to.Kind == ScopeKind.Class && d.Id?.In == to ? o != DeclaredBy(y.Tmpls, t) : !SameTemplate(o, t)) continue;
                 if (body)
                 {
                     if (o.Body.Has && _lib) return;      // the port's own stands
@@ -565,6 +578,22 @@ public sealed partial class Parser
     }
 
     private readonly List<(Scope In, Template T)> _friendTemplates = [];
+
+    private bool _loosely;
+
+    /// <summary>The member that a definition outside the class is of: its head may spell a type otherwise, with other qualifiers or parentheses.</summary>
+    private Template? DeclaredBy(List<Template> of, Template t)
+    {
+        if (of.Count == 0) return null;
+        Scope at = t.Scope;
+        t.Scope = of[0].Scope;      // it may stand in a namespace around the class's
+        Template? same = of.Find(o => SameTemplate(o, t));
+        _loosely = true;
+        List<Template> like = same != null ? [same] : of.FindAll(o => SameTemplate(o, t));
+        _loosely = false;
+        t.Scope = at;
+        return like.Count == 1 ? like[0] : null;
+    }
 
     private bool SameTemplate(Template a, Template b)
     {
@@ -599,9 +628,11 @@ public sealed partial class Parser
             else if (depth == 0 && x.Kind is Tok.Comma or Tok.Gt or Tok.Shr or Tok.Assign or Tok.Eof) return b.ToString();
             else if (x.Kind is Tok.RParen or Tok.RBrace or Tok.RBracket or Tok.Gt) depth--;
             else if (x.Kind == Tok.Shr) { if (depth == 1) return b.ToString(); depth -= 2; }
+            if (_loosely && x.Kind is Tok.LParen or Tok.RParen or Tok.ColonColon) continue;
             if (x.Kind != Tok.Ident) { b.Append(x.Kind is Tok.Num or Tok.Str or Tok.Char ? _names.Name(x.Sym) : System.Text.Encoding.UTF8.GetString(Lexer.Spelling(x.Kind))).Append(' '); continue; }
             if (x.Sym == ps[of].Name && depth == 0) continue;
             int n = Array.FindIndex(ps, p => p.Name == x.Sym);
+            if (_loosely && n < 0 && t[i + 1].Kind == Tok.ColonColon) { i++; continue; }
             b.Append(n >= 0 ? "$" + n : _names.Name(x.Sym)).Append(' ');
         }
     }
@@ -1329,6 +1360,8 @@ public sealed partial class Parser
                 x.User = !_lib;
                 r.Ty.Struct!.IsUnion = x.Union = union;
                 if (IsWord("final")) { x.Final = true; Advance(); }
+                Scope outer = _scope;
+                if (r.In != null) _scope = r.In;        // of N::A<int> : what is in N is visible in all of it
                 x.Scope.Parent = _scope;
                 if (_lib && _scope.Kind == ScopeKind.Namespace)
                 {
@@ -1337,6 +1370,7 @@ public sealed partial class Parser
                     _i = Matching(_i) + 1;
                 }
                 else DefineClass(r.Ty, isClass, a);
+                _scope = outer;
                 Attributes(ref a);
                 Expect(Tok.Semi);
                 return;
@@ -1372,12 +1406,12 @@ public sealed partial class Parser
         Template? best = null;
         args = [];
         CType? conv = d.Id?.ConvTy;
-        foreach (Template q in conv != null && home.Cls != null ? Info(home.Cls).ConvTmpls : y?.Tmpls ?? [])
+        foreach (Template q in conv != null && home.Cls != null ? Info(home.Cls).ConvTmpls : d.Id?.Dtor != true && home.Kind == ScopeKind.Class && d.Name == Info(home.Cls!).Name ? Info(home.Cls!).CtorTmpls : y?.Tmpls ?? [])
         {
             var dd = new Deduction(this, q);
             if (given != null && !dd.Explicit(given)) continue;
             if (q.ParamPats.Length != t.Params.Length && !Array.Exists(q.ParamPats, p => p.Kind == TypeKind.Expand)) continue;
-            if (!dd.Types(q.ParamPats, t.Params) || (q.RetPat is { Kind: not TypeKind.Auto } rp && !dd.Unify(rp, t.Base!))) continue;
+            if (!dd.Types(q.ParamPats, t.Params) || (!q.Ctor && q.RetPat is { Kind: not TypeKind.Auto } rp && !dd.Unify(rp, t.Base!))) continue;
             if (dd.Finish(d.Pos) is not { } a || !Constrained(q, a)) continue;
             if (best == null || MoreSpecialized(q, best, t.Params.Length + (q.Owner != null && !q.Static && !q.Ctor ? 1 : 0))) (best, args) = (q, a);
         }

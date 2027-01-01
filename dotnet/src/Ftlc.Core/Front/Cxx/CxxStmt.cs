@@ -135,7 +135,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         _pat = false; _fn = null; _state = null; _this = null; _unevaluated = 0;
-        var spec = XSpecifiers();
+        var spec = MemberSpecs();
         var d = new XDecl { A = spec.A };
         CType ty = XDeclarator(spec.Ty, d);
         Attributes(ref d.A);
@@ -535,6 +535,7 @@ public sealed partial class Parser
         int at = _i;
         Stmt s;
         if (AttributedDeclaration()) SimpleDecl(s = new Stmt(StmtKind.Block, P) { Items = [] });
+        else if (XKw is Kw.StaticAssert or Kw.Using) XItem(s = new Stmt(StmtKind.Block, P) { Items = [] });
         else s = XStatement();
         if (_warn) CostlyStatement(at);
         _scope = outer;

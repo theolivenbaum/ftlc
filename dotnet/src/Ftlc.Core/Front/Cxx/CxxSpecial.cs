@@ -423,7 +423,8 @@ public sealed partial class Parser
     private void BuildSlots(CType cls, ClassInfo x)
     {
         if (!x.Polymorphic) return;
-        x.VTable.Clear();        // the second time, implicit members are there too
+        x.VTable.Clear();        // the second time, implicit members are there too: a destructor may make the class a concrete one
+        x.Abstract = false;
         if (x.Primary != null) x.VTable.AddRange(Info(x.Primary.Ty).VTable);
         foreach (Func f in OwnVirtuals(cls, x))
         {
@@ -874,6 +875,10 @@ public sealed partial class Parser
             if (a.Pack != null) return "J" + string.Concat(a.Pack.Select(Arg)) + "E";
             if (a.Ty != null) return Type(a.Ty);
             if (a.T != null) return (a.T.Scope.Space.Name == "std" ? "St" : "") + Lit(_p._names.Name(a.T.Name));
+            if (a.C.Base is { } o && a.VTy!.Kind == TypeKind.Struct) return "L" + Type(a.VTy) + Contents(o) + "E";
+            if (a.C.Fn != null || a.C.Base != null) return "XadL_Z" + Lit(a.C.Fn?.Name ?? a.C.Base!.Name) + "EE";
+            if (a.VTy?.Unq.Kind is TypeKind.Double or TypeKind.Float)
+                return "L" + Type(a.VTy) + (a.VTy.Unq.Kind == TypeKind.Float ? BitConverter.SingleToUInt32Bits((float)a.C.F).ToString("x8") : BitConverter.DoubleToUInt64Bits(a.C.F).ToString("x16")) + "E";
             return "L" + (a.VTy != null ? Type(a.VTy) : "i") + (a.C.I < 0 ? "n" + -a.C.I : a.C.I.ToString()) + "E";
         }
     }

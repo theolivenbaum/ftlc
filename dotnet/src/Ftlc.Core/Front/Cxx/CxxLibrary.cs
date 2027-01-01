@@ -98,12 +98,14 @@ public sealed class Library
         var text = new StringBuilder();
         var dropped = new HashSet<string>();
         var lines = new List<string>();
+        var changes = new List<string[]>();
         var parts = new List<(string Name, string Text)>();
         void Own(string f)
         {
             string own = Encoding.UTF8.GetString(Resource.Bytes("cxx/" + f));
             foreach (string l in own.Split('\n'))
                 if (l.StartsWith("//@drop ", StringComparison.Ordinal)) lines.Add(l[8..]);
+                else if (l.StartsWith("//@change ", StringComparison.Ordinal)) changes.Add(l[10..].Split(" ==> "));
                 else if (l.StartsWith("//@replace ", StringComparison.Ordinal)) foreach (string w in l[11..].Split(' ', StringSplitOptions.RemoveEmptyEntries)) dropped.Add(w);
             parts.Add(("port/" + f, own));
         }
@@ -123,6 +125,12 @@ public sealed class Library
         Own("vector.hpp");
         Own("string.hpp");
         Own("more.hpp");
+        foreach (string[] c in changes)
+        {
+            int k = parts.FindIndex(p => !p.Name.StartsWith("port/", StringComparison.Ordinal) && p.Text.Contains(c[0], StringComparison.Ordinal));
+            if (k < 0) throw new InvalidDataException("the library has no text " + c[0]);
+            parts[k] = (parts[k].Name, parts[k].Text.Replace(c[0], c[1], StringComparison.Ordinal));
+        }
         var pp = new Preprocessor(Names, Map, new Embedded(), []) { Cxx = true };
         pp.DefineHeaderMacros(generic: false);
         var files = new List<SourceFile>();

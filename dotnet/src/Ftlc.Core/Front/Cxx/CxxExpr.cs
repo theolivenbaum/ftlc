@@ -575,7 +575,7 @@ public sealed partial class Parser
             try { SkipTypeId(); }
             finally { _sfinae--; }
             // (T()) with nothing to cast after it is a value.
-            return K == Tok.RParen && !(_t[_i - 1].Kind == Tok.RParen && _t[_i - 2].Kind == Tok.LParen && Peek() is Tok.RParen or Tok.Semi or Tok.Comma or Tok.RBracket or Tok.RBrace && _t[_i - 3].Kind == Tok.Ident && _unevaluated == 0);
+            return K == Tok.RParen && !(_t[_i - 1].Kind == Tok.RParen && _t[_i - 2].Kind == Tok.LParen && Peek() is Tok.RParen or Tok.Semi or Tok.Comma or Tok.RBracket or Tok.RBrace && _t[_i - 3].Kind is Tok.Ident or Tok.Gt && _unevaluated == 0);
         }
         catch (CompileError e) when (!e.Fatal) { return false; }
         finally { _i = save; }

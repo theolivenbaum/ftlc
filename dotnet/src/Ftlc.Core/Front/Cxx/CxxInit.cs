@@ -973,7 +973,7 @@ public sealed partial class Parser
                 At(o.Decl, Bind(o, x.SpecArgs ?? x.Args), () =>
                 {
                     _pat = false; _fn = null; _state = null; _this = null; _unevaluated = 0;
-                    XSpec s = XSpecifiers();
+                    XSpec s = MemberSpecs();
                     var d = new XDecl { A = s.A };
                     CType ty = XDeclarator(s.Ty, d);
                     if (v.Ty.Kind == TypeKind.Array && v.Ty.Count < 0) v.Ty = ty;
