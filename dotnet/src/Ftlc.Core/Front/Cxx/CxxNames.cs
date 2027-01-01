@@ -327,7 +327,7 @@ public sealed partial class Parser
         {
             if (skip) { _i = CloseOf(Tok.LParen); r.ConvTy = CType.Void; return N("operator conversion"); }
             Scope old = _scope;
-            if (at is { Kind: ScopeKind.Class }) _scope = at;
+            if (at is { Kind: ScopeKind.Class }) _scope = Under(_scope, at);
             XSpec q = XSpecifiers(typeOnly: true);
             CType c = q.Ty;
             while (true)

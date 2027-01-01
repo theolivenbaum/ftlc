@@ -252,7 +252,7 @@ public sealed partial class Parser
         if (r.InT == null && r.T is { Kind: TK.Class } && r.Args != null) { r.InT = r.T; r.InArgs = r.Args; }
         if (r.InT == null) return false;
         // template <> template <class U> A<int>::f: a member of one instance.
-        if (_specializing && !Array.Exists(r.InArgs!, IsDependent)) return false;
+        if (!Array.Exists(r.InArgs!, IsDependent)) return false;
         cls = r.InT;
         args = FixPattern(cls, r.InArgs!);
         name = KwAt(prev) == Kw.Operator ? OperatorAt(prev) : _t[at].Kind == Tok.Tilde ? N("~") : _t[prev].Sym;
@@ -556,6 +556,18 @@ public sealed partial class Parser
         }
         Scope to = s.Friend ? d.Id?.In is { Kind: ScopeKind.Namespace } named ? named : outer.Space : d.Id?.In is { } home && !s.Friend ? home : outer;
         if (d.Id?.In == to && to.Kind == ScopeKind.Namespace) t.Scope = to = HomeOf(to, t.Name, q => q.Tmpls?.Exists(o => { t.Scope = o.Scope; return SameTemplate(o, t); }) == true) ?? to;
+        if (to != outer && to.Kind == ScopeKind.Class && (d.Id?.ConvTy != null ? Info(to.Cls!).ConvTmpls : s.NoType && t.Name == Info(to.Cls!).Name ? Info(to.Cls!).CtorTmpls : null) is { } own)
+        {
+            // A constructor or conversion of a class, defined outside of it: those have no name there.
+            foreach (Template o in own)
+            {
+                if (!SameTemplate(o, t)) continue;
+                if (o.Body.Has) throw Err(d.Pos, $"redefinition of '{_names.Name(t.Name)}'");
+                (o.Def, o.Body, t.HasDefault) = (t, t.Body, o.HasDefault);
+                return;
+            }
+            throw Err(d.Pos, $"no declaration matches '{TypeText(to.Cls!)}::{_names.Name(t.Name)}'");
+        }
         to.Lazy?.Load(this, to, t.Name);
         Sym? y = to.Find(t.Name);
         if (y != null && (y.Kind is SK.Tag or SK.Type) && y.T == null) y = to.Put(t.Name, new Sym { Kind = SK.Func, Tag = y.Ty, User = !_lib });
@@ -1290,7 +1302,12 @@ public sealed partial class Parser
             x.Deleted = t.Deleted;
             x.InClass = true;
             Finish(g, d);
-            if (src != t) ContractsOf(g, t, args);
+            if (src != t)
+            {
+                ContractsOf(g, t, args);
+                // 'explicit' stands in the class only.
+                if (t.Proto is { Explicit: true } first) x.Explicit = !first.ExplicitAt.Has || At(first.ExplicitAt, Bind(t, args), () => { Advance(); return ConstTrue(XConditional()); });
+            }
             if (x.Ctor) x.AutoRet = false;
             x.ReqAt = default;      // checked with the template's
             if (t.DefaultsFrom != null || src != t) TakeDefaults(g, t, args);

@@ -131,6 +131,8 @@ public sealed partial class Parser
     /// <summary>As __PRETTY_FUNCTION__ gives it.</summary>
     private string OwnName(Func f) => f.X is not { } x ? f.Name : x.Dtor ? "~" + _names.Name(Info(x.Cls!).Name) : x.Conv ? "operator " + TypeText(f.Ty.Base!) : _names.Name(x.Name);
 
+    private string AssertIn() => _fn == _initFn ? "" : Signature(_fn!);
+
     private string Signature(Func f)
     {
         if (f.X == null || f.Name == "main" && f.X.Cls == null) return f.X == null ? f.Name : TypeText(f.Ty.Base!) + " " + f.Name + ParamText(f);

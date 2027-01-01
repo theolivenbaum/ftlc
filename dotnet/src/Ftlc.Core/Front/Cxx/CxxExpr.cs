@@ -544,7 +544,7 @@ public sealed partial class Parser
 
     private Expr XCastExpr()
     {
-        if (K == Tok.LParen && Peek() != Tok.LBrace && Peek() != Tok.Ellipsis && IsCast())
+        if (K == Tok.LParen && Peek() != Tok.LBrace && Peek() != Tok.Ellipsis && IsCast() && !OnlyBetween(_t[Matching(_i) + 1].Kind))
         {
             int pos = P;
             Advance();
@@ -563,6 +563,9 @@ public sealed partial class Parser
     }
 
     /// <summary>'(' type ')' followed by something that a cast applies to.</summary>
+    /// <summary>An operator that stands between operands: then (unsigned(char(c))) before it was a value, though it reads as a type.</summary>
+    private static bool OnlyBetween(Tok t) => t is Tok.Slash or Tok.Percent or Tok.Pipe or Tok.Caret or Tok.Assign or Tok.Lt or Tok.Gt or Tok.Le or Tok.Ge or Tok.EqEq or Tok.Ne or Tok.OrOr or Tok.Shl or Tok.Shr or Tok.Question or Tok.Dot or Tok.Arrow;
+
     private bool IsCast()
     {
         if (PacksAround() && IsFold(_i + 1, Matching(_i))) return false;
