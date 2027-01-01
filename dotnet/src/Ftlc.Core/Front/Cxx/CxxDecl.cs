@@ -984,14 +984,15 @@ public sealed partial class Parser
             if (y.Elems == null || !Is(y.Elems[y.Cur])) continue;
             y.Elems = (TArg[])y.Elems.Clone();
             TArg a = y.Elems[y.Cur];
-            y.Elems[y.Cur] = a.Ty != null ? TArg.Of(a.Ty.Base!) : new TArg { Pat = a.Pat!.Base, VTy = a.VTy };
+            y.Elems[y.Cur] = a.Ty is { Base: { Kind: TypeKind.TParam, X.Tmpl: { } t } } ? new TArg { T = t } : a.Ty != null ? TArg.Of(a.Ty.Base!) : new TArg { Pat = a.Pat!.Base, VTy = a.VTy };
         }
         return had;
     }
 
     private static T Expanded<T>(T x) => x switch
     {
-        TArg a => (T)(object)(a.Ty != null ? TArg.Of(new CType(TypeKind.Expand) { Base = a.Ty }) : a.Pat != null ? new TArg { Pat = new CType(TypeKind.Expand) { Base = a.Pat }, VTy = a.VTy } : a),
+        TArg a => (T)(object)(a.Ty != null ? TArg.Of(new CType(TypeKind.Expand) { Base = a.Ty }) : a.Pat != null ? new TArg { Pat = new CType(TypeKind.Expand) { Base = a.Pat }, VTy = a.VTy }
+            : a.T is { Kind: TK.Param, ParamType: { } p } ? TArg.Of(new CType(TypeKind.Expand) { Base = p }) : a),
         _ => x,
     };
 
@@ -1078,6 +1079,9 @@ public sealed partial class Parser
             {
                 if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { } y && y.Kind is SK.Type or SK.Value && y.Ty is { } p && IsDependent(p)) _ = p.Kind == TypeKind.TParam ? s.Append('$').Append(p.X!.Index) : s.Append(TypeText(p));
                 else if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { Kind: SK.Template, T: { Kind: TK.Param, ParamType.X: { } m } }) s.Append('$').Append(m.Index);      // in an alias, what the parameter is bound to
+                // An argument of an alias or of the class around: it differs where the name does not, enable_if_t<D, U> and enable_if_t<!D, U>.
+                else if (t.Sym >= (int)Kw.CxxCount && !(k > from && _t[k - 1].Kind is Tok.ColonColon or Tok.Dot or Tok.Arrow) && Find(t.Sym) is { Kind: SK.Type or SK.Value, Owner.Kind: ScopeKind.Template } z)
+                    s.Append(z.Kind == SK.Type ? TypeText(z.Ty!) : z.Val is { Kind: ExprKind.Int } n ? n.I.ToString() : _names.Name(t.Sym));
                 else s.Append(_names.Name(t.Sym));
                 s.Append(' ');
             }

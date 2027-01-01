@@ -31,7 +31,7 @@ public sealed partial class Parser
                     Quals pq = p.Q & (Quals.Const | Quals.Volatile), aq = CvOf(a);
                     if ((pq & ~aq) != 0 && !_loose) return false;
                     CType v = (pq & aq) != 0 ? Without(a, pq & aq) : a;
-                    if (p.X!.Tmpl != null) return false;
+                    if (p.X!.Tmpl != null) return a is { Kind: TypeKind.TParam, X.Tmpl: { } at } && Bind(p.X.Index, new TArg { T = at });
                     return Bind(p.X.Index, TArg.Of(v));
                 }
                 case TypeKind.Ptr:
@@ -1083,7 +1083,7 @@ public sealed partial class Parser
             TArg a;
             if (p.Kind == 0) a = TArg.Of(p.Pack ? new CType(TypeKind.Expand) { Base = ty } : ty);
             else if (p.Kind == 1) a = new TArg { Pat = p.Pack ? new CType(TypeKind.Expand) { Base = ty } : ty, VTy = CType.Int };
-            else { var pt = new Template { Kind = TK.Param, Name = p.Name, Params = p.Inner!, Depth = k, ParamType = ty, Scope = t.Scope }; ty.X.Tmpl = pt; a = new TArg { T = pt }; }
+            else { var pt = new Template { Kind = TK.Param, Name = p.Name, Params = p.Inner!, Depth = k, ParamType = ty, Scope = t.Scope }; ty.X.Tmpl = pt; a = p.Pack ? TArg.Of(new CType(TypeKind.Expand) { Base = ty }) : new TArg { T = pt }; }
             r[k] = p.Pack ? new TArg { Pack = [a] } : a;
         }
         return r;
