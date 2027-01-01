@@ -813,7 +813,7 @@ class Parser {
     Expr* zero_owning(Type* cls, Expr* obj, SrcLoc loc);
     Expr* ctor_into(Func* c, Vec<Expr*> full, SrcLoc loc);
     Expr* raw_storage(Expr*& obj, SrcLoc loc);
-    Expr* as_subobject(Type* base, Expr* call);
+    Expr* as_subobject(Type* base, Expr* call, Var* when_set = nullptr);
     Expr* vbase_init(Type* cls, Expr* self, const Vec<Pair<Type*, Vec<Expr*>>>* inits, SrcLoc loc,
                      bool as_sub = false, const Function<void(const VBase&)>& built = {});
     Type* vb_sub_cls_ = nullptr;
@@ -3375,6 +3375,7 @@ class Parser {
         u32 release = 0;
         bool sub = false;
         Var* vb_cond = nullptr;
+        Var* delegate_sub = nullptr;
         Var* unless = nullptr;
         Var* after_temp = nullptr;
     };
@@ -3416,6 +3417,7 @@ class Parser {
     Vec<Var*> scope_vars(usize from = 0);
     bool bypass_ill_formed(Var* v, bool dtor);
     void track_constructed(Expr*& seq, Expr* obj, Type* t, SrcLoc loc, bool sub = false);
+    void track_vbase(Expr*& seq, Expr* obj, const VBase& v, SrcLoc loc);
     Vec<usize> elem_temp_starts(const Vec<Expr*>& args);
     void first_temp(Expr* e, const UnorderedMap<Var*, usize>& at, usize& m);
     Expr* build_before_later_temps(usize later, Vec<usize>& starts, const Function<Expr*()>& build);

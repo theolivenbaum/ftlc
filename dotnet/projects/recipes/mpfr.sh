@@ -1,9 +1,9 @@
-# MPFR: floating-point numbers of any precision, on GMP; its own tests
+# MPFR: floating-point numbers of any precision, on GMP; its own tests (without _Decimal64, which FTLC does not have)
 # needs: mpfr gmp
 S=$SRC/mpfr
 build() {
-  mkdir g; (cd g; $SRC/gmp/configure --disable-shared --disable-assembly --prefix=$PWD/to CC="$CC -std=gnu17" CFLAGS="$OPT" > conf.log 2>&1 && make -j $JOBS install > make.log 2>&1) || { grep -m3 error g/make.log >&2; return 1; }
-  $S/configure --disable-shared --with-gmp=$PWD/g/to --disable-dependency-tracking CC="$CC" CFLAGS="$OPT" > conf.log 2>&1 || { tail -5 conf.log >&2; return 1; }; make -j $JOBS > make.log 2>&1 || { grep -m3 error make.log >&2; return 1; }
+  mkdir g; (cd g; gmp_cv_asm_w32=.long gmp_cv_asm_underscore=no $SRC/gmp/configure --disable-shared --disable-assembly --prefix=$PWD/to CC="$CC -std=gnu17" CFLAGS="$OPT" > conf.log 2>&1 && make -j $JOBS install > make.log 2>&1) || { grep -m3 error g/make.log >&2; return 1; }
+  $S/configure --disable-shared --disable-decimal-float --with-gmp=$PWD/g/to --disable-dependency-tracking CC="$CC" CFLAGS="$OPT" > conf.log 2>&1 || { tail -5 conf.log >&2; return 1; }; make -j $JOBS > make.log 2>&1 || { grep -m3 error make.log >&2; return 1; }
   cat > m.c <<'C'
 #include <mpfr.h>
 #include <stdio.h>

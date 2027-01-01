@@ -64,6 +64,8 @@ public sealed partial class AttAssembler
     private AsmSection _s, _previous;
     private readonly Stack<AsmSection> _pushed = [];
     private int _statement, _dots;
+    /// <summary>The line of the text that was being assembled, from 0: where an error is.</summary>
+    public int Line { get; private set; }
     private Func<string, byte[]>? _readFile;
 
     public AttAssembler() => _s = _previous = Section(AsmSectionKind.Text);
@@ -656,10 +658,12 @@ public sealed partial class AttAssembler
             {
                 while (p < text.Length && text[p] != '\n') p++;
                 Flush();
+                Line++;
             }
             else if (c == '/' && next == '*')
             {
                 int e = text.IndexOf("*/", p + 2, StringComparison.Ordinal);
+                Line += text.AsSpan(p, (e < 0 ? text.Length : e) - p).Count('\n');
                 p = e < 0 ? text.Length : e + 1;
                 line.Append(' ');
             }
@@ -672,10 +676,15 @@ public sealed partial class AttAssembler
                 }
                 line.Append('"');
             }
-            else if (c is '\n' or ';') Flush();
+            else if (c is '\n' or ';')
+            {
+                Flush();
+                if (c == '\n') Line++;
+            }
             else line.Append(c);
         }
         Flush();
+        Line = 0;
         ResolveFixups();
     }
 

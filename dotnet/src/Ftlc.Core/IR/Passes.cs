@@ -300,6 +300,7 @@ public static partial class Passes
     public static void DemoteLabelPhis(Function f)
     {
         if (!f.HasLabels) return;
+        JumpToLabels(f);
         foreach (Block b in f.Blocks)
         {
             if (b.Insts[0].Op != Op.Phi || !b.Preds.Exists(p => p.Term.Op == Op.IndirectBr)) continue;
@@ -308,8 +309,9 @@ public static partial class Passes
             for (int k = 0; k < n; k++)
             {
                 Inst p = b.Insts[k];
-                Mem m = p.Ty switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, _ => Mem.F64 };
-                var slot = new Inst(Op.Alloca, Ty.I64) { Imm = 8, Align = 8, Block = f.Entry };
+                Mem m = p.Ty switch { Ty.I32 => Mem.I32, Ty.I64 => Mem.I64, Ty.F32 => Mem.F32, Ty.V128 => Mem.V128, Ty.V256 => Mem.V256, _ => Mem.F64 };
+                int size = p.IsVec ? 32 : 8;
+                var slot = new Inst(Op.Alloca, Ty.I64) { Imm = size, Align = size, Block = f.Entry };
                 f.Entry.Insts.Insert(0, slot);
                 if (b == f.Entry) throw new InvalidOperationException("phi in the entry");
                 for (int e = 0; e < p.Args!.Length; e++)
@@ -320,6 +322,82 @@ public static partial class Passes
                 (p.Op, p.A, p.Mem, p.Args) = (Op.Load, slot, m, null);
             }
         }
+    }
+
+    /// <summary>Labels that are also come to in another way, as an interpreter's case that goes on into the next one: if many
+    /// values differ there, that other way takes the indirect jump too, rather than every jump storing what the label needs.</summary>
+    private static void JumpToLabels(Function f)
+    {
+        Block? d = null;
+        foreach (Block b in f.Blocks)
+            if (b.Term.Op == Op.IndirectBr) { if (d != null) return; d = b; }
+        if (d == null || !d.Insts.TrueForAll(i => i.Op == Op.Phi || i.IsTerm) || d.Insts[0].Op != Op.Phi) return;
+        f.Rebuild();
+        f.Dominators();
+        var labels = f.Blocks.FindAll(b => b.Insts[0].Op == Op.Phi && b.Preds.Contains(d));
+        int phis = 0;
+        foreach (Block b in labels)
+        {
+            foreach (Inst p in b.Insts) { if (p.Op != Op.Phi) break; if (p.IsVec) return; phis++; }
+            // What holds wherever the jump is must hold on the other way.
+            foreach (Block p in b.Preds) if (p != d && !(d.Idom is { } up && up.Dominates(p))) return;
+        }
+        if (phis < 4 || Array.Exists(f.LabelBlocks, b => b == d)) return;
+        if (!ReferenceEquals(d.Term.A!.Block, d)) return;
+        foreach (Block b in labels)
+        {
+            int label = Array.IndexOf(f.LabelBlocks, b), from = b.Preds.IndexOf(d);
+            if (label < 0) continue;
+            var ways = b.Preds.FindAll(p => p != d);
+            int n = 0;
+            while (b.Insts[n].Op == Op.Phi) n++;
+            int old = d.Preds.Count, at = 0;
+            while (d.Insts[at].Op == Op.Phi) at++;
+            var made = new List<Inst>();
+            for (int k = 0; k < n; k++)
+            {
+                Inst p = b.Insts[k], q = p.Args![from];
+                var q2 = new Inst(Op.Phi, p.Ty) { Block = d };
+                q2.Args = [.. q.Op == Op.Phi && q.Block == d ? q.Args![..old] : Enumerable.Repeat(q, old), .. b.Preds.Select((w, e) => (w, e)).Where(x => x.w != d).Select(x => p.Args[x.e])];
+                made.Add(q2);
+            }
+            foreach (Block w in ways)
+            {
+                bool below = d.Dominates(w);
+                var e = new Inst(Op.LabelAddr, Ty.I64) { Imm = label, Block = w };
+                Block on = w;
+                if (w.Term.Op != Op.Br)
+                {
+                    on = f.NewBlock();
+                    on.Add(new Inst(Op.Br, Ty.None) { Targets = [d] });
+                    on.Preds = [w];
+                    for (int k = 0; k < w.Term.Targets!.Length; k++) if (w.Term.Targets[k] == b) w.Term.Targets[k] = on;
+                    e.Block = on;
+                }
+                else w.Term.Targets![0] = d;
+                on.Insts.Insert(on.Insts.Count - 1, e);
+                foreach (Inst q in d.Insts)
+                {
+                    if (q.Op != Op.Phi) break;
+                    if (q == d.Term.A) { q.Args = [.. q.Args!, e]; continue; }
+                    // What holds in the whole region below the jump stays; of the rest nothing is used at this label.
+                    if (below) { q.Args = [.. q.Args!, q]; continue; }
+                    var none = new Inst(q.Ty is Ty.F32 or Ty.F64 ? Op.FConst : Op.Const, q.Ty) { Block = on };
+                    on.Insts.Insert(on.Insts.Count - 1, none);
+                    q.Args = [.. q.Args!, none];
+                }
+                d.Preds.Add(on);
+            }
+            for (int k = 0; k < n; k++)
+            {
+                d.Insts.Insert(at + k, made[k]);
+                b.Insts[k].Fwd = made[k];
+            }
+            b.Insts.RemoveRange(0, n);
+            b.Preds = [d];
+        }
+        f.ResolveAll();
+        f.Rebuild();
     }
 
     /// <summary>A block for every edge from a block with several successors to one with several predecessors.</summary>

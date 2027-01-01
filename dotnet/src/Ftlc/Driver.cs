@@ -61,7 +61,26 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
     private void CheckLanguage(Input f)
     {
         Lang l = LangOf(f);
-        if (l >= Lang.Asm) throw new Fatal($"'{f.Path}': FTLC does not support assembly source files yet (C# port)");
+        if (l >= Lang.Asm && o.For.Arch != Arch.X64)
+            throw new Fatal($"'{f.Path}': assembly source files are supported on x86-64 only (this ftlc targets {o.For.Name})");
+    }
+
+    /// <summary>The text of an input as C or C++; null after errors.</summary>
+    private async Task<byte[]?> TextAsync(Input f, SourceFiles files)
+    {
+        byte[] b = await ReadAsync(f.Path);
+        if (LangOf(f) < Lang.Asm) return b;
+        if (LangOf(f) == Lang.Asm) return AssemblyFile.AsC(b);
+        return await PreprocessedAsync(f, b, files, markers: true) is { } t
+            ? AssemblyFile.AsC(Encoding.Latin1.GetBytes(AssemblyFile.WithoutMarkers(t, f.Path))) : null;
+    }
+
+    /// <summary>A .S file after the preprocessor; null after errors.</summary>
+    private async Task<string?> PreprocessedAsync(Input f, byte[] text, SourceFiles files, bool markers)
+    {
+        UnitOptions u = UnitFor(files, f) with { Files = new AssemblyIncludes(files), Defines = [.. o.Defines, "__ASSEMBLER__"] };
+        CompileResult r = await BuildAsync([new Source(f.Path, AssemblyFile.ForPreprocessor(text)) { Unit = u }], Core(o.Level) with { NoLineMarkers = !markers }, Stage.Preprocess);
+        return r.Errors > 0 ? null : AssemblyFile.Restore(r.Text!);
     }
 
     private async Task<byte[]> ReadAsync(string path)
@@ -158,6 +177,19 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             if (CommandLine.IsObject(f.Path)) throw new UsageError($"-E: not a source file: {f.Path}");
             CheckLanguage(f);
             var files = new SourceFiles();
+            if (LangOf(f) >= Lang.Asm)
+            {
+                byte[] b = await ReadAsync(f.Path);
+                if (LangOf(f) == Lang.AsmCpp)
+                {
+                    string? t = await PreprocessedAsync(f, b, files, !o.NoLineMarkers);
+                    _r.Asked.AddRange(files.Asked);
+                    if (t == null) continue;
+                    b = Encoding.Latin1.GetBytes(t);
+                }
+                Put(o.Output, b);
+                continue;
+            }
             var s = new Source(f.Path == "-" ? "<stdin>" : f.Path, await ReadAsync(f.Path)) { Unit = UnitFor(files, f) };
             CompileResult r = await BuildAsync([s], Core(o.Level), o.DumpMacros ? Stage.Macros : Stage.Preprocess);
             _r.Asked.AddRange(files.Asked);
@@ -210,7 +242,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         {
             CheckLanguage(f);
             var files = new SourceFiles();
-            byte[] text = await ReadAsync(f.Path);
+            if (await TextAsync(f, files) is not { } text) { _r.Asked.AddRange(files.Asked); continue; }
             string name = f.Path == "-" ? "<stdin>" : f.Path, output = o.Output ?? Stem(f.Path) + ".o";
             CompileResult r = await BuildAsync([new Source(name, text) { Unit = UnitFor(files, f) }], Core(o.Level), Stage.Check);
             _r.Asked.AddRange(files.Asked);
@@ -272,9 +304,11 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             CheckLanguage(f);
             var files = new SourceFiles();
             recorded.Add(files);
-            sources.Add((f, new Source(f.Path == "-" ? "<stdin>" : f.Path, await ReadAsync(f.Path)) { Unit = UnitFor(files, f) }, null, false));
+            if (await TextAsync(f, files) is not { } text) continue;
+            sources.Add((f, new Source(f.Path == "-" ? "<stdin>" : f.Path, text) { Unit = UnitFor(files, f) }, null, false));
         }
-        SelectMembers(sources);
+        if (_r.Exit != 0) return;       // a .S file has errors
+        await SelectMembersAsync(sources);
         int level = o.Level;
         if (!o.LevelGiven && sources.Exists(s => s.U != null)) level = sources.Where(s => s.U != null).Max(s => s.U!.Level);
         foreach (var s in sources) if (s.U != null) o.Adopt(s.U.Options);
@@ -331,7 +365,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         : throw new Fatal($"'{path}' was compiled for {u.Target}, not for {Ftlc.Target.Current.Name}");
 
     /// <summary>Of the archives only the members that define what is missing, as a linker takes them.</summary>
-    private static void SelectMembers(List<(Input? From, Source S, Unit? U, bool Member)> l)
+    private async Task SelectMembersAsync(List<(Input? From, Source S, Unit? U, bool Member)> l)
     {
         if (!l.Exists(s => s.Member)) return;
         var by = new Dictionary<string, int>();
@@ -341,9 +375,13 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
                 if (l[k].Member) by.TryAdd(d, k); else have.Add(d);
         var taken = new bool[l.Count];
         var todo = new Queue<string>(["main"]);
-        // What a source uses is not known before it is parsed: its words will do.
         foreach (var s in l)
-            if (!s.Member) foreach (string n in s.U != null ? s.U.Undefined : (IEnumerable<string>)Words(s.S.Text)) todo.Enqueue(n);
+        {
+            if (s.Member) continue;
+            // What a source uses is known once it is parsed. After an error the link fails anyway, with its message.
+            CompileResult? r = s.U == null ? await OnBigStack(() => Compiler.Build([s.S], Core(o.Level), Stage.Check)) : null;
+            foreach (string n in r?.Undefined ?? s.U!.Undefined) todo.Enqueue(n);
+        }
         while (todo.TryDequeue(out string? n))
         {
             if (have.Contains(n) || !by.TryGetValue(n, out int k) || taken[k]) continue;
@@ -352,21 +390,6 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             foreach (string u in l[k].U!.Undefined) todo.Enqueue(u);
         }
         for (int k = l.Count - 1; k >= 0; k--) if (l[k].Member && !taken[k]) l.RemoveAt(k);
-    }
-
-    private static HashSet<string> Words(byte[] text)
-    {
-        var o = new HashSet<string>();
-        for (int k = 0; k < text.Length; k++)
-        {
-            static bool Name(byte b) => char.IsAsciiLetterOrDigit((char)b) || b == '_' || b >= 0x80;
-            if (!Name(text[k])) continue;
-            int e = k;
-            while (e < text.Length && Name(text[e])) e++;
-            o.Add(Encoding.UTF8.GetString(text, k, e - k));
-            k = e;
-        }
-        return o;
     }
 
     // ---- --fix ----

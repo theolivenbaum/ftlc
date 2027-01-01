@@ -81,6 +81,6 @@ does not support gives one error (the few noted below throw at run time instead)
 - Wide-character functions (`iswalpha`, `towupper` ...) know only ASCII.
 - No `iconv`: UTF-8 only.
 - Time zones: `std::chrono` knows only UTC; on Linux `localtime` and `TZ` use the system's zone files.
-- No DNS: `getaddrinfo` takes numeric addresses, `localhost` and `/etc/hosts` names.
+- No DNS: `getaddrinfo` takes numeric addresses, `localhost` and `/etc/hosts` names. `gethostbyaddr` knows `localhost` alone.
 - Threads cannot be cancelled (`pthread_cancel` returns `ENOSYS`); robust mutexes behave as normal ones; no
   `mq_notify` with `SIGEV_THREAD`.
