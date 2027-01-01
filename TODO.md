@@ -83,4 +83,4 @@
 - [x] Benchmarks after warm-up (`dotnet/tools/Ftlc.Bench`)
 - [x] NativeAOT: works, one file of about 20 MB
 - [x] 40 open source projects as tests and benchmarks (`dotnet/projects`, results in `RESULTS.md`): all right at `-O0`, `-O2` and `-O3`
-- [ ] Slower than GCC by 15 % or more there: Eigen's solvers, calls in QuickJS and Lua, GMP, `pcre2grep`, RE2, simdjson
+- [ ] Slower than GCC by 15 % or more there: Eigen's solvers, calls in QuickJS and Lua, GMP, `pcre2grep`, RE2, simdjson, fmt, CaDiCaL, zstd (level 3, decompression), strings in Duktape
