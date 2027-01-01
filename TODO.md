@@ -11,11 +11,12 @@
 - [x] Scalar optimizer: alias classes, load and store forwarding, dead and merged stores, ranges, jump threading, unrolling,
   unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
   a function after every pass
-- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`, `reassoc`,
-  `narrow`, math functions of constants. Alignment of loops was tried and brought nothing. Against the original, `nqueens`
+- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`;
+  `sin` and the like of constants stay calls. Alignment of loops was tried and brought nothing. Against the original, `nqueens`
   lacks values that are saved only around the inner loops (a value in a slot is stored where it is made)
 - [x] Registers for parts of a value's life, estimated block frequencies, rare blocks behind the rest, tail calls (x86-64)
-- [ ] Tail calls and registers for parts of a life on ARM64; parsing in parallel
+- [x] Tail calls on ARM64
+- [ ] Registers for parts of a life on ARM64; parsing in parallel
 - [x] Sums and products of recursive calls as loops, constants of loops in registers, ranges of counters from the exit test
 - [x] Register allocation with phi coalescing, x86-64 encoder, static ELF writer, driver
 - [x] Vectorizers: loops, searches, straight code; missing: groups of 3 or 4, floating-point minimum as a reduction
@@ -28,6 +29,7 @@
   `auto`, `_Pragma`, universal names, raw strings; the headers and builtins of the original
 - [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `ifunc`,
   variable-length arrays in structs, `__builtin_apply*`, `__builtin_setjmp`; `target_clones` is a hint without effect
+- [x] Assembly source files: `.s`, `.S` and `.sx`, `-x assembler` (x86-64)
 - [ ] Calls in asm of C functions that are variadic or take structures, as in the original
 
 ## 2. Other targets
@@ -80,3 +82,5 @@
 
 - [x] Benchmarks after warm-up (`dotnet/tools/Ftlc.Bench`)
 - [x] NativeAOT: works, one file of about 20 MB
+- [x] 40 open source projects as tests and benchmarks (`dotnet/projects`, results in `RESULTS.md`): all right at `-O0`, `-O2` and `-O3`
+- [ ] Slower than GCC by 15 % or more there: Eigen's solvers, calls in QuickJS and Lua, GMP, `pcre2grep`, RE2, simdjson

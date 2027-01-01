@@ -13,7 +13,7 @@ public sealed partial class Generator
     {
         _program.Add("static u64 tg[2] = { 5, 6 }, *tv = tg;\nstatic _Thread_local u32 tt[16];\nstruct BB { u8 a; i8 b; u16 c; i16 d; _Bool e; u8 z[5]; };\nstatic struct BB bb[8];\n"
             + "static NOINLINE void bytes(int k) { for (int i = 0; i < 8; i++) bb[i] = (struct BB){ (u8)(i * k * 37), (i8)(i * 91 - k), (u16)(i * 9001 + k), (i16)(k * 7001 - i * 5003), (i ^ k) & 1, { (u8)i, (u8)k, 255, 128, (u8)(i - k) } }; for (int i = 0; i < 16; i++) tt[i] = (u32)(i * k); tv = tg; }\n"
-            + "static NOINLINE u64 mixed(u64 x, u64 y) { return (x ^ y >> 9) * 0x9E3779B97F4A7C15ul + 1; }\nstatic const u64 *larger(const u64 *a, const u64 *b) { return *a < *b ? b : a; }\n");
+            + "static NOINLINE u64 mixed(u64 x, u64 y) { return (x ^ y >> 9) * 0x9E3779B97F4A7C15ul + 1; }\nstatic i64 whole(double x) { return x > -1e15 && x < 1e15 ? (i64)x : 7; }\nstatic const u64 *larger(const u64 *a, const u64 *b) { return *a < *b ? b : a; }\n");
 
         // Each calls only those after it. tv is taken at the start of each: what it points to lives as long as the call.
         _tails = _r.Next(3, 7);
@@ -26,9 +26,10 @@ public sealed partial class Generator
             {
                 if (k == _tails - 1 || Chance(0.1)) return $"return ({ret}){(ret == "double" ? "(i64)" : "")}((u64)({E()}) + ({E()} & 255));";
                 int j = _r.Next(k + 1, _tails);
+                bool wide = ret != "double" && _tailTypes[j - k - 1] == "double";       // (Out of range, such a conversion is undefined.)
                 string p = Pick(["p", "p", "v", "tg", "&w", "v"]);
                 if (p == "&w") p = "v";
-                return $"{(Chance(0.3) ? "v[0] = w; tv = v; " : "")}return {(Chance(0.2) ? $"tp{j}" : $"tl{j}")}({E()}, {E()}, {E()}, {p}, {Pick(["d", "d * 0.5", "1.5", "(double)(c & 1023)"])}{(Chance(0.5) ? $", {E()}, {E()}, {E()}" : ", 1, c, 3")});";
+                return $"{(Chance(0.3) ? "v[0] = w; tv = v; " : "")}return {(wide ? $"({ret})whole(" : "")}{(Chance(0.2) ? $"tp{j}" : $"tl{j}")}({E()}, {E()}, {E()}, {p}, {Pick(["d", "d * 0.5", "1.5", "(double)(c & 1023)"])}{(Chance(0.5) ? $", {E()}, {E()}, {E()}" : ", 1, c, 3")}){(wide ? ")" : "")};";
             }
             var l = new List<object> { $"{(Chance(0.7) ? "static NOINLINE " : "static ")}{ret} tl{k}({a} a, {b} b, i64 c, u64 *p, double d, u8 x6, i64 x7, i16 x8) {{\n  u64 *q = tv, w = q[1] + x6 + (u64)x8; tv = tg;\n  u64 v[2] = {{ w ^ p[0], (u64)c }};\n  d = d > 1e6 || d < -1e6 ? 2.5 : d;\n" };
             for (int n = _r.Next(4); n > 0; n--)

@@ -53,12 +53,32 @@ public sealed partial class Parser
             LinkKeys? old = On;
             On = this;
             var b = new System.Text.StringBuilder(x.Cls != null ? TypeText(x.Cls.Unq) + "::" : ScopeText(x.Tmpl != null ? x.Tmpl.Scope : x.Scope.Space)).Append(f.Name);
+            if (x.Conv) b.Append(' ').Append(TypeText(f.Ty.Base!));     // operator int and operator bool are two
             if (x.Args != null) b.Append(ArgsText(x.Args));
             b.Append('(').AppendJoin(",", f.Ty.Params.Select(TypeText)).Append(f.Ty.Variadic ? "...)" : ")");
             if (f.Ty.X is { } q && (q.FnQ != 0 || q.FnRef != 0)) b.Append((int)q.FnQ).Append(q.FnRef);
             if (x.Static) b.Append('s');
+            if (x.ReqAt.Has) b.Append(" requires ").Append(p.ReqKey(x.ReqAt));      // V(const V&) requires A; V(const V&) requires (!A);
             On = old;
             return _funcs[f] = b.ToString();
+        }
+
+        /// <summary>A value among template arguments: what two files must agree on, to the last bit.</summary>
+        public string Of(TArg a)
+        {
+            CType t = a.VTy!;
+            string s = a.C.Fn is { } f ? "&" + Of(f) + (f.Static && f.X?.Cls == null ? Of((object)f) : "") + "+" : "";
+            if (a.C.Base is not { } v) return TypeText(t) + s + a.C.I + (t.IsFloat ? ":" + BitConverter.DoubleToInt64Bits(a.C.F).ToString("x", CultureInfo.InvariantCulture) + a.C.L : t.Is128 ? ":" + a.C.Hi : "");
+            return TypeText(t) + (t.Kind == TypeKind.Struct ? Contents(v) : Target(v) + "+" + a.C.I);
+        }
+
+        private string Target(Var v) => v.IsString ? Contents(v) : "&" + Of(v) + (v.Static && v.X?.Cls == null ? Of((object)v) : "");
+
+        private string Contents(Var v)
+        {
+            var b = new System.Text.StringBuilder("{").Append(v.Data == null ? "" : Convert.ToHexString(v.Data));
+            foreach (Reloc r in v.Relocs) b.Append(CultureInfo.InvariantCulture, $",{r.Offset}:").Append(r.Target != null ? Target(r.Target) : r.Fn != null ? "&" + Of(r.Fn) + (r.Fn.Static && r.Fn.X?.Cls == null ? Of((object)r.Fn) : "") : "").Append(CultureInfo.InvariantCulture, $"+{r.Addend}");
+            return b.Append('}').ToString();
         }
 
         public string Of(Var v)
@@ -76,6 +96,19 @@ public sealed partial class Parser
     private readonly Dictionary<Stmt, Var> _initOf = [];
 
     private static bool OutsideLinkage(Var v) => v.X is not { } x ? !v.Static : x.Owner == null && (x.Cls != null || x.Tmpl != null || x.Decl != null);
+
+    /// <summary>An instance for a class that its file does not define.</summary>
+    private static bool Unfinished(Func f) => f.X is { } x && (x.Args != null && Array.Exists(x.Args, Unfinished) || x.Cls is { } c && Info(c).Tmpl != null && Array.Exists(Info(c).Args, Unfinished));
+
+    private static bool Unfinished(TArg a)
+    {
+        if (a.Pack != null) return Array.Exists(a.Pack, Unfinished);
+        CType? t = a.Ty;
+        while (t?.Base != null) t = t.Base;
+        if (t is not { Kind: TypeKind.Struct }) return false;
+        ClassInfo x = Info(t);
+        return x.Tmpl != null ? Array.Exists(x.Args, Unfinished) : !x.Laid && !x.Completing && !x.Body.Has;
+    }
 
     /// <summary>A definition that the program may have only once.</summary>
     private static bool Single(Func f) => f is { Inline: false, Weak: false } && f.X is not { } x
@@ -103,6 +136,19 @@ public sealed partial class Parser
                 Func d = defs[keys.Of(f)];
                 if (f.X == null && d.X == null || d == f) continue;
                 if (Single(f) && Single(d)) { Twice(f.Pos, Pretty(f), d.Pos); continue; }
+                if (d.Body == null && Unfinished(d) && !Unfinished(f))
+                {
+                    // ~unique_ptr<T> in a file that only declares T: another file's can be made.
+                    defs[keys.Of(f)] = f;
+                    foreach (Func g in _prog.Funcs)
+                    {
+                        if (g.AliasTo == d) g.AliasTo = f;
+                        if (g.Fallback == d) g.Fallback = f;
+                    }
+                    d.AliasTo = f;
+                    if (d.Referenced) Refer(f);
+                    continue;
+                }
                 f.AliasTo = d;
                 if (f.Referenced) Refer(d);
             }
@@ -132,12 +178,14 @@ public sealed partial class Parser
                     if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to) { ti.AliasTo = to; if (ti.Referenced) Refer(to); }
                 }
             Drain();
-        } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count);
+        } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count
+            || _prog.Funcs.Exists(f => OpenFunc(f) && defs.TryGetValue(keys.Of(f), out Func? d) && d != f)      // a body of the last round asks for what was declared before
+            || _prog.Globals.Exists(v => OpenVar(v) && vars.TryGetValue(keys.Of(v), out Var? d) && d != v));
         if (Engine is { } e) foreach (var (_, x) in _twice.OrderBy(t => t.Pos)) e.Error(x.Diagnostic);
         _twice.Clear();
 
         bool DefinesFunc(Func f) => !(f.Runtime || (f.Static && f.X?.Cls == null) || f.AliasTo != null || !WillHaveBody(f) || (f.X != null && f.X.Scope == null!))
-            && f.X?.Make == null && f.X?.Synth is null or Synth.None or Synth.Body;
+            && (f.X is null or { Make: null, Synth: Synth.None or Synth.Body } or { UserProvided: true });     // the last: T::~T() = default;
         bool DefinesVar(Var v) => !(v.Runtime || !v.Defined || v.IsString || v.AliasTo != null || v.Name.StartsWith('.') || !OutsideLinkage(v));
         bool OpenFunc(Func f) => !f.Runtime && f.Referenced && f.AliasTo == null && !WillHaveBody(f) && (f.Fallback == null || f.Fallback.Runtime);
         bool OpenVar(Var v) => !v.Runtime && !v.Defined && v.AliasTo == null && (v.Fallback == null || v.Fallback.Runtime) && OutsideLinkage(v);
@@ -186,6 +234,7 @@ public sealed partial class Parser
             return;
         }
         if (home.Kind == ScopeKind.Class && d.Id!.Args == null && home.Find(d.Name)?.Fns?.Find(g => SameSig(g.Ty, t, false)) is { } f) { NeedBody(f); return; }
+        if (home.Kind == ScopeKind.Class && s.NoType && !d.Id!.Dtor && Specialized(d, t, home, out TArg[] ca) is { } ct) { NeedBody(InstFunc(ct, ca, d.Pos)); return; }
         if (home.Kind == ScopeKind.Class && (d.Id!.Dtor || s.NoType)) { NeedMembers(home.Cls!); return; }
         if (Specialized(d, t, home, out TArg[] args) is { } q) NeedBody(InstFunc(q, args, d.Pos));
     }

@@ -267,7 +267,7 @@ public sealed partial class RegAlloc(Function f, Folding fold, RegFile file)
                         for (int k = 0; k < i.Args!.Length; k++) Pair(i, i.Args[k], b.Preds[k].Freq);
                         break;
                     case Op.Add or Op.Mul or Op.And or Op.Or or Op.Xor: Pair(i, i.A!, freq); Pair(i, i.B!, freq * 0.9); break;
-                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap or Op.Copy: Pair(i, i.A!, freq); break;
+                    case Op.Sub or Op.Shl or Op.Shr or Op.Sar or Op.Rotl or Op.Neg or Op.Not or Op.ZExt or Op.Trunc or Op.Bswap or Op.Copy or Op.AddC or Op.SubC: Pair(i, i.A!, freq); break;
                     case Op.Select: Pair(i, i.C!, freq); Pair(i, i.B!, freq * 0.9); break;
                     case Op.Arg:
                     {

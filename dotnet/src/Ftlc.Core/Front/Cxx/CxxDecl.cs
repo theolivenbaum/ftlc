@@ -984,14 +984,15 @@ public sealed partial class Parser
             if (y.Elems == null || !Is(y.Elems[y.Cur])) continue;
             y.Elems = (TArg[])y.Elems.Clone();
             TArg a = y.Elems[y.Cur];
-            y.Elems[y.Cur] = a.Ty != null ? TArg.Of(a.Ty.Base!) : new TArg { Pat = a.Pat!.Base, VTy = a.VTy };
+            y.Elems[y.Cur] = a.Ty is { Base: { Kind: TypeKind.TParam, X.Tmpl: { } t } } ? new TArg { T = t } : a.Ty != null ? TArg.Of(a.Ty.Base!) : new TArg { Pat = a.Pat!.Base, VTy = a.VTy };
         }
         return had;
     }
 
     private static T Expanded<T>(T x) => x switch
     {
-        TArg a => (T)(object)(a.Ty != null ? TArg.Of(new CType(TypeKind.Expand) { Base = a.Ty }) : a.Pat != null ? new TArg { Pat = new CType(TypeKind.Expand) { Base = a.Pat }, VTy = a.VTy } : a),
+        TArg a => (T)(object)(a.Ty != null ? TArg.Of(new CType(TypeKind.Expand) { Base = a.Ty }) : a.Pat != null ? new TArg { Pat = new CType(TypeKind.Expand) { Base = a.Pat }, VTy = a.VTy }
+            : a.T is { Kind: TK.Param, ParamType: { } p } ? TArg.Of(new CType(TypeKind.Expand) { Base = p }) : a),
         _ => x,
     };
 
@@ -1078,6 +1079,9 @@ public sealed partial class Parser
             {
                 if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { } y && y.Kind is SK.Type or SK.Value && y.Ty is { } p && IsDependent(p)) _ = p.Kind == TypeKind.TParam ? s.Append('$').Append(p.X!.Index) : s.Append(TypeText(p));
                 else if (t.Sym >= (int)Kw.CxxCount && Find(t.Sym) is { Kind: SK.Template, T: { Kind: TK.Param, ParamType.X: { } m } }) s.Append('$').Append(m.Index);      // in an alias, what the parameter is bound to
+                // An argument of an alias or of the class around: it differs where the name does not, enable_if_t<D, U> and enable_if_t<!D, U>.
+                else if (t.Sym >= (int)Kw.CxxCount && !(k > from && _t[k - 1].Kind is Tok.ColonColon or Tok.Dot or Tok.Arrow) && Find(t.Sym) is { Kind: SK.Type or SK.Value, Owner.Kind: ScopeKind.Template } z)
+                    s.Append(z.Kind == SK.Type ? TypeText(z.Ty!) : z.Val is { Kind: ExprKind.Int } n ? n.I.ToString() : _names.Name(t.Sym));
                 else s.Append(_names.Name(t.Sym));
                 s.Append(' ');
             }
@@ -1181,6 +1185,7 @@ public sealed partial class Parser
         long v = -1, min = 0;
         ulong max = 0;
         CType last = e.Fixed ? e.Under : CType.Int;
+        Const? wide = null;
         var made = new List<Sym>();
         Scope outer = _scope;
         _scope = e.Members!;
@@ -1191,12 +1196,15 @@ public sealed partial class Parser
             Attributes(ref a);
             v = unchecked(v + 1);
             CType vt = last;
+            if (wide != null && K != Tok.Assign) throw Unsupported(P, "an enumerator without a value after one of more than 64 bits");
+            wide = null;
             if (Accept(Tok.Assign))
             {
                 Expr x = XRvalue(XConditional());
                 if (IsClass(x.Ty)) x = XRvalue(ImplicitTo(x, e.Under, pos));
                 if (!ConstEval(x, out Const c)) throw Err(x.Pos, "an enumerator's value must be a constant");
                 v = c.I;
+                if (x.Ty.Is128 && c.Hi != (x.Ty.IsUnsigned ? 0 : v >> 63)) wide = c;
                 vt = x.Ty.Enum != null ? x.Ty.Enum.Under : x.Ty.Unq;
             }
             bool negative = v < 0 && !vt.IsUnsigned;
@@ -1204,7 +1212,7 @@ public sealed partial class Parser
             CType et = e.Fixed ? e.Under : negative ? (v >= int.MinValue ? CType.Int : CType.Long)
                 : (ulong)v <= int.MaxValue ? CType.Int : (ulong)v <= uint.MaxValue ? CType.UInt : (ulong)v <= long.MaxValue ? CType.Long : CType.ULong;
             last = et;
-            var y = new Sym { Kind = SK.Value, Ty = et, Val = IntLit(v, pos, et), User = !_lib };
+            var y = new Sym { Kind = SK.Value, Ty = et, Val = wide is { } w ? Literal(w, et, pos) : IntLit(v, pos, et), User = !_lib };
             made.Add(y);
             e.Members!.Put(n, y);
             if (!Accept(Tok.Comma)) break;
@@ -1230,7 +1238,7 @@ public sealed partial class Parser
         foreach (Sym y in made)
         {
             y.Ty = t;
-            y.Val = IntLit(Wrap(y.Val!.I, e.Under), pos, t);
+            y.Val = y.Val!.Kind == ExprKind.Quad ? Literal(new Const { I = y.Val.I, Hi = (long)y.Val.L.M }, t, pos) : IntLit(Wrap(y.Val.I, e.Under), pos, t);
             e.Values.Add((_names.Name(y.Name), y.Val.I));
             if (!e.Scoped)
             {
@@ -1568,6 +1576,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         x.Body = Here;
+        if (!_lib && x.Sees == 0 && x.Tmpl == null && (x.Cls == null || Info(x.Cls) is { Lambda: false, Tmpl: null })) x.Sees = _templateSeq - 1;
         x.ParamScope = d.ParamScope;
         x.Scope = d.ParamScope!.Parent!;
         d.ParamScope.Fn = f;

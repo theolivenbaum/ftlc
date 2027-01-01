@@ -1,0 +1,52 @@
+$ ftlc main.c add.s mul.S -o p
+$ ./p
+5 10 41 a "text"	\ # no comment
+$ ftlc -DBIG=2 main.c add.s mul.S -O0 -o p
+$ ./p
+5 21 41 a "text"	\ # no comment
+$ ftlc -c add.s -o add.o
+$ ftlc -DBIG=2 -c mul.S
+$ ftlc main.c add.o mul.o -o p
+$ ./p
+5 21 41 a "text"	\ # no comment
+$ ftlc main.c mul.o -x assembler add.txt -o p
+$ ./p
+5 21 41 a "text"	\ # no comment
+$ ftlc -E -P -DBIG=2 mul.S
+#pragma once
+.macro twice r
+ addq \r, \r
+.endm
+.globl mul; mul:
+ movq %rdi, %rax
+ imulq $3, %rax
+ twice %rax
+ call half
+ ret
+ .ident "it's // fine"
+$ ftlc -c bad.s
+bad.s:3:1: error: FTLC does not support the instruction 'movq' in file-scope asm
+  3 │ "   movq %rax\n"
+    │ ^^^^^^^^^^^^^^^^
+
+1 error
+exit 1
+$ ftlc -c bad.S
+bad.S:1:2: error: 'none.h' file not found
+  1 │ #include "none.h"
+    │  ^^^^^^^
+
+1 error
+exit 1
+$ ftlc main.c bad.S -o p
+bad.S:1:2: error: 'none.h' file not found
+  1 │ #include "none.h"
+    │  ^^^^^^^
+
+1 error
+exit 1
+$ ftlc --target=a64-linux -c add.s
+ftlc: error: 'add.s': assembly source files are supported on x86-64 only (this ftlc targets a64-linux)
+
+1 error
+exit 1

@@ -538,7 +538,7 @@ struct sockaddr_storage { sa_family_t ss_family; char __ss_padding[118]; unsigne
 struct in_addr { in_addr_t s_addr; };
 struct ip_mreq { struct in_addr imr_multiaddr; struct in_addr imr_interface; };
 struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
-struct in6_addr { unsigned char s6_addr[16]; };
+struct in6_addr { union { unsigned char s6_addr[16]; unsigned short s6_addr16[8]; unsigned int s6_addr32[4]; }; };
 struct ipv6_mreq { struct in6_addr ipv6mr_multiaddr; unsigned int ipv6mr_interface; };
 const struct in6_addr in6addr_any = {{0}};
 const struct in6_addr in6addr_loopback = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}};
@@ -550,6 +550,16 @@ int IN6_IS_ADDR_LOOPBACK(const struct in6_addr* a) {
 int IN6_IS_ADDR_LINKLOCAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xfe && (a->s6_addr[1] & 0xc0) == 0x80; }
 int IN6_IS_ADDR_SITELOCAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xfe && (a->s6_addr[1] & 0xc0) == 0xc0; }
 int IN6_IS_ADDR_MULTICAST(const struct in6_addr* a) { return a->s6_addr[0] == 0xff; }
+int IN6_IS_ADDR_V4COMPAT(const struct in6_addr* a) {
+  static const unsigned char z[12];
+  return !memcmp(a, z, 12) && (a->s6_addr[12] || a->s6_addr[13] || a->s6_addr[14] || a->s6_addr[15] > 1);
+}
+int IN6_IS_ADDR_MC_NODELOCAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xff && (a->s6_addr[1] & 15) == 1; }
+int IN6_IS_ADDR_MC_LINKLOCAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xff && (a->s6_addr[1] & 15) == 2; }
+int IN6_IS_ADDR_MC_SITELOCAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xff && (a->s6_addr[1] & 15) == 5; }
+int IN6_IS_ADDR_MC_ORGLOCAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xff && (a->s6_addr[1] & 15) == 8; }
+int IN6_IS_ADDR_MC_GLOBAL(const struct in6_addr* a) { return a->s6_addr[0] == 0xff && (a->s6_addr[1] & 15) == 14; }
+int IN6_ARE_ADDR_EQUAL(const struct in6_addr* a, const struct in6_addr* b) { return !memcmp(a, b, 16); }
 int IN6_IS_ADDR_V4MAPPED(const struct in6_addr* a) {
   static const unsigned char m[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
   return !memcmp(a, m, 12);
@@ -904,6 +914,22 @@ struct hostent* gethostbyname(const char* name) {
   list[n] = 0;
   snprintf(host, sizeof host, "%s", name);
   h.h_name = host, h.h_aliases = aliases, h.h_addrtype = 2, h.h_length = 4, h.h_addr_list = list;
+  return &h;
+}
+struct hostent* gethostbyaddr(const void* addr, socklen_t len, int type) {
+  static struct hostent h;
+  static unsigned char copy[16];
+  static char* list[2];
+  static char* aliases[1];
+  const unsigned char* a = (const unsigned char*)addr;
+  static const unsigned char six[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  if (!(type == 2 && len == 4 && a[0] == 127) && !(type == 10 && len == 16 && !memcmp(a, six, 16))) {
+    h_errno = 1;
+    return 0;
+  }
+  memcpy(copy, a, len);
+  list[0] = (char*)copy;
+  h.h_name = (char*)"localhost", h.h_aliases = aliases, h.h_addrtype = type, h.h_length = (int)len, h.h_addr_list = list;
   return &h;
 }
 void freeaddrinfo(struct addrinfo* ai) {

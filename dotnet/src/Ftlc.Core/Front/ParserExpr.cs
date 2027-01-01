@@ -504,6 +504,7 @@ public sealed partial class Parser
         }
         Advance();
         Symbol? y = Lookup(t.Sym);
+        if (y == null && HeaderConstant(t, pos) is { } constant) return constant;
         if (y == null)
         {
             string plain = name.StartsWith("__builtin_", StringComparison.Ordinal) ? name[10..] : name;

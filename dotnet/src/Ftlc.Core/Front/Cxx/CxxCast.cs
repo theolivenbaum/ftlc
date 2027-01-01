@@ -145,7 +145,7 @@ public sealed partial class Parser
                 return Glvalue(DownPtr(AddrOf(l, pos), r, pos, false), t, pos);
             }
         }
-        if (Implicit(e, t) is { } c || UserIcs(e, NoRef(t).Unq, t) != null) return Glvalue(PtrValue(Coerce(e, t, pos, true), pos), t, pos);
+        if (Implicit(e, t) is { } c || UserIcs(e, NoRef(t).Unq, t) != null || e.Kind != ExprKind.Ovl && IsClass(e.Ty) && ConvertBy(e, t, true) is { Ambiguous: false }) return Glvalue(PtrValue(Coerce(e, t, pos, true), pos), t, pos);
         if (!cStyle) throw Err(pos, $"invalid 'static_cast' from type '{TypeText(e.Ty)}' to type '{TypeText(t)}'");
         if (e.Kind == ExprKind.Ovl) e = Single(e);
         if (!IsGl(e)) throw Err(pos, $"invalid cast of an rvalue expression of type '{TypeText(e.Ty)}' to type '{TypeText(t)}'");

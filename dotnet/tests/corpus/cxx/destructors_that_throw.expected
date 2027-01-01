@@ -1,0 +1,112 @@
+-4 -4 -3 -2 -1 B1 local 0 live 0
+-4 -4 -3 -2 -1 B1 delete 0 live 0
+-4 -4 -3 -2 -1 caught 1 B1 local 1 live 0
+-4 -4 -3 -2 -1 caught 1 B1 delete 1 live 0
+-4 -4 -3 -2 -1 caught 2 B1 local 2 live 0
+-4 -4 -3 -2 -1 caught 2 B1 delete 2 live 0
+-4 -4 -3 -2 -1 caught 3 B1 local 3 live 0
+-4 -4 -3 -2 -1 caught 3 B1 delete 3 live 0
+-4 -4 -3 -2 -1 caught 4 B1 local 4 live 0
+-4 -4 -3 -2 -1 caught 4 B1 delete 4 live 0
+-4 -4 -3 -2 -1 B1 local 5 live 0
+-4 -4 -3 -2 -1 B1 delete 5 live 0
+-4 -4 -3 -2 -1 B1 local 6 live 0
+-4 -4 -3 -2 -1 B1 delete 6 live 0
+-4 -4 -3 -2 -1 B1 local 9 live 0
+-4 -4 -3 -2 -1 B1 delete 9 live 0
+-3 -2 -5 -1 B2 local 0 live 0
+-3 -2 -5 -1 B2 delete 0 live 0
+-3 -2 -5 -1 caught 1 B2 local 1 live 0
+-3 -2 -5 -1 caught 1 B2 delete 1 live 0
+-3 -2 -5 -1 caught 2 B2 local 2 live 0
+-3 -2 -5 -1 caught 2 B2 delete 2 live 0
+-3 -2 -5 -1 caught 3 B2 local 3 live 0
+-3 -2 -5 -1 caught 3 B2 delete 3 live 0
+-3 -2 -5 -1 B2 local 4 live 0
+-3 -2 -5 -1 B2 delete 4 live 0
+-3 -2 -5 -1 caught 5 B2 local 5 live 0
+-3 -2 -5 -1 caught 5 B2 delete 5 live 0
+-3 -2 -5 -1 B2 local 6 live 0
+-3 -2 -5 -1 B2 delete 6 live 0
+-3 -2 -5 -1 caught 9 B2 local 9 live 0
+-3 -2 -5 -1 caught 9 B2 delete 9 live 0
+-6 -4 -4 -3 -2 -5 -1 B3 local 0 live 0
+-6 -4 -4 -3 -2 -5 -1 B3 delete 0 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 1 B3 local 1 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 1 B3 delete 1 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 2 B3 local 2 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 2 B3 delete 2 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 3 B3 local 3 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 3 B3 delete 3 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 4 B3 local 4 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 4 B3 delete 4 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 5 B3 local 5 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 5 B3 delete 5 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 6 B3 local 6 live 0
+-6 -4 -4 -3 -2 -5 -1 caught 6 B3 delete 6 live 0
+-6 -4 -4 -3 -2 -5 -1 B3 local 9 live 0
+-6 -4 -4 -3 -2 -5 -1 B3 delete 9 live 0
+-6 -4 -4 -3 -2 -1 B4 local 0 live 0
+-6 -4 -4 -3 -2 -1 B4 delete 0 live 0
+-6 -4 -4 -3 -2 -1 caught 1 B4 local 1 live 0
+-6 -4 -4 -3 -2 -1 caught 1 B4 delete 1 live 0
+-6 -4 -4 -3 -2 -1 caught 2 B4 local 2 live 0
+-6 -4 -4 -3 -2 -1 caught 2 B4 delete 2 live 0
+-6 -4 -4 -3 -2 -1 caught 3 B4 local 3 live 0
+-6 -4 -4 -3 -2 -1 caught 3 B4 delete 3 live 0
+-6 -4 -4 -3 -2 -1 caught 4 B4 local 4 live 0
+-6 -4 -4 -3 -2 -1 caught 4 B4 delete 4 live 0
+-6 -4 -4 -3 -2 -1 B4 local 5 live 0
+-6 -4 -4 -3 -2 -1 B4 delete 5 live 0
+-6 -4 -4 -3 -2 -1 caught 6 B4 local 6 live 0
+-6 -4 -4 -3 -2 -1 caught 6 B4 delete 6 live 0
+-6 -4 -4 -3 -2 -1 B4 local 9 live 0
+-6 -4 -4 -3 -2 -1 B4 delete 9 live 0
+-6 -3 -2 -5 -1 B5 local 0 live 0
+-6 -3 -2 -5 -1 B5 delete 0 live 0
+-6 -3 -2 -5 -1 caught 1 B5 local 1 live 0
+-6 -3 -2 -5 -1 caught 1 B5 delete 1 live 0
+-6 -3 -2 -5 -1 caught 2 B5 local 2 live 0
+-6 -3 -2 -5 -1 caught 2 B5 delete 2 live 0
+-6 -3 -2 -5 -1 caught 3 B5 local 3 live 0
+-6 -3 -2 -5 -1 caught 3 B5 delete 3 live 0
+-6 -3 -2 -5 -1 B5 local 4 live 0
+-6 -3 -2 -5 -1 B5 delete 4 live 0
+-6 -3 -2 -5 -1 caught 5 B5 local 5 live 0
+-6 -3 -2 -5 -1 caught 5 B5 delete 5 live 0
+-6 -3 -2 -5 -1 caught 6 B5 local 6 live 0
+-6 -3 -2 -5 -1 caught 6 B5 delete 6 live 0
+-6 -3 -2 -5 -1 caught 9 B5 local 9 live 0
+-6 -3 -2 -5 -1 caught 9 B5 delete 9 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 B6 local 0 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 B6 delete 0 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 1 B6 local 1 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 1 B6 delete 1 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 2 B6 local 2 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 2 B6 delete 2 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 3 B6 local 3 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 3 B6 delete 3 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 4 B6 local 4 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 4 B6 delete 4 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 5 B6 local 5 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 5 B6 delete 5 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 B6 local 6 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 B6 delete 6 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 9 B6 local 9 live 0
+-3 -2 -5 -1 -4 -4 -3 -2 -1 -4 -4 -3 -2 -1 caught 9 B6 delete 9 live 0
+-3 -2 -1 B7 local 0 live 0
+-3 -2 -1 B7 delete 0 live 0
+-3 -2 -1 caught 1 B7 local 1 live 0
+-3 -2 -1 caught 1 B7 delete 1 live 0
+-3 -2 -1 caught 2 B7 local 2 live 0
+-3 -2 -1 caught 2 B7 delete 2 live 0
+-3 -2 -1 caught 3 B7 local 3 live 0
+-3 -2 -1 caught 3 B7 delete 3 live 0
+-3 -2 -1 B7 local 4 live 0
+-3 -2 -1 B7 delete 4 live 0
+-3 -2 -1 B7 local 5 live 0
+-3 -2 -1 B7 delete 5 live 0
+-3 -2 -1 B7 local 6 live 0
+-3 -2 -1 B7 delete 6 live 0
+-3 -2 -1 B7 local 9 live 0
+-3 -2 -1 B7 delete 9 live 0

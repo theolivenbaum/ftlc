@@ -435,6 +435,10 @@ int mkdir(const char* path, unsigned mode) { return (int)__ftl_sysret(__builtin_
 int mkfifo(const char* path, unsigned mode) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_mknodat, -100L, (long)path, (long)(0010000 | mode), 0L));
 }
+int mknodat(int dir, const char* path, unsigned mode, unsigned long dev) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_mknodat, dir, (long)path, (long)mode, (long)(unsigned)dev));
+}
+int mknod(const char* path, unsigned mode, unsigned long dev) { return mknodat(-100, path, mode, dev); }
 int rmdir(const char* path) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0x200)); }
 int unlink(const char* path) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0)); }
 static int __ftl_shm_path(const char* name, char* path) {
@@ -532,26 +536,26 @@ int getgid(void) { return (int)__builtin_syscall(__FTL_NR_getgid); }
 int getegid(void) { return (int)__builtin_syscall(__FTL_NR_getegid); }
 int setpgid(int pid, int pgid) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_setpgid, pid, pgid)); }
 int getpgrp(void) { return (int)__builtin_syscall(__FTL_NR_getpgid, 0); }
-void __ftl_fork_prepare(void);
-void __ftl_fork_after(int child);
-static int __ftl_fork_signal(long sig) {
+void __ftl_fork_prepare(int handlers);
+void __ftl_fork_after(int child, int handlers);
+static int __ftl_fork_signal(long sig, int handlers) {
   int e = errno;
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   __ftl_flush();
   errno = e;
-  __ftl_fork_prepare();
+  __ftl_fork_prepare(handlers);
   long r = __builtin_syscall(__FTL_NR_clone, sig, 0, 0, 0, 0);
-  __ftl_fork_after(r == 0);
+  __ftl_fork_after(r == 0, handlers);
   return (int)__ftl_sysret(r);
 }
-int fork(void) { return __ftl_fork_signal(17); }
+int fork(void) { return __ftl_fork_signal(17, 1); }
 #if !defined(__ftl_host_os__)
 int clone(int (*fn)(void*), void* stack, int flags, void* arg, ...) {
   if (!fn || !stack || (flags & ~0xff)) {
     errno = 22;
     return -1;
   }
-  int r = __ftl_fork_signal(flags);
+  int r = __ftl_fork_signal(flags, 0);
   if (r == 0) _exit(fn(arg));
   return r;
 }

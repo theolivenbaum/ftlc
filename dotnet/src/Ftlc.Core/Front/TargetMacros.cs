@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Ftlc.Support;
 
 namespace Ftlc.Front;
@@ -10,6 +11,9 @@ public static class TargetMacros
     public static string[] Predefined { get; } = Apply(Resource.Lines("hdr/predefined"), false);
     /// <summary>Every macro of the C standard headers, defined by the first <c>#include</c> of one.</summary>
     public static string[] Headers { get; } = Apply([.. Resource.Lines("hdr/ints"), .. Resource.Lines("hdr/macros")], true);
+
+    /// <summary>Those that are a number: the text by name.</summary>
+    public static FrozenDictionary<string, string> Values { get; } = Headers.Where(l => l.IndexOfAny(['(', ' ']) is > 0 and var k && l[k] == ' ').DistinctBy(l => l[..l.IndexOf(' ')]).ToFrozenDictionary(l => l[..l.IndexOf(' ')], l => l[(l.IndexOf(' ') + 1)..]);
 
     private static string[] Apply(string[] lines, bool headers)
     {

@@ -1,0 +1,93 @@
+0 int
+0 char
+0 unsigned long
+0 a::b::C
+0 a::b::C::D
+0 a::b::C::E<int, 5>
+0 a::b::C::F
+0 a::b::P<>
+0 a::b::P<int, a::b::P<char> >
+0 a::(anonymous namespace)::Anon
+0 Z
+0 U
+0 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >
+0 std::vector<int, std::allocator<int> >
+0 std::map<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::vector<double, std::allocator<double> >, std::less<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, std::vector<double, std::allocator<double> > > > >
+0 std::runtime_error
+0 std::shared_ptr<a::b::C>
+0 std::function<int (char const*, double&)>
+0 int*
+0 int const* const*
+0 char
+0 void (*)(int, char)
+0 void (int)
+0 int (*(*)(char)) [3]
+0 int [3]
+0 int [2][4]
+0 int (*) [3]
+0 int a::b::C::*
+0 int (a::b::C::*)(int) const
+0 void (**)()
+0 void (*)(int, ...)
+0 void () noexcept
+0 int (int)
+0 int const volatile*
+0 a::b::P<int const&, int&&>
+0 Val<3>
+0 Val<3u>
+0 Val<-3l>
+0 Val<true>
+0 Val<(char)97>
+0 Val<(Z)3>
+0 Val<5ull>
+0 decltype(nullptr)
+0 char16_t
+0 char32_t
+0 wchar_t
+0 __int128
+0 long double
+0 float
+0 short
+0 signed char
+0 bool
+0 void
+0 std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const, int>
+0 f()
+0 foo(bar)
+0 A::f(int)
+0 A::f(int, char) const
+0 A::A()
+0 A::~A()
+0 void f<int>(int)
+0 int f<int>(int)
+0 A::operator+(A const&)
+0 std::basic_ostream<char, std::char_traits<char> >& std::operator<< <std::char_traits<char> >(std::basic_ostream<char, std::char_traits<char> >&, char const*)
+0 std::vector<int, std::allocator<int> >::push_back(int const&)
+0 vtable for A
+0 typeinfo for A
+0 typeinfo name for A
+0 x
+0 A::operator int()
+0 operator"" _x(unsigned long long)
+0 foo[abi:bar]()
+0 std::basic_string<char, std::char_traits<char>, std::allocator<char> >::basic_string()
+0 std::string::size() const
+0 f(void (*)(int))
+0 g(int (A::*)())
+0 f()::x
+0 f()::x
+0 (anonymous namespace)::f()
+-2 main
+-2 _Z
+-2 
+-2 zz
+-2 _ZN1A
+0 void f<int, char>(int, char)
+0 f() [clone .cold]
+0 A::operator new(unsigned long)
+0 f(...)
+0 A::f() const &
+0 void f<3>()
+0 auto f<int>(int)
+0 f(int) 100
+-3

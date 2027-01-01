@@ -29,7 +29,8 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
   original answers in the compiler: `std::invoke`, `swap`, `visit`, `function` …); after it `vector.hpp`, `string.hpp`, `view.hpp`
   (`basic_string_view`), `more.hpp` (what libstdc++'s tests ask beyond the original).
   `//@replace NAME…` drops the prelude's own declarations of a name, and a function with a body here wins over one with the
-  same signature there (which often only calls itself). `//@drop TEXT` drops one declaration.
+  same signature there (which often only calls itself). `//@drop TEXT` drops one declaration. `//@change A ==> B` changes the
+  prelude's text.
   `std::ranges::x` is `std::__ranges_x`, `std::views::x` is `std::__views_x` (`Scope.Prefix`).
   A library name that the user's headers do not show gives way to the program's own declaration in `std` (`Sym.Soft`).
 - **What is linked**: a function in a table of virtual functions (`Reloc.Slot`, named by the function that introduced it) counts
@@ -80,6 +81,7 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxConvert, CxxOverload, CxxInit | conversion sequences; overload resolution and calls; initialization, temporaries, statics |
 | CxxStmt, CxxLambda, CxxCoroutine | statements, range-for, structured bindings, try; closures; coroutines |
 | CxxTemplates, CxxDeduce | declaring and instantiating; deduction, constraints, ordering, CTAD |
+| CxxOutside | members defined outside of class templates, of nested classes too: `OutsideOf` names the path from the template |
 | CxxConst, CxxLibrary | constant evaluation; the library |
 | CxxSlots, CxxAtExit, CxxNoexcept | tables of virtual functions; destructors at the end; what `noexcept` of a call is |
 | CxxContract, CxxModule | contracts; `import std;` |
@@ -136,6 +138,7 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 
 ### Open
 
+- A partial specialization of a member template defined outside of its class template gives `FTLC does not support …`.
 - `#` of a name written with `\u` escapes gives the character, not the escape as it was written (also in C).
 - A built-in operator that two conversions of a class make ambiguous (`struct X { operator int(); operator const char*(); }`,
   `X{} < X{}`) is not an error; `ranges::less` of such a class counts as valid.
@@ -161,6 +164,8 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 - `std::filesystem` on Windows and WebAssembly is checked only in part; the library's programs that need threads, files or random
   devices do not run in the loader that stands in for macOS.
 - A variadic virtual function of a second base; VLAs of class type.
+- `x | std::views::reverse` of a program's class whose `begin` and `end` are functions beside it, not members, is an error.
+- `backtrace` of `<execinfo.h>` finds no frames (the original does not declare it for C++ or C; in C it is an error here too).
 - A destructor that throws while a function returns leaks the object already returned; one that throws in an aggregate.
 - Tests that the original passes and the port does not (29). Wrong results of valid programs: `qualttp16` (partial
   specialization on a template template argument), `cv1` (`typeid` of a volatile array), `aggr7-eh/2/3` and `eh/return1` (above),

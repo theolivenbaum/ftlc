@@ -1,0 +1,14 @@
+$ ftlc a.c -o a
+$ ./a
+a: a.c:2: checked: Assertion `n > 0 && "positive"' failed.
+Aborted
+exit 134
+$ ftlc b.cpp -o b
+$ ./b
+b: b.cpp:4: bool Box::full() const: Assertion `n > 0' failed.
+Aborted
+exit 134
+$ ./b x
+b: b.cpp:4: bool Box::full() const: Assertion `n > 0' failed.
+Aborted
+exit 134

@@ -41,7 +41,7 @@ public sealed partial class Parser
         while (_bodies.TryDequeue(out Func? f))
         {
             any = true;
-            if (f.X!.Broken) continue;
+            if (f.X!.Broken || f.AliasTo != null) continue;
             GuardedBody(f);
         }
         return any;
@@ -60,6 +60,7 @@ public sealed partial class Parser
         byte access = _access;
         var vla = _pendingVla;
         Src body = x.Body;
+        Scope? unit = _libraryOf;
         if (++_nest > 700) throw Err(f.Pos, "functions nested too deeply");
         x.Parsing = true;
         bool ok = false;
@@ -82,6 +83,7 @@ public sealed partial class Parser
             else
             {
                 x.Body = default;
+                if (_unit > 1 && !ReferenceEquals(body.T, _libTokens)) LibraryFor(x.Scope);
                 GoTo(body, x.ParamScope!);
                 _sees = SeesUpTo(f);
                 if (x.Cls != null && Info(x.Cls).Lambda) EnterLambda(f);
@@ -108,6 +110,7 @@ public sealed partial class Parser
             if (!ok) { x.Body = body; f.Body = null; x.Broken = true; }
             _nest--;
             Restore(p);
+            if (_libraryOf != unit) LibraryFor(unit);
             LeaveWarnings(warnings);
             (_lives, _sfinae, _trial, _noAbstract, _noAccess, _cxx, _access, _pendingVla) = (lives, sf, trial, noabs, noacc, cxx, access, vla);
         }
@@ -135,7 +138,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         _pat = false; _fn = null; _state = null; _this = null; _unevaluated = 0;
-        var spec = XSpecifiers();
+        var spec = MemberSpecs();
         var d = new XDecl { A = spec.A };
         CType ty = XDeclarator(spec.Ty, d);
         Attributes(ref d.A);
@@ -167,36 +170,30 @@ public sealed partial class Parser
 
     private void OutsideBody(Func g, Template? t)
     {
-        CType cls = g.X!.Cls!;
-        ClassInfo x = Info(cls);
-        foreach (Template? c in new[] { x.Spec, x.Tmpl })
+        foreach (Outside o in OutsideOf(g.X!.Cls!))
         {
-            if (c?.OutDefs == null) continue;
-            foreach (Template o in c.OutDefs)
+            if (o.T.Kind == TK.Class) continue;
+            if (o.T.Name != g.X.Name && !(g.X.Dtor && _names.Name(o.T.Name) == "~") && !(g.X.Conv && _names.Name(o.T.Name).StartsWith("operator", StringComparison.Ordinal))) continue;
+            bool others = o.All.Count(q => q.Name == o.T.Name) > 1, ok;
+            try
             {
-                if (o.Name != g.X.Name && !(g.X.Dtor && _names.Name(o.Name) == "~") && !(g.X.Conv && _names.Name(o.Name).StartsWith("operator", StringComparison.Ordinal))) continue;
-                Scope at = Bind(o, x.SpecArgs ?? x.Args);
-                bool ok;
-                try
+                ok = At(o.T.Decl, Bind(o.T, o.Args), () =>
                 {
-                    ok = At(o.Decl, at, () =>
-                    {
-                        if (t == null) { if (IsX(Kw.Template)) return false; return TakeOutside(g, true); }
-                        // A member template's own head: its parameters bound to the arguments.
-                        if (!IsX(Kw.Template)) return false;
-                        Advance();
-                        TParam[] ps = TemplateHead(out Src req);
-                        if (ps.Length != t.Params.Length || req.Has != t.HeadReq.Has || req.Has && HeadKey(req, ps) != HeadKey(t.HeadReq, t.Params)) return false;
-                        for (int k = 0; k < ps.Length; k++) if (ps[k].Kind != t.Params[k].Kind || ps[k].Pack != t.Params[k].Pack || ps[k].ConceptAt.Has != t.Params[k].ConceptAt.Has || ps[k].Kind == 1 && ps[k].TypeAt.Has && t.Params[k].TypeAt.Has && ValueTypeKey(ps, k) != ValueTypeKey(t.Params, k) && c.OutDefs.Count(q => q.Name == o.Name) > 1) return false;
-                        var m = new Template { Kind = TK.Func, Name = t.Name, Params = ps, Scope = at };
-                        _scope = Bind(m, g.X.Args!);
-                        return TakeOutside(g, t.Params.Length > 0);
-                    });
-                }
-                catch (CompileError e) when (!e.Fatal && c.OutDefs.Count(q => q.Name == o.Name) > 1) { ok = false; }
-                if (ok) { g.X.Sees = o.Seq; return; }
+                    if (!InnerHeads(o)) return false;
+                    if (t == null) { if (IsX(Kw.Template)) return false; return TakeOutside(g, true); }
+                    // A member template's own head: its parameters bound to the arguments.
+                    if (!IsX(Kw.Template)) return false;
+                    Advance();
+                    TParam[] ps = TemplateHead(out Src req);
+                    if (ps.Length != t.Params.Length || req.Has != t.HeadReq.Has || req.Has && HeadKey(req, ps) != HeadKey(t.HeadReq, t.Params)) return false;
+                    for (int k = 0; k < ps.Length; k++) if (ps[k].Kind != t.Params[k].Kind || ps[k].Pack != t.Params[k].Pack || ps[k].ConceptAt.Has != t.Params[k].ConceptAt.Has || ps[k].Kind == 1 && ps[k].TypeAt.Has && t.Params[k].TypeAt.Has && ValueTypeKey(ps, k) != ValueTypeKey(t.Params, k) && others) return false;
+                    var m = new Template { Kind = TK.Func, Name = t.Name, Params = ps, Scope = _scope };
+                    _scope = Bind(m, g.X.Args!);
+                    return TakeOutside(g, t.Params.Length > 0);
+                });
             }
-            if (c == x.Tmpl) break;
+            catch (CompileError e) when (!e.Fatal && others) { ok = false; }
+            if (ok) { g.X.Sees = o.T.Seq; return; }
         }
     }
 
@@ -535,6 +532,7 @@ public sealed partial class Parser
         int at = _i;
         Stmt s;
         if (AttributedDeclaration()) SimpleDecl(s = new Stmt(StmtKind.Block, P) { Items = [] });
+        else if (XKw is Kw.StaticAssert or Kw.Using) XItem(s = new Stmt(StmtKind.Block, P) { Items = [] });
         else s = XStatement();
         if (_warn) CostlyStatement(at);
         _scope = outer;

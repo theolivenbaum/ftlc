@@ -6,7 +6,7 @@ using Ftlc.Front;
 namespace Ftlc.IR;
 
 /// <summary>Local rewrites: constant folding, identities, canonical forms (constants on the right, addends in loads).</summary>
-public sealed class Simplify(Function f)
+public sealed partial class Simplify(Function f)
 {
     private readonly Function _f = f;
     private readonly List<Inst> _out = [];
@@ -429,6 +429,7 @@ public sealed class Simplify(Function f)
                 }
                 // Never less than zero, whatever it is.
                 if (i.Op == Op.FLt && a.Op == Op.FAbs && b!.Op == Op.FConst && Fl(b) == 0) return C(Ty.I32, 0);
+                if (Floats(a, b!)) { (i.A, i.B) = (Single(a), Single(b!)); _changed = true; }
                 return i;
             case Op.FAdd or Op.FSub or Op.FMul or Op.FDiv:
                 if (b!.Op == Op.FConst)
@@ -451,27 +452,32 @@ public sealed class Simplify(Function f)
                 return i;
             case Op.FNeg:
                 if (a!.Op == Op.FConst) return FC(t, -Fl(a));
-                return a.Op == Op.FNeg ? a.A! : i;
+                return a.Op == Op.FNeg ? a.A! : Outwards(i);
             case Op.FAbs:
                 if (a!.Op == Op.FConst) return FC(t, Math.Abs(Fl(a)));
                 if (a.Op == Op.FAbs) return a;
                 if (a.Op == Op.FNeg) { i.A = a.A; _changed = true; }
-                return i;
+                return Outwards(i);
+            case Op.FSqrt when a!.Op == Op.FConst && Fl(a) is >= 0 and < double.PositiveInfinity and var q && !_f.Rounding: return FC(t, t == Ty.F32 ? MathF.Sqrt((float)q) : Math.Sqrt(q));
+            case Op.FRound when a!.Op == Op.FConst && Fl(a) is var q && double.IsFinite(q) && !((i.Imm & 4) != 0 && _f.Rounding):
+                return FC(t, (i.Imm & 4) != 0 ? Math.Round(q) : (i.Imm & 3) switch { 0 => Math.Round(q), 1 => Math.Floor(q), 2 => Math.Ceiling(q), _ => Math.Truncate(q) });
+            case Op.FRound or Op.FMin or Op.FMax or Op.FCopysign: return Outwards(i);
             case Op.FExt: return a!.Op == Op.FConst && !double.IsNaN(Fl(a)) ? FC(t, Fl(a)) : i;
             case Op.FTrunc:
                 if (a!.Op == Op.FConst && !double.IsNaN(Fl(a)) && !(_f.Rounding && (float)Fl(a) != Fl(a))) return FC(t, Fl(a));
-                return a.Op == Op.FExt ? a.A! : i;
+                return a.Op == Op.FExt ? a.A! : Shorter(i, a);
             case Op.SIToF: return a!.IsConst && !(_f.Rounding && Int128.Abs(a.Imm) > (t == Ty.F32 ? 1 << 24 : 1L << 53)) ? (t == Ty.F32 ? FC(t, (float)a.Imm) : FC(t, a.Imm)) : i;
             case Op.UIToF: return a!.IsConst && !(_f.Rounding && (ulong)a.Imm > (t == Ty.F32 ? 1UL << 24 : 1UL << 53)) ? (t == Ty.F32 ? FC(t, (float)(ulong)a.Imm) : FC(t, (ulong)a.Imm)) : i;
             case Op.FToSI:
                 if (a!.Op == Op.FConst && Fl(a) is var d && (t == Ty.I64 ? d >= -9.2e18 && d <= 9.2e18 : d > -2147483649.0 && d < 2147483648.0)) return C(t, (long)d);
+                if (a.Op == Op.FExt && !i.Volatile) { i.A = a.A; _changed = true; }
                 return i;
             case Op.FBits:
                 if (a!.Op == Op.FConst) return C(t, a.Imm);
                 return a.Op == Op.BitsF && a.A!.Ty == t ? a.A : i;
             case Op.BitsF:
                 if (a!.IsConst) { var k = new Inst(Op.FConst, t) { Imm = a.Imm, Block = _b }; _out.Add(k); return k; }
-                return a.Op == Op.FBits && a.A!.Ty == t ? a.A : i;
+                return a.Op == Op.FBits && a.A!.Ty == t ? a.A : Signs(i, a);
             case Op.Select:
             {
                 if (a!.IsConst) return a.Imm != 0 ? i.B! : i.C!;
@@ -491,6 +497,7 @@ public sealed class Simplify(Function f)
                 return i;
             case Op.CondBr: return Conditional(i, a!);
             case Op.Switch: return Switch(i, a!);
+            case Op.Call when i.Fn is { Runtime: true, Name: "pow" or "powf" } && i.Args is [_, { Op: Op.FConst }] && Power(i) is { } power: return power;
             case Op.Call when i.Fn == null && a!.Op == Op.FuncAddr:
                 i.Fn = a.Fn;
                 i.A = null;

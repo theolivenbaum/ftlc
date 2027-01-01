@@ -191,7 +191,7 @@ public sealed partial class Compiler
     private Preprocessor NewPreprocessor(in Source s, bool verbatim)
     {
         UnitOptions u = s.Unit ?? new UnitOptions { IncludeDirs = _o.IncludeDirs, Files = _o.Files };
-        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap, Trace = _o.PluginTrace };
+        var pp = new Preprocessor(_names, _map, u.Files, u.IncludeDirs) { Cxx = IsCxx(s), StdCxx = u.StdCxx, Contracts = u.Contracts != 0, Engine = _engine, QuoteCount = u.QuoteCount, SystemFrom = u.SystemFrom, Verbatim = verbatim, Constants = !verbatim, Followed = _engine?.On(Warn.Include) == true ? [] : null, StdC = u.StdC, PrefixMap = u.PrefixMap, Trace = _o.PluginTrace };
         if (_engine != null) _engine.Macros = pp;
         if (_o.Level == 0) pp.Undefine("__OPTIMIZE__");
         if (_o.ForSize) pp.Define("__OPTIMIZE_SIZE__");

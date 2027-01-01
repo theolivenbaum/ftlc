@@ -67,7 +67,7 @@ public sealed partial class Parser
     private Sym Element(Sym s)
     {
         if (s.Kind != SK.Pack) return s;
-        if (s.Cur < 0) { if (_pat) return s; if (_peeking) { _dummies++; return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = CType.Void, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; } throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
+        if (s.Cur < 0) { if (_pat) return s; if (_peeking) { _dummies++; return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = s.Elems is [{ Ty: { } first }, ..] ? first : CType.Int, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; } throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
         if (s.SElems != null) return s.SElems[s.Cur];
         if (s.VElems != null) return new Sym { Kind = SK.Var, V = s.VElems[s.Cur], Name = s.Name, Owner = s.Owner, User = true };
         return ArgSym(s.Elems![s.Cur], s);
@@ -106,9 +106,9 @@ public sealed partial class Parser
             return new Expr(ExprKind.Cast, t.Unq, pos) { A = new Expr(ExprKind.AddrOf, v.Ty.Ptr, pos) { A = e } };
         }
         CType u = t.Unq;
-        if (u.Kind == TypeKind.LDouble) return Literal(a.C, u, pos);
+        if (u.Kind == TypeKind.LDouble || u.Is128) return Literal(a.C, u, pos);
         if (u.IsFloat) return FloatLit(a.C.F, u, pos);
-        return u.Is128 ? new Expr(ExprKind.Int, u, pos) { I = a.C.I, Hi = a.C.Hi, Post = true } : IntLit(a.C.I, pos, u);
+        return IntLit(a.C.I, pos, u);
     }
 
     /// <summary>Reads a name with its qualifiers and template arguments. <paramref name="types"/>: where a type is expected, so that a
@@ -226,6 +226,8 @@ public sealed partial class Parser
                     if (K == Tok.Lt)
                     {
                         TArg[] a = ReadArgs();
+                        // template <class, class = void> class P: the default is the parameter's, whatever the template has.
+                        if (s.Head is { } head && a.Length < head.Length && a.Length < t.Params.Length && head[a.Length].Default.Has) a = FixArgs(new Template { Kind = TK.Param, Name = t.Name, Scope = s.Owner, Params = head }, a, pos, _pat);
                         r.Args = a;
                         if (t.Kind == TK.Class) { if (declarator && K == Tok.ColonColon && _pat) { r.InT = t; r.InArgs = a; } r.Ty = InstClass(t, a, pos); }
                         else if (t.Kind == TK.Alias) r.Ty = InstAlias(t, a, pos);
@@ -327,7 +329,7 @@ public sealed partial class Parser
         {
             if (skip) { _i = CloseOf(Tok.LParen); r.ConvTy = CType.Void; return N("operator conversion"); }
             Scope old = _scope;
-            if (at is { Kind: ScopeKind.Class }) _scope = at;
+            if (at is { Kind: ScopeKind.Class }) _scope = Under(_scope, at);
             XSpec q = XSpecifiers(typeOnly: true);
             CType c = q.Ty;
             while (true)

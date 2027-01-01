@@ -677,13 +677,23 @@ public sealed partial class Parser
         Advance();
         while (AcceptKw(Kw.Volatile) || AcceptKw(Kw.Inline)) { }
         Expect(Tok.LParen);
+        int first = _i;
         string text = AsmString();
         Expect(Tok.RParen);
         Expect(Tok.Semi);
         if (Target.Current.Arch != Arch.X64) throw NoAsm(pos);
         var a = new AttAssembler();
         try { a.Run(text, AsmFile); }
-        catch (AsmError e) { throw e.Invalid ? Err(pos, $"invalid file-scope asm: {e.Message}") : Unsupported(pos, $"{e.Message} in file-scope asm"); }
+        catch (AsmError e)
+        {
+            // The string that has the line.
+            for (int k = first, line = 0; a.Line > 0 && _t[k].Kind == Tok.Str; k++)
+            {
+                pos = _t[k].Pos;
+                if ((line += _names.Name(_t[k].Sym).Split("\\n").Length - 1) > a.Line) break;
+            }
+            throw e.Invalid ? Err(pos, $"invalid file-scope asm: {e.Message}") : Unsupported(pos, $"{e.Message} in file-scope asm");
+        }
         AddAsm(a, null, [], pos);
     }
 

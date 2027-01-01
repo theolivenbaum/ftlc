@@ -31,7 +31,7 @@ public sealed partial class Parser
                     Quals pq = p.Q & (Quals.Const | Quals.Volatile), aq = CvOf(a);
                     if ((pq & ~aq) != 0 && !_loose) return false;
                     CType v = (pq & aq) != 0 ? Without(a, pq & aq) : a;
-                    if (p.X!.Tmpl != null) return false;
+                    if (p.X!.Tmpl != null) return a is { Kind: TypeKind.TParam, X.Tmpl: { } at } && Bind(p.X.Index, new TArg { T = at });
                     return Bind(p.X.Index, TArg.Of(v));
                 }
                 case TypeKind.Ptr:
@@ -345,9 +345,18 @@ public sealed partial class Parser
             TypeKind.MemPtr => Known(t.Base!) && Known(t.X!.Class!),
             TypeKind.Func => Known(t.Base!) && Array.TrueForAll(t.Params, Known),
             TypeKind.TInst => t.X!.Tmpl!.Kind != TK.Param && Array.TrueForAll(t.X.Args, Known),
-            TypeKind.Dep or TypeKind.Expand or TypeKind.Auto => false,
+            TypeKind.Dep => KnownText(TypeText(t)),
+            TypeKind.Expand or TypeKind.Auto => false,
             _ => true,
         };
+
+        /// <summary>Of typename T::type: whether the parameters that it names have explicit arguments.</summary>
+        private bool KnownText(string text)
+        {
+            for (int k = 0; k < _r.Length; k++)
+                if ((k >= _given || _t.Params[k].Pack) && HasWord(text, _t.Params[k].Name != 0 ? _p._names.Name(_t.Params[k].Name) : "$" + k, k)) return false;
+            return true;
+        }
 
         private bool Known(TArg a) => a.Pack != null ? Array.TrueForAll(a.Pack, Known) : a.Ty != null ? Known(a.Ty) : a.Pat != null ? Known(a.Pat) : a.T is not { Kind: TK.Param };
 
@@ -1074,7 +1083,7 @@ public sealed partial class Parser
             TArg a;
             if (p.Kind == 0) a = TArg.Of(p.Pack ? new CType(TypeKind.Expand) { Base = ty } : ty);
             else if (p.Kind == 1) a = new TArg { Pat = p.Pack ? new CType(TypeKind.Expand) { Base = ty } : ty, VTy = CType.Int };
-            else { var pt = new Template { Kind = TK.Param, Name = p.Name, Params = p.Inner!, Depth = k, ParamType = ty, Scope = t.Scope }; ty.X.Tmpl = pt; a = new TArg { T = pt }; }
+            else { var pt = new Template { Kind = TK.Param, Name = p.Name, Params = p.Inner!, Depth = k, ParamType = ty, Scope = t.Scope }; ty.X.Tmpl = pt; a = p.Pack ? TArg.Of(new CType(TypeKind.Expand) { Base = ty }) : new TArg { T = pt }; }
             r[k] = p.Pack ? new TArg { Pack = [a] } : a;
         }
         return r;

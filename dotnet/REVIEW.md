@@ -77,6 +77,25 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 | C++: `s.append((size_t)-1, 'x')` shortened a string, `s.append(p, (size_t)-1)` crashed: the sum with the size wrapped around | against the original | `cxx/string_length_wraps` |
 | `__load` read a `long double` through a `double` | by hand | `PluginTests.ALongDoubleHasAllItsBits` |
+| C++, several files: the conversion functions of a class were one function to what binds the files: `operator string_view` ran `operator bool` | simdjson | `cxx/conversions_in_two_files` |
+| C++: constructor, conversion and explicitly specialized templates of classes, defined outside, were errors; `explicit` was lost | simdjson | `cxx/constructor_template_outside`, `cxx/conversion_template_outside`, `cxx/explicit_template_outside` |
+| C++: members of classes nested in class templates, defined outside, were errors or not found | Eigen, snappy | `cxx/nested_members_outside_template` |
+| C++, several files: a body that binding the files made necessary was not read: undefined functions | double-conversion | `cxx/inline_body_read_when_linked` |
+| C++: friends of a class template's instance that nothing had completed were not found; `alloca` needed its header | Eigen | `cxx/friend_of_unread_instance`, `cxx/alloca_from_stdlib` |
+| C++: where both operands convert to pointers, the built-in `==` won against a user's that takes its object as it is | pugixml | `cxx/operator_against_conversions` |
+| C++: `std::string` could be compared with and added to what converts to a pointer or character: `s == 0` counted as valid | Catch2 | `cxx/string_operators_deduce`, `cxx/wide_string_operators` |
+| C++: packs of template template parameters in partial specializations matched single arguments only | Catch2 | `cxx/template_template_packs` |
+| C++: `f(enable_if_t<D, U>*)` and `f(enable_if_t<!D, U>*)` with `D` of the class around were one template | Catch2 | `cxx/member_templates_by_class_argument` |
+| C++ and C: a class without members of more than 16 bytes, given to a function of a C file, where it takes no bytes: the arguments after it were wrong | GCC tests | `driver/units` |
+| A failed `assert` did not say in which function | simdjson | `driver/assert` |
+| A name of the program's own (`REG_NEWLINE`, `EPERM`) was taken for a constant of a header that was not included | projects | `own_names` |
+| Two files that include `<immintrin.h>` did not link; GNU `inline` functions of several files, and what sources need from archives | projects | `driver/units` |
+| An undeclared function of the library was accepted when it was named but not called: `configure` found what is not there | projects | `driver/diagnostics` |
+| C++: an implicit destructor was `noexcept` although a member's or base's is `noexcept(false)`: the program ended | work on the original | `cxx/implicit_destructor_noexcept`, `cxx/destructors_that_throw` |
+| C++: an array member without an initializer in an aggregate was not destroyed when a later member's constructor threw | work on the original | `cxx/throw_after_array_member`, `cxx/throw_in_each_subobject` |
+| No wrong result, but slow: `float` values that C computes in `double` (`sqrt(f)`, `f * 2.0`) were converted to `double` and back; products in loops waited for each other | by hand | `floats_by_double`, `chains_reordered` |
+| No wrong result, but 49 times GCC's time: every computed `goto` stored what any label needs | Lua, QuickJS | `goto_interpreter` |
+| No wrong result, but slow: values of `<immintrin.h>` were split into words; 128-bit sums without `adc`; structs of 16 bytes copied with one load right after two stores | QuickJS, libsodium | `carry_chains` |
 
 ## Bugs found in the original (`src/`)
 
@@ -159,6 +178,10 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
 27. (Fixed: "Format arguments: an index that does not fit a long is past the end") `format_args::get` and `format_context::arg`
     compared the index as a `long` (`src/rt/prelude/format.hpp`), so `get((size_t)-1)` read out of bounds, and
     `std::vformat("{18446744073709551617}", args)` printed argument 1. The port compiles the same file.
+28. (Fixed: "Exceptions and virtual bases: implicit constructors destroy the virtual bases already built, delegating constructors and destructors that throw too") Implicit, inheriting and delegating constructors of classes with virtual
+    bases: when a constructor threw, a virtual base that was built was not destroyed; a delegating one destroyed it twice. When a virtual
+    base's destructor threw, the others were not destroyed. Found by `--cxx` (seed 15000374); `cxx/throw_in_each_subobject`,
+    `cxx/delegating_virtual_bases`, `cxx/destructors_that_throw`.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
@@ -186,6 +209,9 @@ GCC accepts: `ifunc`, constants computed by calls of the math library, overflow 
 
 ## Differences that are not bugs of FTLC
 
+**Ranges without inner braces.** In `struct { int p, q; } z[2] = {[0 ... 1] = 1, 2}` the 2 belongs to `z[1]` alone for GCC and the
+original, to both elements for Clang and the port. GNU's manual does not say; with braces (`= {1, 2}`) all agree.
+
 **Order of arguments.** The language leaves it open. On x86-64 the original, GCC and the port evaluate the arguments of a call
 from right to left when at least two of them have effects (or one has and another reads memory). In C++ the original and the port go
 from left to right if more than one argument builds an object or an argument is of a class with effects, where GCC still goes from
@@ -196,7 +222,8 @@ left to right at first, which was no error but made the FTLC it compiles differ 
 
 GCC 14 also computed a chain of `_BitInt(33)` products wrongly at `-O0` in one large program of `--types` (seed 5000595; exact
 arithmetic, Clang and the port agree; alone, the loop is right), and GCC 13 stops on some `(_Bool)` of `unsigned __int128` remainders.
-GCC 13 folds `0.0 - (double)u` to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
+GCC 13 folds `0.0 - (double)u` (and `0.0f - (float)i`) to `-(double)u`, which gives `-0.0` for 0. It also folds `(float)x - (float)x` to 0
+for an `unsigned __int128` whose value is infinite as a `float`, where NaN is right. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and
 Clang needs minutes for a `long double` constant with 11,000 digits.
 
@@ -206,34 +233,36 @@ Milliseconds to compile, warmed up (`ftlc-bench compile`); the process rows incl
 
 | | hello `-O0` | hello `-O2` | kernels `-O0` | kernels `-O2` |
 | --- | --- | --- | --- | --- |
-| Port, warm, in process | 6 | 7 | 11 | 32 |
-| Port, NativeAOT process | 9 | 9 | 18 | 45 |
-| Original, process | 2.5 | 3 | 6 | 17 |
-| GCC, process | 25 | 26 | 47 | 238 |
-| Clang, process | 50 | 52 | 59 | 128 |
+| Port, warm, in process | 5 | 6 | 10 | 25 |
+| Port, NativeAOT process | 8 | 9 | 15 | 36 |
+| Original, process | 3 | 3 | 6 | 13 |
+| GCC, process | 23 | 25 | 46 | 234 |
+| Clang, process | 46 | 48 | 56 | 125 |
 
-(One other program ran on the four processors.) A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
+A function of 24,000 `if`s takes 3 to 6 s at `-O2` (before: 12 to 45 s, or out of memory).
 
 Compiling at `-O2` as a process, on a quiet machine: wall time, processor time and peak memory.
 
 | | Port | Original |
 | --- | --- | --- |
-| hello in C | 9 ms, 11 ms | 3 ms, 3 ms |
-| hello with `<iostream>` (GCC: 255 ms) | 23 ms, 29 ms | 6 ms, 6 ms |
-| `println("hello")` | 19 ms, 22 ms | 4 ms, 4 ms |
-| `cxx/lib-ranges` | 0.40 s, 0.53 s, 289 MB | 0.12 s, 0.19 s, 95 MB |
-| `cxx/lib-format` | 0.34 s, 0.66 s, 258 MB | 0.12 s, 0.34 s, 120 MB |
-| `cxx/lib-algorithms` | 0.30 s, 0.46 s, 181 MB | 0.05 s, 0.12 s, 72 MB |
-| FTLC itself (`unity.cpp`) | 16.9 s, 41.7 s, 3.6 GB | 4.2 s, 12.0 s, 1.5 GB |
+| hello in C | 8 ms, 11 ms | 3 ms, 3 ms |
+| hello with `<iostream>` (GCC: 188 ms) | 21 ms, 27 ms | 6 ms, 6 ms |
+| `println("hello")` | 15 ms, 20 ms | 5 ms, 4 ms |
+| `cxx/lib-ranges` | 0.36 s, 0.49 s, 294 MB | 0.12 s, 0.19 s, 95 MB |
+| `cxx/lib-format` | 0.31 s, 0.63 s, 262 MB | 0.12 s, 0.33 s, 125 MB |
+| `cxx/lib-algorithms` | 0.26 s, 0.38 s, 170 MB | 0.05 s, 0.12 s, 72 MB |
+| FTLC itself (`unity.cpp`) | 16.7 s, 42.4 s, 3.4 GB | 4.1 s, 11.6 s, 1.5 GB |
 
 Both use nearly three processors for the last one. What the port does there one thing at a time is preprocessing, parsing and part
 of the lowering (about 6 of the 17 s); the inliner works on the levels of the call graph in parallel, and gives the same bytes with
 any number of threads. `FTLC_TIMES=1` prints wall and processor time, collections and memory by phase.
 
 Time of the generated code against `gcc -O2`, geometric mean of 13 kernels on a quiet machine: port `-O2` 0.69 times, `-O3` 0.70,
-original 0.80, GCC without vectorizing 1.47, Clang 0.96. Slower than the original: `nqueens` (17 %), `strings` (12 %).
-A large program tells more: FTLC built by the port at `-O2` compiles itself in 12.3 s of processor time, built by the original in 11.9 s:
-3 % slower (it was 13 %). Counted by callgrind, which has no noise, it executes 2 % more instructions at `-O0` and 6 % more at `-O2`.
+original 0.80, GCC without vectorizing 1.47, Clang 0.95. Slower than the original: `nqueens` (26 %), `strings` (7 %).
+Real programs are a harder test ([projects/RESULTS.md](projects/RESULTS.md)): over the 50 measurements that all compilers can make, the port takes
+1.00 times GCC's time, the original 0.92, Clang 0.96. Furthest behind GCC: `eigen` (1.35), QuickJS and Lua calls (1.30, 1.21), GMP (1.2).
+A large program tells more: FTLC built by the port at `-O2` compiles itself in 12.0 s of processor time, built by the original in 11.5 s:
+4 % slower (it was 13 %). Counted by callgrind, which has no noise, it executes 2 % more instructions at `-O0` and 6 % more at `-O2`.
 What brought that: `Homes.cs` (a value in a slot gets a register for the blocks where one is left), tests of bytes in memory, locals
 that are used whole and in parts, counters that go on alike, `Pointed.cs` (`std::max` gives an address: loads go to where it is known),
 arguments that arrive extended, thread-local arrays as operands, loop tests made again at the bottom, `CodegenTail.cs`.
@@ -250,8 +279,8 @@ What closed the gaps to the original: wide constants in registers where a loop u
 known from a loop's exit test (`Facts.Counted`), `Advance.Pointers` (an interpreter's pointer in one register), compares that do not
 read back what was just spilled, and `TailCalls.cs` (`1 + count(l) + count(r)` as a loop).
 
-Size of the executables at `-O2`, average over `tests/corpus`: 26.5 KB for 100 C programs (original 25.6), 39.6 KB for 127 C++
-programs (original 40.5); FTLC itself 27.8 MB (original 26.1). (The averages are from before these passes.) Hello world has 1.7 KB in C, 3.2 KB with `<iostream>`, as the original's.
+Size of the executables at `-O2`, average over `tests/corpus`: 26.6 KB for 118 C programs (original 23.4), 42.4 KB for 172 C++
+programs (original 37.3); FTLC itself 27.9 MB (original 25.5). Hello world has 1.7 KB in C, 3.2 KB with `<iostream>`, as the original's.
 What did it: `Gates.cs` (the runtime's `__builtin_ftl_written` and its kin are decided for the whole program), `LowerPrintf.cs`, and
 functions dropped once more after the last passes.
 
@@ -268,4 +297,4 @@ Still scalar where GCC has vectors: groups of 3 or 4 (`rgba`, points), minimum a
 reduction, counters of 8 or 16 bits. Not there: `_m_*` of MMX (nor in the
 original), AVX-512, processors without AVX2, FMA, BMI2 and LZCNT (`-march=x86-64` is refused).
 
-NativeAOT works without warnings: one file of 19.7 MB, with the runtime's sources and the prepared C++ library inside.
+NativeAOT works without warnings: one file of 20.5 MB, with the runtime's sources and the prepared C++ library inside.

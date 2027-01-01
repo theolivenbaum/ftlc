@@ -40,6 +40,9 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
         _fold = new A64Folding(f, optimize);
         _ra = new RegAlloc(f, _fold, A64Registers.Instance);
         _ra.Run();
+        TailJumps.Find(f, _fold, optimize, StackArgs, ref _tails);
+        for (int k = 0; k < f.Blocks.Count; k++)        // (the system's functions return an int with anything above it)
+            if (_tails[k] is { Fn: { } g } && (A64MachineCode.Import(g) != null || g.Ty.Variadic && Target.Current.Os == Os.MacOS)) _tails[k] = null;
         Layout();
         Thread();
         _blockAt = new int[f.Blocks.Count];
@@ -51,6 +54,8 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
             Labels = [.. f.LabelBlocks.Select(b => b == null || b.Order < 0 || b.Order >= f.Blocks.Count || f.Blocks[b.Order] != b ? 0 : At(b))],
         };
     }
+
+    private Inst?[] _tails = [];
 
     private int At(Block b) => _blockAt[_final[b.Order].Order];
 
@@ -73,6 +78,7 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
             for (int m = k + 1; m < blocks.Count && next == null; m++) if (_final[m] == blocks[m]) next = blocks[m];
             foreach (Inst i in b.Insts)
             {
+                if (i == _tails[k]) { Call(i, true); break; }
                 if (i.IsTerm) Terminator(b, i, next);
                 else if (!_fold.IsFolded(i) && i.Op is not (Op.Phi or Op.Arg) && (i.Uses > 0 || i.HasEffect)) Emit(i);
             }
@@ -123,7 +129,7 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
         foreach (Block b in _f.Blocks)
             foreach (Inst i in b.Insts)
             {
-                if (i.Op == Op.Call) { outgoing = Math.Max(outgoing, StackArgs(i.Args!)); calls = true; }
+                if (i.Op == Op.Call) { outgoing = Math.Max(outgoing, StackArgs(i.Args!)); calls |= i != _tails[b.Order]; }
                 else if (i.Op == Op.AsmOp && (i.Imm & 255) is AsmKind.ReturnAddr or AsmKind.FrameAddr) calls = true;
                 // lr is the scratch register of the thread pointer.
                 else if (Target.Current.Os == Os.MacOS && (i.Op == Op.TlsAddr || i.Op == Op.AsmOp && (i.Imm & 255) == AsmKind.ThreadPtr)) calls = true;
@@ -220,7 +226,7 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
         if (n > 0) _a.Put(AddI(true, Sp, Sp, n, sub: true));
     }
 
-    private void Epilogue()
+    private void Epilogue(bool jump = false)
     {
         if (_realign || _record && _frame > 4095) _a.Put(MovSp(Sp, Fp));
         else if (_frame > 0) SumTo(Sp, Sp, _frame);
@@ -231,7 +237,7 @@ public sealed partial class A64Codegen(VectorPool vectors) : ICodeGen
             else if (k == 0) _a.Put(MemS(3, 1, fl, a, Sp, _saveSize) | 1u << 10);
             else _a.Put(Mem(3, 1, fl, a, Sp, 16 * k));
         }
-        _a.Put(Ret);
+        if (!jump) _a.Put(Ret);
     }
 
     // ---- where values are ----

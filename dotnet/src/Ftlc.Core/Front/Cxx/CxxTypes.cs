@@ -35,6 +35,7 @@ public sealed class Sym
         public Scope? Ns;
         public CType? InClass;
         public TArg[]? Elems;
+        public TParam[]? Head;
         public Var[]? VElems;
         public Sym[]? SElems;
         public CType? Tag;
@@ -46,6 +47,7 @@ public sealed class Sym
     public Var? V;
     public CType? Ty;                   // Type, Tag; of an enumerator its type
     public Expr? Val { get => _more != null ? _more.Val : default; set { if (_more != null || value != null) (_more ??= new()).Val = value; } }                   // Value: an enumerator or a non-type template argument
+    public TParam[]? Head { get => _more?.Head; set { if (_more != null || value != null) (_more ??= new()).Head = value; } }                    // of a template that stands for a template parameter: the parameter's own parameters
     public List<Func>? Fns;             // Func: the overload set
     public List<Template>? Tmpls;       // Func: its templates
     public Template? T { get => _more != null ? _more.T : default; set { if (_more != null || value != null) (_more ??= new()).T = value; } }                 // Template: of a class, an alias, a variable, or a concept
@@ -353,8 +355,9 @@ public sealed class Template
     public Src PatternAt;
     public Dictionary<TArg[], object> Insts = new(TArgs.Eq);
     public List<Template>? OutDefs;     // members defined outside the class
+    public int[] Path = [];             // such a member: the nested classes that it is in
     public CType? Owner;                // the class it is a member of
-    public bool Union, Ctor, Static, Conv, Friend, Lambda, Lib, Deleted, IsExtern, User;
+    public bool Union, Ctor, Static, Conv, Friend, Lambda, Lib, Deleted, User;
     public byte Access;
     // Func: read once, as patterns
     public bool SigDone;
@@ -613,7 +616,7 @@ public sealed partial class Parser
 
     private static string ClassText(CType t)
     {
-        if (t.Struct!.X is not { } x) return t.Struct.Name;
+        if (t.Struct!.X is not { Scope: not null } x) return t.Struct.Name;
         if (x.Text != null && LinkKeys.On == null) return x.Text;
         string s = ScopeText(x.Scope.Parent?.Kind == ScopeKind.Template ? x.Scope.Parent.Parent : x.Scope.Parent) + t.Struct.Name + LinkKeys.On?.Of(t, x);
         if (x.Tmpl == null) return s;
@@ -635,11 +638,16 @@ public sealed partial class Parser
         return "<" + s + (s.EndsWith('>') ? " >" : ">");
     }
 
+    /// <summary>The bytes of a constant object, and what it points to: two objects with the same text are the same value.</summary>
+    private static string Contents(Var v) => "{" + (v.Data == null ? "" : Convert.ToHexString(v.Data))
+        + string.Concat(v.Relocs.Select(r => $",{r.Offset}:{(r.Target != null ? r.Target.Name + (r.Target.IsString ? Contents(r.Target) : "") : r.Fn != null ? PrettyName(r.Fn) : "")}+{r.Addend}")) + "}";
+
     private static string ValueText(TArg a)
     {
         CType t = a.VTy!;
-        if (a.C.Fn != null) return "(& " + a.C.Fn.Name + ")";
-        if (a.C.Base != null) return "(& " + a.C.Base.Name + ")";
+        if (LinkKeys.On is { } keys) return keys.Of(a);
+        if (a.C.Fn != null) return "(& " + PrettyName(a.C.Fn) + ")";
+        if (a.C.Base is { } o) return t.Kind == TypeKind.Struct ? TypeText(t) + Contents(o) : "(& " + o.Name + (a.C.I != 0 ? "+" + a.C.I : "") + ")";
         if (t.Enum is { Members.Map: { } m } en)
             foreach (Sym s in m.Values) if (s.Val is { } v && v.I == a.C.I) return EnumText(en) + "::" + Shared!.Name(s.Name);
         return t.Kind switch

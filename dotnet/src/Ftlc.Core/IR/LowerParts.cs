@@ -29,7 +29,8 @@ public sealed partial class Lower
         if (t.Kind != TypeKind.Struct || t.Struct is not { IsUnion: false, Complete: true, Transparent: false } s) return null;
         var l = new List<Part>();
         // (The runtime's own that stand for a scalar type which goes by address, as long double does.)
-        bool ok = s.Size <= 16 && !Parser.StandsForScalar(s.Name) && s.X is not { VBases.Count: > 0 } && (s.X == null || movable(t)) && Gather(t, 0, l);
+        bool ok = !Parser.StandsForScalar(s.Name) && s.X is not { VBases.Count: > 0 } && (s.X == null || movable(t)) && Gather(t, 0, l)
+            && (s.Size <= 16 || l.Count == 0);      // one without members is of any size in C++ and of none in C
         return ok ? [.. l] : null;
     }
 

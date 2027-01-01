@@ -544,7 +544,7 @@ public sealed partial class Parser
 
     private Expr XCastExpr()
     {
-        if (K == Tok.LParen && Peek() != Tok.LBrace && Peek() != Tok.Ellipsis && IsCast())
+        if (K == Tok.LParen && Peek() != Tok.LBrace && Peek() != Tok.Ellipsis && IsCast() && !OnlyBetween(_t[Matching(_i) + 1].Kind))
         {
             int pos = P;
             Advance();
@@ -563,6 +563,9 @@ public sealed partial class Parser
     }
 
     /// <summary>'(' type ')' followed by something that a cast applies to.</summary>
+    /// <summary>An operator that stands between operands: then (unsigned(char(c))) before it was a value, though it reads as a type.</summary>
+    private static bool OnlyBetween(Tok t) => t is Tok.Slash or Tok.Percent or Tok.Pipe or Tok.Caret or Tok.Assign or Tok.Lt or Tok.Gt or Tok.Le or Tok.Ge or Tok.EqEq or Tok.Ne or Tok.OrOr or Tok.Shl or Tok.Shr or Tok.Question or Tok.Dot or Tok.Arrow;
+
     private bool IsCast()
     {
         if (PacksAround() && IsFold(_i + 1, Matching(_i))) return false;
@@ -575,7 +578,7 @@ public sealed partial class Parser
             try { SkipTypeId(); }
             finally { _sfinae--; }
             // (T()) with nothing to cast after it is a value.
-            return K == Tok.RParen && !(_t[_i - 1].Kind == Tok.RParen && _t[_i - 2].Kind == Tok.LParen && Peek() is Tok.RParen or Tok.Semi or Tok.Comma or Tok.RBracket or Tok.RBrace && _t[_i - 3].Kind == Tok.Ident && _unevaluated == 0);
+            return K == Tok.RParen && !(_t[_i - 1].Kind == Tok.RParen && _t[_i - 2].Kind == Tok.LParen && Peek() is Tok.RParen or Tok.Semi or Tok.Comma or Tok.RBracket or Tok.RBrace && _t[_i - 3].Kind is Tok.Ident or Tok.Gt && _unevaluated == 0);
         }
         catch (CompileError e) when (!e.Fatal) { return false; }
         finally { _i = save; }
@@ -1097,9 +1100,13 @@ public sealed partial class Parser
         return s.Ty;
     }
 
+    /// <summary>alloca, which is a macro in C's headers: at the '(' after the name that nothing else has.</summary>
+    private Expr? Alloca() { _i--; return TryBuiltin("alloca", P); }
+
     private Expr IdExpr()
     {
         int pos = P;
+        if ((_t[_i].Flags & TokFlags.Constant) != 0 && K == Tok.Ident && Find(_t[_i].Sym) == null && HeaderConstant(_t[_i], pos) is { } constant) { Advance(); return constant; }
         NameRef r = ReadName(false);
         if (r.Val != null) return r.Val;
         if (r.IsConcept) throw Err(pos, $"a concept without its arguments");
@@ -1119,6 +1126,7 @@ public sealed partial class Parser
                     rf.X ??= new FuncInfo { Scope = _root, CLinkage = true, Name = N(rf.Name) };
                     return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Fns = [rf], Name = rf.X.Name, NoAdl = true } };
                 }
+                if (n == "alloca" && K == Tok.LParen && !r.Qualified && Alloca() is { } room) return room;
                 if (!r.Qualified) return new Expr(ExprKind.Ovl, OvlTy, pos) { X = new ExprInfo { Name = r.Name, Targs = K == Tok.Lt ? ReadArgs() : null } };
             }
             if (r.In is { Kind: ScopeKind.Class } hc) throw Err(pos, $"'{n}' is not a member of '{TypeText(hc.Cls!)}'");
@@ -1134,7 +1142,7 @@ public sealed partial class Parser
                 var x = new ExprInfo { Fns = s.Fns, Tmpls = s.Tmpls, Targs = r.Args, Name = r.Name, Qualified = r.Qualified };
                 if (s.Owner.Kind == ScopeKind.Class)
                 {
-                    x.Named = s.Owner.Cls;
+                    x.Named = r.In is { Kind: ScopeKind.Class } inside ? inside.Cls : s.Owner.Cls;
                     x.NoAdl = true;
                     if (_this != null)
                     {
@@ -1153,6 +1161,8 @@ public sealed partial class Parser
                     if (l.Count > 0 || s.Tmpls is { Count: > 0 }) x.Fns = l;
                 }
                 else if (_sees != int.MaxValue && s.Fns is [{ X: { } x0 }] && x0.Seq > _sees && s.Tmpls is { Count: > 0 }) x.Fns = null;
+                if (_sees != int.MaxValue && s.Owner.Kind == ScopeKind.Namespace && x.Tmpls is { } ts && ts.Exists(Later) && (x.Fns is { Count: > 0 } || !ts.TrueForAll(Later))) x.Tmpls = ts.FindAll(t => !Later(t));
+                bool Later(Template t) => !t.Lib && t.Seq > _sees;
                 return new Expr(ExprKind.Ovl, OvlTy, pos) { X = x };
             }
             case SK.Namespace: throw Err(pos, $"expected primary-expression; '{_names.Name(r.Name)}' is a namespace");

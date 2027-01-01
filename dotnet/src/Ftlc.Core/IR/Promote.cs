@@ -10,6 +10,7 @@ public static class Promote
     private sealed class Info
     {
         public bool Ok = true;
+        public int Align;
         public SortedList<long, int> Slots = [];        // offset -> size
         public List<(Inst Copy, long Off, bool Dest)> Copies = [];
         public Dictionary<long, Inst>? Parts;
@@ -200,7 +201,7 @@ public static class Promote
         if (!Pieces(f)) return false;
         var infos = new Dictionary<Inst, Info>();
         foreach (Inst i in f.Entry.Insts)
-            if (i.Op == Op.Alloca && i.Mark) infos[i] = new Info { Ok = i.Imm is > 0 and <= 1024 };
+            if (i.Op == Op.Alloca && i.Mark) infos[i] = new Info { Ok = i.Imm is > 0 and <= 1024, Align = i.Align };
         if (infos.Count == 0) return false;
         Info? Of(Inst? p, out long off)
         {
@@ -300,7 +301,8 @@ public static class Promote
                         if (n.Slots.TryGetValue(at, out int s)) { at += s; continue; }
                         long limit = end;
                         foreach (long so in n.Slots.Keys) if (so > at) { limit = Math.Min(limit, so); break; }
-                        int size = 8;
+                        // A variable of a vector type stays whole: its parts would meet again only in memory.
+                        int size = n.Align >= 32 && Ftlc.Target.Current.Arch == Arch.X64 ? 32 : n.Align >= 16 && Ftlc.Target.Current.Arch is (Arch.X64 or Arch.A64) ? 16 : 8;
                         while (size > limit - at || at % size != 0) size /= 2;
                         changed |= AddSlot(n, at, size);
                         at += size;

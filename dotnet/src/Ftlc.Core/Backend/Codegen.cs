@@ -57,19 +57,20 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _dbg = Debug ? new FuncDebug() : null;
         _dbgLines.Clear();
         _dbgFrame.Clear();
-        _flagAt = _doneAt = -1;
+        _flagAt = _doneAt = _wideAt = -1;
         _bare = false;
         f.Rebuild();
         f.Dominators();
         if (f.Profiled) { Profile.Fill(f); Profile.ColdLast(f); }
         Block? main = optimize ? Split.EarlyExit(f) : null;
+        _carries = optimize ? Carry.Run(f) : null;
         Allocate(f, optimize, main != null);
         if (optimize && Split.Reload(f, _fold, _ra)) Allocate(f, optimize, true);
         _here.Clear();          // (Of the function before.)
         if (optimize) _ra.FindHomes();
         _marker = FramePointer || (Debug && !optimize && f.Debug);
         if (_marker) _ra.UsedSaved |= 1 << R.Rbp;
-        FindTails(optimize);
+        TailJumps.Find(f, _fold, optimize, StackArgs, ref _tails);
         Layout();
         if (_dbg != null && f.Debug) Line(f.Source.Pos);
         _before = main != null ? Before(main) : null;
@@ -88,7 +89,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             if (k > 0 && _final[k] != b) continue;
             Block? next = null;
             for (int m = s + 1; m < f.Blocks.Count && next == null; m++) if (f.Blocks[_sequence[m]] is var x && _final[x.Order] == x) next = x;
-            _flagAt = _doneAt = -1;
+            _flagAt = _doneAt = _wideAt = -1;
             EnterHomes(k);
             if (_before != null && b == main) Frame();
             _bare = _before != null && _before[k];
@@ -110,6 +111,10 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _fold = new Folding(f, optimize);
         _ra = new RegAlloc(f, _fold, X64Registers.Instance) { Copies = copies, Reserved = FramePointer ? 1u << R.Rbp : 0 };
         _ra.Run();
+        // A constant that got no register is as good where it is as in a slot, and need not be put there.
+        foreach (Block b in f.Blocks)
+            foreach (Inst i in b.Insts)
+                if (i.Op == Op.VConst && !_fold.IsFolded(i) && i.Uses > 0 && _ra.Of[i.Num] is { Slot: >= 0 }) _fold.InPlace(i);
     }
 
     // ---- for debuggers ----
@@ -1031,6 +1036,12 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 break;
             case Op.Store: Store(i); break;
             case Op.Copy: CopyTo(i); break;
+            case Op.Add or Op.Sub when _carries != null && _carries.Contains(i): Alu(i, i.Op == Op.Add ? 0 : 5, i.Op == Op.Add); break;
+            case Op.AddC or Op.SubC:
+                _keep = true;
+                Alu(i, i.Op == Op.AddC ? 2 : 3, i.Op == Op.AddC);
+                _keep = false;
+                break;
             case Op.Add:
             {
                 Inst a = i.A!, b = i.B!;
@@ -1039,6 +1050,11 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 {
                     MemRef m = Address(i, 0, true);
                     if (w) _a.Lea(d, m); else _a.Lea32(d, m);
+                    Done(i, d);
+                }
+                else if (w && a.Op == Op.Alloca && b.IsConst && Folding.Fits32(b) && _fold.IsFolded(a))
+                {
+                    _a.Lea(d, new MemRef(R.Rsp, _allocaAt[a] + b.Imm));
                     Done(i, d);
                 }
                 else if (w && b.Op == Op.GlobalAddr && _fold.IsFolded(b))
@@ -1209,11 +1225,16 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         HasReloc = true, Kind = RelocKind.PoolAbs, Disp = t == Ty.F64 ? sign ? long.MinValue : long.MaxValue : sign ? 0x80000000L : 0x7FFFFFFF,
     };
 
+    private HashSet<Inst>? _carries;        // see Carry
+    private int _wideAt = -1;               // here rax has the low half of _wide's product still
+    private Inst? _wide;
+
     private void Mul(Inst i)
     {
         bool w = i.Ty == Ty.I64;
         Inst a = i.A!, b = i.B!;
         int d = Dst(i);
+        if (w && _wideAt == _a.Pos && _wide is { } h && (h.A == a && h.B == b || h.A == b && h.B == a)) { Done(i, R.Rax); return; }
         if (b.IsConst && Folding.Fits32(b))
         {
             int s = Use(a, S0), c = (int)b.Imm;
@@ -1269,6 +1290,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             default: _a.RR(0xF7, i.Op == Op.MulHS ? 5 : 4, r, w); break;
         }
         Done(i, i.Op is Op.SDiv or Op.UDiv ? R.Rax : R.Rdx);
+        if (i.Op == Op.MulHU && w && RegOf(i) != R.Rax) (_wideAt, _wide) = (_a.Pos, i);
     }
 
     private void Shift(Inst i)
@@ -1562,6 +1584,8 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 _a.Byte(0);
             }
         }
+        // A small struct was most often just written word by word: one load of several such words waits until all are in the cache.
+        if (from != null && n <= 32) for (; n - at >= 8; at += 8) Chunk(at, 8);
         for (; n - at >= 32; at += 32) Chunk(at, 32);
         foreach (int size in (ReadOnlySpan<int>)[16, 8, 4, 2, 1])
         {
