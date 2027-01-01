@@ -514,3 +514,71 @@ noreturn _Noreturn
 [stdalign.h]
 __alignas_is_defined 1
 __alignof_is_defined 1
+
+[inttypes.h cinttypes]
+PRIb8 "b"
+PRIb16 "b"
+PRIb32 "b"
+PRIb64 "lb"
+PRIbLEAST8 "b"
+PRIbLEAST16 "b"
+PRIbLEAST32 "b"
+PRIbLEAST64 "lb"
+PRIbFAST8 "b"
+PRIbFAST16 "lb"
+PRIbFAST32 "lb"
+PRIbFAST64 "lb"
+PRIbMAX "lb"
+PRIbPTR "lb"
+SCNb8 "hhb"
+SCNb16 "hb"
+SCNb32 "b"
+SCNb64 "lb"
+SCNbLEAST8 "hhb"
+SCNbLEAST16 "hb"
+SCNbLEAST32 "b"
+SCNbLEAST64 "lb"
+SCNbFAST8 "hhb"
+SCNbFAST16 "lb"
+SCNbFAST32 "lb"
+SCNbFAST64 "lb"
+SCNbMAX "lb"
+SCNbPTR "lb"
+PRIB8 "B"
+PRIB16 "B"
+PRIB32 "B"
+PRIB64 "lB"
+PRIBLEAST8 "B"
+PRIBLEAST16 "B"
+PRIBLEAST32 "B"
+PRIBLEAST64 "lB"
+PRIBFAST8 "B"
+PRIBFAST16 "lB"
+PRIBFAST32 "lB"
+PRIBFAST64 "lB"
+PRIBMAX "lB"
+PRIBPTR "lB"
+
+[netdb.h]
+h_addr h_addr_list[0]
+
+[netinet/in.h arpa/inet.h netdb.h]
+IN6ADDR_ANY_INIT { { 0 } }
+IN6ADDR_LOOPBACK_INIT { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } }
+
+[stdio.h cstdio]
+_STDIO_H 1
+
+[errno.h cerrno]
+errno errno
+
+[sys/stat.h]
+st_atime st_atime
+st_mtime st_mtime
+st_ctime st_ctime
+
+[setjmp.h csetjmp]
+setjmp(x) setjmp(x)
+
+[alloca.h stdlib.h]
+alloca(x) alloca(x)

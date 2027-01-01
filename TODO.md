@@ -28,6 +28,7 @@
   `auto`, `_Pragma`, universal names, raw strings; the headers and builtins of the original
 - [ ] As in the original, an error: decimal floats, nested functions, `ms_abi`, `scalar_storage_order`, `ifunc`,
   variable-length arrays in structs, `__builtin_apply*`, `__builtin_setjmp`; `target_clones` is a hint without effect
+- [x] Assembly source files: `.s`, `.S` and `.sx`, `-x assembler` (x86-64)
 - [ ] Calls in asm of C functions that are variadic or take structures, as in the original
 
 ## 2. Other targets

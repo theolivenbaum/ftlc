@@ -426,3 +426,9 @@ SCNxPTR "lx"
 PRIiPTR "li"
 PRIoPTR "lo"
 PRIXPTR "lX"
+CMSG_ALIGN(len) (((len) + 7) & ~7ul)
+CMSG_SPACE(len) (CMSG_ALIGN(len) + CMSG_ALIGN(sizeof(struct cmsghdr)))
+CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
+CMSG_DATA(c) ((unsigned char*)((struct cmsghdr*)(c) + 1))
+CMSG_FIRSTHDR(m) ((m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr*)(m)->msg_control : (struct cmsghdr*)0)
+CMSG_NXTHDR(m, c) __ftl_cmsg_nxthdr(m, c)

@@ -226,7 +226,7 @@ public sealed partial class Preprocessor : IMacroTrace
         {
             if (t.Kind == Tok.Eof) break;
             Place p = _map.At(t.Pos);
-            bool start = last.Kind == Tok.Eof || t.LineStart || t.Kind == Tok.Other || last.Kind == Tok.Other || p.File != file;
+            bool start = last.Kind == Tok.Eof || t.LineStart || WholeLine(t) || WholeLine(last) || p.File != file;
             if (start)
             {
                 if (last.Kind != Tok.Eof) { o.Append('\n'); line++; }
@@ -236,7 +236,7 @@ public sealed partial class Preprocessor : IMacroTrace
                     else o.Append("# ").Append(p.Line).Append(" \"").Append(p.File.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\"\n");
                 }
                 (file, line) = (p.File, p.Line);
-                if (t.Kind != Tok.Other) o.Append(' ', Math.Clamp(p.Column - 1, 0, 80));
+                if (!WholeLine(t)) o.Append(' ', Math.Clamp(p.Column - 1, 0, 80));
             }
             else if (t.Space || Glues(last, t)) o.Append(' ');
             o.Append(Encoding.UTF8.GetString(Text(t)));
@@ -245,6 +245,9 @@ public sealed partial class Preprocessor : IMacroTrace
         if (o.Length > 0) o.Append('\n');
         return o.ToString();
     }
+
+    /// <summary>An #include or #pragma that -E keeps, as one token; not a character that C has no use for.</summary>
+    private bool WholeLine(in Token t) => t.Kind == Tok.Other && Text(t) is [(byte)'#', _, ..];
 
     /// <summary>Whether two tokens without a space between them would be read as others.</summary>
     private bool Glues(in Token a, in Token b)
@@ -255,7 +258,7 @@ public sealed partial class Preprocessor : IMacroTrace
         static bool Name(byte c) => char.IsAsciiLetterOrDigit((char)c) || c is (byte)'_' or >= 0x80;
         if (Name(p) && (Name(q) || q is (byte)'"' or (byte)'\'')) return true;
         if (a.Kind == Tok.Num && q is (byte)'.' or (byte)'+' or (byte)'-') return a.Kind == Tok.Num;
-        return "+-<>=&|#.:/".Contains((char)p) && (q == p || q == '=' || (p == '-' && q == '>') || (p == '/' && q == '*') || (p == '.' && Name(q)));
+        return "+-<>=&|#.:/".Contains((char)p) && (q == p || q == '=' || (p == '-' && q == '>') || (p == '/' && q == '*') || (p == '.' && char.IsAsciiDigit((char)q)));
     }
 
     /// <summary>For -dM: every macro as a #define.</summary>
