@@ -105,6 +105,7 @@ public sealed partial class Parser
         }
         else if (n < ps.Length && !HasDefaultAt(f, n)) return null;
         if (x.ReqAt.Has && !ReqOk(f)) return null;
+        if (x is { Lib: true, Friend: true, Cls: null } && !_lib && !Deduces(f, args)) return null;
         var c = new Cand { F = f, Convs = new Ics?[n + (obj != null ? 1 : 0)] };
         int at = 0;
         if (obj != null)
@@ -129,6 +130,22 @@ public sealed partial class Parser
             c.Convs[at++] = s;
         }
         return c;
+    }
+
+    /// <summary>
+    /// The operators of std::string are templates in the standard: their parameters are deduced, so an operand is a string, a pointer or
+    /// a character itself, and nothing that converts to one (s == 0, s + 65).
+    /// </summary>
+    private bool Deduces(Func f, List<Expr> args)
+    {
+        if (f.X!.Scope.Kind != ScopeKind.Class || f.X.Scope.Cls is not { Struct.Name: "basic_string" } || !f.Name.Contains("operator", StringComparison.Ordinal)) return true;
+        for (int k = 0; k < args.Count && k < f.Ty.Params.Length; k++)
+        {
+            if (args[k].Kind is ExprKind.List or ExprKind.Ovl) return false;
+            CType p = NoRef(f.Ty.Params[k]), a = Decayed(args[k].Ty);
+            if (p.Kind == TypeKind.Struct ? a.Kind != TypeKind.Struct || !IsOrDerives(a, p) : p.IsPtr ? !a.IsPtr : !SameType(a.Unq, p.Unq)) return false;
+        }
+        return true;
     }
 
     /// <summary>What C's functions take besides: pointers to integers of the same size.</summary>
