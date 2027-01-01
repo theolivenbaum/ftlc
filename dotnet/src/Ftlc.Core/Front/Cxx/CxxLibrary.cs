@@ -565,6 +565,20 @@ public sealed partial class Parser
         return o;
     }
 
+    private readonly Dictionary<Scope, HashSet<string>> _wanted = [];       // by unit: the headers it includes
+    private Scope? _libraryOf;                                              // the unit whose headers say what is hidden
+
+    /// <summary>A body that is read after its file: the library is again as that file sees it.</summary>
+    private void LibraryFor(Scope? s)
+    {
+        while (s != null && !_wanted.ContainsKey(s)) s = s.Parent;
+        if (s == null || s == _libraryOf) return;
+        _libraryOf = s;
+        Spot p = Save();
+        StartLibrary(_wanted[s]);
+        Restore(p);
+    }
+
     private void StartLibrary(HashSet<string> headers)
     {
         Library lib = Ftlc.Front.Library.Instance;

@@ -6,5 +6,6 @@ build() {
   objects CXX "$F" $S/lib/*.cpp $S/frontend/*.cpp $S/externals/*/*.cpp $(ls $S/cli/*.cpp | grep -v main.cpp); mv o lib; $CXX $OPT ${F//\\/} $S/cli/main.cpp lib/*.o -o main
   objects CXX "$F" $S/test/*.cpp; $CXX $OPT o/*.o lib/*.o -o testrunner
 }
-check() { ln -sfn $S/cfg cfg; ln -sfn $S/platforms platforms; ln -sfn $S/test test; ln -sfn $S/addons addons; ./testrunner -q > t.log 2>&1 || true; tail -12 t.log; ./main -q --enable=all --inconclusive --suppress='*:*/externals/*' $S/lib/{utils,mathlib,timer,path}.cpp 2>&1 | sed "s#$S/##g" | sort | sha256sum; }
+# Its tests look for the repository around them, and write into it.
+check() { ln -sfn $S/cfg cfg; ln -sfn $S/platforms platforms; rm -rf repo; cp -r $S repo; (cd repo && ../testrunner -q > ../t.log 2>&1) || true; tail -12 t.log; ./main -q --enable=all --inconclusive --suppress='*:*/externals/*' $S/lib/{utils,mathlib,timer,path}.cpp 2>&1 | sed "s#$S/##g" | sort | sha256sum; }
 bench() { time_of analyze './main -q --enable=all --max-configs=1 $S/lib/mathlib.cpp $S/lib/utils.cpp $S/lib/path.cpp 2> /dev/null'; }

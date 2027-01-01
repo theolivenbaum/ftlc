@@ -96,6 +96,19 @@ public sealed partial class Parser
 
     private static bool OutsideLinkage(Var v) => v.X is not { } x ? !v.Static : x.Owner == null && (x.Cls != null || x.Tmpl != null || x.Decl != null);
 
+    /// <summary>An instance for a class that its file does not define.</summary>
+    private static bool Unfinished(Func f) => f.X is { } x && (x.Args != null && Array.Exists(x.Args, Unfinished) || x.Cls is { } c && Info(c).Tmpl != null && Array.Exists(Info(c).Args, Unfinished));
+
+    private static bool Unfinished(TArg a)
+    {
+        if (a.Pack != null) return Array.Exists(a.Pack, Unfinished);
+        CType? t = a.Ty;
+        while (t?.Base != null) t = t.Base;
+        if (t is not { Kind: TypeKind.Struct }) return false;
+        ClassInfo x = Info(t);
+        return x.Tmpl != null ? Array.Exists(x.Args, Unfinished) : !x.Laid && !x.Completing && !x.Body.Has;
+    }
+
     /// <summary>A definition that the program may have only once.</summary>
     private static bool Single(Func f) => f is { Inline: false, Weak: false } && f.X is not { } x
         || f is { Inline: false, Weak: false, X: { InClass: false, Constexpr: false, Tmpl: null, Synth: Synth.None or Synth.Body, Make: null, Defaulted: false } y } && (y.Cls == null || Info(y.Cls) is { Lambda: false, Tmpl: null });
@@ -122,6 +135,19 @@ public sealed partial class Parser
                 Func d = defs[keys.Of(f)];
                 if (f.X == null && d.X == null || d == f) continue;
                 if (Single(f) && Single(d)) { Twice(f.Pos, Pretty(f), d.Pos); continue; }
+                if (d.Body == null && Unfinished(d) && !Unfinished(f))
+                {
+                    // ~unique_ptr<T> in a file that only declares T: another file's can be made.
+                    defs[keys.Of(f)] = f;
+                    foreach (Func g in _prog.Funcs)
+                    {
+                        if (g.AliasTo == d) g.AliasTo = f;
+                        if (g.Fallback == d) g.Fallback = f;
+                    }
+                    d.AliasTo = f;
+                    if (d.Referenced) Refer(f);
+                    continue;
+                }
                 f.AliasTo = d;
                 if (f.Referenced) Refer(d);
             }

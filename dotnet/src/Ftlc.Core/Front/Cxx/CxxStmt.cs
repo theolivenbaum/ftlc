@@ -41,7 +41,7 @@ public sealed partial class Parser
         while (_bodies.TryDequeue(out Func? f))
         {
             any = true;
-            if (f.X!.Broken) continue;
+            if (f.X!.Broken || f.AliasTo != null) continue;
             GuardedBody(f);
         }
         return any;
@@ -60,6 +60,7 @@ public sealed partial class Parser
         byte access = _access;
         var vla = _pendingVla;
         Src body = x.Body;
+        Scope? unit = _libraryOf;
         if (++_nest > 700) throw Err(f.Pos, "functions nested too deeply");
         x.Parsing = true;
         bool ok = false;
@@ -82,6 +83,7 @@ public sealed partial class Parser
             else
             {
                 x.Body = default;
+                if (_unit > 1 && !ReferenceEquals(body.T, _libTokens)) LibraryFor(x.Scope);
                 GoTo(body, x.ParamScope!);
                 _sees = SeesUpTo(f);
                 if (x.Cls != null && Info(x.Cls).Lambda) EnterLambda(f);
@@ -108,6 +110,7 @@ public sealed partial class Parser
             if (!ok) { x.Body = body; f.Body = null; x.Broken = true; }
             _nest--;
             Restore(p);
+            if (_libraryOf != unit) LibraryFor(unit);
             LeaveWarnings(warnings);
             (_lives, _sfinae, _trial, _noAbstract, _noAccess, _cxx, _access, _pendingVla) = (lives, sf, trial, noabs, noacc, cxx, access, vla);
         }
