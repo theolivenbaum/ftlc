@@ -1100,6 +1100,7 @@ public sealed partial class Parser
     private Expr IdExpr()
     {
         int pos = P;
+        if ((_t[_i].Flags & TokFlags.Constant) != 0 && K == Tok.Ident && Find(_t[_i].Sym) == null && HeaderConstant(_t[_i], pos) is { } constant) { Advance(); return constant; }
         NameRef r = ReadName(false);
         if (r.Val != null) return r.Val;
         if (r.IsConcept) throw Err(pos, $"a concept without its arguments");

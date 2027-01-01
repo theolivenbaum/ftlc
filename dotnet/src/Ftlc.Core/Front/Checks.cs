@@ -104,10 +104,10 @@ public sealed partial class Parser
     private static readonly Lazy<FrozenDictionary<string, string>> HeadersOf = new(() =>
         HeaderNames.SelectMany(h => h.Names.Split(' ').Select(n => (n, h.Headers))).ToFrozenDictionary(x => x.n, x => x.Headers, StringComparer.Ordinal));
 
-    /// <summary>A call of a library function that nothing declared, which C99 and later forbid.</summary>
+    /// <summary>A library function that nothing declared, which C99 and later forbid to use.</summary>
     private void CheckIncluded(string name, int pos)
     {
-        if (!Recovers || OldC || Engine!.ImplicitCalls || StdC < 199901 || K != Tok.LParen || !HeadersOf.Value.TryGetValue(name, out string? headers)) return;
+        if (!Recovers || OldC || Engine!.ImplicitCalls || StdC < 199901 || !HeadersOf.Value.TryGetValue(name, out string? headers)) return;
         string[] h = headers.Split(' ');
         if (Array.Exists(h, Included.Contains)) return;
         throw Err(pos, $"implicit declaration of function '{name}'").Note($"include '<{h[0]}>' or provide a declaration of '{name}'");

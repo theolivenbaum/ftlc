@@ -43,3 +43,11 @@ int f(void) { return 10; }
 int g(void) { return 100; }
 E
 for o in "" -fcommon -fgnu89-inline "-fcommon -fgnu89-inline"; do rm -f p; try $o c1.c c2.c -o p; [ -f p ] && launch ./p; done
+# The header of the x86 intrinsics in two files of C: its functions are of each file alone.
+printf '#include <immintrin.h>\nint f(void) { return _mm_cvtsi128_si32(_mm_set1_epi32(3)); }\n' > simd1.c
+printf '#include <immintrin.h>\n#include <stdio.h>\nint f(void);\nint main(void) { printf("simd %%d\\n", f() + _mm_cvtsi128_si32(_mm_setzero_si128())); }\n' > simd2.c
+ftlc simd1.c simd2.c -o simd && ./simd
+ftlc -c simd1.c -o simd1.o && ftlc -c simd2.c -o simd2.o && ftlc simd1.o simd2.o -o simd && ./simd
+# As configure asks: a library function that nothing declares is an error, also without a call.
+printf 'int main(void) { (void)strchr; return 0; }\n' > bare.c
+ftlc -c bare.c -o bare.o > /dev/null 2>&1; echo "strchr alone: $?"

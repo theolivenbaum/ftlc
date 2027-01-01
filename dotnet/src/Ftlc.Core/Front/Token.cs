@@ -12,9 +12,9 @@ public enum Tok : byte
 }
 
 [Flags]
-public enum TokFlags : byte { None = 0, Space = 1, LineStart = 2, NoExpand = 4, Digraph = 8, Glued = 16, Universal = 32 | 64 | 128 }
+public enum TokFlags : byte { None = 0, Space = 1, LineStart = 2, NoExpand = 4, Digraph = 8, Constant = 8, Glued = 16, Universal = 32 | 64 | 128 }
 
-/// <summary>A token: 12 bytes. TokFlags.Universal: which of its spellings with \u a name has, for the # operator. The text of a name or literal is in the interner; punctuators are their kind.</summary>
+/// <summary>A token: 12 bytes. TokFlags.Constant, of a name: a header gives it a value, which holds if the program does not declare the name. TokFlags.Universal: which of its spellings with \u a name has, for the # operator. The text of a name or literal is in the interner; punctuators are their kind.</summary>
 public struct Token
 {
     public Tok Kind;

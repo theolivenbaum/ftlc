@@ -15,6 +15,7 @@ public sealed class Macro
     public bool Variadic;       // the last parameter takes the rest
     public bool Active;         // being expanded: its own name is not expanded again
     public Special Special;
+    public bool Soft;           // a constant of a header: see Constants
 }
 
 public enum Special : byte { None, Line, File, Counter, Level, HasInclude, HasIncludeNext, HasEmbed, HasBuiltin, HasPlugin, HasFeature, HasAttribute, HasStdAttribute, BaseFile, Date, Time, Pragma, Poisoned }
@@ -89,17 +90,17 @@ public sealed partial class Preprocessor
         if (_headerMacros) return;
         _headerMacros = true;
         if (!Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
-        DefineAll(TargetMacros.Headers, keep: true);
+        DefineAll(TargetMacros.Headers, keep: true, constants: true);
         DefineAll(Resource.Lines(Target.Current.Arch == Arch.A64 ? "hdr/arch-a64" : "hdr/arch-x64"), keep: true);
         if (Cxx) { NotInCxx(); return; }
         if (generic) DefineAll(Resource.Lines("hdr/generic"), keep: true);
     }
 
-    private void DefineAll(string[] lines, bool keep = false)
+    private void DefineAll(string[] lines, bool keep = false, bool constants = false)
     {
         SourceFile f = _map.Add("<built-in>", Encoding.UTF8.GetBytes(string.Join('\n', lines)));
         Token[] t = Lexer.Lex(f, _names, _map, Cxx);
-        for (int i = 0; t[i].Kind != Tok.Eof;) Define(t, ref i, keep);
+        for (int i = 0; t[i].Kind != Tok.Eof;) Define(t, ref i, keep, constants: constants && Constants);
     }
 
     /// <summary>A command-line <c>-D</c>: <c>NAME</c> or <c>NAME=text</c>.</summary>
@@ -144,12 +145,19 @@ public sealed partial class Preprocessor
             ref Source s = ref _stack[_depth - 1];
             if (s.IsFile && s.At < s.End && s.Tokens[s.At].Kind == Tok.Hash && s.Tokens[s.At].LineStart)
             {
+                _hard = true;
                 Directive(f, conds);
                 continue;
             }
             Token t = Next();
             if (t.Kind == Tok.Eof) break;
-            if (t.Kind == Tok.Ident && Expand(t)) continue;
+            _hard = false;
+            if (t.Kind == Tok.Ident)
+            {
+                _soft = false;
+                if (Expand(t)) continue;
+                if (_soft) t.Flags |= TokFlags.Constant;
+            }
             if (t.Kind == Tok.Literal) { ExpandLiteral(t); continue; }
             _out.Add(t);
         }
@@ -291,7 +299,7 @@ public sealed partial class Preprocessor
     private int NameAt(Token[] t, int i, int end, in Token d) =>
         i < end && t[i].Kind == Tok.Ident ? t[i].Sym : throw _map.Error(d.Pos, "macro name missing");
 
-    private void Define(Token[] t, ref int i, bool keep, int end = int.MaxValue)
+    private void Define(Token[] t, ref int i, bool keep, int end = int.MaxValue, bool constants = false)
     {
         int name = NameAt(t, i, Math.Min(end, t.Length), t[Math.Max(0, i - 1)]);
         i++;
@@ -319,6 +327,7 @@ public sealed partial class Preprocessor
         while (More(i)) i++;
         m.Body = t.AsSpan(from, i - from).ToArray();
         if (m.Params != null && Cxx && Array.Exists(m.Body, b => b.Kind == Tok.Literal)) m.Body = HolesInBody(m);
+        m.Soft = constants && m.Params == null && IsConstant(m.Body);
         if (keep) _macros.TryAdd(name, m);
         else _macros[name] = m;
     }
@@ -368,10 +377,10 @@ public sealed partial class Preprocessor
             if (_intrinsics) return;
             _intrinsics = true;
             SourceFile f = _map.Add("<immintrin.h>", Encoding.UTF8.GetBytes(string.Join('\n', Resource.Lines("hdr/x86intrin").Where(l => !l.Contains("__bf16 "))
-                // Used there before they are declared.
+                // Used there before they are declared. (Inline here too: else C has each file define them for all.)
                 // In C++ too, where the text has classes: as in GCC, all operators of vectors work on them.
                 .Select(l => GnuVector().Replace(l, "typedef $3 $1 __attribute__((vector_size($2), may_alias));"))
-                .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " __m512 _mm512_set1_ps(float); __m512d _mm512_set1_pd(double);" : l))
+                .Select(l => l.StartsWith("typedef __m512i __m512i_u;", StringComparison.Ordinal) ? l + " inline __m512 _mm512_set1_ps(float); inline __m512d _mm512_set1_pd(double);" : l))
                 // The program may not have the headers of these.
                 .Replace(" memcpy(", " __builtin_memcpy(").Replace(" free(p)", " __builtin_free(p)").Replace(" aligned_alloc(", " __builtin_aligned_alloc(")));
             f.System = true;
@@ -449,6 +458,7 @@ public sealed partial class Preprocessor
         }
         if (m.Special == Special.Poisoned) { Report(t.Pos, $"attempt to use poisoned \"{_names.Name(t.Sym)}\""); return false; }
         if (m.Special != Special.None) return ExpandSpecial(m, t);
+        if (m.Soft && !_hard) { _soft = true; return false; }
         if (m.Params == null)
         {
             Token[] body = m.Body.Length == 0 ? [] : Array.Exists(m.Body, b => b.Kind == Tok.HashHash)
@@ -538,11 +548,12 @@ public sealed partial class Preprocessor
         {
             Token t = Next();
             if (t.Kind == Tok.Eof) break;
-            _blocked = false;
+            _blocked = _soft = false;
             if (t.Kind == Tok.Ident)
             {
                 if (Expand(t)) continue;
                 if (_blocked) t.Flags |= TokFlags.NoExpand;
+                if (_soft) t.Flags |= TokFlags.Constant;
             }
             else if (t.Kind == Tok.Literal) { ExpandLiteral(t); continue; }
             o.Add(t);
@@ -566,7 +577,7 @@ public sealed partial class Preprocessor
 
     private Token Paste(in Token a, in Token b, int pos)
     {
-        ReadOnlySpan<byte> x = Text(a), y = Text(b);
+        ReadOnlySpan<byte> x = Text(Hard(a)), y = Text(Hard(b));
         var text = new byte[x.Length + y.Length];
         x.CopyTo(text);
         y.CopyTo(text.AsSpan(x.Length));
@@ -585,6 +596,7 @@ public sealed partial class Preprocessor
         {
             Token t = arg[k];
             if (k > 0 && t.Space) o.AddRange(Space);
+            if (Body(t) is { } number) { foreach (Token n in number) o.AddRange(Text(n)); continue; }
             bool lit = t.Kind is Tok.Str or Tok.Char;
             foreach (byte b in Text(t))
             {

@@ -98,3 +98,6 @@ exit 1
 $ ftlc -fcommon -fgnu89-inline c1.c c2.c -o p
 $ ./p
 exit 109
+simd 3
+simd 3
+strchr alone: 1
