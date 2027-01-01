@@ -77,6 +77,13 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 | C++: `s.append((size_t)-1, 'x')` shortened a string, `s.append(p, (size_t)-1)` crashed: the sum with the size wrapped around | against the original | `cxx/string_length_wraps` |
 | `__load` read a `long double` through a `double` | by hand | `PluginTests.ALongDoubleHasAllItsBits` |
+| A name of the program's own (`REG_NEWLINE`, `EPERM`) was taken for a constant of a header that was not included | projects | `own_names` |
+| Two files that include `<immintrin.h>` did not link; GNU `inline` functions of several files, and what sources need from archives | projects | `driver/units` |
+| An undeclared function of the library was accepted when it was named but not called: `configure` found what is not there | projects | `driver/diagnostics` |
+| C++: an implicit destructor was `noexcept` although a member's or base's is `noexcept(false)`: the program ended | work on the original | `cxx/implicit_destructor_noexcept`, `cxx/destructors_that_throw` |
+| C++: an array member without an initializer in an aggregate was not destroyed when a later member's constructor threw | work on the original | `cxx/throw_after_array_member`, `cxx/throw_in_each_subobject` |
+| No wrong result, but 49 times GCC's time: every computed `goto` stored what any label needs | Lua, QuickJS | `goto_interpreter` |
+| No wrong result, but slow: values of `<immintrin.h>` were split into words; 128-bit sums without `adc`; structs of 16 bytes copied with one load right after two stores | QuickJS, libsodium | `carry_chains` |
 
 ## Bugs found in the original (`src/`)
 
@@ -159,6 +166,10 @@ Checked with 0.4.25 before the fixes; the results are the same at `-O0` and `-O2
 27. (Fixed: "Format arguments: an index that does not fit a long is past the end") `format_args::get` and `format_context::arg`
     compared the index as a `long` (`src/rt/prelude/format.hpp`), so `get((size_t)-1)` read out of bounds, and
     `std::vformat("{18446744073709551617}", args)` printed argument 1. The port compiles the same file.
+28. (Fixed: "Exceptions and virtual bases: implicit constructors destroy the virtual bases already built, delegating constructors and destructors that throw too") Implicit, inheriting and delegating constructors of classes with virtual
+    bases: when a constructor threw, a virtual base that was built was not destroyed; a delegating one destroyed it twice. When a virtual
+    base's destructor threw, the others were not destroyed. Found by `--cxx` (seed 15000374); `cxx/throw_in_each_subobject`,
+    `cxx/delegating_virtual_bases`, `cxx/destructors_that_throw`.
 
 Beyond these, neither Csmith nor the fuzzer found wrong code in the original. Its other failures in GCC's tests are
 expectations that a standard compiler need not meet: arithmetic on bit-fields wider than `int`, optimizations, undefined
@@ -199,7 +210,7 @@ left to right at first, which was no error but made the FTLC it compiles differ 
 
 GCC 14 also computed a chain of `_BitInt(33)` products wrongly at `-O0` in one large program of `--types` (seed 5000595; exact
 arithmetic, Clang and the port agree; alone, the loop is right), and GCC 13 stops on some `(_Bool)` of `unsigned __int128` remainders.
-GCC 13 folds `0.0 - (double)u` to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
+GCC 13 folds `0.0 - (double)u` (and `0.0f - (float)i`) to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and
 Clang needs minutes for a `long double` constant with 11,000 digits.
 
