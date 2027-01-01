@@ -435,6 +435,10 @@ int mkdir(const char* path, unsigned mode) { return (int)__ftl_sysret(__builtin_
 int mkfifo(const char* path, unsigned mode) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_mknodat, -100L, (long)path, (long)(0010000 | mode), 0L));
 }
+int mknodat(int dir, const char* path, unsigned mode, unsigned long dev) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_mknodat, dir, (long)path, (long)mode, (long)(unsigned)dev));
+}
+int mknod(const char* path, unsigned mode, unsigned long dev) { return mknodat(-100, path, mode, dev); }
 int rmdir(const char* path) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0x200)); }
 int unlink(const char* path) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0)); }
 static int __ftl_shm_path(const char* name, char* path) {

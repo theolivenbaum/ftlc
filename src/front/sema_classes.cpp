@@ -4690,7 +4690,7 @@ Var* Parser::vb_skip_flag_var() {
     return vb_skip_flag_var_;
 }
 
-Expr* Parser::as_subobject(Type* base, Expr* call) {
+Expr* Parser::as_subobject(Type* base, Expr* call, Var* when_set) {
     if (!call || !base->is_struct() || base->sd->vbases.empty()) return call;
     Expr** tail = &call;
     Expr* prev = nullptr;
@@ -4703,7 +4703,7 @@ Expr* Parser::as_subobject(Type* base, Expr* call) {
     if (prev && prev->kind == ExprKind::Assign && prev->a->kind == ExprKind::Var && prev->a->var == flag) return call;
     Expr* pre = nullptr;
     for (Expr*& a : c->args()) a = bind_once(a, pre, c->loc);
-    *tail = comma(pre, comma(assign(var_ref(flag, {}), int_lit(1, int_type)), c));
+    *tail = comma(pre, comma(assign(var_ref(flag, {}), when_set ? var_ref(when_set, {}) : int_lit(1, int_type)), c));
     return call;
 }
 
@@ -4743,6 +4743,7 @@ Expr* Parser::vbase_init(Type* cls, Expr* self, const Vec<Pair<Type*, Vec<Expr*>
                 most = comma(most, flush_temps(mark));
                 ts.clear();
             }
+        vb_entry_ = sub;
         if (built) built(v);
     }
     return comma(read, when(bin(ExprKind::Eq, int_type, var_ref(sub, loc), int_lit(0, int_type)), most, loc));
@@ -4841,8 +4842,9 @@ Expr* Parser::implicit_init(Type* cls, Expr* obj, SrcLoc loc) {
     vb_sub_cls_ = nullptr;
     Expr* seq = nullptr;
     if (!cls->sd->vbases.empty() && !is_pure(obj)) seq = pin_address(obj, cls, loc);
-    seq = comma(seq, vbase_init(cls, obj, nullptr, loc, as_sub));
     usize live_mark = live_.size();
+    Expr* vi = vbase_init(cls, obj, nullptr, loc, as_sub, [&](const VBase& v) { track_vbase(seq, obj, v, loc); });
+    seq = comma(seq, vi);
     for (const BaseSpec& b : cls->sd->bases) {
         if (b.is_virtual) continue;
         Vec<Expr*> none;
@@ -5793,12 +5795,9 @@ Expr* Parser::construct_impl(Type* cls, Expr* obj, Vec<Expr*>& args, SrcLoc loc,
                         inits.push_back({v.ty, args}), ok = true;
                         break;
                     }
-            seq = comma(seq, vbase_init(cls, obj, &inits, loc, as_sub.subobject));
-            for (const VBase& v : cls->sd->vbases) {
-                usize n = live_.size();
-                track_constructed(seq, member(obj, v.offset, v.ty), v.ty, loc, true);
-                if (live_.size() > n) live_.back().vb_cond = vb_entry_;
-            }
+            Expr* vi = vbase_init(cls, obj, &inits, loc, as_sub.subobject,
+                                  [&](const VBase& v) { track_vbase(seq, obj, v, loc); });
+            seq = comma(seq, vi);
         }
         for (const BaseSpec& b : cls->sd->bases) {
             if (b.is_virtual) continue;
@@ -6775,12 +6774,18 @@ void Parser::destroy_member_parts(Type* cls, Expr* obj, SrcLoc loc, Vec<Pair<Exp
             flush(bs[i].ty);
     auto& vs = cls->sd->vbases;
     Expr* most = nullptr;
+    auto complete_only = [&](Type* t) {
+        if (most && dtor_sub_)
+            seq = comma(seq, when(bin(ExprKind::Eq, int_type, var_ref(dtor_sub_, loc), int_lit(0, int_type)), most, loc));
+        most = nullptr;
+        flush(t);
+    };
     for (usize i = vs.size(); i-- > 0;)
-        if (full_dtor(vs[i].ty))
+        if (full_dtor(vs[i].ty)) {
             most = comma(most, as_subobject(vs[i].ty, destroy(member(obj, vs[i].offset, vs[i].ty), false)));
-    if (most && dtor_sub_)
-        seq = comma(seq, when(bin(ExprKind::Eq, int_type, var_ref(dtor_sub_, loc), int_lit(0, int_type)), most, loc));
-    flush(nullptr);
+            if (dtor_may_throw(vs[i].ty, true)) complete_only(vs[i].ty);
+        }
+    complete_only(nullptr);
 }
 
 bool Parser::vec_needs_dtor(Type* t) { return t->is_vector() || t->is_string(); }
@@ -6987,6 +6992,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
         };
         Vec<InitTemps> init_temps;
         Vec<const Expr*> braced_bases;
+        Var* delegate_sub = nullptr;
         if (!synthesized && accept(Tok::Colon)) {
             auto base_named = [&](u32 sym) -> Type* {
                 Type* nb = named_base(cls, sym);
@@ -7065,10 +7071,21 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
                 } else if (base_ty) {
                     if (base_ty->is_struct() && base_ty->sd == cls->sd) {
                         Func* before = exchange(last_ctor_, nullptr);
+                        if (!cls->sd->vbases.empty()) {
+                            delegate_sub = new_temp(int_type, l);
+                            outer->list().push_back(expr_stmt(
+                                comma(
+                                    assign(var_ref(delegate_sub, l), var_ref(vb_skip_flag_var(), l)),
+                                    assign(var_ref(vb_skip_flag_var(), l), int_lit(0, int_type))
+                                ),
+                                l
+                            ));
+                        }
                         Expr* c = args.empty() ? value_construct(cls, this_object(l), l) : construct(cls, this_object(l), args, l);
                         if (last_ctor_ == fn_ && !in_runtime())
                             fatal(l, "constructor delegates to itself");
                         if (!last_ctor_) last_ctor_ = before;
+                        if (delegate_sub) c = as_subobject(cls, c, delegate_sub);
                         outer->list().push_back(expr_stmt(c, l));
                         if (Expr* t = flush_temps(t0)) outer->list().push_back(expr_stmt(t, l));
                         base_inits.push_back({nullptr, {}});
@@ -7227,6 +7244,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
             Var* pv = new_temp(ptr(cls), loc);
             outer->list().push_back(expr_stmt(assign(var_ref(pv, loc), addr_of(this_object(loc))), loc));
             live_.push_back({pv, fn_depth, true});
+            live_.back().delegate_sub = delegate_sub;
         }
         auto rearm = [&](Vec<Expr*>& as) {
             if (!track_members || live_.size() == live_mark) return;

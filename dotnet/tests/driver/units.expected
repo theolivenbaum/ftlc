@@ -109,3 +109,17 @@ $ ftlc -O2 empty.cpp emptyc.c -o empty
 $ ./empty
 32 21
 2
+$ ftlc g1.c g2.c g3.c -o p
+$ ./p
+5 5
+$ ftlc g3.c g2.c g1.c -O0 -o p
+$ ./p
+5 5
+$ ftlc -c rect.c
+$ ftlc -c other.c
+$ ftlc use.c librect.a -o p
+$ ./p
+42
+$ ftlc use.c -L. -lrect -o p
+$ ./p
+42

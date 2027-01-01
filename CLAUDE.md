@@ -29,6 +29,7 @@ assembly and compiled by the port together with the user's program, as FTLC does
 | `dotnet/tools/Ftlc.Fuzz` | new: random programs, N-way comparison, reduction |
 | `dotnet/tools/Ftlc.Bench` | new: warmed-up benchmarks |
 | `dotnet/tests` | new: `corpus/*.c`, `driver/*.sh` (sessions with the command line), `plugins/` and the xunit runner; `expect.sh FILE.c` writes the expected output |
+| `dotnet/projects` | new: real programs (SQLite, Lua, RE2 ...) as tests and benchmarks; only recipes and hashes, `run.py` downloads the sources |
 | `dotnet/REVIEW.md` | new: bugs found in the port and in the original, measurements |
 
 ## Commands (from `dotnet/`)
@@ -39,6 +40,7 @@ dotnet test tests/Ftlc.Tests -c Release
 dotnet publish src/Ftlc -c Release -r linux-x64 -o out/aot      # NativeAOT, one file
 dotnet run -c Release --project tools/Ftlc.Fuzz -- --help
 dotnet run -c Release --project tools/Ftlc.Bench -- --help
+projects/run.py run lua --compilers port,gcc                   # real programs, see projects/README.md
 ```
 
 ## Rules

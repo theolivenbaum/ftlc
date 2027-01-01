@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -151,7 +152,50 @@ static void* m_dlsym(void* handle, const char* name) {
   }
 }
 
+// Sockets between two ends of the program, with files passed along; files by name.
+struct message { void* name; unsigned namelen; void* iov; int iovlen; void* control; unsigned controllen; int flags; };
+static int m_socketpair(int family, int type, int protocol, int* s) { if (family != 1) die("a family of sockets"); return (int)ret(socketpair(AF_UNIX, type, protocol, s)); }
+static long m_sendmsg(int f, const struct message* m, int flags) {
+  _Alignas(8) char c[256];
+  struct msghdr h = {.msg_iov = m->iov, .msg_iovlen = (size_t)m->iovlen};
+  if (m->name || flags) die("sendmsg with an address or flags");
+  if (m->controllen) {
+    const unsigned* w = m->control;         // the length, SOL_SOCKET, SCM_RIGHTS; the data 12 bytes on
+    if (w[0] > 200 || w[0] != m->controllen || w[1] != 0xffff || w[2] != 1) { darwin_errno = 22; return -1; }
+    h.msg_control = c, h.msg_controllen = CMSG_SPACE(w[0] - 12);
+    struct cmsghdr* g = CMSG_FIRSTHDR(&h);
+    g->cmsg_level = SOL_SOCKET, g->cmsg_type = SCM_RIGHTS, g->cmsg_len = CMSG_LEN(w[0] - 12);
+    memcpy(CMSG_DATA(g), w + 3, w[0] - 12);
+  }
+  return ret(sendmsg(f, &h, 0));
+}
+static long m_recvmsg(int f, struct message* m, int flags) {
+  _Alignas(8) char c[256];
+  struct msghdr h = {.msg_iov = m->iov, .msg_iovlen = (size_t)m->iovlen, .msg_control = c, .msg_controllen = m->control ? sizeof c : 0};
+  if (flags) die("recvmsg with flags");
+  long r = recvmsg(f, &h, 0);
+  if (r < 0) return ret(r);
+  struct cmsghdr* g = CMSG_FIRSTHDR(&h);
+  unsigned n = g ? 12 + (unsigned)(g->cmsg_len - CMSG_LEN(0)) : 0;
+  if (n > m->controllen) die("recvmsg without room for what came");
+  if (n) { unsigned w[3] = {n, 0xffff, 1}; memcpy(m->control, w, 12); memcpy((char*)m->control + 12, CMSG_DATA(g), n - 12); }
+  m->controllen = n, m->flags = 0;
+  return r;
+}
+static int m_pipe(int* f) { return (int)ret(pipe(f)); }
+static int m_mkfifo(const char* name, unsigned short mode) { return (int)ret(mkfifo(name, mode)); }
+static int m_unlinkat(int d, const char* name, int flags) { return (int)ret(unlinkat(d == -2 ? AT_FDCWD : d, name, flags & 0x80 ? AT_REMOVEDIR : 0)); }
+struct file { int dev; unsigned short mode, links; unsigned long ino; unsigned uid, gid; int rdev; long times[8]; long size, blocks; int block; unsigned flags, gen; int spare; long more[2]; };
+static int m_fstatat(int d, const char* name, struct file* to, int flags) {
+  struct stat s;
+  if (fstatat(d == -2 ? AT_FDCWD : d, name, &s, flags & 0x20 ? AT_SYMLINK_NOFOLLOW : 0)) return (int)ret(-1);
+  *to = (struct file){.dev = (int)s.st_dev, .mode = (unsigned short)s.st_mode, .links = (unsigned short)s.st_nlink, .ino = s.st_ino, .uid = s.st_uid, .gid = s.st_gid,
+    .times = {s.st_atim.tv_sec, s.st_atim.tv_nsec, s.st_mtim.tv_sec, s.st_mtim.tv_nsec, s.st_ctim.tv_sec, s.st_ctim.tv_nsec}, .size = s.st_size, .blocks = s.st_blocks, .block = s.st_blksize};
+  return 0;
+}
+
 static const struct { const char* name; void* f; } library[] = {
+  {"_socketpair", m_socketpair}, {"_sendmsg", m_sendmsg}, {"_recvmsg", m_recvmsg}, {"_pipe", m_pipe}, {"_mkfifo", m_mkfifo}, {"_unlinkat", m_unlinkat}, {"_fstatat", m_fstatat},
   {"_abs", abs}, {"_sys_icache_invalidate", m_icache}, {"_dlopen", m_dlopen}, {"_dlsym", m_dlsym}, {"_qsort", qsort}, {"___error", m_error}, {"___ulock_wait", m_ulock_wait}, {"___ulock_wake", m_ulock_wake}, {"__exit", _exit}, {"_clock_gettime", m_clock_gettime},
   {"_getpid", getpid}, {"_isatty", m_isatty}, {"_lseek", m_lseek}, {"_madvise", m_madvise}, {"_mmap", m_mmap}, {"_munmap", m_munmap},
   {"_pthread_attr_destroy", m_attr_init}, {"_pthread_attr_init", m_attr_init}, {"_pthread_attr_setdetachstate", m_attr_detach},

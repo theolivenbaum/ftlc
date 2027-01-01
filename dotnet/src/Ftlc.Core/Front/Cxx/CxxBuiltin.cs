@@ -525,6 +525,8 @@ public sealed partial class Parser
                 return TriviallyCopyable(e, pos) && Trivially(e, Synth.DefaultCtor) && (n == "is_trivial" || Info(e).StdLayout);
             }
             case "is_literal_type": return true;
+            // Whether the program, not the library, specializes the template for this; the class stays incomplete.
+            case "is_ftl_user_special": { if (!cls || Info(t) is not { Tmpl: { } of } x) return false; return x is { Explicit: true, User: true } || (of.Primary ?? of).Partials.Exists(p => p.User && MatchPartial(p, x.Args) != null); }
             case "is_implicit_lifetime": { if (t.Kind == TypeKind.Array) return true; if (!cls) return t.IsScalar; Need(t, pos); ClassInfo x = Info(t); return (x is { Aggregate: true, UserCtor: false } && !(x.Dtor?.X!.UserProvided ?? false)) || (x.TrivialDtor && (Trivially(t, Synth.DefaultCtor) || Trivially(t, Synth.CopyCtor) || Trivially(t, Synth.MoveCtor))); }
             case "is_trivially_relocatable": return !cls ? t.IsScalar || (t.Kind == TypeKind.Array && Trait(n, [BareName(t)], pos)) : TriviallyCopyable(t, pos) || MemberOf(t, N("__ftl_relocatable")) != null;
             case "has_unique_object_representations": return Unique(t);

@@ -350,12 +350,13 @@ public sealed partial class Generator(int seed)
                 {
                     (string sub, inner) = inner switch { 1 => (At(b), -1), 2 => (At(c), 3), 3 => (Pick([".p", ".q"]), -1), _ => Pick([(".x", -1), (".w", -1), (".y" + At(b), -1), (".z" + At(c), 3), (".z" + At(c) + ".q", -1), (".y", 1)]) };
                     d += sub;
-                    parts.Add(d + " = " + (inner >= 0 && Chance(0.75) ? List(inner) : Value()));
+                    // (what follows a range of aggregates without braces of their own is nowhere defined, and GCC and Clang differ)
+                    parts.Add(d + " = " + (inner >= 0 && (d.Contains("...", StringComparison.Ordinal) || Chance(0.75)) ? List(inner) : Value()));
                     inside = true;
                     at++;
                     continue;
                 }
-                bool braces = inner >= 0 && !inside && Chance(0.75);
+                bool braces = inner >= 0 && !inside && (d.Contains("...", StringComparison.Ordinal) || Chance(0.75));
                 parts.Add((d == "" ? "" : d + " = ") + (braces ? List(inner) : Value()));
                 inside |= inner >= 0 && !braces;
                 at++;

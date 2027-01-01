@@ -23,6 +23,8 @@ public sealed partial class Parser
         StartLibrary(wanted);
         _scope = _global = new Scope(ScopeKind.Namespace, _root) { Root = true };
         _roots[_global] = ++_unit;
+        _wanted[_global] = wanted;
+        _libraryOf = _global;
         _t = tokens;
         _i = 0;
         _lib = _runtime = false;

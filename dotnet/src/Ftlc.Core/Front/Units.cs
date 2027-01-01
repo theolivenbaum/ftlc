@@ -15,7 +15,7 @@ public sealed partial class Parser
         _joined = true;
         var funcs = new Dictionary<string, Func>();
         // A definition for all files counts more than a weak one, and that more than an inline function's body.
-        static int Rank(Func f) => !f.HasBody && f.AliasName == null ? 0 : f.Weak ? 2 : f.Inline && !f.Exported ? 1 : 3;
+        static int Rank(Func f) => !f.HasBody && f.AliasName == null ? 0 : f.Weak ? 2 : f.GnuOnly || f.Inline && !f.Exported ? 1 : 3;
         foreach (Func f in _prog.Funcs)
         {
             if (f.Runtime || f.Static || f.X != null) continue;

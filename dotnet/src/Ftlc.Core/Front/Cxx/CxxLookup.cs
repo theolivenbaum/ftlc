@@ -60,7 +60,7 @@ public sealed partial class Parser
     {
         FuncInfo x = f.X!;
         if (x.Sees != 0) return x.Sees;
-        if (x.Tmpl != null) return x.Tmpl.Lib ? int.MaxValue : x.Tmpl.Seq;
+        if (x.Tmpl != null) return x.Tmpl.Lib ? int.MaxValue : (x.Tmpl.Def ?? x.Tmpl).Seq;
         if (x.Cls == null) return int.MaxValue;
         ClassInfo c = Info(x.Cls);
         if (c.Lambda) return c.LambdaIn != null ? SeesUpTo(c.LambdaIn) : int.MaxValue;
@@ -409,6 +409,14 @@ public sealed partial class Parser
     private List<(CType Owner, byte Access, int Pos, string Name)>? _late;
 
     private Scope? _lateScope;
+
+    /// <summary>The type before the declarator of a class template's member: it may name what only members may.</summary>
+    private XSpec MemberSpecs()
+    {
+        _noAccess++;
+        try { return XSpecifiers(); }
+        finally { _noAccess--; }
+    }
 
     private void LateAccess(XDecl d)
     {

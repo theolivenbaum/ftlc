@@ -1,8 +1,15 @@
 # RE2: regular expressions; its own tests
 # language: c++
+# needs: re2 unicode
 S=$SRC/re2
+# The archive has not the files that RE2's scripts make of Unicode's tables.
+tables() {
+  mkdir -p ucd gen; python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall("ucd", sys.argv[2:])' $SRC/unicode/UCD.zip UnicodeData.txt Scripts.txt CaseFolding.txt
+  cp $S/re2/{unicode,make_unicode_casefold,make_unicode_groups}.py gen; sed -i "s|^_UNICODE_DIR = .*|_UNICODE_DIR = \"$PWD/ucd\"|" gen/unicode.py
+  perl $S/re2/make_perl_groups.pl > gen/perl_groups.cc; for t in casefold groups; do python3 gen/make_unicode_$t.py > gen/unicode_$t.cc; done
+}
 build() {
-  F="-std=c++17 -I$S"; objects CXX "$F" $S/re2/{bitstate,compile,dfa,filtered_re2,mimics_pcre,nfa,onepass,parse,perl_groups,prefilter,prefilter_tree,prog,re2,regexp,set,simplify,stringpiece,tostring,unicode_casefold,unicode_groups}.cc $S/util/{rune,strutil}.cc; mv o lib
+  tables; F="-std=c++17 -I$S"; objects CXX "$F" $S/re2/{bitstate,compile,dfa,filtered_re2,mimics_pcre,nfa,onepass,parse,prefilter,prefilter_tree,prog,re2,regexp,set,simplify,stringpiece,tostring}.cc gen/*.cc $S/util/{rune,strutil}.cc; mv o lib
   objects CXX "$F" $S/util/{pcre,test}.cc $S/re2/testing/{backtrack,dump,exhaustive_tester,null_walker,regexp_generator,string_generator,tester}.cc; mv o test
   for t in charclass compile filtered_re2 mimics_pcre parse possible_match re2_arg re2 regexp required_prefix search set simplify string_generator dfa exhaustive1 random; do echo $t; done > tests.list
   xargs -P $JOBS -I{} $CXX $OPT $F $S/re2/testing/{}_test.cc test/*.o lib/*.o -lpthread -o t-{} < tests.list

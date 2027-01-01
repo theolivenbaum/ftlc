@@ -29,6 +29,18 @@ public sealed partial class Preprocessor
 
     private static readonly HashSet<string> Features = ["c_alignas", "c_alignof", "c_atomic", "c_generic_selections", "c_static_assert", "c_thread_local"];
 
+    private static readonly HashSet<string> CxxFeatures =
+    [
+        "cxx_access_control_sfinae", "cxx_alias_templates", "cxx_alignas", "cxx_alignof", "cxx_attributes", "cxx_auto_type", "cxx_binary_literals", "cxx_constexpr",
+        "cxx_contextual_conversions", "cxx_decltype", "cxx_decltype_auto", "cxx_default_function_template_args", "cxx_defaulted_functions",
+        "cxx_delegating_constructors", "cxx_deleted_functions", "cxx_exceptions", "cxx_explicit_conversions", "cxx_generalized_initializers", "cxx_generic_lambdas",
+        "cxx_inheriting_constructors", "cxx_init_captures", "cxx_inline_namespaces", "cxx_lambdas", "cxx_local_type_template_args", "cxx_noexcept",
+        "cxx_nonstatic_member_init", "cxx_nullptr", "cxx_override_control", "cxx_range_for", "cxx_raw_string_literals", "cxx_reference_qualified_functions",
+        "cxx_relaxed_constexpr", "cxx_return_type_deduction", "cxx_rtti", "cxx_rvalue_references", "cxx_static_assert", "cxx_strong_enums", "cxx_thread_local",
+        "cxx_trailing_return", "cxx_unicode_literals", "cxx_unrestricted_unions", "cxx_user_literals", "cxx_variable_templates", "cxx_variadic_templates",
+        "cxx_aggregate_nsdmi",
+    ];
+
     private static string Plain(string n) => n.Length > 4 && n.StartsWith("__") && n.EndsWith("__") ? n[2..^2] : n;
 
     private long Query(Special q, ReadOnlySpan<Token> a, int pos)
@@ -39,7 +51,7 @@ public sealed partial class Preprocessor
         {
             case Special.HasInclude or Special.HasIncludeNext: return HasInclude(a, pos, q == Special.HasIncludeNext) ? 1 : 0;
             case Special.HasBuiltin: return Builtins.IsKnown(name) ? 1 : 0;
-            case Special.HasFeature: return Features.Contains(name) ? 1 : 0;
+            case Special.HasFeature: return (Cxx ? CxxFeatures : Features).Contains(name) ? 1 : 0;
             case Special.HasAttribute: return GnuAttributes.Contains(Plain(name)) ? 1 : 0;
             case Special.HasStdAttribute when a.Length == 1 && Cxx: return CxxAttributes.GetValueOrDefault(Plain(name));
             case Special.HasStdAttribute when a.Length == 1: return StandardAttributes.GetValueOrDefault(Plain(name), name == "_Noreturn" ? 202202 : 0);

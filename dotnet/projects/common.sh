@@ -17,4 +17,4 @@ GT=$SRC/googletest
 gtest() { $CXX $OPT ${1:--std=c++17} -I$GT/googletest/include -I$GT/googletest -I$GT/googlemock/include -I$GT/googlemock -c $GT/googletest/src/gtest-all.cc -o gtest.o; $CXX $OPT ${1:--std=c++17} -I$GT/googletest/include -I$GT/googletest -I$GT/googlemock/include -I$GT/googlemock -c $GT/googlemock/src/gmock-all.cc -o gmock.o; }
 GTI="-I$GT/googletest/include -I$GT/googlemock/include"
 # passed FILE: what a program of tests printed, without times; fails when a test did
-passed() { ! grep -m5 '^\[  FAILED' "$1" >&2; grep '^\[       OK\|^\[  SKIPPED\|^\[  PASSED' "$1" | sed 's/ ([0-9]* ms.*)//' | sort -u; }
+passed() { if grep -m5 '^\[  FAILED' "$1" >&2; then return 1; fi; grep '^\[       OK\|^\[  SKIPPED\|^\[  PASSED' "$1" | sed 's/ ([0-9]* ms.*)//' | sort -u; }

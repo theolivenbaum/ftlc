@@ -142,7 +142,7 @@ public sealed partial class Parser
         {
             CType tt = NoRef(to);
             if (IsClass(tt)) return user ? UserIcs(e, tt, to) : null;
-            if (e.X!.Obj != null && e.X.Fns != null && e.X.Named != null && !e.X.Implicit) return null;
+            if (e.X!.Obj != null && e.X.Fns != null && e.X.Named != null && !e.X.Implicit && !e.X.Fns.Exists(f => f.X!.Static)) return null;
             Func? g = Pick(e, tt);
             if (g == null) return null;
             CType gt = IsRef(to) ? g.Ty : tt;

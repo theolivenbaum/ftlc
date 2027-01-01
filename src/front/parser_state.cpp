@@ -27,6 +27,12 @@ void Parser::track_constructed(Expr*& seq, Expr* obj, Type* t, SrcLoc loc, bool 
     live_.back().sub = sub;
 }
 
+void Parser::track_vbase(Expr*& seq, Expr* obj, const VBase& v, SrcLoc loc) {
+    usize n = live_.size();
+    track_constructed(seq, member(obj, v.offset, v.ty), v.ty, loc, true);
+    if (live_.size() > n) live_.back().vb_cond = vb_entry_;
+}
+
 Vec<usize> Parser::elem_temp_starts(const Vec<Expr*>& args) {
     Vec<usize> starts(args.size() + 1, temps_.size());
     if (!has_exc_ || args.size() < 2) return starts;

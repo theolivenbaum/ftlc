@@ -88,3 +88,19 @@ int first(struct F f, struct Five v, int k) { return v.a[0] * 10 + v.a[4] + k; }
 struct F back(int* n, struct F f) { ++*n; return f; }
 X
 for o in 0 2; do try -O$o empty.cpp emptyc.c -o empty; launch ./empty; done
+# GNU's extern inline beside a declaration: the body is for inlining alone, whatever each file calls its own struct.
+cat > g.h <<'E'
+typedef struct { int a; } T;
+int f(T *);
+#ifndef HERE
+extern __inline__ __attribute__((__gnu_inline__))
+#endif
+int f(T *t) { return t->a + 1; }
+E
+printf '#define HERE 1\n#include "g.h"\n' > g1.c; printf '#include "g.h"\nint g(T *t) { return f(t); }\n' > g2.c
+printf '#include "g.h"\n#include <stdio.h>\nint g(T *);\nint main(void) { T t = { 4 }; printf("%%d %%d\\n", f(&t), g(&t)); }\n' > g3.c
+try g1.c g2.c g3.c -o p && launch ./p; try g3.c g2.c g1.c -O0 -o p && launch ./p
+# A source beside an archive: what it uses may have another name in the source, through a macro of a header.
+printf '#define area rect_area\nint area(int, int);\n' > rect.h; printf '#include "rect.h"\nint area(int a, int b) { return a * b; }\n' > rect.c
+printf 'int area(int a, int b) { return -1; }\n' > other.c; printf '#include "rect.h"\n#include <stdio.h>\nint main(void) { printf("%%d\\n", area(6, 7)); }\n' > use.c
+try -c rect.c; try -c other.c; ar cr librect.a other.o rect.o; try use.c librect.a -o p && launch ./p; try use.c -L. -lrect -o p && launch ./p

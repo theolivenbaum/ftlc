@@ -31,6 +31,7 @@ public enum Op : byte
     VWiden, VNarrow, VCvt, VLow, VHigh, VConcat, VReverse, VSplice, VZip, VUnzip,
     VX86,
     Select, Phi, Copy,      // Copy: only in the back end, see Split
+    AddC, SubC,             // only in the back end, see Carry: A + B + the carry of C, which is the instruction before
     VMaskLoad, VMaskStore, VGather, VStr,
     Call, Syscall, AsmOp, MemCopy, MemZero, Trap,
     // terminators
