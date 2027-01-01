@@ -57,6 +57,7 @@ public sealed partial class Parser
             b.Append('(').AppendJoin(",", f.Ty.Params.Select(TypeText)).Append(f.Ty.Variadic ? "...)" : ")");
             if (f.Ty.X is { } q && (q.FnQ != 0 || q.FnRef != 0)) b.Append((int)q.FnQ).Append(q.FnRef);
             if (x.Static) b.Append('s');
+            if (x.ReqAt.Has) b.Append(" requires ").Append(p.ReqKey(x.ReqAt));      // V(const V&) requires A; V(const V&) requires (!A);
             On = old;
             return _funcs[f] = b.ToString();
         }
@@ -150,7 +151,9 @@ public sealed partial class Parser
                     if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to) { ti.AliasTo = to; if (ti.Referenced) Refer(to); }
                 }
             Drain();
-        } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count);
+        } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count
+            || _prog.Funcs.Exists(f => OpenFunc(f) && defs.TryGetValue(keys.Of(f), out Func? d) && d != f)      // a body of the last round asks for what was declared before
+            || _prog.Globals.Exists(v => OpenVar(v) && vars.TryGetValue(keys.Of(v), out Var? d) && d != v));
         if (Engine is { } e) foreach (var (_, x) in _twice.OrderBy(t => t.Pos)) e.Error(x.Diagnostic);
         _twice.Clear();
 

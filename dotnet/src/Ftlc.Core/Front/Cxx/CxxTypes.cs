@@ -35,6 +35,7 @@ public sealed class Sym
         public Scope? Ns;
         public CType? InClass;
         public TArg[]? Elems;
+        public TParam[]? Head;
         public Var[]? VElems;
         public Sym[]? SElems;
         public CType? Tag;
@@ -46,6 +47,7 @@ public sealed class Sym
     public Var? V;
     public CType? Ty;                   // Type, Tag; of an enumerator its type
     public Expr? Val { get => _more != null ? _more.Val : default; set { if (_more != null || value != null) (_more ??= new()).Val = value; } }                   // Value: an enumerator or a non-type template argument
+    public TParam[]? Head { get => _more?.Head; set { if (_more != null || value != null) (_more ??= new()).Head = value; } }                    // of a template that stands for a template parameter: the parameter's own parameters
     public List<Func>? Fns;             // Func: the overload set
     public List<Template>? Tmpls;       // Func: its templates
     public Template? T { get => _more != null ? _more.T : default; set { if (_more != null || value != null) (_more ??= new()).T = value; } }                 // Template: of a class, an alias, a variable, or a concept

@@ -8,6 +8,9 @@ struct __ftl_iter_diff_sub<I> { using difference_type = typename iterator_traits
 // What throws nothing says so (fmt asks std::is_nothrow_assignable).
 //@change     constexpr reference& operator=(bool v) { ==>     constexpr reference& operator=(bool v) noexcept {
 //@change     constexpr reference& operator=(const reference& o) { ==>     constexpr reference& operator=(const reference& o) noexcept {
+//@change   path(const char8_t* s, format = auto_format) : __s((const char*)s) {} ==>   path(const char8_t* s, format = auto_format) : __s((const char*)s) {} template <class C, class Tr> requires is_same_v<C, char8_t> path(const basic_string_view<C, Tr>& s, format = auto_format) : __s((const char*)s.data(), s.size()) {} template <class C, class Tr> requires(is_same_v<C, wchar_t> || is_same_v<C, char16_t> || is_same_v<C, char32_t>) path(const basic_string_view<C, Tr>& s, format = auto_format) : __s(__narrow(s.data(), s.size())) {}
+//@change if constexpr (is_same_v<Ad, __reverse_ad> && requires { __r->rbegin(); }) ==> if constexpr (is_same_v<Ad, __reverse_ad> && requires { requires is_same_v<decltype(__r->rbegin()), reverse_iterator<decltype(__r->begin())>>; })
+//@change if constexpr (is_same_v<Ad, __reverse_ad> && requires { __r->rend(); }) ==> if constexpr (is_same_v<Ad, __reverse_ad> && requires { requires is_same_v<decltype(__r->rend()), reverse_iterator<decltype(__r->begin())>>; })
 //@change     constexpr operator bool() const { return __s->__get(__i); } ==>     constexpr operator bool() const noexcept { return __s->__get(__i); }
 //@change     constexpr reference& flip() { ==>     constexpr reference& flip() noexcept {
 //@change inline char* __cxa_demangle(const char*, char*, size_t*, int* status) { ==> inline char* __cxa_demangle(const char* m, char* b, size_t* n, int* status) { return std::__ftl_demangle(m, b, n, status);
@@ -298,8 +301,7 @@ template <class Tr> basic_ostream<char, Tr>& operator<<(basic_ostream<char, Tr>&
 }
 //@drop template <class S> requires is_base_of_v<ios_base, S> void swap(S& a, S& b) { a.swap(b); }
 //@section vector deque queue stack list forward_list map set memory_resource scoped_allocator @alloc
-template <class C> requires(is_base_of_v<__ftl_seq_ops<C>, C> && __ftl_synth3_ok<typename C::value_type, typename C::value_type>)
-auto operator<=>(const C& a, const C& b) {
+template <class C> constexpr auto __ftl_seq3(const C& a, const C& b) {
   using R = decltype(__ftl_tup3w(*a.begin(), *b.begin()));
   auto i = a.begin(), ie = a.end();
   auto j = b.begin(), je = b.end();
@@ -307,6 +309,9 @@ auto operator<=>(const C& a, const C& b) {
     if (R c = __ftl_tup3w(*i, *j); c != 0) return c;
   return R(i != ie ? strong_ordering::greater : j != je ? strong_ordering::less : strong_ordering::equal);
 }
+template <class C> requires(is_base_of_v<__ftl_seq_ops<C>, C> && __ftl_synth3_ok<typename C::value_type, typename C::value_type>)
+auto operator<=>(const C& a, const C& b) { return __ftl_seq3(a, b); }
+template <class T> requires __ftl_synth3_ok<T, T> constexpr auto operator<=>(const vector<T>& a, const vector<T>& b) { return __ftl_seq3(a, b); }
 //@section stack
 template <class T, class C> struct __ftl_stack_c : stack<T, C> { static const C& __of(const stack<T, C>& s) { return s.*&__ftl_stack_c::c; } };
 template <class T, class C> requires three_way_comparable<C>

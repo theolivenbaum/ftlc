@@ -1002,7 +1002,7 @@ public sealed partial class Parser
         if (names?.Map != null) { foreach (var (name, y) in names.Map) if (y.Cur < n && r[y.Cur] is { } a) Bind(name, a, y.Cur); }
         else for (int k = 0; k < n && k < t.Params.Length; k++) if (r[k] is { } a && t.Params[k].Name != 0) Bind(t.Params[k].Name, a, k);
         return s;
-        void Bind(int name, TArg a, int k) { Sym y = ArgSym(a); y.Types = y.Elems != null && t.Params[k].Kind == 0; s.Put(name, y); }
+        void Bind(int name, TArg a, int k) { Sym y = ArgSym(a); y.Types = y.Elems != null && t.Params[k].Kind == 0; if (t.Params[k] is { Kind: 2, Pack: false, Inner: { } head }) y.Head = head; s.Put(name, y); }
     }
 
     private Scope Bind(Template t, TArg[] args) => BindFirst(t, args, t.Params.Length);
@@ -1354,7 +1354,8 @@ public sealed partial class Parser
             if (r.Ty != null && IsClass(r.Ty) && (K is Tok.LBrace or Tok.Colon or Tok.Semi || IsWord("final")))
             {
                 ClassInfo x = Info(r.Ty);
-                if (Accept(Tok.Semi)) { x.Explicit = true; return; }
+                // std::char_traits<char> declared by a program: the library may have no specialization, but the template does it.
+                if (Accept(Tok.Semi)) { if (_lib || x.Tmpl?.Scope.Space.Name != "std") x.Explicit = true; return; }
                 if (x.Laid || x.Completing) throw Err(r.Pos, $"specialization of '{TypeText(r.Ty)}' after instantiation");
                 x.Explicit = true;
                 x.User = !_lib;

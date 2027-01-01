@@ -226,6 +226,8 @@ public sealed partial class Parser
                     if (K == Tok.Lt)
                     {
                         TArg[] a = ReadArgs();
+                        // template <class, class = void> class P: the default is the parameter's, whatever the template has.
+                        if (s.Head is { } head && a.Length < head.Length && a.Length < t.Params.Length && head[a.Length].Default.Has) a = FixArgs(new Template { Kind = TK.Param, Name = t.Name, Scope = s.Owner, Params = head }, a, pos, _pat);
                         r.Args = a;
                         if (t.Kind == TK.Class) { if (declarator && K == Tok.ColonColon && _pat) { r.InT = t; r.InArgs = a; } r.Ty = InstClass(t, a, pos); }
                         else if (t.Kind == TK.Alias) r.Ty = InstAlias(t, a, pos);
