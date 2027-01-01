@@ -17,14 +17,17 @@ public sealed partial class Generator
 
     private bool _types;
 
-    private Node Extra(Scope s) => _r.Next(_c23 ? 15 : 12) switch
+    private Node Extra(Scope s) => _r.Next(_c23 ? 18 : 15) switch
     {
-        0 => Union(s), 1 => Links(s), 2 => Labels(s), 3 => LongDouble(s), 4 or 5 => Vectors(s), 6 or 7 => Guards(s), 8 or 9 => Recursion(s), 10 or 11 => Pressure(s), _ => BitInts(s),
+        0 => Union(s), 1 => Links(s), 2 => Labels(s), 3 => LongDouble(s), 4 or 5 => Vectors(s), 6 or 7 => Guards(s), 8 or 9 => Recursion(s), 10 or 11 => Pressure(s), 12 or 13 => Wide(s), 14 => Interpreter(s), _ => BitInts(s),
     };
 
-    private Node Block(string head, int steps, Func<Node> step, string tail)
+    private Node Block(string head, int steps, Func<Node> step, string tail) => Block([head], steps, step, tail);
+
+    private static Node Block(object[] head, int steps, Func<Node> step, string tail)
     {
-        var l = new List<object> { "  {\n" + head };
+        var l = new List<object> { "  {\n" };
+        l.AddRange(head);
         for (int k = 0; k < steps; k++) l.Add(step());
         l.Add(tail + "  }\n");
         return new Node(NodeKind.Statement, [.. l]);

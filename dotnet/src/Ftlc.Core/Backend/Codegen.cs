@@ -57,12 +57,13 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         _dbg = Debug ? new FuncDebug() : null;
         _dbgLines.Clear();
         _dbgFrame.Clear();
-        _flagAt = _doneAt = -1;
+        _flagAt = _doneAt = _wideAt = -1;
         _bare = false;
         f.Rebuild();
         f.Dominators();
         if (f.Profiled) { Profile.Fill(f); Profile.ColdLast(f); }
         Block? main = optimize ? Split.EarlyExit(f) : null;
+        _carries = optimize ? Carry.Run(f) : null;
         Allocate(f, optimize, main != null);
         if (optimize && Split.Reload(f, _fold, _ra)) Allocate(f, optimize, true);
         _here.Clear();          // (Of the function before.)
@@ -88,7 +89,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             if (k > 0 && _final[k] != b) continue;
             Block? next = null;
             for (int m = s + 1; m < f.Blocks.Count && next == null; m++) if (f.Blocks[_sequence[m]] is var x && _final[x.Order] == x) next = x;
-            _flagAt = _doneAt = -1;
+            _flagAt = _doneAt = _wideAt = -1;
             EnterHomes(k);
             if (_before != null && b == main) Frame();
             _bare = _before != null && _before[k];
@@ -1035,6 +1036,12 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
                 break;
             case Op.Store: Store(i); break;
             case Op.Copy: CopyTo(i); break;
+            case Op.Add or Op.Sub when _carries != null && _carries.Contains(i): Alu(i, i.Op == Op.Add ? 0 : 5, i.Op == Op.Add); break;
+            case Op.AddC or Op.SubC:
+                _keep = true;
+                Alu(i, i.Op == Op.AddC ? 2 : 3, i.Op == Op.AddC);
+                _keep = false;
+                break;
             case Op.Add:
             {
                 Inst a = i.A!, b = i.B!;
@@ -1218,11 +1225,16 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
         HasReloc = true, Kind = RelocKind.PoolAbs, Disp = t == Ty.F64 ? sign ? long.MinValue : long.MaxValue : sign ? 0x80000000L : 0x7FFFFFFF,
     };
 
+    private HashSet<Inst>? _carries;        // see Carry
+    private int _wideAt = -1;               // here rax has the low half of _wide's product still
+    private Inst? _wide;
+
     private void Mul(Inst i)
     {
         bool w = i.Ty == Ty.I64;
         Inst a = i.A!, b = i.B!;
         int d = Dst(i);
+        if (w && _wideAt == _a.Pos && _wide is { } h && (h.A == a && h.B == b || h.A == b && h.B == a)) { Done(i, R.Rax); return; }
         if (b.IsConst && Folding.Fits32(b))
         {
             int s = Use(a, S0), c = (int)b.Imm;
@@ -1278,6 +1290,7 @@ public sealed partial class Codegen(VectorPool vectors) : ICodeGen
             default: _a.RR(0xF7, i.Op == Op.MulHS ? 5 : 4, r, w); break;
         }
         Done(i, i.Op is Op.SDiv or Op.UDiv ? R.Rax : R.Rdx);
+        if (i.Op == Op.MulHU && w && RegOf(i) != R.Rax) (_wideAt, _wide) = (_a.Pos, i);
     }
 
     private void Shift(Inst i)

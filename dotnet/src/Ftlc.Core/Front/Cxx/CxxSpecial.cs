@@ -136,9 +136,8 @@ public sealed partial class Parser
         // The destructor first: constructors' deletion depends on it.
         if (x.Dtor == null)
         {
-            Func d = NewSpecial(cls, Synth.Dtor, FnType(CType.Void, [], false, 0, 0, true));
-            d.X!.NoThrowKnown = true;
-            d.X.Virtual = x.Bases.Exists(b => Info(b.Ty).Dtor!.X!.Virtual);
+            Func d = NewSpecial(cls, Synth.Dtor, FnType(CType.Void, [], false));     // noexcept when its members' and bases' are
+            d.X!.Virtual = x.Bases.Exists(b => Info(b.Ty).Dtor!.X!.Virtual);
             x.Dtor = d;
         }
         SettleSpecial(cls, x, x.Dtor);

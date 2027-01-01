@@ -554,6 +554,8 @@ public sealed partial class Parser
         long total = (n - k) * (el.Size / Math.Max(e.Size, 1));
         Expr p = new(ExprKind.Cast, e.Unq.Ptr, pos) { A = AddrOf(ElementAt(arr, el, k, pos), pos) };
         Expr code = ConstructMany(p, IntLit(total, pos, CType.Long), 0, pos, o => BuildInto(ListInit(e.Unq, new Expr(ExprKind.List, ListTy, pos), pos, false), o, pos));
+        // They go again when what follows throws.
+        if (_unevaluated == 0 && !x.TrivialDtor) code = MakeLive(ToVoid(code, pos), DestroyMany(new Expr(ExprKind.Cast, e.Unq.Ptr, pos) { A = AddrOf(ElementAt(arr, el, k, pos), pos) }, IntLit(total, pos, CType.Long), pos), true);
         items.Add(new InitItem(off + k * el.Size, CType.ArrayOf(el, n - k), null, code));
     }
 
