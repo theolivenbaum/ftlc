@@ -51,3 +51,40 @@ ftlc -c simd1.c -o simd1.o && ftlc -c simd2.c -o simd2.o && ftlc simd1.o simd2.o
 # As configure asks: a library function that nothing declares is an error, also without a call.
 printf 'int main(void) { (void)strchr; return 0; }\n' > bare.c
 ftlc -c bare.c -o bare.o > /dev/null 2>&1; echo "strchr alone: $?"
+
+# An object without members, which takes 32 bytes in C++ and none in C, given to a function of a C file.
+cat > empty.cpp <<'X'
+#include <cstdio>
+struct A {};
+struct B { A a, b; };
+struct C { B a, b; };
+struct D { C a, b; };
+struct E { D a, b; };
+struct F { E a, b; };
+struct Five { int a[5]; };
+extern "C" int first(F, Five, int);
+extern "C" F back(int* n, F);
+F pass(F f) { return f; }
+int main() {
+  F f;
+  Five v{{1, 2, 3, 4, 5}};
+  int n = 0;
+  printf("%zu %d\n", sizeof(F), first(f, v, 6));
+  pass(back(&n, pass(f)));
+  F (*p)(int*, F) = back;
+  p(&n, f);
+  printf("%d\n", n);
+}
+X
+cat > emptyc.c <<'X'
+struct A {};
+struct B { struct A a, b; };
+struct C { struct B a, b; };
+struct D { struct C a, b; };
+struct E { struct D a, b; };
+struct F { struct E a, b; };
+struct Five { int a[5]; };
+int first(struct F f, struct Five v, int k) { return v.a[0] * 10 + v.a[4] + k; }
+struct F back(int* n, struct F f) { ++*n; return f; }
+X
+for o in 0 2; do try -O$o empty.cpp emptyc.c -o empty; launch ./empty; done

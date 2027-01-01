@@ -101,3 +101,11 @@ exit 109
 simd 3
 simd 3
 strchr alone: 1
+$ ftlc -O0 empty.cpp emptyc.c -o empty
+$ ./empty
+32 21
+2
+$ ftlc -O2 empty.cpp emptyc.c -o empty
+$ ./empty
+32 21
+2
