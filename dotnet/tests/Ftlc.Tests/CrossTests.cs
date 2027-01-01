@@ -28,8 +28,8 @@ public sealed class CrossTests
         return d;
     }
 
-    /// <summary>The loader has no uname.</summary>
-    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3 && p.Data.Item1 != "posix_headers" || p.Data.Item1.StartsWith("cxx/", StringComparison.Ordinal) && !NotInLoader.Contains(p.Data.Item1))];
+    /// <summary>The loader has no uname, and macOS no clone.</summary>
+    public static TheoryData<string, int> EndLevels() => [.. Programs().Where(p => p.Data.Item2 is 0 or 3 && p.Data.Item1 is not ("posix_headers" or "clone_without_handlers") || p.Data.Item1.StartsWith("cxx/", StringComparison.Ordinal) && !NotInLoader.Contains(p.Data.Item1))];
 
     private static async Task RunAsync(string target, string name, int level, string expected, params string[] runner)
     {

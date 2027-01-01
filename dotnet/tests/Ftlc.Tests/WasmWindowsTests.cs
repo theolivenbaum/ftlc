@@ -14,17 +14,17 @@ public sealed class WasmWindowsTests
 
     /// <summary>Threads and system calls that WASI has not; the digits of an 80-bit long double; the low byte of a function's
     /// address, which is an index there; rounding modes.</summary>
-    private static readonly string[] NotWasi = ["threads", "tls_arrays", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "atomic_long_double", "rint_rounding_mode", "clear_cache", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
+    private static readonly string[] NotWasi = ["threads", "tls_arrays", "bug_atomic_objects", "bug_signal_info_handler", "bug_torture", "atomic_wide_objects", "atomic_long_double", "rint_rounding_mode", "clear_cache", "header_sockets", "clone_without_handlers", .. CrossTests.OnlyX87, .. CrossTests.OnlyX64,
         "cxx/lib-io", "cxx/lib-misc", "cxx/lib-filesystem", "cxx/lib-threads", "cxx/thread-local-objects", "cxx/units_inline"];
 
     // Of the original too, Windows programs run handlers on the stack in use: bug_signal_info_handler. Wine makes no symbolic links
-    // that lib-filesystem can read.
+    // that lib-filesystem can read. There is no passing of files over sockets, and no clone.
 
     /// <summary>These print the size of a pointer.</summary>
     private static readonly string[] Pointer8 = ["initializers", "pointers_alias", "cxx/lookup_in_templates", "cxx/lib-ranges"];
 
     public static TheoryData<string, string, int> WasiPrograms() => Programs(("wasm64-wasi", [0, 3], NotWasi), ("wasm32-wasi", [2], [.. NotWasi, .. Pointer8]));
-    public static TheoryData<string, string, int> WindowsPrograms() => Programs(("x64-windows", [0, 3], ["bug_signal_info_handler", "cxx/lib-filesystem"]));
+    public static TheoryData<string, string, int> WindowsPrograms() => Programs(("x64-windows", [0, 3], ["bug_signal_info_handler", "cxx/lib-filesystem", "header_sockets", "clone_without_handlers"]));
 
     private static TheoryData<string, string, int> Programs(params (string Target, int[] Levels, string[] Not)[] sets)
     {

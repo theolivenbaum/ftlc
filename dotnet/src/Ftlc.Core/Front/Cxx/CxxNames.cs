@@ -67,7 +67,7 @@ public sealed partial class Parser
     private Sym Element(Sym s)
     {
         if (s.Kind != SK.Pack) return s;
-        if (s.Cur < 0) { if (_pat) return s; if (_peeking) { _dummies++; return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = CType.Void, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; } throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
+        if (s.Cur < 0) { if (_pat) return s; if (_peeking) { _dummies++; return new Sym { Kind = s.Types || s.Elems is [{ Ty: not null }, ..] ? SK.Type : SK.Var, Ty = s.Elems is [{ Ty: { } first }, ..] ? first : CType.Int, V = _peekVar ??= new Var { Name = "pack", Ty = CType.Int }, Name = s.Name, Owner = s.Owner, User = true }; } throw Err($"parameter pack '{_names.Name(s.Name)}' is not expanded with '...'"); }
         if (s.SElems != null) return s.SElems[s.Cur];
         if (s.VElems != null) return new Sym { Kind = SK.Var, V = s.VElems[s.Cur], Name = s.Name, Owner = s.Owner, User = true };
         return ArgSym(s.Elems![s.Cur], s);
