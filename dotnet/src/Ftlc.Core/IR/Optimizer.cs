@@ -57,6 +57,8 @@ public static class Optimizer
         if (wide && Widen.Run(f)) Tidy(f, "widen");
         if (level > 1) Vectors(f, small);
         if (!small && Unroll.Rounds(f)) Tidy(f, "unroll");
+        f.Dominators(); f.CountUses();
+        if (Reassoc.Run(f)) Verify(f, "reassociate");
         if (Memory.DeadStores(f)) { Passes.Dce(f); Verify(f, "dead stores"); }
         if (wide && Addresses.Run(f)) { Verify(f, "addresses"); Passes.Dce(f); }
         Simplify.Run(f, late: true); Verify(f, "late simplify");

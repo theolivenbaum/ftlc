@@ -11,7 +11,7 @@
 - [x] Scalar optimizer: alias classes, load and store forwarding, dead and merged stores, ranges, jump threading, unrolling,
   unswitching, partial and recursive inlining, pure calls, `printf` by piece, spill splitting, early returns without a frame. FTLC_VERIFY=1 with FTLC_DUMP=NAME prints
   a function after every pass
-- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`, `reassoc`,
+- [ ] Passes of the original without a counterpart: custom calling conventions (`register_args`), `bitloop`, `unroll_jam`,
   `narrow`, math functions of constants. Alignment of loops was tried and brought nothing. Against the original, `nqueens`
   lacks values that are saved only around the inner loops (a value in a slot is stored where it is made)
 - [x] Registers for parts of a value's life, estimated block frequencies, rare blocks behind the rest, tail calls (x86-64)
