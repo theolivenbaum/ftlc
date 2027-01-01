@@ -147,7 +147,7 @@ public sealed class Library
                 at += k + 10;
                 int e = b[at..].IndexOf((byte)'\n');
                 string line = Encoding.UTF8.GetString(b.Slice(at, e));
-                bool c = line.StartsWith("-c", StringComparison.Ordinal);
+                bool c = line.StartsWith("-c", StringComparison.Ordinal) || line == " elf.h link.h";
                 if (c) line = line[(line.IndexOf(' ') + 1)..];
                 _starts.Add((file.Base + at, Sections.Count, c));
                 Sections.Add(line.Split(' ', StringSplitOptions.RemoveEmptyEntries));

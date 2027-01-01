@@ -1135,7 +1135,7 @@ public sealed partial class Parser
                 var x = new ExprInfo { Fns = s.Fns, Tmpls = s.Tmpls, Targs = r.Args, Name = r.Name, Qualified = r.Qualified };
                 if (s.Owner.Kind == ScopeKind.Class)
                 {
-                    x.Named = s.Owner.Cls;
+                    x.Named = r.In is { Kind: ScopeKind.Class } inside ? inside.Cls : s.Owner.Cls;
                     x.NoAdl = true;
                     if (_this != null)
                     {

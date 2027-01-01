@@ -8,6 +8,7 @@ struct __ftl_iter_diff_sub<I> { using difference_type = typename iterator_traits
 // What throws nothing says so (fmt asks std::is_nothrow_assignable).
 //@change     constexpr reference& operator=(bool v) { ==>     constexpr reference& operator=(bool v) noexcept {
 //@change     constexpr reference& operator=(const reference& o) { ==>     constexpr reference& operator=(const reference& o) noexcept {
+//@change enum class memory_order : int { relaxed, consume, acquire, release, acq_rel, seq_cst }; ==> enum class memory_order : int { relaxed, consume, acquire, release, acq_rel, seq_cst, memory_order_relaxed = relaxed, memory_order_consume = consume, memory_order_acquire = acquire, memory_order_release = release, memory_order_acq_rel = acq_rel, memory_order_seq_cst = seq_cst };
 //@change   path(const char8_t* s, format = auto_format) : __s((const char*)s) {} ==>   path(const char8_t* s, format = auto_format) : __s((const char*)s) {} template <class C, class Tr> requires is_same_v<C, char8_t> path(const basic_string_view<C, Tr>& s, format = auto_format) : __s((const char*)s.data(), s.size()) {} template <class C, class Tr> requires(is_same_v<C, wchar_t> || is_same_v<C, char16_t> || is_same_v<C, char32_t>) path(const basic_string_view<C, Tr>& s, format = auto_format) : __s(__narrow(s.data(), s.size())) {}
 //@change if constexpr (is_same_v<Ad, __reverse_ad> && requires { __r->rbegin(); }) ==> if constexpr (is_same_v<Ad, __reverse_ad> && requires { requires is_same_v<decltype(__r->rbegin()), reverse_iterator<decltype(__r->begin())>>; })
 //@change if constexpr (is_same_v<Ad, __reverse_ad> && requires { __r->rend(); }) ==> if constexpr (is_same_v<Ad, __reverse_ad> && requires { requires is_same_v<decltype(__r->rend()), reverse_iterator<decltype(__r->begin())>>; })
@@ -295,6 +296,11 @@ inline char* __ftl_demangle(const char* m, char* b, unsigned long* n, int* statu
   *status = 0;
   return b;
 }
+//@section-c execinfo.h
+// No frames: what programs that print them must expect.
+inline int backtrace(void**, int) { return 0; }
+inline char** backtrace_symbols(void* const*, int) { return nullptr; }
+inline void backtrace_symbols_fd(void* const*, int, int) {}
 //@section iterator locale ios iomanip sstream iostream fstream istream ostream streambuf filesystem syncstream spanstream
 template <class Tr> basic_ostream<char, Tr>& operator<<(basic_ostream<char, Tr>& os, basic_string_view<char, Tr> s) {
   return os.__put(s.data(), (long)s.size());
