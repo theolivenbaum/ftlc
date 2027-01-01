@@ -11,7 +11,7 @@ public sealed class CrossTests
         .Select(d => Path.Combine(d, "qemu-aarch64")).FirstOrDefault(File.Exists);
 
     /// <summary>They print the bits, or the digits, of an 80-bit long double.</summary>
-    internal static readonly string[] OnlyX87 = ["bug_long_constants", "float_ops", "float_formats", "long_double_math"];
+    internal static readonly string[] OnlyX87 = ["bug_long_constants", "float_ops", "float_formats", "long_double_math", "cxx/float_class_functions"];
 
     /// <summary>They have x86-64 instructions.</summary>
     internal static readonly string[] OnlyX64 = ["inline_asm", "file_scope_asm", "naked_functions", "cxx/intrinsics", "cxx/embed_vectors"];
@@ -24,7 +24,7 @@ public sealed class CrossTests
         var d = new TheoryData<string, int>();
         foreach (string f in Directory.EnumerateFiles(Corpus, "*.c").Order(StringComparer.Ordinal))
             if (Path.GetFileNameWithoutExtension(f) is var n && !OnlyX87.Contains(n) && !OnlyX64.Contains(n) && !n.StartsWith("x86_", StringComparison.Ordinal)) for (int o = 0; o <= 3; o++) d.Add(n, o);
-        foreach (string n in CompilerTests.CxxPrograms()) if (!OnlyX64.Contains(n)) d.Add(n, 2);
+        foreach (string n in CompilerTests.CxxPrograms()) if (!OnlyX64.Contains(n) && !OnlyX87.Contains(n)) d.Add(n, 2);
         return d;
     }
 
