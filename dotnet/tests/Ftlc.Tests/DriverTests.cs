@@ -11,7 +11,7 @@ public sealed class DriverTests
 {
     private static readonly string Dir = Path.Combine(AppContext.BaseDirectory, "driver");
 
-    [Theory, InlineData("options"), InlineData("units"), InlineData("flags"), InlineData("protect"), InlineData("ubsan"), InlineData("diagnostics"), InlineData("reports"), InlineData("load"), InlineData("targets"), InlineData("profile"), InlineData("literals"), InlineData("cxx"), InlineData("cxx-warnings")]
+    [Theory, InlineData("options"), InlineData("units"), InlineData("flags"), InlineData("protect"), InlineData("ubsan"), InlineData("diagnostics"), InlineData("reports"), InlineData("load"), InlineData("targets"), InlineData("profile"), InlineData("literals"), InlineData("cxx"), InlineData("cxx-warnings"), InlineData("assert")]
     public async Task Session(string name)
     {
         Fuzz.Outcome o = await Proc.RunAsync("/bin/sh", [Path.Combine(Dir, "run.sh"), Path.Combine(Dir, name + ".sh"), "dotnet", Path.Combine(AppContext.BaseDirectory, "ftlc.dll")],

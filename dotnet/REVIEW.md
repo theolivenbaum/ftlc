@@ -77,6 +77,16 @@ Comparing assembly: `ftlc-fuzz asm FILE [FUNCTION]` lists the port's code next t
 | Arguments of `printf` with side effects were evaluated from left to right on x86-64, unlike those of other calls | whole programs | `cxx/program_idioms` |
 | C++: `s.append((size_t)-1, 'x')` shortened a string, `s.append(p, (size_t)-1)` crashed: the sum with the size wrapped around | against the original | `cxx/string_length_wraps` |
 | `__load` read a `long double` through a `double` | by hand | `PluginTests.ALongDoubleHasAllItsBits` |
+| C++, several files: the conversion functions of a class were one function to what binds the files: `operator string_view` ran `operator bool` | simdjson | `cxx/conversions_in_two_files` |
+| C++: constructor, conversion and explicitly specialized templates of classes, defined outside, were errors; `explicit` was lost | simdjson | `cxx/constructor_template_outside`, `cxx/conversion_template_outside`, `cxx/explicit_template_outside` |
+| C++: members of classes nested in class templates, defined outside, were errors or not found | Eigen, snappy | `cxx/nested_members_outside_template` |
+| C++, several files: a body that binding the files made necessary was not read: undefined functions | double-conversion | `cxx/inline_body_read_when_linked` |
+| C++: friends of a class template's instance that nothing had completed were not found; `alloca` needed its header | Eigen | `cxx/friend_of_unread_instance`, `cxx/alloca_from_stdlib` |
+| C++: where both operands convert to pointers, the built-in `==` won against a user's that takes its object as it is | pugixml | `cxx/operator_against_conversions` |
+| C++: `std::string` could be compared with and added to what converts to a pointer or character: `s == 0` counted as valid | Catch2 | `cxx/string_operators_deduce`, `cxx/wide_string_operators` |
+| C++: packs of template template parameters in partial specializations matched single arguments only | Catch2 | `cxx/template_template_packs` |
+| C++: `f(enable_if_t<D, U>*)` and `f(enable_if_t<!D, U>*)` with `D` of the class around were one template | Catch2 | `cxx/member_templates_by_class_argument` |
+| A failed `assert` did not say in which function | simdjson | `driver/assert` |
 
 ## Bugs found in the original (`src/`)
 

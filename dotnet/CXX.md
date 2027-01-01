@@ -80,6 +80,7 @@ Library: `src/rt/prelude/*.hpp`, embedded and compiled with the program.
 | CxxConvert, CxxOverload, CxxInit | conversion sequences; overload resolution and calls; initialization, temporaries, statics |
 | CxxStmt, CxxLambda, CxxCoroutine | statements, range-for, structured bindings, try; closures; coroutines |
 | CxxTemplates, CxxDeduce | declaring and instantiating; deduction, constraints, ordering, CTAD |
+| CxxOutside | members defined outside of class templates, of nested classes too: `OutsideOf` names the path from the template |
 | CxxConst, CxxLibrary | constant evaluation; the library |
 | CxxSlots, CxxAtExit, CxxNoexcept | tables of virtual functions; destructors at the end; what `noexcept` of a call is |
 | CxxContract, CxxModule | contracts; `import std;` |
@@ -136,6 +137,7 @@ dotnet src/Ftlc/bin/Release/net11.0/ftlc.dll -std=c++23 -O0 -I../src -I$GEN ../s
 
 ### Open
 
+- A partial specialization of a member template defined outside of its class template gives `FTLC does not support …`.
 - `#` of a name written with `\u` escapes gives the character, not the escape as it was written (also in C).
 - A built-in operator that two conversions of a class make ambiguous (`struct X { operator int(); operator const char*(); }`,
   `X{} < X{}`) is not an error; `ranges::less` of such a class counts as valid.
