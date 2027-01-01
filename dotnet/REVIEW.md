@@ -210,7 +210,8 @@ left to right at first, which was no error but made the FTLC it compiles differ 
 
 GCC 14 also computed a chain of `_BitInt(33)` products wrongly at `-O0` in one large program of `--types` (seed 5000595; exact
 arithmetic, Clang and the port agree; alone, the loop is right), and GCC 13 stops on some `(_Bool)` of `unsigned __int128` remainders.
-GCC 13 folds `0.0 - (double)u` (and `0.0f - (float)i`) to `-(double)u`, which gives `-0.0` for 0. Where GCC and Clang disagreed on a fuzzer program
+GCC 13 folds `0.0 - (double)u` (and `0.0f - (float)i`) to `-(double)u`, which gives `-0.0` for 0. It also folds `(float)x - (float)x` to 0
+for an `unsigned __int128` whose value is infinite as a `float`, where NaN is right. Where GCC and Clang disagreed on a fuzzer program
 that was looked at, FTLC and the port agreed with Clang. GCC 13 also crashes on `(_Bool)((_Bool)0 + (x, (_Bool)0))`, and
 Clang needs minutes for a `long double` constant with 11,000 digits.
 
