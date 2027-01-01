@@ -329,7 +329,16 @@ public sealed partial class Parser
             if (c < 0) { (best, second, self) = (f, s, o); amb = false; }
             else if (c == 0) amb = true;
         }
-        return best == null ? null : new UConv { F = best, Second = second, Ambiguous = amb };
+        return best == null || !amb && !OpenBase(e.Ty, best.X!.Cls!) ? null : new UConv { F = best, Second = second, Ambiguous = amb };
+    }
+
+    /// <summary>Whether the code being read may use a class as its base.</summary>
+    private bool OpenBase(CType cls, CType bas)
+    {
+        if (cls.Struct == bas.Struct || BasePath(cls, bas, out List<BaseInfo>? path) <= 0) return true;
+        CType at = cls;
+        foreach (BaseInfo b in path!) { if (b.Access != 0 && !MayAccess(at, b.Access)) return false; at = b.Ty; }
+        return true;
     }
 
     private bool IsExplicit(Func f)
