@@ -104,3 +104,32 @@ try g1.c g2.c g3.c -o p && launch ./p; try g3.c g2.c g1.c -O0 -o p && launch ./p
 printf '#define area rect_area\nint area(int, int);\n' > rect.h; printf '#include "rect.h"\nint area(int a, int b) { return a * b; }\n' > rect.c
 printf 'int area(int a, int b) { return -1; }\n' > other.c; printf '#include "rect.h"\n#include <stdio.h>\nint main(void) { printf("%%d\\n", area(6, 7)); }\n' > use.c
 try -c rect.c; try -c other.c; ar cr librect.a other.o rect.o; try use.c librect.a -o p && launch ./p; try use.c -L. -lrect -o p && launch ./p
+# Two files have Hold<Part> and unique_ptr<Part>; one of them only declares Part: the other's definitions are for both.
+cat > part.h <<'E'
+#pragma once
+#include <memory>
+struct Part;
+struct Box { std::unique_ptr<Part> p; Box(); ~Box(); };
+template <class T> struct Hold { T* p; ~Hold(); };
+template <class T> Hold<T>::~Hold() { delete p; }
+int use(Box&);
+E
+cat > part1.cpp <<'E'
+#include "part.h"
+int give(Box& b) { std::unique_ptr<Part>& q = b.p; return q && q.get() == &*b.p ? 1 : 0; }
+E
+cat > part2.cpp <<'E'
+#include "part.h"
+#include <cstdio>
+struct Part { int n = 7; ~Part() { printf("gone %d\n", n); } };
+Box::Box() : p(new Part) {}
+Box::~Box() = default;
+int use(Box& b) { Hold<Part> h{new Part{3}}; return b.p->n; }
+E
+cat > part3.cpp <<'E'
+#include "part.h"
+#include <cstdio>
+int give(Box&);
+int main() { Box b; printf("%d\n", use(b)); printf("%d\n", give(b)); }
+E
+try -O2 part1.cpp part2.cpp part3.cpp -o p && launch ./p; try -O2 part3.cpp part2.cpp part1.cpp -o p && launch ./p

@@ -271,6 +271,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
         var sources = new List<(Input? From, Source S, Unit? U, bool Member)>();
         var seen = new HashSet<string>();
         var recorded = new List<SourceFiles>();
+        var texts = new TextPool();
         async Task Objects(string path)
         {
             if (path.EndsWith(".a", StringComparison.Ordinal) && !seen.Add(Path.GetFullPath(path))) return;
@@ -279,12 +280,12 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             {
                 foreach (var (name, data) in members)
                 {
-                    if (ObjectFile.Read(data) is not { } m) throw new Fatal($"'{path}({name})' is not an object file produced by ftlc -c for {Ftlc.Target.Current.Name} (FTLC does not link prebuilt objects or libraries: compile their sources with it)");
+                    if (ObjectFile.Read(data, texts) is not { } m) throw new Fatal($"'{path}({name})' is not an object file produced by ftlc -c for {Ftlc.Target.Current.Name} (FTLC does not link prebuilt objects or libraries: compile their sources with it)");
                     sources.Add((null, m.Source, CheckTarget(m, path), true));
                 }
                 return;
             }
-            if (ObjectFile.Read(b) is not { } u) throw new Fatal($"'{path}' is not an object file produced by ftlc -c for {Ftlc.Target.Current.Name} (FTLC does not link prebuilt objects or libraries: compile their sources with it)");
+            if (ObjectFile.Read(b, texts) is not { } u) throw new Fatal($"'{path}' is not an object file produced by ftlc -c for {Ftlc.Target.Current.Name} (FTLC does not link prebuilt objects or libraries: compile their sources with it)");
             sources.Add((null, u.Source, CheckTarget(u, path), false));
         }
         for (int k = 0; k <= o.Inputs.Count; k++)
@@ -294,7 +295,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
                 if (at != k || o.Assembly) continue;
                 string file = name.StartsWith(':') ? name[1..] : $"lib{name}.a";
                 string? path = o.LibDirs.Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
-                if (path != null && !(RuntimeLibraries.Contains(name) && ObjectFile.Members(await ReadAsync(path)) is { } m && m.Exists(x => ObjectFile.Read(x.Data) == null))) await Objects(path);
+                if (path != null && !(RuntimeLibraries.Contains(name) && ObjectFile.Members(await ReadAsync(path)) is { } m && m.Exists(x => ObjectFile.Read(x.Data, texts) == null))) await Objects(path);
                 else if (!RuntimeLibraries.Contains(name))
                     throw new Fatal($"-l{name}: FTLC does not link prebuilt libraries (it builds a program and its dependencies from source): add the library's sources to the command");
             }
@@ -302,7 +303,7 @@ public sealed class Driver(CommandLine o, bool color, CancellationToken ct)
             Input f = o.Inputs[k];
             if (CommandLine.IsObject(f.Path)) { await Objects(f.Path); continue; }
             CheckLanguage(f);
-            var files = new SourceFiles();
+            var files = new SourceFiles(texts);
             recorded.Add(files);
             if (await TextAsync(f, files) is not { } text) continue;
             sources.Add((f, new Source(f.Path == "-" ? "<stdin>" : f.Path, text) { Unit = UnitFor(files, f) }, null, false));

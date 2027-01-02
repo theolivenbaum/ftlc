@@ -228,6 +228,9 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         _runtime = false;
     }
 
+    /// <summary>The next file was compiled and reported before.</summary>
+    public bool Reported { get; set; }
+
     /// <summary>One source file of the user, in a scope of its own inside the runtime's.</summary>
     public void ParseUser(Token[] tokens)
     {
@@ -235,7 +238,7 @@ public sealed partial class Parser(Interner names, SourceMap map, Program progra
         _externVars.Clear();
         _externFuncs.Clear();
         Enter();
-        _warnOn = Recovers && !Engine!.Warnings.None;
+        _warnOn = Recovers && !Reported && !Engine!.Warnings.None;
         ParseUnit(tokens);
         _warnOn = false;
         Leave();

@@ -70,7 +70,7 @@ public static class ObjectFile
         return m.ToArray();
     }
 
-    private static Unit? Decode(ReadOnlySpan<byte> b)
+    private static Unit? Decode(ReadOnlySpan<byte> b, TextPool texts)
     {
         if (!b.StartsWith(Magic)) return null;
         b = b[Magic.Length..];
@@ -102,8 +102,8 @@ public static class ObjectFile
                 case "def": defs.Add(s); break;
                 case "undef": undefs.Add(s); break;
                 case "file": file = s; break;
-                case "text": files[file] = v.ToArray(); break;
-                case "source": source = v.ToArray(); break;
+                case "text": files[file] = texts.Share(v); break;
+                case "source": source = texts.Share(v); break;
             }
         }
         return new Unit
@@ -158,7 +158,7 @@ public static class ObjectFile
     }
 
     /// <summary>The unit in an object file; null when it is not one of this compiler.</summary>
-    public static Unit? Read(ReadOnlySpan<byte> b)
+    public static Unit? Read(ReadOnlySpan<byte> b, TextPool texts)
     {
         if (b.Length < 64 || !b.StartsWith("\u007fELF\x02\x01"u8)) return null;
         long table = BinaryPrimitives.ReadInt64LittleEndian(b[40..]);
@@ -169,7 +169,7 @@ public static class ObjectFile
             if (h < 0 || h + 64 > b.Length) return null;
             long at = BinaryPrimitives.ReadInt64LittleEndian(b[(int)(h + 24)..]), n = BinaryPrimitives.ReadInt64LittleEndian(b[(int)(h + 32)..]);
             if (at < 0 || n < 0 || at + n > b.Length) continue;
-            if (Decode(b.Slice((int)at, (int)n)) is { } u) return u;
+            if (Decode(b.Slice((int)at, (int)n), texts) is { } u) return u;
         }
         return null;
     }

@@ -662,7 +662,6 @@ public sealed partial class Parser
         };
         f.Ty = FnType(CType.Void, from.Ty.Params, from.Ty.Variadic);
         f.X.This = new Var { Name = "this", Ty = Info(cls).Ty.Ptr, Pos = f.Pos, X = new VarInfo { Owner = f } };
-        f.Params = [f.X.This, .. from.Ty.Params.Select(p => new Var { Name = "", Ty = p, Pos = f.Pos, X = new VarInfo { Owner = f } })];
         f.X.Make = SynthBody;
         _prog.Funcs.Add(f);
         return f;

@@ -51,7 +51,7 @@ public sealed partial class Preprocessor
     public void Undefine(string name) => _macros.Remove(_names.Intern(name));
     private Source[] _stack = new Source[64];
     private int _depth;
-    private readonly List<Token> _out = [];
+    private List<Token> _out = [];
     private readonly HashSet<string> _once = [];
     private int _counter, _includeDepth;
     private bool _headerMacros;
@@ -98,9 +98,19 @@ public sealed partial class Preprocessor
 
     private void DefineAll(string[] lines, bool keep = false, bool constants = false)
     {
-        SourceFile f = _map.Add("<built-in>", Encoding.UTF8.GetBytes(string.Join('\n', lines)));
-        Token[] t = Lexer.Lex(f, _names, _map, Cxx);
-        for (int i = 0; t[i].Kind != Tok.Eof;) Define(t, ref i, keep, constants: constants && Constants);
+        // Each file of a program defines the same ones.
+        var key = (lines, Cxx, constants && Constants);
+        if (!_map.Macros.TryGetValue(key, out Macro[]? all))
+        {
+            SourceFile f = _map.Add("<built-in>", Encoding.UTF8.GetBytes(string.Join('\n', lines)));
+            Token[] t = Lexer.Lex(f, _names, _map, Cxx);
+            var l = new List<Macro>();
+            for (int i = 0; t[i].Kind != Tok.Eof;) l.Add(Defined(t, ref i, int.MaxValue, constants && Constants));
+            _map.Macros[key] = all = [.. l];
+        }
+        foreach (Macro m in all)
+            if (keep) _macros.TryAdd(m.Name, m);
+            else _macros[m.Name] = m;
     }
 
     /// <summary>A command-line <c>-D</c>: <c>NAME</c> or <c>NAME=text</c>.</summary>
@@ -112,6 +122,7 @@ public sealed partial class Preprocessor
 
     public Token[] Run(params ReadOnlySpan<SourceFile> files)
     {
+        (_out, _map.Scratch) = (_map.Scratch ?? [], null);
         _out.Clear();
         _base = files[^1].Base;
         if (Cxx) CxxMacros();
@@ -121,7 +132,10 @@ public sealed partial class Preprocessor
         if (Cxx) { Imports(); if (Plugin.AnyCollects) Collects(); else NoCollects(); }
         if (_plugins != null) AddSupport();
         _out.Add(new Token { Kind = Tok.Eof, Flags = TokFlags.LineStart, Pos = files[^1].Base + files[^1].Text.Length });
-        return [.. _out];
+        Token[] all = [.. _out];
+        _map.Scratch = _out;
+        _out = [];
+        return all;
     }
 
     // ---- files and directives ----
@@ -130,8 +144,8 @@ public sealed partial class Preprocessor
     {
         if (++_includeDepth > 200) throw _map.Error(f.IncludedAt, "#include nested too deeply");
         int bottom = _depth;
-        Push(new Source { Tokens = Lexer.Lex(f, _names, _map, Cxx), IsFile = true, Barrier = true });
-        _stack[_depth - 1].End = _stack[_depth - 1].Tokens.Length - 1;
+        Token[] tokens = TokensOf(f, out int count, out bool rented);
+        Push(new Source { Tokens = tokens, End = count - 1, IsFile = true, Barrier = true });
         Stack<Cond> outer = _conds, conds = _conds = new();
         int opened = _opened.Count;
         while (true)
@@ -166,6 +180,48 @@ public sealed partial class Preprocessor
         if (conds.Count > 0) throw _map.Error(_opened[^1], "unterminated #if");
         _opened.RemoveRange(opened, _opened.Count - opened);
         _includeDepth--;
+        if (rented) System.Buffers.ArrayPool<Token>.Shared.Return(tokens);
+    }
+
+    /// <summary>A file's tokens: of a text that was lexed before those, at the file's place, in a rented array.</summary>
+    private Token[] TokensOf(SourceFile f, out int count, out bool rented)
+    {
+        SourceFile first = f.Same ?? f;
+        rented = false;
+        if (first.Tokens is not { } known)
+        {
+            Token[] t = Lexer.Lex(f, _names, _map, Cxx);
+            count = t.Length;
+            if (first == f) (f.Tokens, f.Guard) = (t, GuardOf(t));
+            return t;
+        }
+        count = known.Length;
+        Token[] copy = System.Buffers.ArrayPool<Token>.Shared.Rent(count);
+        int by = f.Base - first.Base;
+        for (int k = 0; k < known.Length; k++) { copy[k] = known[k]; copy[k].Pos += by; }
+        rented = true;
+        return copy;
+    }
+
+    /// <summary>The name when all of a file is between #ifndef NAME and its #endif; else -1.</summary>
+    private int GuardOf(Token[] t)
+    {
+        if (t.Length < 5 || t[0].Kind != Tok.Hash || t[1].LineStart || t[1].Kind != Tok.Ident || t[1].Sym != _ifndef || t[2].Kind != Tok.Ident || t[2].LineStart || !t[3].LineStart) return -1;
+        int depth = 1;
+        for (int k = 3; k < t.Length - 1; k++)
+        {
+            if (t[k].Kind != Tok.Hash || !t[k].LineStart || t[k + 1].LineStart || t[k + 1].Kind != Tok.Ident) continue;
+            int n = t[k + 1].Sym;
+            if (n == (int)Kw.If || n == _ifdef || n == _ifndef) depth++;
+            else if (n == _endif)
+            {
+                if (--depth > 0) continue;
+                for (k += 2; k < t.Length && t[k].Kind != Tok.Eof; k++) if (t[k].LineStart) return -1;
+                return t[2].Sym;
+            }
+            else if (depth == 1 && (n == _elif || n == (int)Kw.Else || n == _elifdef || n == _elifndef)) return -1;
+        }
+        return -1;
     }
 
     private void Push(in Source s)
@@ -301,6 +357,13 @@ public sealed partial class Preprocessor
 
     private void Define(Token[] t, ref int i, bool keep, int end = int.MaxValue, bool constants = false)
     {
+        Macro m = Defined(t, ref i, end, constants);
+        if (keep) _macros.TryAdd(m.Name, m);
+        else _macros[m.Name] = m;
+    }
+
+    private Macro Defined(Token[] t, ref int i, int end, bool constants)
+    {
         int name = NameAt(t, i, Math.Min(end, t.Length), t[Math.Max(0, i - 1)]);
         i++;
         var m = new Macro { Name = name, Pos = t[i - 1].Pos };
@@ -328,8 +391,7 @@ public sealed partial class Preprocessor
         m.Body = t.AsSpan(from, i - from).ToArray();
         if (m.Params != null && Cxx && Array.Exists(m.Body, b => b.Kind == Tok.Literal)) m.Body = HolesInBody(m);
         m.Soft = constants && m.Params == null && IsConstant(m.Body);
-        if (keep) _macros.TryAdd(name, m);
-        else _macros[name] = m;
+        return m;
     }
 
     private void PragmaPack(ReadOnlySpan<Token> t, int pos)
@@ -364,10 +426,11 @@ public sealed partial class Preprocessor
             Followed?.Add((pos, path));
             if (_once.Contains(Path.GetFullPath(path))) return;
             byte[] text = _files.Read(path)!;
+            bool system = dir >= SystemFrom || _map.Find(pos) is { System: true };
+            NoteHeader(path, system);
+            if (!Verbatim && _map.Known(text, Cxx) is { Guard: > 0 } known && _macros.ContainsKey(known.Guard)) return;
             SourceFile f = _map.Add(path, text, cxx: Cxx);
-            (f.IncludedAt, f.Dir) = (pos, dir);
-            f.System = dir >= SystemFrom || _map.Find(pos) is { System: true };
-            NoteHeader(path, f.System);
+            (f.IncludedAt, f.Dir, f.System) = (pos, dir, system);
             ProcessFile(f);
             return;
         }

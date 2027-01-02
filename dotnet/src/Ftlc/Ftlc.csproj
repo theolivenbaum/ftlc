@@ -18,7 +18,7 @@
        so the collector for servers, with four threads at most, which does not start with one and a small budget (adaptation). -->
   <PropertyGroup><ServerGarbageCollection>true</ServerGarbageCollection><GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode></PropertyGroup>
   <ItemGroup>
-    <IlcArg Include="--runtimeopt:GCgen0size=20000000" />
+    <IlcArg Include="--runtimeopt:GCgen0size=8000000" />
     <IlcArg Include="--runtimeopt:GCHeapCount=4" />
     <IlcArg Include="--runtimeopt:GCNoAffinitize=1" />
   </ItemGroup>

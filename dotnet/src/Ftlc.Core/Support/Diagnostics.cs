@@ -82,6 +82,15 @@ public sealed class SourceFile
         Text = Front.Lexer.JoinLines(original, out _anchors, cxx);
     }
 
+    /// <summary>A text that was read before, at a place of its own.</summary>
+    internal SourceFile(string path, SourceFile same, int basePos) => (Path, Original, Text, _anchors, Base, Same) = (path, same.Original, same.Text, same._anchors, basePos, same.Same ?? same);
+
+    /// <summary>The first file with this very text. There: its tokens, while they may be needed again, and the macro whose
+    /// definition makes all of it empty (0: not looked for yet, -1: none).</summary>
+    internal SourceFile? Same { get; }
+    internal Front.Token[]? Tokens;
+    internal int Guard;
+
     /// <summary>A file lexed before, whose text only messages need.</summary>
     internal SourceFile(string path, int length, int basePos, Func<byte[]> read) => (Path, _length, Base, _read) = (path, length, basePos, read);
 
@@ -191,10 +200,29 @@ public sealed class SourceMap
 
     public SourceFile Add(string path, byte[] text, bool data = false, bool cxx = false)
     {
-        var f = new SourceFile(path, text, _next, data, cxx);
+        SourceFile? same = data ? null : Known(text, cxx);
+        SourceFile f = same != null ? new SourceFile(path, same, _next) : new SourceFile(path, text, _next, data, cxx);
+        if (same == null && !data) _texts[cxx ? 1 : 0][text] = f;
         _next = checked(_next + f.Length + 1);
         _files.Add(f);
         return f;
+    }
+
+    // By the array: who reads files gives the same one for the same text.
+    private readonly Dictionary<object, SourceFile>[] _texts = [new(ReferenceEqualityComparer.Instance), new(ReferenceEqualityComparer.Instance)];
+    /// <summary>A list that one preprocessor after the other uses.</summary>
+    internal List<Front.Token>? Scratch;
+    /// <summary>The macros of built-in headers, by the lines that define them.</summary>
+    internal Dictionary<(string[] Lines, bool Cxx, bool Soft), Front.Macro[]> Macros { get; } = [];
+
+    internal SourceFile? Known(byte[] text, bool cxx) => _texts[cxx ? 1 : 0].GetValueOrDefault(text);
+
+    /// <summary>All is preprocessed: what only served to do it faster goes.</summary>
+    internal void Forget()
+    {
+        foreach (var d in _texts) { foreach (SourceFile f in d.Values) f.Tokens = null; d.Clear(); }
+        Scratch = null;
+        Macros.Clear();
     }
 
     public SourceFile? Find(int pos)

@@ -182,7 +182,10 @@ public sealed partial class Parser
     // ---- types ----
 
     /// <summary>What vector_size and mode make of a declared type; they apply to what is behind pointers and arrays.</summary>
-    private CType TypeAttributes(CType t, ref Attrs a, int pos)
+    // (Apart, since what the lambdas need is allocated at the start of a function.)
+    private CType TypeAttributes(CType t, ref Attrs a, int pos) => a.Mode == null && a.VectorSize == 0 ? t : ChangedBy(t, ref a, pos);
+
+    private CType ChangedBy(CType t, ref Attrs a, int pos)
     {
         if (a.Mode is { } m) { t = Inside(t, x => ModeOf(x, m, pos)); a.Mode = null; }
         if (a.VectorSize != 0)

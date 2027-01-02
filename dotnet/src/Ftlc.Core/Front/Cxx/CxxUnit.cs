@@ -29,7 +29,7 @@ public sealed partial class Parser
         _i = 0;
         _lib = _runtime = false;
         _pack = 0;
-        _warnOn = Engine is { Warnings.None: false };
+        _warnOn = !Reported && Engine is { Warnings.None: false };
         _packStack.Clear();
         while (K == Tok.PragmaPack) ApplyPack(_t[_i++].Sym);
         while (K != Tok.Eof)

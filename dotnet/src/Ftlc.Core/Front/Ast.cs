@@ -23,7 +23,7 @@ public sealed class CType
         public CType? RefTy;
         public CType? RRefTy;
         public int OwnAlign;
-        public CType? Ptr, Complex;
+        public CType? Ptr, Complex, Const;
         public CType?[]? Quals;
         public Dictionary<long, CType>? Vectors;
     }
@@ -105,8 +105,11 @@ public sealed class CType
         if (Kind == TypeKind.Func) return this;
         if (OwnAlign != 0 && Kind != TypeKind.Array) return Unq.With(q).WithAlign(OwnAlign);
         CType u = Unq;
-        CType?[] quals = (u._more ??= new()).Quals ??= new CType?[16];
-        return quals[(int)q] ??= new CType(Kind, _size, _align)
+        Rest more = u._more ??= new();
+        if (q == Front.Quals.Const) return more.Const ??= Made();       // nearly all there are
+        return (more.Quals ??= new CType?[16])[(int)q] ??= Made();
+
+        CType Made() => new CType(Kind, _size, _align)
         {
             Base = u.Base, Count = u.Count, Params = u.Params, Variadic = u.Variadic, Struct = u.Struct, Enum = u.Enum, X = u.X, Q = q, Unq = u, Bits = u.Bits, Variant = u.Variant,
         };
@@ -380,8 +383,18 @@ public sealed class Func
     public AsmCode? Asm { get => _more != null ? _more.Asm : default; set { if (_more != null || value != null) (_more ??= new()).Asm = value; } }            // its code, when it is written in assembly
     public Func? Host { get => _more != null ? _more.Host : default; set { if (_more != null || value != null) (_more ??= new()).Host = value; } }              // whose code it is part of, when file-scope asm defines it
     public int HostAt { get => _more != null ? _more.HostAt : default; set { if (_more != null || value != 0) (_more ??= new()).HostAt = value; } }
-    public List<Var> Params = [];
-    public List<Var> Locals = [];
+    private List<Var>? _params, _locals;
+    /// <summary>Of a C++ function without a body they are made when something asks: most are never asked for.</summary>
+    public List<Var> Params { get => _params ??= X != null ? Unnamed() : []; set => _params = value; }
+    public List<Var> Locals { get => _locals ??= []; set => _locals = value; }
+
+    private List<Var> Unnamed()
+    {
+        var l = new List<Var>();
+        if (X!.This != null) l.Add(X.This);
+        foreach (CType t in Ty.Params) l.Add(new Var { Name = "", Ty = t, Pos = Pos, X = new VarInfo { Owner = this } });
+        return l;
+    }
     public Stmt? Body;
     public Token[]? LazyTokens { get => _more != null ? _more.LazyTokens : default; set { if (_more != null || value != null) (_more ??= new()).LazyTokens = value; } }
     public int LazyStart = -1;      // the token of the body's '{', until it is parsed

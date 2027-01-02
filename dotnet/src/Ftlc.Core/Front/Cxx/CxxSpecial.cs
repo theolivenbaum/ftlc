@@ -87,7 +87,6 @@ public sealed partial class Parser
             X = new FuncInfo { Name = name, Scope = x.Scope, Cls = cls, Ctor = k is Synth.DefaultCtor or Synth.CopyCtor or Synth.MoveCtor, Dtor = k == Synth.Dtor, Synth = k, Constexpr = true, Make = SynthBody, Defaulted = true },
         };
         f.X.This = new Var { Name = "this", Ty = x.Ty.Ptr, Pos = f.Pos, X = new VarInfo { Owner = f } };
-        f.Params = [f.X.This, .. fn.Params.Select(p => new Var { Name = "", Ty = p, Pos = f.Pos, X = new VarInfo { Owner = f } })];
         _prog.Funcs.Add(f);
         return f;
     }
@@ -204,7 +203,6 @@ public sealed partial class Parser
             X = new FuncInfo { Name = eq, Scope = x.Scope, Cls = cls, Synth = Synth.Compare, Constexpr = true, Make = SynthBody, Defaulted = true, NoThrowKnown = true },
         };
         f.X.This = new Var { Name = "this", Ty = x.Ty.With(Quals.Const).Ptr, Pos = f.Pos, X = new VarInfo { Owner = f } };
-        f.Params = [f.X.This, new Var { Name = "", Ty = f.Ty.Params[0], Pos = f.Pos, X = new VarInfo { Owner = f } }];
         _prog.Funcs.Add(f);
         x.Scope.Put(eq, new Sym { Kind = SK.Func, Fns = [f], User = true });
     }
@@ -549,7 +547,7 @@ public sealed partial class Parser
         if (f.Ty.Variadic) throw Unsupported(pos, "a variadic virtual function of a second base yet (C# port)");
         CType ft = ret == null ? f.Ty : FnType(ret, f.Ty.Params, false);
         t = new Func { Name = "thunk " + f.Name, Ty = ft, Pos = f.Pos, Static = true, X = new FuncInfo { Scope = f.X!.Scope, Synth = Synth.Thunk, Of = f, Adjust = adjust, RetAdjust = ret, Cls = f.X.Cls, Make = SynthBody, NoThrowKnown = true } };
-        t.X.This = new Var { Name = "this", Ty = f.Params[0].Ty, Pos = f.Pos, X = new VarInfo { Owner = t } };
+        t.X.This = new Var { Name = "this", Ty = (f.X.This ?? f.Params[0]).Ty, Pos = f.Pos, X = new VarInfo { Owner = t } };
         t.Params = [t.X.This, .. CallTyOf(f).Params.Skip(1).Select(p => new Var { Name = "", Ty = p, Pos = f.Pos, X = new VarInfo { Owner = t } })];
         t.X.CallTy = new CType(TypeKind.Func) { Base = ft.Base, Params = CallTyOf(f).Params };
         _prog.Funcs.Add(t);
@@ -564,7 +562,6 @@ public sealed partial class Parser
         if (_virtualThunks.TryGetValue(f, out Func? t)) return t;
         t = new Func { Name = f.Name, Ty = f.Ty, Pos = f.Pos, Static = true, X = new FuncInfo { Name = f.X!.Name, Scope = f.X.Scope, Synth = Synth.Invoker, Of = f, Cls = f.X.Cls, Make = SynthBody, NoThrowKnown = true } };
         t.X.This = new Var { Name = "this", Ty = f.X.This!.Ty, Pos = f.Pos, X = new VarInfo { Owner = t } };
-        t.Params = [t.X.This, .. f.Ty.Params.Select(p => new Var { Name = "", Ty = p, Pos = f.Pos, X = new VarInfo { Owner = t } })];
         _prog.Funcs.Add(t);
         return _virtualThunks[f] = t;
     }

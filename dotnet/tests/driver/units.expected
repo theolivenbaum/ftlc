@@ -123,3 +123,15 @@ $ ./p
 $ ftlc use.c -L. -lrect -o p
 $ ./p
 42
+$ ftlc -O2 part1.cpp part2.cpp part3.cpp -o p
+$ ./p
+gone 3
+7
+1
+gone 7
+$ ftlc -O2 part3.cpp part2.cpp part1.cpp -o p
+$ ./p
+gone 3
+7
+1
+gone 7

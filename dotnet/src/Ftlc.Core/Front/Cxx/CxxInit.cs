@@ -357,7 +357,7 @@ public sealed partial class Parser
                     items.Add(new InitItem(off + k, s.Ty, null, s));
                     k += s.Ty.Count - 1;
                 }
-                else FillOne(el, c, ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
+                else FillOne(el, c, Placeless(el) ? to : ElementAt(to, el, k, pos), off + k * el.Size, items, pos);
             Rest(el, to, k, n, off, items, pos);
             return;
         }
@@ -395,7 +395,7 @@ public sealed partial class Parser
                 }
             }
             if (union && !have) { if (desig != null) continue; return; }
-            Expr place = FieldPlace(to, f, pos);
+            Expr place = Placeless(f.Ty) ? to : FieldPlace(to, f, pos);
             if (have) { any = true; FillOne(f.Ty, c, place, off + f.Offset, items, pos, f); }
             else FillNone(f.Ty, place, off + f.Offset, f, x, to, items, pos);
             if (union) return;
@@ -403,6 +403,9 @@ public sealed partial class Parser
         _ = any;
         if (desig != null && c.I < c.L.Args.Length && desig[c.I] != 0) throw Err(pos, $"designator '.{_names.Name(desig[c.I])}' names no later member of '{TypeText(t)}'");
     }
+
+    /// <summary>What becomes one item of a list: nothing asks for its place as an lvalue. (Tables have many.)</summary>
+    private static bool Placeless(CType t) => t.Kind != TypeKind.Array && !IsClass(t);
 
     /// <summary>The field as an lvalue to initialize: of a reference the pointer.</summary>
     private static Expr FieldPlace(Expr o, Field f, int pos) => IsRef(f.Ty) ? RefField(CopyLvalue(o, pos), f, pos) : new Expr(ExprKind.Member, f.Ty.Unq, pos) { A = CopyLvalue(o, pos), Fld = f };

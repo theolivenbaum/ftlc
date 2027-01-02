@@ -89,8 +89,7 @@ public static class Literals
 
     private static Number? ParseFloat(ReadOnlySpan<byte> t, bool hex)
     {
-        int i = hex ? 2 : 0;
-        BigInteger m = 0;
+        int i = hex ? 2 : 0, first = i, last;
         int scale = 0, digits = 0;
         bool dot = false;
         for (; i < t.Length; i++)
@@ -98,26 +97,26 @@ public static class Literals
             if (t[i] == '.' && !dot) { dot = true; continue; }
             int d = Digit(t[i]);
             if (d < 0 || (!hex && d > 9)) break;
-            m = m * (hex ? 16 : 10) + d;
             digits++;
             if (dot) scale--;
         }
         if (digits == 0) return null;
+        last = i;
         int exp = 0;
         if (i < t.Length && (t[i] | 0x20) == (hex ? 'p' : 'e'))
         {
             int j = ++i;
             if (j < t.Length && t[j] is (byte)'+' or (byte)'-') j++;
-            int first = j;
+            int from = j;
             while (j < t.Length && t[j] is >= (byte)'0' and <= (byte)'9') j++;
-            if (j == first) return null;
+            if (j == from) return null;
             if (!int.TryParse(t[i..j], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp))
                 exp = t[i] == '-' ? -100000 : 100000;
             i = j;
         }
         else if (hex) return null;
         int end = i;
-        ReadOnlySpan<byte> suf = t[i..];
+        ReadOnlySpan<byte> suf = t[i..], mantissa = t[first..last];
         bool imag = false;
         if (suf.Length > 0 && (suf[0] | 0x20) is 'i' or 'j') { imag = true; suf = suf[1..]; }
         else if (suf.Length > 0 && (suf[^1] | 0x20) is 'i' or 'j') { imag = true; suf = suf[..^1]; }
@@ -125,17 +124,19 @@ public static class Literals
         exp = Math.Clamp(exp, -100000, 100000);
         if (!hex && ty.Size <= 8 && !ty.IsHalf || ty is { Kind: TypeKind.LDouble, IsX87: false })
         {
-            if (hex) return Exact(CType.Double);
+            if (hex) return Exact(CType.Double, mantissa);
             ReadOnlySpan<byte> text = t[..end];
             double f = ty.Kind == TypeKind.Float ? float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
                 : double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
             return new Number(0, ty, new Const { F = f }, imag, false, 0, true);
         }
-        return Exact(ty);
+        return Exact(ty, mantissa);
 
-        Number Exact(CType to)
+        Number Exact(CType to, ReadOnlySpan<byte> mantissa)
         {
-            BigInteger num = m, den = 1;
+            BigInteger m = 0, den = 1;
+            foreach (byte b in mantissa) if (b != '.') m = m * (hex ? 16 : 10) + Digit(b);
+            BigInteger num = m;
             if (hex)
             {
                 int e2 = Exponent(exp + 4L * scale, m.GetBitLength(), 17000);

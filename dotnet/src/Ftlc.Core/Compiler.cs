@@ -244,6 +244,7 @@ public sealed partial class Compiler
                 if (_parts.Add(h)) _parser.ParseRuntimePart(h.Tokens(_names, _map));
             _parser.Included = pp.Included;
             _parser.OldC = _o.OldC || s.Unit is { OldC: true };
+            _parser.Reported = _o.QuietSources.Contains(s.Path);
             _parser.StdC = s.Unit?.StdC ?? 202311;
             (_parser.StdCxx, _parser.ContractMode) = (s.Unit?.StdCxx ?? 2023, s.Unit?.Contracts ?? 0);
             (_parser.Gnu89Inline, _parser.CommonVars) = (s.Unit?.Gnu89Inline ?? false, s.Unit?.Common ?? false);
@@ -253,6 +254,7 @@ public sealed partial class Compiler
             _parser.ParseUser(t);
             if (pp.Followed != null && sources.Count == 1 && _engine is { Errors: 0 }) IncludeReport.Run(_engine, _map, _map.Named(s.Path)!, pp.Followed);
         }
+        _map.Forget();
         if (_engine is { Errors: > 0 } && sources.Any(IsCxx)) throw new Parser.TooManyErrors();
         if (_o.Reactor) _parser.MakeReactor();
         _parser.FinishCxx();

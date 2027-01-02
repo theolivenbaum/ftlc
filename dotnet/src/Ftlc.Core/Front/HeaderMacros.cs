@@ -5,7 +5,7 @@ namespace Ftlc.Front;
 public sealed partial class Preprocessor
 {
     /// <summary>The macros of single headers: "[name name]", then a macro on each line.</summary>
-    private static readonly Lazy<Dictionary<string, List<string>>> OwnLines = new(() =>
+    private static readonly Lazy<Dictionary<string, string[]>> OwnLines = new(() =>
     {
         var all = new Dictionary<string, List<string>>();
         List<List<string>> to = [];
@@ -21,8 +21,10 @@ public sealed partial class Preprocessor
                 to.Add(list);
             }
         }
-        return all;
+        return all.ToDictionary(h => h.Key, h => h.Value.ToArray());
     });
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> SmallLines = new();
 
     /// <summary>The headers of programs without a C library define what the standard says and nothing else: such programs have
     /// their own EOF or EINVAL. Any other header brings the macros of all.</summary>
@@ -44,7 +46,7 @@ public sealed partial class Preprocessor
         };
         if (own == null || _headerMacros) return false;
         if (header == "limits.h" && !Target.Current.CharSigned) DefineAll(["CHAR_MIN 0", "CHAR_MAX 255"], keep: true);
-        DefineAll([.. TargetMacros.Headers.Where(l => own(l[..Math.Max(1, l.AsSpan().IndexOfAny(" ("))]))], keep: true);
+        DefineAll(SmallLines.GetOrAdd(header, static (_, own) => [.. TargetMacros.Headers.Where(l => own(l[..Math.Max(1, l.AsSpan().IndexOfAny(" ("))]))], own), keep: true);
         return true;
 
         static bool FloatName(string n) => n.StartsWith("FLT") || n.StartsWith("DBL_") || n.StartsWith("LDBL_") || n is "DECIMAL_DIG" or "INFINITY" or "NAN";
@@ -59,6 +61,6 @@ public sealed partial class Preprocessor
         // Before C23 made keywords of them: true is an int.
         if (header == "stdbool.h" && StdC < 202311) DefineAll(["bool _Bool", "true 1", "false 0"], keep: true);
         if (header == "tgmath.h") DefineAll(Resource.Lines("hdr/tgmath"));
-        if (OwnLines.Value.TryGetValue(header, out List<string>? own)) DefineAll([.. own], keep: true);
+        if (OwnLines.Value.TryGetValue(header, out string[]? own)) DefineAll(own, keep: true);
     }
 }

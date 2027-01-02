@@ -12,6 +12,9 @@ public static class Resource
         return b;
     }
 
-    public static string[] Lines(string name) =>
-        System.Text.Encoding.UTF8.GetString(Bytes(name)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> Read = new();
+
+    /// <summary>The same array each time: it must not be changed.</summary>
+    public static string[] Lines(string name) => Read.GetOrAdd(name, static name =>
+        System.Text.Encoding.UTF8.GetString(Bytes(name)).Split('\n', StringSplitOptions.RemoveEmptyEntries));
 }

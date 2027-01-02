@@ -24,6 +24,20 @@ public sealed partial class Parser
             if (!x.Lambda && !x.Local && x.Name != 0) return "";
             if (_own.TryGetValue(x, out string? s)) return s;
             _own[x] = "@";      // while its function's name is made
+            _open++;
+            try { return Found(x); }
+            finally { _open--; }
+        }
+
+        private int _open;
+        /// <summary>Names of classes: those of templates are long, and parts of each other.</summary>
+        private readonly Dictionary<ClassInfo, string> _texts = new(ReferenceEqualityComparer.Instance);
+        public string? Text(ClassInfo x) => _texts.GetValueOrDefault(x);
+        public void Keep(ClassInfo x, string s) { if (_open == 0 && x.Laid) _texts[x] = s; }
+
+        private string Found(ClassInfo x)
+        {
+            string s;
             if (x.LambdaIn is { } f && f != p._initFn && Shared(f) && p._map.At(x.Pos) is { Line: > 0 } at)
             {
                 s = x.Lambda && x.Order > 0 ? $"@{x.Order}[{Of(f)}]" : $"@{at.Line}:{at.Column}[{Of(f)}]";
@@ -122,6 +136,7 @@ public sealed partial class Parser
         var keys = new LinkKeys(this);
         var defs = new Dictionary<string, Func>();
         var vars = new Dictionary<string, Var>();
+        var users = new Dictionary<Func, List<Func>>();     // the functions that stand for this one
         int nf = 0, nv = 0;
         bool several = _unit > 1;
         LinkContracts();
@@ -140,16 +155,20 @@ public sealed partial class Parser
                 {
                     // ~unique_ptr<T> in a file that only declares T: another file's can be made.
                     defs[keys.Of(f)] = f;
-                    foreach (Func g in _prog.Funcs)
-                    {
-                        if (g.AliasTo == d) g.AliasTo = f;
-                        if (g.Fallback == d) g.Fallback = f;
-                    }
+                    if (users.Remove(d, out List<Func>? all))
+                        foreach (Func g in all)
+                        {
+                            if (g.AliasTo == d) g.AliasTo = f;
+                            if (g.Fallback == d) g.Fallback = f;
+                            Uses(g, f);
+                        }
                     d.AliasTo = f;
+                    Uses(d, f);
                     if (d.Referenced) Refer(f);
                     continue;
                 }
                 f.AliasTo = d;
+                Uses(f, d);
                 if (f.Referenced) Refer(d);
             }
         Bind:
@@ -157,6 +176,7 @@ public sealed partial class Parser
                 if (OpenFunc(f) && defs.TryGetValue(keys.Of(f), out Func? d) && d != f)
                 {
                     f.Fallback = d;
+                    Uses(f, d);
                     Refer(d);
                 }
             for (; several && nv < _prog.Globals.Count; nv++)
@@ -167,7 +187,7 @@ public sealed partial class Parser
                 if (v.X == null && d.X == null || d == v) continue;
                 if (Single(v) && Single(d)) { Twice(v.Pos, v.Name, d.Pos); continue; }
                 v.AliasTo = d;
-                if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to && ti != to) { ti.AliasTo = to; if (ti.Referenced) Refer(to); }
+                if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to && ti != to) { ti.AliasTo = to; Uses(ti, to); if (ti.Referenced) Refer(to); }
                 if (v.Used) UseVar(d);
             }
             foreach (Var v in _prog.Globals)
@@ -175,7 +195,7 @@ public sealed partial class Parser
                 {
                     v.Fallback = d;
                     if (v.Used) UseVar(d);
-                    if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to) { ti.AliasTo = to; if (ti.Referenced) Refer(to); }
+                    if (v.X?.TlsInit is { } ti && d.X?.TlsInit is { } to) { ti.AliasTo = to; Uses(ti, to); if (ti.Referenced) Refer(to); }
                 }
             Drain();
         } while (nf < _prog.Funcs.Count || nv < _prog.Globals.Count
@@ -184,6 +204,11 @@ public sealed partial class Parser
         if (Engine is { } e) foreach (var (_, x) in _twice.OrderBy(t => t.Pos)) e.Error(x.Diagnostic);
         _twice.Clear();
 
+        void Uses(Func f, Func d)
+        {
+            ref List<Func>? l = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(users, d, out _);
+            (l ??= []).Add(f);
+        }
         bool DefinesFunc(Func f) => !(f.Runtime || (f.Static && f.X?.Cls == null) || f.AliasTo != null || !WillHaveBody(f) || (f.X != null && f.X.Scope == null!))
             && (f.X is null or { Make: null, Synth: Synth.None or Synth.Body } or { UserProvided: true });     // the last: T::~T() = default;
         bool DefinesVar(Var v) => !(v.Runtime || !v.Defined || v.IsString || v.AliasTo != null || v.Name.StartsWith('.') || !OutsideLinkage(v));

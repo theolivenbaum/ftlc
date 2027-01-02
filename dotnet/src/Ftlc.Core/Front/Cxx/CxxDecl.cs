@@ -1770,7 +1770,9 @@ public sealed partial class Parser
         FuncInfo x = f.X!;
         if (_warn) NoteFunction(f, d.A);
         MoreDefaults(f, d);
-        x.ParamScope = d.ParamScope;
+        // The parameters' names, unless only a body could ask for them: that brings its own (TakeBody).
+        bool named = d.NoexceptAt.Has || d.ReqAt.Has || d.Contracts.Has || x.ExplicitAt.Has || x.Defaults != null;
+        if (named) x.ParamScope = d.ParamScope;
         if (d.ParamScope != null) { d.ParamScope.Fn = f; x.Scope = d.ParamScope.Parent!; }
         x.NoexceptAt = d.NoexceptAt;
         x.ReqAt = d.ReqAt;
@@ -1782,7 +1784,7 @@ public sealed partial class Parser
             CType c = Info(x.Cls).Ty.With(d.ThisQ);
             x.This = new Var { Name = "this", Ty = c.Ptr, Pos = d.Pos, X = new VarInfo { Owner = f } };
         }
-        f.Params = MakeParams(f, d);
+        if (named) f.Params = MakeParams(f, d);
         TakeContracts(f, d, true);
         if (d.NoThrow) { x.NoexceptAt = default; x.NoThrowKnown = true; f.Ty.X ??= new CxxType(); f.Ty.X.NoThrow = true; }
         else if (!d.NoexceptAt.Has) x.NoThrowKnown = true;

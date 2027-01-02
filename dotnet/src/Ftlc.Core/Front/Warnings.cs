@@ -110,7 +110,9 @@ public sealed partial class Parser
     {
         if (e == null) return false;
         if (f(e)) return true;
-        foreach (Expr p in Parts(e)) if (Any(p, f)) return true;
+        if (Any(e.A, f) || Any(e.B, f) || Any(e.C, f)) return true;
+        foreach (Expr a in e.Args) if (Any(a, f)) return true;
+        if (e.Items != null) foreach (InitItem i in e.Items) if (Any(i.Value, f)) return true;
         return false;
     }
 
@@ -320,7 +322,11 @@ public sealed partial class Parser
                 return SelfCall(f, e.B) is { } x && SelfCall(f, e.C) != null ? x : null;
             case ExprKind.StmtExpr: return null;
         }
-        foreach (Expr p in Parts(e)) if (SelfCall(f, p) is { } c) return c;
+        if (SelfCall(f, e.A) is { } inA) return inA;
+        if (SelfCall(f, e.B) is { } inB) return inB;
+        if (SelfCall(f, e.C) is { } inC) return inC;
+        foreach (Expr a in e.Args) if (SelfCall(f, a) is { } c) return c;
+        if (e.Items != null) foreach (InitItem i in e.Items) if (SelfCall(f, i.Value) is { } c) return c;
         return Callee(e) == f ? e : null;
     }
 

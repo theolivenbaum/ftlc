@@ -569,7 +569,7 @@ public sealed partial class Parser
                     else if (pt.Kind == TypeKind.Func) pt = pt.Ptr;
                     var v = new Var { Name = n.Name == 0 ? "" : _names.Name(n.Name), Ty = pt, Pos = n.Pos == 0 ? P : n.Pos, Runtime = _runtime, MaybeUnused = n.A.Unused };
                     ps.Add(v);
-                    if (n.Name != 0 && !_runtime && ps.Exists(o => o != v && o.Name == v.Name)) throw Err(v.Pos, $"redefinition of parameter '{v.Name}'");
+                    if (n.Name != 0 && !_runtime && TwoNamed(ps, v.Name)) throw Err(v.Pos, $"redefinition of parameter '{v.Name}'");
                     if (n.Name != 0) Bind(n.Name, new Symbol { Kind = SymKind.Var, V = v });
                 } while (Accept(Tok.Comma));
             Leave();
@@ -577,9 +577,18 @@ public sealed partial class Parser
             CType ret = Suffix(t, ref d, false);
             if (ret.Kind is TypeKind.Array or TypeKind.Func) throw Err("a function cannot return an array or a function");
             if (named) d.Params = ps;
-            return CType.Function(ret, [.. ps.Select(p => p.Ty.Unq)], variadic, noProto);
+            var types = new CType[ps.Count];
+            for (int k = 0; k < types.Length; k++) types[k] = ps[k].Ty.Unq;
+            return CType.Function(ret, types, variadic, noProto);
         }
         return t;
+    }
+
+    private static bool TwoNamed(List<Var> l, string name)
+    {
+        int n = 0;
+        foreach (Var v in l) if (v.Name == name) n++;
+        return n > 1;
     }
 
     /// <summary>A type name within an expression. What computes its array sizes has to run before the expression.</summary>
