@@ -1,6 +1,6 @@
 # Open source programs compiled by FTLC
 
-2027-01-01, x86_64, 4 processors. Written by `dotnet/projects/run.py`.
+2027-01-02, x86_64, 4 processors. Written by `dotnet/projects/run.py`.
 
 ## Correctness
 
@@ -126,46 +126,46 @@ Processor time, and the size of the main program.
 
 | | port-O2 | original-O2 | gcc-O2 | clang-O2 |
 | --- | --- | --- | --- | --- |
-| bearssl | 17.9 s, 649 KB | 4.9 s, 696 KB | 13.4 s, 658 KB | 14.8 s, 709 KB |
-| box2d | 2.4 s, 144 KB | 0.9 s, 148 KB | 7.2 s, 245 KB | 6.6 s, 232 KB |
-| brotli | 3.2 s, 1260 KB | 0.9 s, 969 KB | 10.6 s, 873 KB | 8.2 s, 892 KB |
+| bearssl | 11.1 s, 649 KB | 4.9 s, 696 KB | 13.4 s, 658 KB | 14.8 s, 709 KB |
+| box2d | 2.2 s, 144 KB | 0.9 s, 148 KB | 7.2 s, 245 KB | 6.6 s, 232 KB |
+| brotli | 2.9 s, 1260 KB | 0.9 s, 969 KB | 10.6 s, 873 KB | 8.2 s, 892 KB |
 | bzip2 | 0.4 s, 160 KB | 0.2 s, 142 KB | 1.8 s, 104 KB | 1.6 s, 116 KB |
-| cadical | 10.1 s, 864 KB | 2.2 s, 638 KB | 47.6 s, 870 KB | 47.0 s, 886 KB |
-| catch2 | 20.1 s, 5775 KB | - | 80.4 s, 4339 KB | 75.5 s, 3724 KB |
-| cjson | 2.2 s, 90 KB | 1.0 s, 70 KB | 11.8 s, 37 KB | 9.7 s, 41 KB |
-| cppcheck | 137.9 s, 7971 KB | - | 371.5 s, 6113 KB | 286.6 s, 5543 KB |
-| double-conversion | 11.0 s, 14003 KB | 1.5 s, 13499 KB | 8.5 s, 20488 KB | 8.9 s, 20508 KB |
+| cadical | 9.5 s, 864 KB | 2.2 s, 638 KB | 47.6 s, 870 KB | 47.0 s, 886 KB |
+| catch2 | 21.7 s, 5775 KB | - | 80.4 s, 4339 KB | 75.5 s, 3724 KB |
+| cjson | 2.1 s, 90 KB | 1.0 s, 70 KB | 11.8 s, 37 KB | 9.7 s, 41 KB |
+| cppcheck | 133.0 s, 7971 KB | - | 371.5 s, 6113 KB | 286.6 s, 5543 KB |
+| double-conversion | 6.2 s, 14003 KB | 1.5 s, 13499 KB | 8.5 s, 20488 KB | 8.9 s, 20508 KB |
 | duktape | 1.1 s, 662 KB | 0.7 s, 651 KB | 7.0 s, 508 KB | 7.5 s, 555 KB |
-| eigen | 8.9 s, 1015 KB | 2.2 s, 730 KB | 20.2 s, 564 KB | 16.4 s, 695 KB |
+| eigen | 9.3 s, 1015 KB | 2.2 s, 730 KB | 20.2 s, 564 KB | 16.4 s, 695 KB |
 | expat | 1.8 s, 322 KB | 0.9 s, 315 KB | 4.8 s, 222 KB | 3.8 s, 229 KB |
-| fmt | 62.0 s, 207 KB | - | 122.8 s, 141 KB | 116.3 s, 155 KB |
-| gmp | 36.0 s, 452 KB | - | 43.4 s, 335 KB | 48.5 s, 359 KB |
-| googletest | 79.1 s | - | 205.3 s | 185.0 s |
-| jpeg | 4.3 s, 246 KB | 2.8 s, 244 KB | 8.4 s, 289 KB | 8.9 s, 312 KB |
-| json | 66.5 s, 392 KB | - | 198.6 s, 243 KB | 167.5 s, 320 KB |
-| leveldb | 48.6 s, 486 KB | - | 55.2 s, 1097 KB | 51.5 s, 937 KB |
-| libpng | 3.2 s, 316 KB | 1.3 s, 268 KB | 7.6 s, 330 KB | 6.9 s, 337 KB |
-| libsodium | 14.0 s | 10.4 s | 21.2 s | 23.9 s |
-| lua | 1.5 s, 545 KB | 0.7 s, 478 KB | 4.3 s, 299 KB | 3.7 s, 306 KB |
+| fmt | 61.8 s, 207 KB | - | 122.8 s, 141 KB | 116.3 s, 155 KB |
+| gmp | 35.5 s, 452 KB | - | 43.4 s, 335 KB | 48.5 s, 359 KB |
+| googletest | 86.1 s | - | 205.3 s | 185.0 s |
+| jpeg | 4.2 s, 246 KB | 2.8 s, 244 KB | 8.4 s, 289 KB | 8.9 s, 312 KB |
+| json | 70.7 s, 392 KB | - | 198.6 s, 243 KB | 167.5 s, 320 KB |
+| leveldb | 46.5 s, 486 KB | - | 55.2 s, 1097 KB | 51.5 s, 937 KB |
+| libpng | 2.9 s, 316 KB | 1.3 s, 268 KB | 7.6 s, 330 KB | 6.9 s, 337 KB |
+| libsodium | 13.4 s | 10.4 s | 21.2 s | 23.9 s |
+| lua | 1.4 s, 545 KB | 0.7 s, 478 KB | 4.3 s, 299 KB | 3.7 s, 306 KB |
 | lz4 | 1.4 s, 292 KB | 0.8 s, 262 KB | 6.3 s, 263 KB | 4.4 s, 280 KB |
-| mbedtls | 6.3 s, 383 KB | 2.9 s, 447 KB | 12.6 s, 984 KB | 10.8 s, 951 KB |
+| mbedtls | 4.7 s, 383 KB | 2.9 s, 447 KB | 12.6 s, 984 KB | 10.8 s, 951 KB |
 | monocypher | 0.5 s, 2005 KB | 0.1 s, 1578 KB | 1.3 s, 1906 KB | 1.3 s, 1866 KB |
-| mpfr | 68.8 s, 738 KB | - | 70.9 s, 560 KB | 79.3 s, 554 KB |
-| mujs | 0.7 s, 523 KB | 0.4 s, 521 KB | 3.8 s, 353 KB | 3.6 s, 404 KB |
-| pcre2 | 7.5 s, 790 KB | 4.6 s, 651 KB | 13.8 s, 571 KB | 12.3 s, 558 KB |
-| pugixml | 5.4 s, 4500 KB | - | 22.1 s, 3507 KB | 16.8 s, 2932 KB |
-| quickjs | 4.7 s, 1564 KB | 2.5 s, 1359 KB | 15.0 s, 1110 KB | 12.7 s, 1140 KB |
-| re2 | 21.5 s, 452 KB | 6.9 s, 322 KB | 27.7 s, 529 KB | 26.1 s, 445 KB |
+| mpfr | 63.5 s, 738 KB | - | 70.9 s, 560 KB | 79.3 s, 554 KB |
+| mujs | 0.6 s, 523 KB | 0.4 s, 521 KB | 3.8 s, 353 KB | 3.6 s, 404 KB |
+| pcre2 | 7.3 s, 790 KB | 4.6 s, 651 KB | 13.8 s, 571 KB | 12.3 s, 558 KB |
+| pugixml | 5.9 s, 4500 KB | - | 22.1 s, 3507 KB | 16.8 s, 2932 KB |
+| quickjs | 4.9 s, 1564 KB | 2.5 s, 1359 KB | 15.0 s, 1110 KB | 12.7 s, 1140 KB |
+| re2 | 21.3 s, 452 KB | 6.9 s, 322 KB | 27.7 s, 529 KB | 26.1 s, 445 KB |
 | simdjson | 0.7 s, 131 KB | - | 3.8 s, 164 KB | 2.9 s, 169 KB |
 | snappy | 0.3 s, 71 KB | 0.1 s, 42 KB | 1.4 s, 68 KB | 1.4 s, 63 KB |
-| sqlite | 12.5 s, 2177 KB | 6.4 s, 2409 KB | 29.3 s, 1751 KB | 27.2 s, 1932 KB |
+| sqlite | 12.7 s, 2177 KB | 6.4 s, 2409 KB | 29.3 s, 1751 KB | 27.2 s, 1932 KB |
 | tcc | 0.8 s, 427 KB | 0.4 s, 410 KB | 3.8 s, 276 KB | 4.3 s, 358 KB |
-| tcl | 17.7 s, 2488 KB | - | 36.1 s, 1853 KB | 32.8 s, 1730 KB |
-| tinyxml2 | 0.6 s, 219 KB | 0.2 s, 184 KB | 2.6 s, 180 KB | 2.0 s, 193 KB |
-| xz | 11.4 s, 389 KB | 8.3 s, 353 KB | 15.7 s, 270 KB | 17.7 s, 266 KB |
-| yaml-cpp | 23.2 s, 11438 KB | - | 88.4 s, 7467 KB | 87.9 s, 7644 KB |
-| zlib | 0.7 s, 97 KB | 0.3 s, 91 KB | 1.7 s, 107 KB | 1.6 s, 111 KB |
-| zstd | 13.2 s, 1152 KB | 2.3 s, 969 KB | 17.9 s, 904 KB | 13.6 s, 868 KB |
+| tcl | 15.7 s, 2488 KB | - | 36.1 s, 1853 KB | 32.8 s, 1730 KB |
+| tinyxml2 | 0.5 s, 219 KB | 0.2 s, 184 KB | 2.6 s, 180 KB | 2.0 s, 193 KB |
+| xz | 11.1 s, 389 KB | 8.3 s, 353 KB | 15.7 s, 270 KB | 17.7 s, 266 KB |
+| yaml-cpp | 21.9 s, 11438 KB | - | 88.4 s, 7467 KB | 87.9 s, 7644 KB |
+| zlib | 0.6 s, 97 KB | 0.3 s, 91 KB | 1.7 s, 107 KB | 1.6 s, 111 KB |
+| zstd | 10.8 s, 1152 KB | 2.3 s, 969 KB | 17.9 s, 904 KB | 13.6 s, 868 KB |
 
 ## What failed
 

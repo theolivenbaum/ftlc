@@ -251,11 +251,17 @@ Compiling at `-O2` as a process, on a quiet machine: wall time, processor time a
 | `cxx/lib-ranges` | 0.36 s, 0.49 s, 294 MB | 0.12 s, 0.19 s, 95 MB |
 | `cxx/lib-format` | 0.31 s, 0.63 s, 262 MB | 0.12 s, 0.33 s, 125 MB |
 | `cxx/lib-algorithms` | 0.26 s, 0.38 s, 170 MB | 0.05 s, 0.12 s, 72 MB |
-| FTLC itself (`unity.cpp`) | 16.7 s, 42.4 s, 3.4 GB | 4.1 s, 11.6 s, 1.5 GB |
+| FTLC itself (`unity.cpp`) | 16.5 s, 42.6 s, 2.4 GB | 4.1 s, 11.6 s, 1.5 GB |
 
 Both use nearly three processors for the last one. What the port does there one thing at a time is preprocessing, parsing and part
 of the lowering (about 6 of the 17 s); the inliner works on the levels of the call graph in parallel, and gives the same bytes with
-any number of threads. `FTLC_TIMES=1` prints wall and processor time, collections and memory by phase.
+any number of threads. `FTLC_TIMES=1` prints wall and processor time, collections and memory by phase, `FTLC_TIMES=2` also what is alive.
+
+Building the 40 projects takes 709 s of processor time (GCC: 1,626 s), and less than GCC for each of them. An object holds source text, so a
+link compiles the whole program: headers that files share are kept and lexed once. Memory is the weak point: Cppcheck's test program, 128
+files, takes 4.2 to 4.7 GB (GCC's largest process: 0.6 GB). After parsing 2.5 GB are alive, about 20 MB for each file, as each has its own
+declarations of everything in its headers, and lowering adds 0.5 GB; no setting of the collector brings the peak further down.
+Less would take declarations that files share, or to let go of a file's once its functions are lowered.
 
 Time of the generated code against `gcc -O2`, geometric mean of 13 kernels on a quiet machine: port `-O2` 0.69 times, `-O3` 0.70,
 original 0.80, GCC without vectorizing 1.47, Clang 0.95. Slower than the original: `nqueens` (26 %), `strings` (7 %).
